@@ -1,0 +1,295 @@
+import * as T from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { Shapes, makeProp } from './shapes.js';
+
+const up = new T.Vector3(0, 1, 0);
+const white = '#ececf3', graphite = '#34394b', purple = '#ae91ff';
+const accent = name => name.startsWith('Left') ? '#51e0cb' :
+  name.startsWith('Right') ? '#ffab71' : '#b59eff';
+
+function floorGrid() {
+  const material = new T.ShaderMaterial({
+    transparent: true, depthWrite: false, side: T.DoubleSide,
+    uniforms: { scale: { value: .25 }, shift: { value: 0 } },
+    vertexShader: `
+      varying vec2 floorPoint;
+      void main() {
+        vec4 p = modelMatrix * vec4(position,1.);
+        floorPoint = p.xz;
+        gl_Position = projectionMatrix * viewMatrix * p;
+      }`,
+    fragmentShader: `
+      varying vec2 floorPoint;
+      uniform float scale,shift;
+      float grid(vec2 p) {
+        vec2 g = abs(fract(p-.5)-.5) / max(fwidth(p),vec2(.0001));
+        return 1. - min(min(g.x,g.y),1.);
+      }
+      void main() {
+        vec2 pos = (floorPoint+vec2(shift,0.))/scale;
+        float fade = 1.-smoothstep(3.,22.,length(floorPoint)/scale);
+        float lines = .16*grid(pos) + .18*grid(.2*pos);
+        gl_FragColor = vec4(.56,.59,.72,fade*lines);
+      }`,
+  });
+  const grid = new T.Mesh(new T.PlaneGeometry(200, 200), material);
+  grid.rotation.x = -Math.PI / 2;
+  grid.renderOrder = -2;
+  return grid;
+}
+
+function shadow() {
+  const mat = new T.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    vertexShader: `varying vec2 v;
+      void main(){v=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+    fragmentShader: `varying vec2 v;
+      void main(){float d = length(v-.5);gl_FragColor=vec4(.018,.02,.04,.66*(1.-smoothstep(0.,.5,d)));}`,
+  });
+  const mesh = new T.Mesh(new T.PlaneGeometry(1,1), mat);
+  mesh.rotation.x = -Math.PI/2;
+  mesh.renderOrder = -1;
+  return mesh;
+}
+
+function bone(shapes, joint, human, thin, index) {
+  const { name, radius: r } = joint;
+  const end = new T.Group(), link = new T.Group();
+  const part = (...args) => shapes.part(...args);
+  const head = name === 'Head', face = name === 'Face';
+  const trunk = /Spine|Chest/.test(name);
+  const marker = /toe|claw|tip|ear|horn|tusk|Hinge/.test(name);
+  const nearFloor = joint.foot || /toe|claw/.test(name);
+  const axis = new T.Vector3();
+  let shell;
+  if (!thin && head && human) {
+    shell = part(end,'ball',white,[.101,.123,.099]);
+    part(end,'ball','#24283b',[.061,.063,.094],[.051,.008,0]);
+    part(end,'ball','#72ebde',[.022,.011,.069],[.094,.011,0],true);
+    for (let side of [-1,1]) {
+      part(end,'ball',graphite,[.042,.044,.021],[-.015,.006,side*.09]);
+      part(end,'ball',purple,[.025,.025,.012],[-.015,.006,side*.103]);
+    }
+  } else if (!thin && !human && head) {
+    shell = part(end,'ball',white,[r*1.25,r,r]);
+    for (const s of [-1,1]) {
+      part(end,'ball',graphite,[r*.24,r*.24,r*.24],[r*.49,r*.32,r*.78]);
+      part(end,'ball','#8ef8e9',[r*.1,r*.1,r*.1],[r*.6,r*.36,r*.94],true);
+    }
+  } else if (!(human && face && !thin)) {
+    const size = thin ? Math.max(.014, r*.48) : r * (marker ? .61 : .92);
+    const jointColor = marker || /Tail|Trunk/.test(name) ? white : graphite;
+    shell = part(end,'ball',thin ? accent(name) : jointColor,
+      [size, nearFloor ? size*.58 : size, size], [0, nearFloor ? size*.5 : 0, 0],thin);
+    if (!thin && !marker && !/Tail|Trunk/.test(name)) {
+      for (const s of [-1,1]) {
+        part(end,'ball',accent(name),[size*.56,size*.56,size*.23],
+          [0,nearFloor ? size*.5 : 0,s*size*.85]);
+      }
+    }
+  }
+
+  let body;
+  if (index && (!face || thin)) {
+    const factor = thin ? .19 : 1;
+    const w = r * factor;
+    const color = thin ? accent(name) : (/ear|horn/.test(name) ? '#d2c9ef' : white);
+    body = part(link, thin ? 'cylinder' : 'bone', color,
+      [w * (trunk && human ? 1.45 : 1), thin ? 1 : .93, w * (trunk && human ? 1.28 : 1)], [0,0,0], thin);
+    if (!thin && /knee|wrist|elbow|ankle|shoulder/.test(name)) {
+      part(link,'cylinder',accent(name),[w*1.02,.066,w*1.02],[0,-.25,0]);
+    }
+    if (!thin && human && name === 'Chest') {
+      for (const s of [-1,1]) {
+        part(link,'ball','#c1c8da',[.08,.38,.068],[.004,.11,s*.074]);
+      }
+    }
+  }
+
+  for (const group of [end,link]) group.traverse(node => { node.userData.bone = index; });
+  const pad = joint.foot ? part(new T.Group(),'ring',accent(name),[r*2.1,r*2.1,1],[0,0,0],true) : null;
+  if (pad) pad.rotation.x = -Math.PI/2;
+  const selected = shapes.material(purple, true);
+  const normal = body?.material, normalJoint = shell?.material;
+  function update(j, parent, active, forward) {
+    end.position.copy(j.p);
+    if (shell) shell.material = active ? selected : normalJoint;
+    if (head && forward) {
+      axis.subVectors(forward.p, j.p).normalize();
+      end.quaternion.setFromUnitVectors(new T.Vector3(1,0,0),axis);
+    }
+    if (parent && body) {
+      axis.subVectors(j.p, parent.p);
+      link.position.lerpVectors(j.p, parent.p, .5);
+      if (nearFloor && !joint.foot) link.position.y += r*.55;
+      link.scale.y = axis.length();
+      link.quaternion.setFromUnitVectors(up, axis.normalize());
+      body.material = active ? selected : normal;
+    }
+    if (pad) {
+      pad.visible = j.planted;
+      pad.position.set(j.p.x,.003,j.p.z);
+    }
+  }
+  return { end, link, pad, update };
+}
+
+export class Viewport {
+  #renderer;
+  #scene = new T.Scene();
+  #camera = new T.PerspectiveCamera(32, 1, .01, 200);
+  #controls;
+  #shapes = new Shapes();
+  #grid = floorGrid();
+  #shadow = shadow();
+  #figure = new T.Group();
+  #nodes = [];
+  #pickable = [];
+  #item;
+  #look;
+  #size = new T.Vector3();
+  #center = new T.Vector3();
+  #ray = new T.Raycaster();
+  #axes = [];
+  #resize;
+  #dirty = true;
+  #view = 'orbit';
+
+  constructor(canvas, axes, onOrbit) {
+    this.#renderer = new T.WebGLRenderer({ canvas, alpha:true, antialias:true });
+    this.#renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.#controls = new OrbitControls(this.#camera,canvas);
+    this.#controls.maxPolarAngle = Math.PI/2 - .01;
+    this.#controls.addEventListener('change', () => { this.#dirty = true; });
+    this.#controls.addEventListener('start', () => { this.#view = 'orbit'; onOrbit(); });
+    this.#scene.add(this.#grid, this.#shadow, this.#figure,
+      new T.HemisphereLight('#f5f6ff','#928eb8',1.55));
+    for (const [color,power,x,y,z] of [['#fff6ec',2.25,4,8,4],['#bda4ff',3,-4,5,-5],
+                                        ['#acdfff',1.1,-5,2,2]]) {
+      const light = new T.DirectionalLight(color,power);
+      light.position.set(x,y,z);
+      this.#scene.add(light);
+    }
+    for (const [name,unit,color] of [['X',[1,0,0],'#ff8d8b'],['Y',[0,0,-1],'#82dfac'],['Z',[0,1,0],'#9bb9ff']]) {
+      const g = document.createElementNS(axes.namespaceURI,'g');
+      g.innerHTML = '<line stroke="'+color+'" stroke-width="1.6"/><text fill="'+color+'" text-anchor="middle">'+name+'</text>';
+      axes.append(g);
+      this.#axes.push({ unit:new T.Vector3(...unit), g });
+    }
+    this.#resize = new ResizeObserver(() => {
+      if (!canvas.clientWidth || !canvas.clientHeight) return;
+      this.#renderer.setSize(canvas.clientWidth,canvas.clientHeight,false);
+      this.#camera.aspect = canvas.clientWidth / canvas.clientHeight;
+      this.#camera.updateProjectionMatrix();
+      this.fit(this.#view);
+    });
+    this.#resize.observe(canvas);
+  }
+
+  rebuild(pose, human, thin) {
+    this.#figure.clear();
+    this.#pickable.length = 0;
+    this.#look = pose.joints.findIndex(j => j.name === 'Face' || j.name === 'Snout');
+    this.#nodes = pose.joints.map((j,i) => {
+      const node = bone(this.#shapes,j,human,thin,i);
+      this.#figure.add(node.link,node.end);
+      if (node.pad) this.#figure.add(node.pad);
+      this.#pickable.push(node.link,node.end);
+      return node;
+    });
+    this.#item = pose.prop && makeProp(this.#shapes,pose.prop.kind);
+    if (this.#item) {
+      this.#item.scale.setScalar(pose.prop.length);
+      this.#item.traverse(o => { o.userData.bone = pose.prop.joint; });
+      this.#figure.add(this.#item);
+      this.#pickable.push(this.#item);
+    }
+  }
+
+  bounds(poses, travel) {
+    const box = new T.Box3();
+    poses.forEach((pose,i) => {
+      const dx = travel ? pose.travel * i/(poses.length - 1) : 0;
+      for (const j of pose.joints) {
+        const p = j.p.clone();
+        p.x += dx;
+        box.expandByPoint(p.clone().addScalar(j.radius));
+        box.expandByPoint(p.addScalar(-j.radius));
+      }
+      if (pose.prop) {
+        const { joint, axis, length } = pose.prop;
+        const tip = pose.joints[joint].p.clone().addScaledVector(axis,length);
+        tip.x += dx;
+        box.expandByPoint(tip);
+      }
+    });
+    box.getSize(this.#size);
+    box.getCenter(this.#center);
+    const d = Math.max(this.#size.x,this.#size.y);
+    this.#grid.material.uniforms.scale.value = d > 3 ? .5 : .25;
+    this.#shadow.scale.set(Math.max(this.#size.x - (travel ? poses[0].travel : 0),d*.69),
+      Math.max(d*.45,this.#size.z*1.5),1);
+  }
+
+  fit(mode = this.#view) {
+    this.#view = mode;
+    const dirs = { orbit:[.94,.3,1], side:[0,.06,1], front:[1,.09,0], top:[0,1,.001] };
+    const dir = new T.Vector3(...dirs[mode]).normalize();
+    const s = this.#size, aspect = this.#camera.aspect;
+    const span = Math.max(.2, mode === 'top' ? s.z : s.y + s.z*dir.y*.36,
+      (mode === 'front' ? s.z : s.x + s.z*dir.x*.7) / aspect);
+    const dist = span * 2.16 + .12*s.z;
+    this.#controls.target.copy(this.#center);
+    this.#controls.minDistance = dist*.14;
+    this.#controls.maxDistance = dist*5;
+    this.#camera.position.copy(this.#center).addScaledVector(dir,dist);
+    this.#controls.update();
+    this.#dirty = true;
+  }
+
+  grid(value) { this.#grid.visible = value; this.#dirty = true; }
+  pick(x,y) {
+    const rect = this.#renderer.domElement.getBoundingClientRect();
+    this.#ray.setFromCamera(new T.Vector2((x-rect.left)*2/rect.width-1,1-(y-rect.top)*2/rect.height),this.#camera);
+    return this.#ray.intersectObjects(this.#pickable,true)[0]?.object.userData.bone;
+  }
+
+  pose(pose, phase, travel, selected) {
+    const { joints, prop } = pose;
+    const dx = pose.travel * phase;
+    this.#figure.position.x = travel ? dx : 0;
+    this.#grid.material.uniforms.shift.value = travel ? 0 : dx;
+    this.#shadow.position.x = this.#figure.position.x + (joints[0].p.x + joints[2].p.x)*.5;
+    joints.forEach((j,i) => this.#nodes[i].update(j,joints[j.parent],selected === i,joints[this.#look]));
+    if (prop) {
+      this.#item.position.copy(joints[prop.joint].p);
+      this.#item.quaternion.setFromUnitVectors(up,prop.axis);
+    }
+    this.#dirty = true;
+  }
+
+  render() {
+    if (!this.#dirty) return;
+    const inverse = this.#camera.quaternion.clone().invert();
+    for (const { unit,g } of this.#axes) {
+      const v = unit.clone().applyQuaternion(inverse);
+      g.firstChild.setAttribute('x2',v.x*21);
+      g.firstChild.setAttribute('y2',-v.y*21);
+      g.lastChild.setAttribute('x',v.x*29);
+      g.lastChild.setAttribute('y',3-v.y*29);
+    }
+    this.#renderer.render(this.#scene,this.#camera);
+    this.#dirty = false;
+  }
+
+  dispose() {
+    this.#resize.disconnect();
+    this.#controls.dispose();
+    this.#shapes.dispose();
+    for (const mesh of [this.#shadow,this.#grid]) {
+      mesh.material.dispose();
+      mesh.geometry.dispose();
+    }
+    this.#renderer.dispose();
+  }
+}

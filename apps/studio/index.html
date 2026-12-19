@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'">
+  <title>ActionFigure · Motion Studio</title>
+  <style>/*STYLES*/</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg width="31" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      <path fill="#ae98ff" d="M2 26 13 6l4 7-7 13zm15-8h8l5 8H16l3-5z"/>
+      <circle cx="21" cy="8" r="4" fill="#e1d8ff"/>
+    </svg>ActionFigure
+  </div>
+  <div class="title"><span id="takeName">Human walk</span><small id="draft"></small></div>
+  <button id="undo" title="Undo (Ctrl+Z)" data-i="undo"></button>
+  <button id="redo" title="Redo (Ctrl+Y)" data-i="redo"></button>
+  <i class="divider"></i>
+  <button id="open" data-i="folder" title="Open project (Ctrl+O)">Open</button>
+  <input type="file" id="file" accept=".json,.af,application/json" hidden>
+  <button id="save" data-i="save" title="Save project (Ctrl+S)">Save</button>
+  <button id="export" class="primary" data-i="export" title="Export one loop as a glTF animation">Export GLB</button>
+  <button id="help" title="Shortcuts and help" data-i="help"></button>
+</header>
+<main>
+  <aside id="library">
+    <h2><span data-i="layers">Rig library</span><small>06</small></h2>
+    <div id="rigs"></div>
+    <section id="performance">
+      <h3>Performance</h3>
+      <button id="walk" class="preset" data-i="walk">Walk cycle</button>
+      <button id="act" class="preset" data-i="spark"><span id="actName"></span></button>
+    </section>
+    <div class="subtle" id="rigInfo"></div>
+  </aside>
+  <div id="viewport">
+    <canvas id="view" aria-label="3D skeletal preview. Drag to orbit, click a bone to pose."></canvas>
+    <div class="viewbar">
+      <label class="toolbox" data-i="cube">
+        <select id="camera" aria-label="Camera view">
+          <option value="orbit">Perspective</option>
+          <option value="side">Side</option>
+          <option value="front">Front</option>
+          <option value="top">Top</option>
+        </select>
+      </label>
+      <div class="toolbox">
+        <button id="grid" title="Floor grid" data-i="grid" aria-pressed="true"></button>
+        <button id="bones" title="Skeleton lines" data-i="bone" aria-pressed="false"></button>
+        <button id="fit" title="Frame rig (F)" data-i="fit"></button>
+        <button id="expand" title="Focus viewport (V)" data-i="expand"></button>
+      </div>
+    </div>
+    <div id="hover" hidden></div>
+    <div id="viewfoot">
+      <span data-i="mouse">Drag to orbit &nbsp; · &nbsp; Scroll to zoom &nbsp; · &nbsp; Click a bone to pose</span>
+      <svg id="axes" width="66" height="66" viewBox="-33 -33 66 66" aria-hidden="true"></svg>
+    </div>
+    <div id="notice" role="status" hidden></div>
+  </div>
+  <aside id="inspector">
+    <h2><span data-i="sliders">Inspector</span><button id="reset" title="Reset this rig's take" data-i="reset"></button></h2>
+    <div class="tabs">
+      <button id="motionTab">Motion</button>
+      <button id="poseTab">Pose</button>
+    </div>
+    <section id="motion">
+      <h3>Walk settings</h3>
+      <div id="settings"></div>
+      <label class="switch">Root motion<input type="checkbox" id="travel"><span></span></label>
+      <div id="propPanel">
+        <h3>Prop action</h3>
+        <label class="switch"><span id="propLabel"></span><input type="checkbox" id="acting"><span></span></label>
+        <div id="effort"></div>
+      </div>
+    </section>
+    <section id="pose" hidden>
+      <h3>Selected bone</h3>
+      <select id="joint" aria-label="Select bone"></select>
+      <p id="pivot"></p>
+      <div id="rotations"></div>
+      <div class="row"><button class="secondary" id="addKey" data-i="key">Add key</button>
+        <button id="removeKey" title="Remove key at this step" data-i="trash"></button>
+      </div>
+      <p>Sliders key the current step. One key applies to the whole loop. Add another to animate between poses.</p>
+    </section>
+    <section id="readout">
+      <h3>Take info</h3>
+      <dl><dt>Duration</dt><dd id="duration"></dd><dt>Distance per cycle</dt><dd id="distance"></dd>
+        <dt>Pose keys</dt><dd id="keyCount"></dd></dl>
+    </section>
+  </aside>
+</main>
+<footer>
+  <div id="transport">
+    <div class="row">
+      <button id="home" data-i="home" title="First step (Home)"></button>
+      <button id="prev" data-i="prev" title="Previous step (←)"></button>
+      <button id="play" class="primary" data-i="play" title="Play or pause (Space)"></button>
+      <button id="next" data-i="next" title="Next step (→)"></button>
+      <button id="loop" aria-pressed="true" data-i="loop" title="Loop playback"></button>
+    </div>
+    <div id="counter"><strong id="step"></strong> / 120</div>
+    <small id="time"></small>
+  </div>
+  <div id="timeline">
+    <div class="lane"><span>Cycle</span><div id="ticks"></div></div>
+    <div id="tracks"></div>
+    <div id="scrub" tabindex="0" role="slider" aria-label="Cycle step" aria-valuemin="0" aria-valuemax="119"><div id="cursor"></div></div>
+  </div>
+</footer>
+<dialog id="guide">
+  <h2>Studio shortcuts<button id="close" title="Close" data-i="close"></button></h2>
+  <p>Choose a rig and a performance. Orbit with the left mouse button, pan with the right, and zoom with the wheel. Select a bone to adjust its rotation in Pose.</p>
+  <dl>
+    <dt>Play or pause</dt><dd>Space</dd><dt>Step through loop</dt><dd>← &nbsp; →</dd>
+    <dt>Insert or remove selected key</dt><dd>K &nbsp; / &nbsp; Delete</dd>
+    <dt>Frame rig or focus viewport</dt><dd>F &nbsp; / &nbsp; V</dd>
+    <dt>Undo or redo</dt><dd>Ctrl Z &nbsp; / &nbsp; Ctrl Y</dd>
+    <dt>Save or open a project</dt><dd>Ctrl S &nbsp; / &nbsp; Ctrl O</dd>
+  </dl>
+  <p>Each rig keeps its edits during the session. Save downloads the active editable take. Export GLB bakes one skeleton loop and any prop socket, without the preview shapes.</p>
+  <p>Colored strips show planted feet. Pose edits can lift feet off their marks. This preview uses authored motion.</p>
+</dialog>
+<div id="fatal" hidden></div>
+<script>/*STUDIO*/</script>
+</body>
+</html>

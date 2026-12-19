@@ -47,3 +47,9 @@ The design references in `docs/physics-animation` are preserved as supplied.
 - Kept C++ object lifetimes behind a small versioned C interface. The owning native client uses a unique pointer with the library deleter. The managed probe wraps the handle in SafeHandle.
 - Reviewed fixed record layouts, ownership on release, clock order, invalid pointers and separation of reads from writes. A bad command preserves the prior sample and allows a corrected retry.
 - All seven native CTest entries passed in Release and AddressSanitizer builds, including native and C# clients of the same shared runtime.
+
+## 7. First usable Studio
+
+- Built an offline, single-file 3D editor with an immediately visible human rig, six selectable rigs, walk and prop presets, motion sliders, looping transport, leg contact strips, bone selection, keyed rotation, undo and redo.
+- Reviewed material and geometry reuse, scene teardown, bounded history, versioned JSON validation and rejection of obsolete file reads. The browser test caught squeezed buttons in the rig list. Corrected the selector and inspected all six views.
+- Chrome completed all 12 animation downloads and validation, playback and timeline checks, save and restore, invalid import rejection, key insertion and deletion, undo and redo, focus mode and responsive layout checks.

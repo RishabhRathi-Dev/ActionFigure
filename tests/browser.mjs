@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict';
+import { readFile, mkdir } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { chromium } from 'playwright';
+import { validateBytes } from 'gltf-validator';
+import { rigs } from '../apps/studio/core.js';
+
+await mkdir('build/screens', { recursive: true });
+const browser = await chromium.launch({
+  channel:process.env.CHROME_CHANNEL || 'chrome',headless:true, downloadsPath:resolve('build/downloads'),
+  args:['--enable-unsafe-swiftshader','--use-angle=swiftshader'],
+});
+const errors = [];
+try {
+  const page = await browser.newPage({ viewport:{ width:1440,height:900 }, acceptDownloads:true });
+  page.setDefaultTimeout(7500);
+  page.on('pageerror', e => { errors.push(e.message); console.error(e.message); });
+  page.on('console', msg => { if (msg.type() === 'error') { errors.push(msg.text()); console.error(msg.text()); } });
+  page.on('request', req => { assert.ok(!req.url().startsWith('http'), 'Studio made a network request'); });
+  await page.goto(pathToFileURL(resolve('ActionFigure.html')).href);
+  const click = id => page.locator('#'+id).click();
+  const value = id => page.locator('#'+id).inputValue();
+  const text = id => page.locator('#'+id).textContent();
+  const capture = async name => {
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    await page.screenshot({ path:'build/screens/'+name+'.png' });
+  };
+  const download = async id => {
+    const file = page.waitForEvent('download');
+    await click(id);
+    return readFile(await (await file).path());
+  };
+  await capture('start');
+  assert.equal(await page.locator('#fatal').isVisible(),false, await text('fatal'));
+  assert.equal(await text('takeName'),'Human / Walk cycle');
+  await click('play');
+  await page.waitForFunction(() => document.querySelector('#step').textContent !== '006');
+  await click('play');
+  await click('home');
+  assert.equal(await text('step'),'000');
+  for (const [i,[name,,action]] of rigs.entries()) {
+    await click('rig'+i);
+    await click('walk');
+    assert.equal(await text('takeName'),name+' / Walk cycle');
+    for (const acting of [false,true]) {
+      if (acting) await click('act');
+      assert.equal(await text('takeName'),name+' / '+(acting ? action : 'Walk cycle'));
+      const bytes = await download('export');
+      const { issues } = await validateBytes(bytes,{ format:'glb' });
+      assert.equal(issues.numErrors + issues.numWarnings,0);
+    }
+    await click('home');
+    await page.locator('#scrub').click();
+    assert.equal(await text('step'),'060');
+    await capture(name);
+    console.log(name, 'walk and acting exported');
+  }
+  await click('rig0');
+  await click('poseTab');
+  await page.locator('#joint').selectOption({ label:'Right elbow' });
+  await click('home');
+  await click('addKey');
+  await page.locator('#scrub').click();
+  await page.locator('#axis1').fill('40');
+  assert.equal(await text('keyCount'),'2');
+  await click('undo');
+  assert.equal(await text('keyCount'),'1');
+  await click('redo');
+  assert.equal(await value('axis1'),'40');
+  const saved = await download('save');
+  const data = JSON.parse(saved.toString());
+  assert.equal(data.keys.length,2);
+  assert.deepEqual(data.keys[1].degrees,[0,40,0]);
+  await click('removeKey');
+  await click('reset');
+  assert.equal(await text('keyCount'),'0');
+  const open = buffer => page.locator('#file').setInputFiles({ name:'take.af.json',mimeType:'application/json',buffer });
+  await open(saved);
+  await page.waitForFunction(() => document.querySelector('#keyCount').textContent === '2');
+  await open(Buffer.from('{"version":1,"keys":[null]}'));
+  await page.waitForFunction(() => document.querySelector('#notice').textContent.includes('Invalid take'));
+  assert.deepEqual(JSON.parse((await download('save')).toString()),data);
+  await click('bones');
+  await click('grid');
+  await page.locator('#camera').selectOption('side');
+  await click('poseTab');
+  await page.locator('#joint').selectOption({ label:'Right elbow' });
+  await page.setViewportSize({width:1280,height:720});
+  await capture('pose');
+  await click('expand');
+  assert.equal(await page.locator('#library').isVisible(),false);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#library').isVisible(),true);
+  await click('motionTab');
+  await click('bones');
+  await click('grid');
+  await click('walk');
+  await page.setViewportSize({width:390,height:844});
+  await capture('mobile');
+  assert.deepEqual(errors,[]);
+  console.log('Play, scrub, all 12 exports, key editing, history, project round-trip and invalid input passed');
+} finally {
+  await browser.close();
+}

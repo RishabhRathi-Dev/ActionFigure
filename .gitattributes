@@ -2,4 +2,5 @@
 *.cmd text eol=crlf
 *.gif binary
 *.wasm binary
+/ActionFigure.html -diff linguist-generated=true
 /docs/physics-animation/** -text
