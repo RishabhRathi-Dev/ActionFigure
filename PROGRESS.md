@@ -58,3 +58,8 @@ The design references in `docs/physics-animation` are preserved as supplied.
 
 - Added pointer posing in the camera plane. The editor rotates a fixed-length branch and records a single undoable key per drag. The test grabbed the near upper arm, dragged it, verified a nonzero saved angle and restored the original with one Undo. The grid now carries its offset across repeated in-place loops.
 - Reviewed Godot instance ownership and tick scheduling. Built and ran a native Godot 4.4.1 GDExtension and exported Windows release. Each accepted 72 ticks at 240 Hz with live force changes and rejected 288 invalid calls, matching a separate control instance.
+
+## 9. Build separation and Unreal integration
+
+- Built separate authoring-only and runtime-only configurations and ran their four and three tests, respectively. Each branch builds without the other branch's targets.
+- Added the opt-in Unreal Engine 5 Win64 probe. Reviewed staged DLL ownership, duplicate tick rejection, ticker shutdown and the activation flag. The helper exercised 32 independent sessions against the staged DLL. UnrealBuildTool and an Unreal installation were unavailable, so the plugin's engine build, automation test and packaged run remain unverified.
