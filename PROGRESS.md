@@ -41,3 +41,9 @@ The design references in `docs/physics-animation` are preserved as supplied.
 - Built a Blender 4.5 import add-on for Studio GLB. Bounds checks cover sizes, parent order, transforms and samples. The adapter creates a fresh armature and Action, with rollback on failure.
 - Verified installation in an isolated profile and imported 12 examples and six edited traveling clips in Blender 4.5.3 LTS. Maximum tested endpoint error was 0.0052 mm. Malformed inputs and an injected failure preserved existing scene data.
 - Reopened a sample .blend containing all 12 scenes and checked the framing across all displayed frames. Prop bones describe sockets and directions.
+
+## 6. Host boundary
+
+- Kept C++ object lifetimes behind a small versioned C interface. The owning native client uses a unique pointer with the library deleter. The managed probe wraps the handle in SafeHandle.
+- Reviewed fixed record layouts, ownership on release, clock order, invalid pointers and separation of reads from writes. A bad command preserves the prior sample and allows a corrected retry.
+- All seven native CTest entries passed in Release and AddressSanitizer builds, including native and C# clients of the same shared runtime.

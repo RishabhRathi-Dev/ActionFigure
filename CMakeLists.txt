@@ -62,6 +62,7 @@ endfunction()
 af_app(actionfigure cli af_worker)
 af_app(actionfigure-worker worker af_worker)
 af_app(actionfigure-arm arm af_runtime)
+add_subdirectory(adapters/runtime)
 
 if(BUILD_TESTING)
     function(af_test name)
