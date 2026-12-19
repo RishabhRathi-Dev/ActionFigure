@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="520" viewBox="0 0 960 520" role="img" aria-labelledby="title desc">
+<title id="title">Yield leaves a permanent extension</title><desc id="desc">A 30 mm excursion leaves 7.5 mm of set. Continued loading on the envelope reaches rupture at 45 mm.</desc>
+<rect width="960" height="520" fill="#fff" rx="12"/>
+<g font-family="Segoe UI,Helvetica,Arial,sans-serif">
+<text x="34" y="38" font-size="24" font-weight="650" text-anchor="start" fill="#173350">Yield leaves a permanent extension</text>
+<text x="34" y="66" font-size="16" font-weight="400" text-anchor="start" fill="#596779">A 30 mm excursion leaves 7.5 mm of set. Continued loading on the envelope reaches rupture at 45 mm.</text>
+<polyline fill="none" stroke="#155cad" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round" points="80,101 113,101"/>
+<text x="122" y="106" font-size="16" font-weight="600" text-anchor="start" fill="#155cad">Loading</text>
+<polyline fill="none" stroke="#027964" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="10 5" points="294,101 327,101"/>
+<text x="336" y="106" font-size="16" font-weight="600" text-anchor="start" fill="#027964">Unload from 30 mm</text>
+<polyline fill="none" stroke="#af2944" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="3 5" points="593,101 626,101"/>
+<text x="635" y="106" font-size="16" font-weight="600" text-anchor="start" fill="#af2944">Loss of tension</text>
+<polyline fill="none" stroke="#dce6ed" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" points="92,146 92,438"/>
+<text x="92" y="461" font-size="15" font-weight="400" text-anchor="middle" fill="#596779">0</text>
+<polyline fill="none" stroke="#dce6ed" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" points="215.3,146 215.3,438"/>
+<text x="215.3" y="461" font-size="15" font-weight="400" text-anchor="middle" fill="#596779">7.5</text>
+<polyline fill="none" stroke="#dce6ed" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" points="338.6,146 338.6,438"/>
+<text x="338.6" y="461" font-size="15" font-weight="400" text-anchor="middle" fill="#596779">15</text>
+<polyline fill="none" stroke="#dce6ed" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" points="461.8,146 461.8,438"/>
+<text x="461.8" y="461" font-size="15" font-weight="400" text-anchor="middle" fill="#596779">22.5</text>
+<polyline fill="none" stroke="#dce6ed" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" points="585.1,146 585.1,438"/>
+<text x="585.1" y="461" font-size="15" font-weight="400" text-anchor="middle" fill="#596779">30</text>
+<polyline fill="none" stroke="#dce6ed" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" points="708.4,146 708.4,438"/>
+<text x="708.4" y="461" font-size="15" font-weight="400" text-anchor="middle" fill="#596779">37.5</text>
+<polyline fill="none" stroke="#dce6ed" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" points="831.7,146 831.7,438"/>
+<text x="831.7" y="461" font-size="15" font-weight="400" text-anchor="middle" fill="#596779">45</text>
+<polyline fill="none" stroke="#99adbc" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" points="92,438 881,438"/>
+<text x="79" y="443" font-size="15" font-weight="400" text-anchor="end" fill="#596779">0</text>
+<polyline fill="none" stroke="#dce6ed" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" points="92,368.5 881,368.5"/>
+<text x="79" y="373.5" font-size="15" font-weight="400" text-anchor="end" fill="#596779">150</text>
+<polyline fill="none" stroke="#dce6ed" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" points="92,299 881,299"/>
+<text x="79" y="304" font-size="15" font-weight="400" text-anchor="end" fill="#596779">300</text>
+<polyline fill="none" stroke="#dce6ed" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" points="92,229.4 881,229.4"/>
+<text x="79" y="234.4" font-size="15" font-weight="400" text-anchor="end" fill="#596779">450</text>
+<polyline fill="none" stroke="#dce6ed" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" points="92,159.9 881,159.9"/>
+<text x="79" y="164.9" font-size="15" font-weight="400" text-anchor="end" fill="#596779">600</text>
+<text x="40" y="136" font-size="16" font-weight="600" text-anchor="start" fill="#173350">Force (N)</text>
+<polyline fill="none" stroke="#155cad" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" points="92,438 338.6,299 585.1,229.4 831.7,159.9"/>
+<polyline fill="none" stroke="#027964" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="10 5" points="585.1,229.4 215.3,438"/>
+<polyline fill="none" stroke="#af2944" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="3 5" points="831.7,159.9 831.7,438"/>
+<circle cx="215.3" cy="438" r="5" stroke="#027964" stroke-width="2" fill="#027964"/>
+<circle cx="338.6" cy="299" r="5" stroke="#155cad" stroke-width="2" fill="#155cad"/>
+<circle cx="585.1" cy="229.4" r="5" stroke="#155cad" stroke-width="2" fill="#155cad"/>
+<circle cx="831.7" cy="159.9" r="5" stroke="#af2944" stroke-width="2" fill="#af2944"/>
+<circle cx="831.7" cy="438" r="5" stroke="#af2944" stroke-width="2" fill="#af2944"/>
+<text x="322.1" y="286" font-size="16" font-weight="600" text-anchor="end" fill="#155cad">Yield</text>
+<text x="815.3" y="150.9" font-size="16" font-weight="600" text-anchor="end" fill="#af2944">Rupture</text>
+<text x="404.3" y="403.2" font-size="16" font-weight="600" text-anchor="start" fill="#027964">Unloaded length has changed</text>
+<text x="480" y="499" font-size="16" font-weight="400" text-anchor="middle" fill="#596779">Extension from original length (mm)</text>
+</g>
+</svg>

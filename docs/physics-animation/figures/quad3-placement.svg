@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="626" viewBox="0 0 1080 626" role="img" aria-labelledby="title desc">
+<title id="title">Spine route strength and travel tradeoff</title><desc id="desc">Only the 70 mm route passes the 1,875 N and 90 mm thresholds at all tested poses.</desc>
+<rect width="1080" height="626" rx="14" fill="#fff"/><g font-family="Segoe UI,Arial,sans-serif" fill="#17324a">
+<text x="38" y="47" font-size="26" font-weight="700" text-anchor="start" fill="#17324a">Which spinal attachments work throughout the pose grid?</text>
+<text x="38" y="81" font-size="17" font-weight="400" text-anchor="start" fill="#17324a">Each candidate uses four independent lines. All 729 poses must pass the combined load and travel tests.</text>
+<text x="294" y="137" font-size="20" font-weight="600" text-anchor="middle" fill="#17324a">Peak required force (N)</text>
+<line x1="100" x2="534" y1="443" y2="443" stroke="#dce5ec" stroke-width="1" />
+<text x="93" y="448" font-size="14" font-weight="500" text-anchor="end" fill="#17324a">0</text>
+<line x1="100" x2="534" y1="378.75757575757575" y2="378.75757575757575" stroke="#dce5ec" stroke-width="1" />
+<text x="93" y="383.75757575757575" font-size="14" font-weight="500" text-anchor="end" fill="#17324a">4000</text>
+<line x1="100" x2="534" y1="314.5151515151515" y2="314.5151515151515" stroke="#dce5ec" stroke-width="1" />
+<text x="93" y="319.5151515151515" font-size="14" font-weight="500" text-anchor="end" fill="#17324a">8000</text>
+<line x1="100" x2="534" y1="250.27272727272728" y2="250.27272727272728" stroke="#dce5ec" stroke-width="1" />
+<text x="93" y="255.27272727272728" font-size="14" font-weight="500" text-anchor="end" fill="#17324a">12000</text>
+<line x1="100" x2="534" y1="186.030303030303" y2="186.030303030303" stroke="#dce5ec" stroke-width="1" />
+<text x="93" y="191.030303030303" font-size="14" font-weight="500" text-anchor="end" fill="#17324a">16000</text>
+<rect x="123" width="46" y="190.60295049612344" height="252.39704950387656" fill="#bf6840" rx="3"/>
+<text x="146" y="182.60295049612344" font-size="14" font-weight="600" text-anchor="middle" fill="#17324a">15715</text>
+<text x="146" y="468" font-size="16" font-weight="600" text-anchor="middle" fill="#17324a">40</text>
+<rect x="209" width="46" y="363.9009375605801" height="79.09906243941992" fill="#bf6840" rx="3"/>
+<text x="232" y="355.9009375605801" font-size="14" font-weight="600" text-anchor="middle" fill="#17324a">4925</text>
+<text x="232" y="468" font-size="16" font-weight="600" text-anchor="middle" fill="#17324a">50</text>
+<rect x="295" width="46" y="400.20720951524436" height="42.79279048475564" fill="#bf6840" rx="3"/>
+<text x="318" y="392.20720951524436" font-size="14" font-weight="600" text-anchor="middle" fill="#17324a">2664</text>
+<text x="318" y="468" font-size="16" font-weight="600" text-anchor="middle" fill="#17324a">60</text>
+<rect x="381" width="46" y="414.79732763917474" height="28.20267236082526" fill="#00816e" rx="3"/>
+<text x="404" y="406.79732763917474" font-size="14" font-weight="600" text-anchor="middle" fill="#17324a">1756</text>
+<text x="404" y="468" font-size="16" font-weight="600" text-anchor="middle" fill="#17324a">70</text>
+<rect x="467" width="46" y="422.3719062260219" height="20.628093773978094" fill="#8aaabd" rx="3"/>
+<text x="490" y="405" font-size="14" font-weight="600" text-anchor="middle" fill="#17324a">1284</text>
+<text x="490" y="468" font-size="16" font-weight="600" text-anchor="middle" fill="#17324a">80</text>
+<line x1="104" x2="534" y1="412.8863636363636" y2="412.8863636363636" stroke="#472958" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="314" y="500" font-size="16" font-weight="500" text-anchor="middle" fill="#17324a">Neutral moment arm (mm)</text>
+<text x="810" y="137" font-size="20" font-weight="600" text-anchor="middle" fill="#17324a">Maximum travel (mm)</text>
+<line x1="616" x2="1050" y1="443" y2="443" stroke="#dce5ec" stroke-width="1" />
+<text x="609" y="448" font-size="14" font-weight="500" text-anchor="end" fill="#17324a">0</text>
+<line x1="616" x2="1050" y1="379.9047619047619" y2="379.9047619047619" stroke="#dce5ec" stroke-width="1" />
+<text x="609" y="384.9047619047619" font-size="14" font-weight="500" text-anchor="end" fill="#17324a">25</text>
+<line x1="616" x2="1050" y1="316.8095238095238" y2="316.8095238095238" stroke="#dce5ec" stroke-width="1" />
+<text x="609" y="321.8095238095238" font-size="14" font-weight="500" text-anchor="end" fill="#17324a">50</text>
+<line x1="616" x2="1050" y1="253.71428571428572" y2="253.71428571428572" stroke="#dce5ec" stroke-width="1" />
+<text x="609" y="258.7142857142857" font-size="14" font-weight="500" text-anchor="end" fill="#17324a">75</text>
+<line x1="616" x2="1050" y1="190.61904761904762" y2="190.61904761904762" stroke="#dce5ec" stroke-width="1" />
+<text x="609" y="195.61904761904762" font-size="14" font-weight="500" text-anchor="end" fill="#17324a">100</text>
+<rect x="639" width="46" y="330.3134192192623" height="112.6865807807377" fill="#8aaabd" rx="3"/>
+<text x="662" y="322.3134192192623" font-size="14" font-weight="600" text-anchor="middle" fill="#17324a">44.6</text>
+<text x="662" y="468" font-size="16" font-weight="600" text-anchor="middle" fill="#17324a">40</text>
+<rect x="725" width="46" y="300.8243041618244" height="142.1756958381756" fill="#8aaabd" rx="3"/>
+<text x="748" y="292.8243041618244" font-size="14" font-weight="600" text-anchor="middle" fill="#17324a">56.3</text>
+<text x="748" y="468" font-size="16" font-weight="600" text-anchor="middle" fill="#17324a">50</text>
+<rect x="811" width="46" y="271.542123751088" height="171.457876248912" fill="#8aaabd" rx="3"/>
+<text x="834" y="263.542123751088" font-size="14" font-weight="600" text-anchor="middle" fill="#17324a">67.9</text>
+<text x="834" y="468" font-size="16" font-weight="600" text-anchor="middle" fill="#17324a">60</text>
+<rect x="897" width="46" y="242.4969083413005" height="200.5030916586995" fill="#00816e" rx="3"/>
+<text x="920" y="234.4969083413005" font-size="14" font-weight="600" text-anchor="middle" fill="#17324a">79.4</text>
+<text x="920" y="468" font-size="16" font-weight="600" text-anchor="middle" fill="#17324a">70</text>
+<rect x="983" width="46" y="213.7232355098181" height="229.2767644901819" fill="#bf6840" rx="3"/>
+<text x="1006" y="205.7232355098181" font-size="14" font-weight="600" text-anchor="middle" fill="#17324a">90.8</text>
+<text x="1006" y="468" font-size="16" font-weight="600" text-anchor="middle" fill="#17324a">80</text>
+<line x1="620" x2="1050" y1="215.85714285714286" y2="215.85714285714286" stroke="#472958" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="830" y="500" font-size="16" font-weight="500" text-anchor="middle" fill="#17324a">Neutral moment arm (mm)</text>
+<line x1="72" x2="101" y1="547" y2="547" stroke="#bf6840" stroke-width="4" />
+<text x="110" y="552" font-size="17" font-weight="600" text-anchor="start" fill="#17324a">Fails this check</text>
+<line x1="317" x2="346" y1="547" y2="547" stroke="#00816e" stroke-width="4" />
+<text x="355" y="552" font-size="17" font-weight="600" text-anchor="start" fill="#17324a">Passes both</text>
+<line x1="525" x2="554" y1="547" y2="547" stroke="#8aaabd" stroke-width="4" />
+<text x="563" y="552" font-size="17" font-weight="600" text-anchor="start" fill="#17324a">Passes this check only</text>
+<line x1="805" x2="834" y1="547" y2="547" stroke="#472958" stroke-width="4" stroke-dasharray="6 4"/>
+<text x="843" y="552" font-size="17" font-weight="600" text-anchor="start" fill="#17324a">Limit with reserve*</text>
+<text x="45" y="597" font-size="16" font-weight="400" text-anchor="start" fill="#17324a">* The limits are 1,875 N after allowing a 1.20 strength factor and 90 mm of travel with no added reserve.</text>
+
+</g></svg>

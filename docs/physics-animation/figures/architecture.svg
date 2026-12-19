@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="616" viewBox="0 0 960 616" role="img" aria-labelledby="title desc">
+<title id="title">Three workflows share one physics core</title><desc id="desc">The core defines each exchange. Arrows show which side initiates it. Results travel back to the caller.</desc>
+<rect width="960" height="616" fill="#fff" rx="12"/>
+<g font-family="Segoe UI,Helvetica,Arial,sans-serif">
+<text x="34" y="38" font-size="24" font-weight="650" text-anchor="start" fill="#173350">Three workflows share one physics core</text>
+<text x="34" y="66" font-size="16" font-weight="400" text-anchor="start" fill="#596779">The core defines each exchange. Arrows show which side initiates it. Results travel back to the caller.</text>
+<rect x="34" y="90" width="206" height="76" fill="#eef4fa"/>
+<text x="137" y="119" font-size="19" font-weight="650" text-anchor="middle" fill="#173350">Godot</text>
+<text x="137" y="146" font-size="16" font-weight="500" text-anchor="middle" fill="#596779">Live gameplay</text>
+<polyline fill="none" stroke="#155cad" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="137,166 137,200"/>
+<polyline fill="none" stroke="#155cad" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="131,193 137,200 143,193"/>
+<rect x="263" y="90" width="206" height="76" fill="#eef4fa"/>
+<text x="366" y="119" font-size="19" font-weight="650" text-anchor="middle" fill="#173350">Unreal Engine</text>
+<text x="366" y="146" font-size="16" font-weight="500" text-anchor="middle" fill="#596779">Live gameplay</text>
+<polyline fill="none" stroke="#155cad" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="366,166 366,200"/>
+<polyline fill="none" stroke="#155cad" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="360,193 366,200 372,193"/>
+<rect x="491" y="90" width="206" height="76" fill="#eef4fa"/>
+<text x="594" y="119" font-size="19" font-weight="650" text-anchor="middle" fill="#173350">Blender</text>
+<text x="594" y="146" font-size="16" font-weight="500" text-anchor="middle" fill="#596779">Animation add-on</text>
+<polyline fill="none" stroke="#155cad" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="594,166 594,200"/>
+<polyline fill="none" stroke="#155cad" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="588,193 594,200 600,193"/>
+<rect x="720" y="90" width="206" height="76" fill="#eef4fa"/>
+<text x="823" y="119" font-size="19" font-weight="650" text-anchor="middle" fill="#173350">Standalone</text>
+<text x="823" y="146" font-size="16" font-weight="500" text-anchor="middle" fill="#596779">Edit and bake clips</text>
+<polyline fill="none" stroke="#155cad" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="823,166 823,200"/>
+<polyline fill="none" stroke="#155cad" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="817,193 823,200 829,193"/>
+<rect x="34" y="204" width="892" height="235" fill="#f0f8f6"/>
+<rect x="34" y="204" width="892" height="45" fill="#d6ebe5"/>
+<text x="480" y="233" font-size="17" font-weight="600" text-anchor="middle" fill="#027964">Driving ports     ·     Prepare rig     /     Direct take     /     Advance time     /     Inspect result</text>
+<text x="480" y="286" font-size="23" font-weight="650" text-anchor="middle" fill="#173350">ActionFigure core</text>
+<text x="480" y="321" font-size="18" font-weight="500" text-anchor="middle" fill="#173350">Physical rig     ·     Goals and limits     ·     Contact plan     ·     Actuator policy</text>
+<text x="480" y="353" font-size="18" font-weight="500" text-anchor="middle" fill="#173350">Dynamics and condition     ·     Event history     ·     Measured results</text>
+<rect x="34" y="394" width="892" height="45" fill="#d6ebe5"/>
+<text x="480" y="423" font-size="17" font-weight="600" text-anchor="middle" fill="#027964">Driven ports     ·     Request world data     /     Solve     /     Save state     /     Deliver a take</text>
+<polyline fill="none" stroke="#027964" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="137,440 137,472"/>
+<polyline fill="none" stroke="#027964" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="131,465 137,472 143,465"/>
+<rect x="34" y="476" width="206" height="74" fill="#eef4fa"/>
+<text x="137" y="506" font-size="18" font-weight="650" text-anchor="middle" fill="#173350">World adapter</text>
+<text x="137" y="533" font-size="16" font-weight="500" text-anchor="middle" fill="#596779">Surfaces and props</text>
+<polyline fill="none" stroke="#027964" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="366,440 366,472"/>
+<polyline fill="none" stroke="#027964" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="360,465 366,472 372,465"/>
+<rect x="263" y="476" width="206" height="74" fill="#eef4fa"/>
+<text x="366" y="506" font-size="18" font-weight="650" text-anchor="middle" fill="#173350">Numerical backend</text>
+<text x="366" y="533" font-size="16" font-weight="500" text-anchor="middle" fill="#596779">One response owner</text>
+<polyline fill="none" stroke="#027964" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="594,440 594,472"/>
+<polyline fill="none" stroke="#027964" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="588,465 594,472 600,465"/>
+<rect x="491" y="476" width="206" height="74" fill="#eef4fa"/>
+<text x="594" y="506" font-size="18" font-weight="650" text-anchor="middle" fill="#173350">Project storage</text>
+<text x="594" y="533" font-size="16" font-weight="500" text-anchor="middle" fill="#596779">Takes and history</text>
+<polyline fill="none" stroke="#027964" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="823,440 823,472"/>
+<polyline fill="none" stroke="#027964" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" points="817,465 823,472 829,465"/>
+<rect x="720" y="476" width="206" height="74" fill="#eef4fa"/>
+<text x="823" y="506" font-size="18" font-weight="650" text-anchor="middle" fill="#173350">File adapter</text>
+<text x="823" y="533" font-size="16" font-weight="500" text-anchor="middle" fill="#596779">Clips and reports</text>
+<text x="480" y="589" font-size="16" font-weight="500" text-anchor="middle" fill="#596779">A host can appear on both sides, for example requesting a step and supplying the moving floor.</text>
+</g>
+</svg>

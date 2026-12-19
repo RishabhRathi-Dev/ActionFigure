@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="719" viewBox="0 0 1080 719" role="img" aria-labelledby="title desc">
+<title id="title">Three ways to time one lift</title><desc id="desc">At the midpoint of a 60-frame reach, an early lift has completed 65.6 percent, even easing 50 percent and late lift 34.4 percent. The arm and timing marks show the same straight path and level hand.</desc>
+<rect width="1080" height="719" rx="14" fill="#fff"/><g font-family="Segoe UI,Arial,sans-serif" fill="#17324a">
+<text x="35" y="49" font-size="31" font-weight="700" text-anchor="start" fill="#17324a">Same lift, three performances</text>
+<text x="1044" y="45" font-size="16" font-weight="700" text-anchor="end" fill="#456075">FRAME   30  /  60</text>
+<text x="36" y="82" font-size="18" font-weight="400" text-anchor="start" fill="#17324a">One second to move a level grip 20 cm forward and 30 cm up. Only the timing changes.</text>
+<rect x="28" y="108" width="332" height="347" rx="16" fill="#eef8f5"/>
+<text x="48" y="143" font-size="22" font-weight="700" text-anchor="start" fill="#00816e">Lift early</text>
+<text x="48" y="168" font-size="15" font-weight="400" text-anchor="start" fill="#17324a">Take time to settle</text>
+<line x1="217.5" x2="303.5" y1="334" y2="205" stroke="#8aa1b1" stroke-width="2" stroke-dasharray="4 4"/>
+<line x1="67" x2="142.10441628431062" y1="205" y2="309.8824420701243" stroke="#ccd9e2" stroke-width="17" stroke-linecap="round"/>
+<line x1="67" x2="142.10441628431062" y1="205" y2="309.8824420701243" stroke="#23445c" stroke-width="10" stroke-linecap="round"/>
+<line x1="142.10441628431062" x2="230.9375" y1="309.8824420701243" y2="249.34375" stroke="#ccd9e2" stroke-width="17" stroke-linecap="round"/>
+<line x1="142.10441628431062" x2="230.9375" y1="309.8824420701243" y2="249.34375" stroke="#23445c" stroke-width="10" stroke-linecap="round"/>
+<line x1="230.9375" x2="273.9375" y1="249.34375" y2="249.34375" stroke="#ccd9e2" stroke-width="17" stroke-linecap="round"/>
+<line x1="230.9375" x2="273.9375" y1="249.34375" y2="249.34375" stroke="#23445c" stroke-width="10" stroke-linecap="round"/>
+<circle cx="67" cy="205" r="9" fill="#fff" stroke="#23445c" stroke-width="4"/>
+<circle cx="142.10441628431062" cy="309.8824420701243" r="9" fill="#fff" stroke="#23445c" stroke-width="4"/>
+<circle cx="230.9375" cy="249.34375" r="9" fill="#fff" stroke="#23445c" stroke-width="4"/>
+<circle cx="217.5" cy="334" r="5" fill="white" stroke="#7895a7" stroke-width="2"/>
+<circle cx="303.5" cy="205" r="5" fill="white" stroke="#7895a7" stroke-width="2"/>
+<text x="232.5" y="340" font-size="16" font-weight="600" text-anchor="start" fill="#17324a">A</text>
+<text x="317.5" y="209" font-size="16" font-weight="600" text-anchor="start" fill="#17324a">B</text>
+<rect x="266.9375" y="239.34375" width="34" height="20" rx="5" fill="#00816e"/>
+<circle cx="273.9375" cy="249.34375" r="3.6" fill="white" stroke="none" stroke-width="0"/>
+<line x1="48" x2="340" y1="369" y2="369" stroke="#d0dfe6" stroke-width="1" />
+<text x="48" y="401" font-size="20" font-weight="700" text-anchor="start" fill="#00816e">65.6% of the way</text>
+<text x="48" y="429" font-size="16" font-weight="400" text-anchor="start" fill="#17324a">Fastest at frame 24</text>
+<rect x="374" y="108" width="332" height="347" rx="16" fill="#eff5fc"/>
+<text x="394" y="143" font-size="22" font-weight="700" text-anchor="start" fill="#13559a">Even ease</text>
+<text x="394" y="168" font-size="15" font-weight="400" text-anchor="start" fill="#17324a">Build and slow evenly</text>
+<line x1="563.5" x2="649.5" y1="334" y2="205" stroke="#8aa1b1" stroke-width="2" stroke-dasharray="4 4"/>
+<line x1="413" x2="469.2012114415751" y1="205" y2="321.1138399696581" stroke="#ccd9e2" stroke-width="17" stroke-linecap="round"/>
+<line x1="413" x2="469.2012114415751" y1="205" y2="321.1138399696581" stroke="#23445c" stroke-width="10" stroke-linecap="round"/>
+<line x1="469.2012114415751" x2="563.5" y1="321.1138399696581" y2="269.5" stroke="#ccd9e2" stroke-width="17" stroke-linecap="round"/>
+<line x1="469.2012114415751" x2="563.5" y1="321.1138399696581" y2="269.5" stroke="#23445c" stroke-width="10" stroke-linecap="round"/>
+<line x1="563.5" x2="606.5" y1="269.5" y2="269.5" stroke="#ccd9e2" stroke-width="17" stroke-linecap="round"/>
+<line x1="563.5" x2="606.5" y1="269.5" y2="269.5" stroke="#23445c" stroke-width="10" stroke-linecap="round"/>
+<circle cx="413" cy="205" r="9" fill="#fff" stroke="#23445c" stroke-width="4"/>
+<circle cx="469.2012114415751" cy="321.1138399696581" r="9" fill="#fff" stroke="#23445c" stroke-width="4"/>
+<circle cx="563.5" cy="269.5" r="9" fill="#fff" stroke="#23445c" stroke-width="4"/>
+<circle cx="563.5" cy="334" r="5" fill="white" stroke="#7895a7" stroke-width="2"/>
+<circle cx="649.5" cy="205" r="5" fill="white" stroke="#7895a7" stroke-width="2"/>
+<text x="578.5" y="340" font-size="16" font-weight="600" text-anchor="start" fill="#17324a">A</text>
+<text x="663.5" y="209" font-size="16" font-weight="600" text-anchor="start" fill="#17324a">B</text>
+<rect x="599.5" y="259.5" width="34" height="20" rx="5" fill="#13559a"/>
+<circle cx="606.5" cy="269.5" r="3.6" fill="white" stroke="none" stroke-width="0"/>
+<line x1="394" x2="686" y1="369" y2="369" stroke="#d0dfe6" stroke-width="1" />
+<text x="394" y="401" font-size="20" font-weight="700" text-anchor="start" fill="#13559a">50.0% of the way</text>
+<text x="394" y="429" font-size="16" font-weight="400" text-anchor="start" fill="#17324a">Fastest at frame 30</text>
+<rect x="720" y="108" width="332" height="347" rx="16" fill="#f6f1fa"/>
+<text x="740" y="143" font-size="22" font-weight="700" text-anchor="start" fill="#8040a4">Lift late</text>
+<text x="740" y="168" font-size="15" font-weight="400" text-anchor="start" fill="#17324a">Gather, then move</text>
+<line x1="909.5" x2="995.5" y1="334" y2="205" stroke="#8aa1b1" stroke-width="2" stroke-dasharray="4 4"/>
+<line x1="759" x2="795.8716362395493" y1="205" y2="328.61829331057095" stroke="#ccd9e2" stroke-width="17" stroke-linecap="round"/>
+<line x1="759" x2="795.8716362395493" y1="205" y2="328.61829331057095" stroke="#23445c" stroke-width="10" stroke-linecap="round"/>
+<line x1="795.8716362395493" x2="896.0625" y1="328.61829331057095" y2="289.65625" stroke="#ccd9e2" stroke-width="17" stroke-linecap="round"/>
+<line x1="795.8716362395493" x2="896.0625" y1="328.61829331057095" y2="289.65625" stroke="#23445c" stroke-width="10" stroke-linecap="round"/>
+<line x1="896.0625" x2="939.0625" y1="289.65625" y2="289.65625" stroke="#ccd9e2" stroke-width="17" stroke-linecap="round"/>
+<line x1="896.0625" x2="939.0625" y1="289.65625" y2="289.65625" stroke="#23445c" stroke-width="10" stroke-linecap="round"/>
+<circle cx="759" cy="205" r="9" fill="#fff" stroke="#23445c" stroke-width="4"/>
+<circle cx="795.8716362395493" cy="328.61829331057095" r="9" fill="#fff" stroke="#23445c" stroke-width="4"/>
+<circle cx="896.0625" cy="289.65625" r="9" fill="#fff" stroke="#23445c" stroke-width="4"/>
+<circle cx="909.5" cy="334" r="5" fill="white" stroke="#7895a7" stroke-width="2"/>
+<circle cx="995.5" cy="205" r="5" fill="white" stroke="#7895a7" stroke-width="2"/>
+<text x="924.5" y="340" font-size="16" font-weight="600" text-anchor="start" fill="#17324a">A</text>
+<text x="1009.5" y="209" font-size="16" font-weight="600" text-anchor="start" fill="#17324a">B</text>
+<rect x="932.0625" y="279.65625" width="34" height="20" rx="5" fill="#8040a4"/>
+<circle cx="939.0625" cy="289.65625" r="3.6" fill="white" stroke="none" stroke-width="0"/>
+<line x1="740" x2="1032" y1="369" y2="369" stroke="#d0dfe6" stroke-width="1" />
+<text x="740" y="401" font-size="20" font-weight="700" text-anchor="start" fill="#8040a4">34.4% of the way</text>
+<text x="740" y="429" font-size="16" font-weight="400" text-anchor="start" fill="#17324a">Fastest at frame 36</text>
+<text x="35" y="504" font-size="21" font-weight="700" text-anchor="start" fill="#17324a">Spacing along the same straight path</text>
+<text x="1042" y="504" font-size="15" font-weight="400" text-anchor="end" fill="#486478">One mark every 10 frames</text>
+<text x="37" y="557" font-size="17" font-weight="600" text-anchor="start" fill="#00816e">Lift early</text>
+<line x1="201" x2="996" y1="551" y2="551" stroke="#dce3ed" stroke-width="3" />
+<circle cx="201" cy="551" r="4.8" fill="#00816e" stroke="white" stroke-width="1.2"/>
+<circle cx="250.51710390946502" cy="551" r="4.8" fill="#00816e" stroke="white" stroke-width="1.2"/>
+<circle cx="455.0946502057613" cy="551" r="4.8" fill="#00816e" stroke="white" stroke-width="1.2"/>
+<circle cx="722.71875" cy="551" r="9" fill="#00816e" stroke="white" stroke-width="1.2"/>
+<circle cx="916.3909465020574" cy="551" r="4.8" fill="#00816e" stroke="white" stroke-width="1.2"/>
+<circle cx="989.08191872428" cy="551" r="4.8" fill="#00816e" stroke="white" stroke-width="1.2"/>
+<circle cx="996" cy="551" r="4.8" fill="#00816e" stroke="white" stroke-width="1.2"/>
+<text x="37" y="606" font-size="17" font-weight="600" text-anchor="start" fill="#13559a">Even ease</text>
+<line x1="201" x2="996" y1="600" y2="600" stroke="#dce3ed" stroke-width="3" />
+<circle cx="201" cy="600" r="4.8" fill="#13559a" stroke="white" stroke-width="1.2"/>
+<circle cx="229.21759259259258" cy="600" r="4.8" fill="#13559a" stroke="white" stroke-width="1.2"/>
+<circle cx="367.85185185185185" cy="600" r="4.8" fill="#13559a" stroke="white" stroke-width="1.2"/>
+<circle cx="598.5" cy="600" r="9" fill="#13559a" stroke="white" stroke-width="1.2"/>
+<circle cx="829.1481481481479" cy="600" r="4.8" fill="#13559a" stroke="white" stroke-width="1.2"/>
+<circle cx="967.7824074074075" cy="600" r="4.8" fill="#13559a" stroke="white" stroke-width="1.2"/>
+<circle cx="996" cy="600" r="4.8" fill="#13559a" stroke="white" stroke-width="1.2"/>
+<text x="37" y="655" font-size="17" font-weight="600" text-anchor="start" fill="#8040a4">Lift late</text>
+<line x1="201" x2="996" y1="649" y2="649" stroke="#dce3ed" stroke-width="3" />
+<circle cx="201" cy="649" r="4.8" fill="#8040a4" stroke="white" stroke-width="1.2"/>
+<circle cx="207.91808127572014" cy="649" r="4.8" fill="#8040a4" stroke="white" stroke-width="1.2"/>
+<circle cx="280.60905349794234" cy="649" r="4.8" fill="#8040a4" stroke="white" stroke-width="1.2"/>
+<circle cx="474.28125" cy="649" r="9" fill="#8040a4" stroke="white" stroke-width="1.2"/>
+<circle cx="741.9053497942385" cy="649" r="4.8" fill="#8040a4" stroke="white" stroke-width="1.2"/>
+<circle cx="946.4828960905351" cy="649" r="4.8" fill="#8040a4" stroke="white" stroke-width="1.2"/>
+<circle cx="996" cy="649" r="4.8" fill="#8040a4" stroke="white" stroke-width="1.2"/>
+<text x="201" y="681" font-size="16" font-weight="700" text-anchor="middle" fill="#17324a">A</text>
+<text x="996" y="681" font-size="16" font-weight="700" text-anchor="middle" fill="#17324a">B</text>
+<text x="596" y="692" font-size="15" font-weight="400" text-anchor="middle" fill="#435f72">The large dot marks frame 30. Wider spacing means faster movement.</text>
+
+</g></svg>

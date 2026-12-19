@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="740" viewBox="0 0 1080 740" role="img" aria-labelledby="title desc">
+<title id="title">Turning pressure centre in a quadruped footprint</title><desc id="desc">The mass centre projects ahead of the original origin. Required pressure is towards the right. A diagonal landing placed farther forward and outward aligns the two pads.</desc>
+<rect width="1080" height="740" rx="14" fill="#fff"/><g font-family="Segoe UI,Arial,sans-serif" fill="#17324a">
+<text x="39" y="46" font-size="29" font-weight="700" text-anchor="start" fill="#17324a">Why a diagonal stance can miss a turning load</text>
+<text x="39" y="79" font-size="18" font-weight="400" text-anchor="start" fill="#17324a">Top view at one instant. Forward is up. The turn goes left, so the outer paws are on the right.</text>
+<text x="180" y="128" font-size="19" font-weight="700" text-anchor="middle" fill="#17324a">Four planted paws</text>
+<polygon points="76.6,165.1 283.4,165.1 283.4,592.9 76.6,592.9" fill="#ecf6f4" stroke="#3a8e80" stroke-width="1.6"/><polygon points="283.4,592.9 283.4,537.1 245.8,537.1 245.8,592.9" fill="#1a766d" stroke="#1a766d" stroke-width="1.6"/><text x="264.6" y="570" font-size="14" font-weight="600" text-anchor="middle" fill="white">HR</text>
+<polygon points="114.2,592.9 114.2,537.1 76.6,537.1 76.6,592.9" fill="#1a766d" stroke="#1a766d" stroke-width="1.6"/><text x="95.4" y="570" font-size="14" font-weight="600" text-anchor="middle" fill="white">HL</text>
+<polygon points="283.4,220.89999999999998 283.4,165.1 245.8,165.1 245.8,220.89999999999998" fill="#1a766d" stroke="#1a766d" stroke-width="1.6"/><text x="264.6" y="198" font-size="14" font-weight="600" text-anchor="middle" fill="white">FR</text>
+<polygon points="114.2,220.89999999999998 114.2,165.1 76.6,165.1 76.6,220.89999999999998" fill="#1a766d" stroke="#1a766d" stroke-width="1.6"/><text x="95.4" y="198" font-size="14" font-weight="600" text-anchor="middle" fill="white">FL</text>
+<line x1="95.4" x2="264.6" y1="193" y2="565" stroke="#619788" stroke-width="1.8" stroke-dasharray="5 4"/>
+<line x1="180" x2="218.95107033639144" y1="363.097" y2="363.097" stroke="#314e67" stroke-width="2" />
+<circle cx="180" cy="363.097" r="5.5" fill="#13559a" stroke="white" stroke-width="1.5"/>
+<circle cx="218.95107033639144" cy="363.097" r="5.5" fill="#9b4b13" stroke="white" stroke-width="1.5"/>
+<text x="180" y="645" font-size="17" font-weight="600" text-anchor="middle" fill="#00816e">Inside support</text>
+<text x="540" y="128" font-size="19" font-weight="700" text-anchor="middle" fill="#17324a">Original FL–HR pair</text>
+<polygon points="436.6,165.1 474.2,165.1 643.4,537.1 643.4,592.9 605.8,592.9 436.6,220.89999999999998" fill="#ecf6f4" stroke="#3a8e80" stroke-width="1.6"/><polygon points="643.4,592.9 643.4,537.1 605.8,537.1 605.8,592.9" fill="#1a766d" stroke="#1a766d" stroke-width="1.6"/><text x="624.6" y="570" font-size="14" font-weight="600" text-anchor="middle" fill="white">HR</text>
+<polygon points="474.2,592.9 474.2,537.1 436.6,537.1 436.6,592.9" fill="#e9eff2" stroke="#c4d4dd" stroke-width="1.6"/><text x="455.4" y="570" font-size="14" font-weight="600" text-anchor="middle" fill="#6a8092">HL</text>
+<polygon points="643.4,220.89999999999998 643.4,165.1 605.8,165.1 605.8,220.89999999999998" fill="#e9eff2" stroke="#c4d4dd" stroke-width="1.6"/><text x="624.6" y="198" font-size="14" font-weight="600" text-anchor="middle" fill="#6a8092">FR</text>
+<polygon points="474.2,220.89999999999998 474.2,165.1 436.6,165.1 436.6,220.89999999999998" fill="#1a766d" stroke="#1a766d" stroke-width="1.6"/><text x="455.4" y="198" font-size="14" font-weight="600" text-anchor="middle" fill="white">FL</text>
+<line x1="455.4" x2="624.6" y1="193" y2="565" stroke="#619788" stroke-width="1.8" stroke-dasharray="5 4"/>
+<line x1="540" x2="578.9510703363915" y1="363.097" y2="363.097" stroke="#314e67" stroke-width="2" />
+<circle cx="540" cy="363.097" r="5.5" fill="#13559a" stroke="white" stroke-width="1.5"/>
+<circle cx="578.9510703363915" cy="363.097" r="5.5" fill="#9b4b13" stroke="white" stroke-width="1.5"/>
+<text x="540" y="645" font-size="17" font-weight="600" text-anchor="middle" fill="#9b4b13">Outside the available pads</text>
+<text x="900" y="128" font-size="19" font-weight="700" text-anchor="middle" fill="#17324a">Replanned FL–HR pair</text>
+<polygon points="835.5510703363914,149.19699999999997 873.1510703363914,149.19699999999997 1042.3510703363913,521.197 1042.3510703363913,576.9970000000001 1004.7510703363914,576.9970000000001 835.5510703363914,204.99699999999999" fill="#ecf6f4" stroke="#3a8e80" stroke-width="1.6"/><polygon points="1042.3510703363913,576.9970000000001 1042.3510703363913,521.197 1004.7510703363914,521.197 1004.7510703363914,576.9970000000001" fill="#1a766d" stroke="#1a766d" stroke-width="1.6"/><text x="1023.5510703363914" y="554.097" font-size="14" font-weight="600" text-anchor="middle" fill="white">HR</text>
+<polygon points="834.2,592.9 834.2,537.1 796.6,537.1 796.6,592.9" fill="#e9eff2" stroke="#c4d4dd" stroke-width="1.6"/><text x="815.4" y="570" font-size="14" font-weight="600" text-anchor="middle" fill="#6a8092">HL</text>
+<polygon points="1003.4,220.89999999999998 1003.4,165.1 965.8,165.1 965.8,220.89999999999998" fill="#e9eff2" stroke="#c4d4dd" stroke-width="1.6"/><text x="984.6" y="198" font-size="14" font-weight="600" text-anchor="middle" fill="#6a8092">FR</text>
+<polygon points="873.1510703363914,204.99699999999999 873.1510703363914,149.19699999999997 835.5510703363914,149.19699999999997 835.5510703363914,204.99699999999999" fill="#1a766d" stroke="#1a766d" stroke-width="1.6"/><text x="854.3510703363914" y="182.09699999999998" font-size="14" font-weight="600" text-anchor="middle" fill="white">FL</text>
+<line x1="854.3510703363914" x2="1023.5510703363914" y1="177.09699999999998" y2="549.097" stroke="#619788" stroke-width="1.8" stroke-dasharray="5 4"/>
+<line x1="900" x2="938.9510703363915" y1="363.097" y2="363.097" stroke="#314e67" stroke-width="2" />
+<circle cx="900" cy="363.097" r="5.5" fill="#13559a" stroke="white" stroke-width="1.5"/>
+<circle cx="938.9510703363915" cy="363.097" r="5.5" fill="#9b4b13" stroke="white" stroke-width="1.5"/>
+<text x="900" y="645" font-size="17" font-weight="600" text-anchor="middle" fill="#00816e">Inside the new support</text>
+<circle cx="63" cy="700" r="5.5" fill="#13559a" stroke="white" stroke-width="1.5"/>
+<text x="80" y="706" font-size="16" font-weight="600" text-anchor="start" fill="#17324a">Mass centre projection</text>
+<circle cx="320" cy="700" r="5.5" fill="#9b4b13" stroke="white" stroke-width="1.5"/>
+<text x="338" y="706" font-size="16" font-weight="600" text-anchor="start" fill="#17324a">Required pressure centre</text>
+<line x1="616" x2="645" y1="700" y2="700" stroke="#00816e" stroke-width="4" />
+<text x="654" y="705" font-size="17" font-weight="600" text-anchor="start" fill="#17324a">Active pads</text>
+<line x1="815" x2="844" y1="700" y2="700" stroke="#c4d4dd" stroke-width="4" />
+<text x="853" y="705" font-size="17" font-weight="600" text-anchor="start" fill="#17324a">Unloaded paws</text>
+
+</g></svg>

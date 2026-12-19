@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="646" viewBox="0 0 960 646" role="img" aria-labelledby="title desc">
+<title id="title">One paw moves while three support the trunk</title><desc id="desc">Top view with forward to the right and left paws above. The cross marks the unloaded paw at lift-off.</desc>
+<rect width="960" height="646" fill="#fff" rx="12"/>
+<g font-family="Segoe UI,Helvetica,Arial,sans-serif">
+<text x="34" y="38" font-size="24" font-weight="650" text-anchor="start" fill="#173350">One paw moves while three support the trunk</text>
+<text x="34" y="66" font-size="16" font-weight="400" text-anchor="start" fill="#596779">Top view with forward to the right and left paws above. The cross marks the unloaded paw at lift-off.</text>
+<text x="44" y="142" font-size="18" font-weight="650" text-anchor="start" fill="#173350">1    Left hind moves</text>
+<polyline fill="#e4f4f1" stroke="#027964" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" points="357,180.4 357,295.6 101,295.6 357,180.4"/>
+<circle cx="357" cy="180.4" r="6" stroke="#027964" stroke-width="2" fill="#027964"/>
+<text x="357" y="167.4" font-size="14" font-weight="400" text-anchor="middle" fill="#596779">FL</text>
+<circle cx="357" cy="295.6" r="6" stroke="#027964" stroke-width="2" fill="#027964"/>
+<text x="357" y="319.6" font-size="14" font-weight="400" text-anchor="middle" fill="#596779">FR</text>
+<polyline fill="none" stroke="#b44a17" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" points="95,174.4 107,186.4"/>
+<polyline fill="none" stroke="#b44a17" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" points="95,186.4 107,174.4"/>
+<polyline fill="none" stroke="#b44a17" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="5 4" points="114,180.4 162,180.4"/>
+<circle cx="165" cy="180.4" r="5" stroke="#b44a17" stroke-width="2" fill="#fff"/>
+<text x="101" y="167.4" font-size="14" font-weight="400" text-anchor="middle" fill="#596779">HL</text>
+<circle cx="101" cy="295.6" r="6" stroke="#027964" stroke-width="2" fill="#027964"/>
+<text x="101" y="319.6" font-size="14" font-weight="400" text-anchor="middle" fill="#596779">HR</text>
+<circle cx="253" cy="252.4" r="6" stroke="#155cad" stroke-width="2" fill="#155cad"/>
+<text x="278" y="352" font-size="15" font-weight="400" text-anchor="middle" fill="#173350">Edge margin   71.81 mm</text>
+<text x="509" y="142" font-size="18" font-weight="650" text-anchor="start" fill="#173350">2    Left fore moves</text>
+<polyline fill="#e4f4f1" stroke="#027964" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" points="822,295.6 630,180.4 566,295.6 822,295.6"/>
+<polyline fill="none" stroke="#b44a17" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" points="816,174.4 828,186.4"/>
+<polyline fill="none" stroke="#b44a17" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" points="816,186.4 828,174.4"/>
+<polyline fill="none" stroke="#b44a17" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="5 4" points="835,180.4 883,180.4"/>
+<circle cx="886" cy="180.4" r="5" stroke="#b44a17" stroke-width="2" fill="#fff"/>
+<text x="822" y="167.4" font-size="14" font-weight="400" text-anchor="middle" fill="#596779">FL</text>
+<circle cx="822" cy="295.6" r="6" stroke="#027964" stroke-width="2" fill="#027964"/>
+<text x="822" y="319.6" font-size="14" font-weight="400" text-anchor="middle" fill="#596779">FR</text>
+<circle cx="630" cy="180.4" r="6" stroke="#027964" stroke-width="2" fill="#027964"/>
+<text x="630" y="167.4" font-size="14" font-weight="400" text-anchor="middle" fill="#596779">HL</text>
+<circle cx="566" cy="295.6" r="6" stroke="#027964" stroke-width="2" fill="#027964"/>
+<text x="566" y="319.6" font-size="14" font-weight="400" text-anchor="middle" fill="#596779">HR</text>
+<circle cx="718" cy="252.4" r="6" stroke="#155cad" stroke-width="2" fill="#155cad"/>
+<text x="743" y="352" font-size="15" font-weight="400" text-anchor="middle" fill="#173350">Edge margin   51.45 mm</text>
+<text x="44" y="385" font-size="18" font-weight="650" text-anchor="start" fill="#173350">3    Right hind moves</text>
+<polyline fill="#e4f4f1" stroke="#027964" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" points="421,423.4 357,538.6 165,423.4 421,423.4"/>
+<circle cx="421" cy="423.4" r="6" stroke="#027964" stroke-width="2" fill="#027964"/>
+<text x="421" y="410.4" font-size="14" font-weight="400" text-anchor="middle" fill="#596779">FL</text>
+<circle cx="357" cy="538.6" r="6" stroke="#027964" stroke-width="2" fill="#027964"/>
+<text x="357" y="562.6" font-size="14" font-weight="400" text-anchor="middle" fill="#596779">FR</text>
+<circle cx="165" cy="423.4" r="6" stroke="#027964" stroke-width="2" fill="#027964"/>
+<text x="165" y="410.4" font-size="14" font-weight="400" text-anchor="middle" fill="#596779">HL</text>
+<polyline fill="none" stroke="#b44a17" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" points="95,532.6 107,544.6"/>
+<polyline fill="none" stroke="#b44a17" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" points="95,544.6 107,532.6"/>
+<polyline fill="none" stroke="#b44a17" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="5 4" points="114,538.6 162,538.6"/>
+<circle cx="165" cy="538.6" r="5" stroke="#b44a17" stroke-width="2" fill="#fff"/>
+<text x="101" y="562.6" font-size="14" font-weight="400" text-anchor="middle" fill="#596779">HR</text>
+<circle cx="293" cy="466.6" r="6" stroke="#155cad" stroke-width="2" fill="#155cad"/>
+<text x="278" y="595" font-size="15" font-weight="400" text-anchor="middle" fill="#173350">Edge margin   90.04 mm</text>
+<text x="509" y="385" font-size="18" font-weight="650" text-anchor="start" fill="#173350">4    Right fore moves</text>
+<polyline fill="#e4f4f1" stroke="#027964" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" points="886,423.4 630,423.4 630,538.6 886,423.4"/>
+<circle cx="886" cy="423.4" r="6" stroke="#027964" stroke-width="2" fill="#027964"/>
+<text x="886" y="410.4" font-size="14" font-weight="400" text-anchor="middle" fill="#596779">FL</text>
+<polyline fill="none" stroke="#b44a17" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" points="816,532.6 828,544.6"/>
+<polyline fill="none" stroke="#b44a17" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" points="816,544.6 828,532.6"/>
+<polyline fill="none" stroke="#b44a17" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="5 4" points="835,538.6 883,538.6"/>
+<circle cx="886" cy="538.6" r="5" stroke="#b44a17" stroke-width="2" fill="#fff"/>
+<text x="822" y="562.6" font-size="14" font-weight="400" text-anchor="middle" fill="#596779">FR</text>
+<circle cx="630" cy="423.4" r="6" stroke="#027964" stroke-width="2" fill="#027964"/>
+<text x="630" y="410.4" font-size="14" font-weight="400" text-anchor="middle" fill="#596779">HL</text>
+<circle cx="630" cy="538.6" r="6" stroke="#027964" stroke-width="2" fill="#027964"/>
+<text x="630" y="562.6" font-size="14" font-weight="400" text-anchor="middle" fill="#596779">HR</text>
+<circle cx="758" cy="466.6" r="6" stroke="#155cad" stroke-width="2" fill="#155cad"/>
+<text x="743" y="595" font-size="15" font-weight="400" text-anchor="middle" fill="#173350">Edge margin   41.04 mm</text>
+<circle cx="52" cy="615" r="5" stroke="#027964" stroke-width="2" fill="#027964"/>
+<text x="68" y="621" font-size="16" font-weight="400" text-anchor="start" fill="#027964">Loaded paw</text>
+<circle cx="301" cy="615" r="5" stroke="#155cad" stroke-width="2" fill="#155cad"/>
+<text x="316" y="621" font-size="16" font-weight="400" text-anchor="start" fill="#155cad">Projected centre of mass</text>
+<circle cx="651" cy="615" r="5" stroke="#b44a17" stroke-width="2" fill="#fff"/>
+<text x="667" y="621" font-size="16" font-weight="400" text-anchor="start" fill="#b44a17">Next placement</text>
+</g>
+</svg>

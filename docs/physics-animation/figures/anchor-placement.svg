@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="572" viewBox="0 0 1080 572" role="img" aria-labelledby="title desc">
+<title id="title">Leverage of a direct cable at three hinge angles</title><desc id="desc">At minus thirty, zero and plus thirty degrees the moment arm is 20, 28.28 and 34.64 mm respectively. The path shortens from 69.28 to 40 mm.</desc>
+<rect width="1080" height="572" rx="14" fill="#fff"/><g font-family="Segoe UI,Arial,sans-serif" fill="#17324a">
+<text x="32" y="44" font-size="28" font-weight="700" text-anchor="start" fill="#17324a">One attachment pair, three different moment arms</text>
+<text x="32" y="78" font-size="18" font-weight="400" text-anchor="start" fill="#425b6d">The body rotates. The muscle pulls along the green chord. Leverage is the dashed perpendicular.</text>
+<rect x="16" y="110" width="342" height="391" rx="14" fill="#f2f6fa"/><text x="187" y="149" font-size="21" font-weight="700" text-anchor="middle" fill="#17324a">−30°</text>
+<circle cx="151" cy="220" r="66" fill="#e4e9f0"/><line x1="151" x2="283" y1="220" y2="220" stroke="#b3c1cf" stroke-width="6" />
+<line x1="151" x2="85.00000000000003" y1="220" y2="334.3153532995459" stroke="#b3c1cf" stroke-width="6" />
+<line x1="283" x2="85.00000000000003" y1="220" y2="334.3153532995459" stroke="#00816e" stroke-width="4" />
+<line x1="151" x2="184" y1="220" y2="277.15767664977295" stroke="#9b4b13" stroke-width="3" stroke-dasharray="5 4"/>
+<circle cx="151" cy="220" r="7" fill="#1f3a54"/><circle cx="283" cy="220" r="6" fill="#13559a"/><circle cx="85.00000000000003" cy="334.3153532995459" r="6" fill="#13559a"/><text x="137" y="206" font-size="14" font-weight="500" text-anchor="end" fill="#17324a">Pivot</text>
+<text x="283" y="204" font-size="17" font-weight="700" text-anchor="middle" fill="#13559a">A</text>
+<text x="85.00000000000003" y="359.3153532995459" font-size="17" font-weight="700" text-anchor="middle" fill="#13559a">B</text>
+<text x="187" y="417" font-size="19" font-weight="700" text-anchor="middle" fill="#9b4b13">Leverage 20.00 mm</text>
+<text x="187" y="456" font-size="18" font-weight="600" text-anchor="middle" fill="#00816e">Path 69.28 mm</text>
+<rect x="367" y="110" width="342" height="391" rx="14" fill="#f2f6fa"/><text x="538" y="149" font-size="21" font-weight="700" text-anchor="middle" fill="#17324a">Neutral</text>
+<circle cx="502" cy="220" r="66" fill="#e4e9f0"/><line x1="502" x2="634" y1="220" y2="220" stroke="#b3c1cf" stroke-width="6" />
+<line x1="502" x2="502" y1="220" y2="352" stroke="#b3c1cf" stroke-width="6" />
+<line x1="634" x2="502" y1="220" y2="352" stroke="#00816e" stroke-width="4" />
+<line x1="502" x2="568" y1="220" y2="286" stroke="#9b4b13" stroke-width="3" stroke-dasharray="5 4"/>
+<circle cx="502" cy="220" r="7" fill="#1f3a54"/><circle cx="634" cy="220" r="6" fill="#13559a"/><circle cx="502" cy="352" r="6" fill="#13559a"/><text x="488" y="206" font-size="14" font-weight="500" text-anchor="end" fill="#17324a">Pivot</text>
+<text x="634" y="204" font-size="17" font-weight="700" text-anchor="middle" fill="#13559a">A</text>
+<text x="502" y="377" font-size="17" font-weight="700" text-anchor="middle" fill="#13559a">B</text>
+<text x="538" y="417" font-size="19" font-weight="700" text-anchor="middle" fill="#9b4b13">Leverage 28.28 mm</text>
+<text x="538" y="456" font-size="18" font-weight="600" text-anchor="middle" fill="#00816e">Path 56.57 mm</text>
+<rect x="718" y="110" width="342" height="391" rx="14" fill="#f2f6fa"/><text x="889" y="149" font-size="21" font-weight="700" text-anchor="middle" fill="#17324a">+30°</text>
+<circle cx="853" cy="220" r="66" fill="#e4e9f0"/><line x1="853" x2="985" y1="220" y2="220" stroke="#b3c1cf" stroke-width="6" />
+<line x1="853" x2="919" y1="220" y2="334.3153532995459" stroke="#b3c1cf" stroke-width="6" />
+<line x1="985" x2="919" y1="220" y2="334.3153532995459" stroke="#00816e" stroke-width="4" />
+<line x1="853" x2="952" y1="220" y2="277.15767664977295" stroke="#9b4b13" stroke-width="3" stroke-dasharray="5 4"/>
+<circle cx="853" cy="220" r="7" fill="#1f3a54"/><circle cx="985" cy="220" r="6" fill="#13559a"/><circle cx="919" cy="334.3153532995459" r="6" fill="#13559a"/><text x="839" y="206" font-size="14" font-weight="500" text-anchor="end" fill="#17324a">Pivot</text>
+<text x="985" y="204" font-size="17" font-weight="700" text-anchor="middle" fill="#13559a">A</text>
+<text x="919" y="359.3153532995459" font-size="17" font-weight="700" text-anchor="middle" fill="#13559a">B</text>
+<text x="889" y="417" font-size="19" font-weight="700" text-anchor="middle" fill="#9b4b13">Leverage 34.64 mm</text>
+<text x="889" y="456" font-size="18" font-weight="600" text-anchor="middle" fill="#00816e">Path 40.00 mm</text>
+<text x="32" y="542" font-size="17" font-weight="500" text-anchor="start" fill="#17324a">A and B are 40 mm from the hinge. At the leftmost pose, producing 2 N·m uses the full 100 N pull.</text>
+
+</g></svg>

@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="435" viewBox="0 0 960 435" role="img" aria-labelledby="title desc">
+<title id="title">Two hand keys determine the reference poses</title><desc id="desc">Side view at 60 fps. The line from wrist to grip stays horizontal as the elbow bends, then opens.</desc>
+<rect width="960" height="435" fill="#fff" rx="12"/>
+<g font-family="Segoe UI,Helvetica,Arial,sans-serif">
+<text x="34" y="38" font-size="24" font-weight="650" text-anchor="start" fill="#173350">Two hand keys determine the reference poses</text>
+<text x="34" y="66" font-size="16" font-weight="400" text-anchor="start" fill="#596779">Side view at 60 fps. The line from wrist to grip stays horizontal as the elbow bends, then opens.</text>
+<text x="102" y="110" font-size="18" font-weight="650" text-anchor="middle" fill="#155cad">Frame 0</text>
+<polyline fill="none" stroke="#a3b3c3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="4 5" points="127.1,225.8 180.3,146"/>
+<circle cx="127.1" cy="225.8" r="3" stroke="#596779" stroke-width="2" fill="#fff"/>
+<circle cx="180.3" cy="146" r="3" stroke="#596779" stroke-width="2" fill="#fff"/>
+<polyline fill="none" stroke="#155cad" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" points="34,146 34,225.8 100.5,225.8"/>
+<polyline fill="none" stroke="#027964" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" points="100.5,225.8 127.1,225.8"/>
+<circle cx="34" cy="146" r="4" stroke="#155cad" stroke-width="2" fill="#fff"/>
+<circle cx="34" cy="225.8" r="4" stroke="#155cad" stroke-width="2" fill="#fff"/>
+<circle cx="100.5" cy="225.8" r="4" stroke="#155cad" stroke-width="2" fill="#fff"/>
+<circle cx="127.1" cy="225.8" r="5" stroke="#027964" stroke-width="2" fill="#027964"/>
+<text x="102" y="263" font-size="16" font-weight="400" text-anchor="middle" fill="#173350">Elbow 90.0°</text>
+<text x="102" y="289" font-size="15" font-weight="600" text-anchor="middle" fill="#027964">Start A</text>
+<text x="287" y="110" font-size="18" font-weight="650" text-anchor="middle" fill="#596779">Frame 15</text>
+<polyline fill="none" stroke="#a3b3c3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="4 5" points="312.1,225.8 365.3,146"/>
+<circle cx="312.1" cy="225.8" r="3" stroke="#596779" stroke-width="2" fill="#fff"/>
+<circle cx="365.3" cy="146" r="3" stroke="#596779" stroke-width="2" fill="#fff"/>
+<polyline fill="none" stroke="#155cad" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" points="219,146 225,225.6 291,217.5"/>
+<polyline fill="none" stroke="#027964" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" points="291,217.5 317.6,217.5"/>
+<circle cx="219" cy="146" r="4" stroke="#155cad" stroke-width="2" fill="#fff"/>
+<circle cx="225" cy="225.6" r="4" stroke="#155cad" stroke-width="2" fill="#fff"/>
+<circle cx="291" cy="217.5" r="4" stroke="#155cad" stroke-width="2" fill="#fff"/>
+<circle cx="317.6" cy="217.5" r="5" stroke="#027964" stroke-width="2" fill="#027964"/>
+<text x="287" y="263" font-size="16" font-weight="400" text-anchor="middle" fill="#173350">Elbow 92.6°</text>
+<text x="287" y="289" font-size="15" font-weight="600" text-anchor="middle" fill="#596779">Calculated</text>
+<text x="472" y="110" font-size="18" font-weight="650" text-anchor="middle" fill="#596779">Frame 30</text>
+<polyline fill="none" stroke="#a3b3c3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="4 5" points="497.1,225.8 550.3,146"/>
+<circle cx="497.1" cy="225.8" r="3" stroke="#596779" stroke-width="2" fill="#fff"/>
+<circle cx="550.3" cy="146" r="3" stroke="#596779" stroke-width="2" fill="#fff"/>
+<polyline fill="none" stroke="#155cad" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" points="404,146 438.8,217.8 497.1,185.9"/>
+<polyline fill="none" stroke="#027964" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" points="497.1,185.9 523.7,185.9"/>
+<circle cx="404" cy="146" r="4" stroke="#155cad" stroke-width="2" fill="#fff"/>
+<circle cx="438.8" cy="217.8" r="4" stroke="#155cad" stroke-width="2" fill="#fff"/>
+<circle cx="497.1" cy="185.9" r="4" stroke="#155cad" stroke-width="2" fill="#fff"/>
+<circle cx="523.7" cy="185.9" r="5" stroke="#027964" stroke-width="2" fill="#027964"/>
+<text x="472" y="263" font-size="16" font-weight="400" text-anchor="middle" fill="#173350">Elbow 92.9°</text>
+<text x="472" y="289" font-size="15" font-weight="600" text-anchor="middle" fill="#596779">Calculated</text>
+<text x="657" y="110" font-size="18" font-weight="650" text-anchor="middle" fill="#596779">Frame 45</text>
+<polyline fill="none" stroke="#a3b3c3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="4 5" points="682.1,225.8 735.3,146"/>
+<circle cx="682.1" cy="225.8" r="3" stroke="#596779" stroke-width="2" fill="#fff"/>
+<circle cx="735.3" cy="146" r="3" stroke="#596779" stroke-width="2" fill="#fff"/>
+<polyline fill="none" stroke="#155cad" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" points="589,146 651.3,195.9 703.2,154.3"/>
+<polyline fill="none" stroke="#027964" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" points="703.2,154.3 729.8,154.3"/>
+<circle cx="589" cy="146" r="4" stroke="#155cad" stroke-width="2" fill="#fff"/>
+<circle cx="651.3" cy="195.9" r="4" stroke="#155cad" stroke-width="2" fill="#fff"/>
+<circle cx="703.2" cy="154.3" r="4" stroke="#155cad" stroke-width="2" fill="#fff"/>
+<circle cx="729.8" cy="154.3" r="5" stroke="#027964" stroke-width="2" fill="#027964"/>
+<text x="657" y="263" font-size="16" font-weight="400" text-anchor="middle" fill="#173350">Elbow 77.4°</text>
+<text x="657" y="289" font-size="15" font-weight="600" text-anchor="middle" fill="#596779">Calculated</text>
+<text x="842" y="110" font-size="18" font-weight="650" text-anchor="middle" fill="#155cad">Frame 60</text>
+<polyline fill="none" stroke="#a3b3c3" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="4 5" points="867.1,225.8 920.3,146"/>
+<circle cx="867.1" cy="225.8" r="3" stroke="#596779" stroke-width="2" fill="#fff"/>
+<circle cx="920.3" cy="146" r="3" stroke="#596779" stroke-width="2" fill="#fff"/>
+<polyline fill="none" stroke="#155cad" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" points="774,146 842,187.8 893.7,146"/>
+<polyline fill="none" stroke="#027964" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" points="893.7,146 920.3,146"/>
+<circle cx="774" cy="146" r="4" stroke="#155cad" stroke-width="2" fill="#fff"/>
+<circle cx="842" cy="187.8" r="4" stroke="#155cad" stroke-width="2" fill="#fff"/>
+<circle cx="893.7" cy="146" r="4" stroke="#155cad" stroke-width="2" fill="#fff"/>
+<circle cx="920.3" cy="146" r="5" stroke="#027964" stroke-width="2" fill="#027964"/>
+<text x="842" y="263" font-size="16" font-weight="400" text-anchor="middle" fill="#173350">Elbow 70.5°</text>
+<text x="842" y="289" font-size="15" font-weight="600" text-anchor="middle" fill="#027964">Hold B</text>
+<polyline fill="none" stroke="#596779" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" points="102,330 842,330"/>
+<polyline fill="#155cad" stroke="#155cad" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="102,318 114,330 102,342 90,330 102,318"/>
+<circle cx="287" cy="330" r="4" stroke="#596779" stroke-width="2" fill="#fff"/>
+<circle cx="472" cy="330" r="4" stroke="#596779" stroke-width="2" fill="#fff"/>
+<circle cx="657" cy="330" r="4" stroke="#596779" stroke-width="2" fill="#fff"/>
+<polyline fill="#155cad" stroke="#155cad" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="842,318 854,330 842,342 830,330 842,318"/>
+<text x="102" y="367" font-size="16" font-weight="600" text-anchor="middle" fill="#155cad">0%</text>
+<text x="842" y="367" font-size="16" font-weight="600" text-anchor="middle" fill="#155cad">100%</text>
+<text x="471" y="367" font-size="16" font-weight="400" text-anchor="middle" fill="#596779">50% of path</text>
+<text x="471" y="410" font-size="17" font-weight="550" text-anchor="middle" fill="#173350">The elbow bends most at frame 23.66, before peak hand speed at frame 30.</text>
+</g>
+</svg>

@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="586" viewBox="0 0 1080 586" role="img" aria-labelledby="title desc">
+<title id="title">Airborne path and orientation differ</title><desc id="desc">A curved ground path requires an aimed chord in flight. At zero angular momentum a 60 degree sweep of the model tail counterrotates the rest of the body by 2.43 degrees.</desc>
+<rect width="1080" height="586" rx="14" fill="#fff"/><g font-family="Segoe UI,Arial,sans-serif" fill="#17324a">
+<text x="38" y="46" font-size="29" font-weight="700" text-anchor="start" fill="#17324a">What can change during flight?</text>
+<text x="38" y="81" font-size="18" font-weight="400" text-anchor="start" fill="#17324a">Takeoff sets the centre-of-mass path. A tail sweep can still change where the torso points.</text>
+<line x1="555" x2="555" y1="122" y2="510" stroke="#dce5ec" stroke-width="1" />
+<text x="41" y="145" font-size="19" font-weight="700" text-anchor="start" fill="#17324a">01    Path seen from above</text>
+<text x="41" y="177" font-size="16" font-weight="400" text-anchor="start" fill="#17324a">18 cm rise  ·  383 ms of flight</text>
+<line x1="70" x2="476.8846059619451" y1="347" y2="347" stroke="#9b4b13" stroke-width="3" />
+<line x1="70" x2="467.00304724009544" y1="347" y2="270.00384795292985" stroke="#00816e" stroke-width="3" />
+<polyline points="70.00,347.00 74.07,346.99 78.14,346.97 82.21,346.93 86.27,346.88 90.34,346.81 94.41,346.72 98.48,346.62 102.55,346.50 106.61,346.37 110.68,346.22 114.74,346.06 118.81,345.88 122.87,345.68 126.94,345.47 131.00,345.25 135.06,345.01 139.12,344.75 143.18,344.48 147.24,344.19 151.30,343.88 155.35,343.56 159.41,343.23 163.46,342.88 167.51,342.51 171.57,342.13 175.62,341.74 179.66,341.32 183.71,340.89 187.75,340.45 191.80,339.99 195.84,339.52 199.88,339.03 203.91,338.52 207.95,338.00 211.98,337.47 216.01,336.91 220.04,336.35 224.07,335.76 228.10,335.17 232.12,334.55 236.14,333.92 240.15,333.28 244.17,332.62 248.18,331.95 252.19,331.26 256.20,330.55 260.20,329.83 264.21,329.09 268.20,328.34 272.20,327.57 276.19,326.79 280.18,325.99 284.17,325.18 288.15,324.35 292.13,323.51 296.11,322.65 300.09,321.78 304.06,320.89 308.02,319.98 311.99,319.06 315.95,318.13 319.90,317.18 323.86,316.21 327.80,315.23 331.75,314.24 335.69,313.23 339.63,312.20 343.56,311.16 347.49,310.11 351.42,309.04 355.34,307.95 359.26,306.85 363.17,305.73 367.08,304.60 370.98,303.46 374.88,302.30 378.78,301.12 382.67,299.93 386.55,298.72 390.43,297.50 394.31,296.27 398.18,295.02 402.05,293.75 405.91,292.48 409.77,291.18 413.62,289.87 417.47,288.55 421.31,287.21 425.15,285.86 428.98,284.49 432.81,283.10 436.63,281.71 440.45,280.30 444.26,278.87 448.06,277.43 451.86,275.97 455.66,274.50 459.44,273.02 463.23,271.52 467.00,270.00" fill="none" stroke="#13559a" stroke-width="3.4" stroke-linejoin="round" stroke-dasharray="5 4"/>
+<circle cx="70" cy="347" r="5.5" fill="#13559a" stroke="white" stroke-width="1.5"/>
+<circle cx="476.8846059619451" cy="347" r="5.5" fill="#9b4b13" stroke="white" stroke-width="1.5"/>
+<circle cx="467.00304724009544" cy="270.00384795292985" r="5.5" fill="#00816e" stroke="white" stroke-width="1.5"/>
+<text x="467.00304724009544" y="252.00384795292985" font-size="16" font-weight="600" text-anchor="middle" fill="#17324a">Target</text>
+<text x="70" y="375" font-size="15" font-weight="600" text-anchor="middle" fill="#17324a">Release</text>
+<line x1="498" x2="498" y1="347" y2="270.00384795292985" stroke="#507180" stroke-width="1.6" />
+<text x="491" y="381" font-size="16" font-weight="600" text-anchor="end" fill="#9b4b13">14.5 cm miss</text>
+<line x1="51" x2="80" y1="416" y2="416" stroke="#13559a" stroke-width="4" stroke-dasharray="6 4"/>
+<text x="89" y="421" font-size="17" font-weight="600" text-anchor="start" fill="#17324a">Circular reference</text>
+<line x1="51" x2="80" y1="453" y2="453" stroke="#9b4b13" stroke-width="4" />
+<text x="89" y="458" font-size="17" font-weight="600" text-anchor="start" fill="#17324a">Purely tangential launch</text>
+<line x1="51" x2="80" y1="490" y2="490" stroke="#00816e" stroke-width="4" />
+<text x="89" y="495" font-size="17" font-weight="600" text-anchor="start" fill="#17324a">Launch aimed at the touchdown point</text>
+<text x="592" y="145" font-size="19" font-weight="700" text-anchor="start" fill="#17324a">02    Counterrotation from a tail sweep</text>
+<text x="592" y="177" font-size="16" font-weight="400" text-anchor="start" fill="#17324a">Body yaw magnitude in the opposite direction</text>
+<line x1="636" x2="1027.5" y1="446" y2="446" stroke="#dce5ec" stroke-width="1" />
+<text x="626" y="451" font-size="15" font-weight="500" text-anchor="end" fill="#17324a">0°</text>
+<line x1="636" x2="1027.5" y1="385" y2="385" stroke="#dce5ec" stroke-width="1" />
+<text x="626" y="390" font-size="15" font-weight="500" text-anchor="end" fill="#17324a">1°</text>
+<line x1="636" x2="1027.5" y1="324" y2="324" stroke="#dce5ec" stroke-width="1" />
+<text x="626" y="329" font-size="15" font-weight="500" text-anchor="end" fill="#17324a">2°</text>
+<line x1="636" x2="1027.5" y1="263" y2="263" stroke="#dce5ec" stroke-width="1" />
+<text x="626" y="268" font-size="15" font-weight="500" text-anchor="end" fill="#17324a">3°</text>
+<text x="636" y="470" font-size="15" font-weight="500" text-anchor="middle" fill="#17324a">0°</text>
+<text x="766.5" y="470" font-size="15" font-weight="500" text-anchor="middle" fill="#17324a">30°</text>
+<circle cx="766.5" cy="365.8142000872821" r="5.5" fill="#8040a4" stroke="white" stroke-width="1.5"/>
+<text x="766.5" y="351.8142000872821" font-size="15" font-weight="600" text-anchor="middle" fill="#8040a4">1.31°</text>
+<text x="897" y="470" font-size="15" font-weight="500" text-anchor="middle" fill="#17324a">60°</text>
+<circle cx="897" cy="297.619984130867" r="5.5" fill="#8040a4" stroke="white" stroke-width="1.5"/>
+<text x="897" y="283.619984130867" font-size="15" font-weight="600" text-anchor="middle" fill="#8040a4">2.43°</text>
+<text x="1027.5" y="470" font-size="15" font-weight="500" text-anchor="middle" fill="#17324a">90°</text>
+<circle cx="1027.5" cy="251.0131602242157" r="5.5" fill="#8040a4" stroke="white" stroke-width="1.5"/>
+<text x="1027.5" y="237.0131602242157" font-size="15" font-weight="600" text-anchor="middle" fill="#8040a4">3.20°</text>
+<polyline points="636.00,446.00 638.17,444.63 640.35,443.26 642.52,441.89 644.70,440.52 646.88,439.15 649.05,437.78 651.23,436.41 653.40,435.04 655.58,433.67 657.75,432.30 659.92,430.93 662.10,429.56 664.27,428.20 666.45,426.83 668.63,425.47 670.80,424.10 672.98,422.74 675.15,421.38 677.33,420.02 679.50,418.66 681.67,417.30 683.85,415.94 686.02,414.58 688.20,413.23 690.38,411.88 692.55,410.52 694.73,409.17 696.90,407.82 699.08,406.48 701.25,405.13 703.42,403.79 705.60,402.44 707.77,401.10 709.95,399.76 712.13,398.43 714.30,397.09 716.48,395.76 718.65,394.43 720.83,393.10 723.00,391.78 725.17,390.45 727.35,389.13 729.52,387.81 731.70,386.50 733.88,385.18 736.05,383.87 738.23,382.56 740.40,381.26 742.58,379.95 744.75,378.65 746.92,377.36 749.10,376.06 751.27,374.77 753.45,373.48 755.63,372.19 757.80,370.91 759.98,369.63 762.15,368.36 764.33,367.08 766.50,365.81 768.67,364.55 770.85,363.29 773.02,362.03 775.20,360.77 777.38,359.52 779.55,358.27 781.73,357.03 783.90,355.78 786.08,354.55 788.25,353.31 790.42,352.08 792.60,350.86 794.77,349.64 796.95,348.42 799.13,347.21 801.30,346.00 803.48,344.79 805.65,343.59 807.83,342.40 810.00,341.20 812.17,340.02 814.35,338.83 816.52,337.65 818.70,336.48 820.88,335.31 823.05,334.15 825.23,332.99 827.40,331.83 829.58,330.68 831.75,329.53 833.92,328.39 836.10,327.26 838.27,326.13 840.45,325.00 842.63,323.88 844.80,322.76 846.98,321.65 849.15,320.55 851.33,319.45 853.50,318.35 855.67,317.26 857.85,316.18 860.02,315.10 862.20,314.02 864.38,312.96 866.55,311.89 868.73,310.84 870.90,309.78 873.08,308.74 875.25,307.70 877.42,306.66 879.60,305.64 881.77,304.61 883.95,303.60 886.13,302.59 888.30,301.58 890.47,300.58 892.65,299.59 894.83,298.60 897.00,297.62 899.17,296.65 901.35,295.68 903.52,294.71 905.70,293.76 907.88,292.81 910.05,291.86 912.22,290.93 914.40,290.00 916.58,289.07 918.75,288.15 920.92,287.24 923.10,286.33 925.27,285.44 927.45,284.54 929.63,283.66 931.80,282.78 933.97,281.91 936.15,281.04 938.33,280.18 940.50,279.33 942.67,278.48 944.85,277.64 947.02,276.81 949.20,275.99 951.38,275.17 953.55,274.36 955.72,273.55 957.90,272.75 960.08,271.96 962.25,271.18 964.42,270.40 966.60,269.63 968.77,268.87 970.95,268.12 973.13,267.37 975.30,266.63 977.47,265.89 979.65,265.16 981.83,264.44 984.00,263.73 986.17,263.03 988.35,262.33 990.52,261.64 992.70,260.95 994.88,260.28 997.05,259.61 999.22,258.95 1001.40,258.29 1003.58,257.64 1005.75,257.00 1007.92,256.37 1010.10,255.75 1012.27,255.13 1014.45,254.52 1016.63,253.92 1018.80,253.32 1020.97,252.73 1023.15,252.15 1025.33,251.58 1027.50,251.01" fill="none" stroke="#8040a4" stroke-width="3.4" stroke-linejoin="round" />
+<text x="829" y="502" font-size="16" font-weight="500" text-anchor="middle" fill="#17324a">Tail yaw relative to torso</text>
+<text x="38" y="555" font-size="16" font-weight="400" text-anchor="start" fill="#17324a">Two separate tests under gravity alone. The yaw calculation starts at zero angular momentum.</text>
+
+</g></svg>

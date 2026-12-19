@@ -1,0 +1,11 @@
+/build/
+/out/
+/node_modules/
+/.vs/
+CMakeUserPresets.json
+/docs/physics-animation.zip
+*.log
+*.user
+*.pdb
+*.obj
+*.ilk
