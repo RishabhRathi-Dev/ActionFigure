@@ -1,0 +1,148 @@
+"""Read only the skeletal animation subset written by ActionFigure Studio."""
+
+from dataclasses import dataclass
+import json
+import math
+import struct
+
+
+MAX_BYTES = 8 * 1024 * 1024
+MAX_KEYS = 600
+MAX_NODES = 81
+
+
+@dataclass(frozen=True)
+class Track:
+    name: str
+    parent: int
+    translations: tuple
+    rotations: tuple
+    prop_length: float | None
+
+
+@dataclass(frozen=True)
+class Clip:
+    times: tuple[float, ...]
+    tracks: tuple[Track, ...]
+
+
+def _require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def _integer(value, upper):
+    _require(type(value) is int and 0 <= value <= upper, "Invalid index, count or offset")
+    return value
+
+
+def _at(values, index):
+    _require(isinstance(values, list), "Expected an array")
+    return values[_integer(index, len(values) - 1)]
+
+
+def _chunks(data):
+    magic, version, size, length, kind = struct.unpack_from("<4sIII4s", data)
+    _require(magic == b"glTF" and version == 2 and size == len(data) <= MAX_BYTES,
+             "Expected a GLB 2.0 file no larger than 8 MiB")
+    _require(kind == b"JSON" and length % 4 == 0 and length <= 1024 * 1024, "Invalid JSON chunk")
+    offset = 20 + length
+    byte_count, kind = struct.unpack_from("<I4s", data, offset)
+    _require(kind == b"BIN\0" and byte_count % 4 == 0 and offset + 8 + byte_count == size,
+             "Invalid embedded animation data")
+    return json.loads(data[20:offset].decode("utf-8")), memoryview(data)[offset + 8:]
+
+
+def _accessor(doc, binary, index, kind):
+    acc = _at(doc["accessors"], index)
+    _require(acc["type"] == kind and acc["componentType"] == 5126 and
+             not acc.get("normalized") and "sparse" not in acc, "Expected dense float32 samples")
+    view = _at(doc["bufferViews"], acc["bufferView"])
+    _require(view["buffer"] == 0 and "byteStride" not in view, "Expected contiguous data")
+    start = _integer(view.get("byteOffset", 0), len(binary))
+    end = start + _integer(view["byteLength"], len(binary))
+    offset = start + _integer(acc.get("byteOffset", 0), len(binary))
+    count = _integer(acc["count"], MAX_KEYS)
+    unpacker = struct.Struct({"SCALAR": "<f", "VEC3": "<3f", "VEC4": "<4f"}[kind])
+    stop = offset + count * unpacker.size
+    _require(count >= 2 and offset % 4 == 0 and stop <= end <= len(binary),
+             "Sample data outside the buffer view")
+    values = tuple(unpacker.iter_unpack(binary[offset:stop]))
+    _require(all(math.isfinite(n) and abs(n) <= 1000 for row in values for n in row),
+             "Nonfinite or out-of-range samples")
+    if kind == "VEC4":
+        _require(all(abs(math.hypot(*q) - 1) < 1e-4 for q in values), "Non-unit rotation")
+    return values
+
+
+def _parse(doc, binary):
+    _require(doc["asset"]["version"] == "2.0" and doc["asset"]["generator"] == "ActionFigure Studio",
+             "Select a GLB exported by ActionFigure Studio")
+    _require(not any(doc.get(k) for k in ("extensionsRequired", "meshes", "skins")),
+             "Expected an animation-only Studio export")
+    buffer, = doc["buffers"]
+    size = _integer(buffer["byteLength"], len(binary))
+    _require("uri" not in buffer and len(binary) - size <= 3, "Expected one embedded buffer")
+    binary = binary[:size]
+    nodes = doc["nodes"]
+    _require(isinstance(nodes, list) and 2 <= len(nodes) <= MAX_NODES, "Invalid skeleton size")
+    if "scenes" in doc:
+        scene, = doc["scenes"]
+        _require(scene["nodes"] == [0] and doc.get("scene", 0) == 0, "Expected one rooted scene")
+    parents = [-1] * len(nodes)
+    names = set()
+    for i, node in enumerate(nodes):
+        name = node["name"]
+        _require(isinstance(name, str) and name.isprintable() and name.strip() and len(name.encode()) <= 63
+                 and name not in names, "Invalid or duplicate bone name")
+        names.add(name)
+        _require(not any(k in node for k in ("matrix", "scale", "mesh", "skin")),
+                 "Unsupported node transform or mesh")
+        for child in node.get("children", []):
+            _integer(child, len(nodes) - 1)
+            _require(i < child and parents[child] == -1, "Expected a parent-first tree")
+            parents[child] = i
+    _require(parents.count(-1) == 1, "Expected a single root")
+
+    animation, = doc["animations"]
+    _require(len(animation["channels"]) == 2 * len(nodes), "Incomplete skeletal animation")
+    times_index = animation["samplers"][0]["input"]
+    times = tuple(v for v, in _accessor(doc, binary, times_index, "SCALAR"))
+    _require(times[0] == 0 and times[-1] <= 120 and
+             all(b - a >= 0.0001 for a, b in zip(times, times[1:])), "Invalid sample times")
+    channels = {}
+    for channel in animation["channels"]:
+        sampler = _at(animation["samplers"], channel["sampler"])
+        _require(sampler["input"] == times_index and sampler.get("interpolation", "LINEAR") == "LINEAR",
+                 "Expected one shared timeline with linear interpolation")
+        target = channel["target"]
+        i = _integer(target["node"], len(nodes) - 1)
+        path = target["path"]
+        _require(path in ("translation", "rotation") and (i, path) not in channels,
+                 "Unknown or duplicate channel")
+        samples = _accessor(doc, binary, sampler["output"], "VEC3" if path == "translation" else "VEC4")
+        _require(len(samples) == len(times), "Mismatched key count")
+        channels[i, path] = samples
+
+    tracks = []
+    has_prop = False
+    for i, node in enumerate(nodes):
+        length = None
+        if node["name"].startswith("Prop "):
+            length = node["extras"]["length"]
+            _require(type(length) in (int, float) and 0.0001 <= length <= 100 and
+                     not has_prop and not node.get("children") and i > 0, "Invalid prop")
+            _require(all(math.hypot(*v) < 1e-6 for v in channels[i, "translation"]), "Detached prop")
+            has_prop = True
+        tracks.append(Track(node["name"], parents[i], channels[i, "translation"],
+                            channels[i, "rotation"], length))
+    return Clip(times, tuple(tracks))
+
+
+def read_clip(path):
+    with open(path, "rb") as source:
+        data = source.read(MAX_BYTES + 1)
+    try:
+        return _parse(*_chunks(data))
+    except (AttributeError, IndexError, KeyError, TypeError, RecursionError, struct.error) as exc:
+        raise ValueError("Malformed ActionFigure clip") from exc

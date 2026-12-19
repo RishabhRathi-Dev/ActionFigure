@@ -35,3 +35,9 @@ The design references in `docs/physics-animation` are preserved as supplied.
 - Implemented glTF 2.0 binary export with 121 local samples, continuous quaternion signs, optional forward translation and an oriented prop socket. The preview geometry stays in Studio.
 - Fifteen Node tests passed, including native CSV parity, malformed projects, all 12 cases and a keyed clip. The independent glTF validator found no errors or warnings. Playback checks covered 1,573 key samples and 1,560 midpoints.
 - Built the runtime-only arm diagnostic CLI. Verified default shelf versus unsupported trials, release, friction changes, substep refinement and rejection of malformed arguments.
+
+## 5. Blender handoff
+
+- Built a Blender 4.5 import add-on for Studio GLB. Bounds checks cover sizes, parent order, transforms and samples. The adapter creates a fresh armature and Action, with rollback on failure.
+- Verified installation in an isolated profile and imported 12 examples and six edited traveling clips in Blender 4.5.3 LTS. Maximum tested endpoint error was 0.0052 mm. Malformed inputs and an injected failure preserved existing scene data.
+- Reopened a sample .blend containing all 12 scenes and checked the framing across all displayed frames. Prop bones describe sockets and directions.
