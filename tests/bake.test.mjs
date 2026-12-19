@@ -36,13 +36,30 @@ test('invalid takes and out-of-range phases leave the previous WASM revision int
   committed.keys[0].degrees[1] = 35;
   assert.deepEqual(core.angles(1, 0.3), [0, 10, 0]);
   const invalid = [
-    { version: 2 }, { species: -1 }, { species: rigs.length }, { species: 0.5 },
-    { stride: 2 }, { lift: 0 }, { action: NaN }, { speed: Infinity }, { speed: 0 },
-    { acting: 1 }, { travel: 'false' }, { keys: null }, { keys: [null] },
-    { keys: [key, key] }, { keys: Array(257).fill(key) },
-    ...[{ joint: 79 }, { joint: -1 }, { step: steps }, { step: 0.25 },
-      { degrees: [0, 1] }, { degrees: [0, 181, 0] }, { degrees: [0, 1, null] }]
-      .map(patch => ({ keys: [key, { ...key, step: 2, ...patch }] })),
+    { version: 2 },
+    { species: -1 },
+    { species: rigs.length },
+    { species: 0.5 },
+    { stride: 2 },
+    { lift: 0 },
+    { action: NaN },
+    { speed: Infinity },
+    { speed: 0 },
+    { acting: 1 },
+    { travel: 'false' },
+    { keys: null },
+    { keys: [null] },
+    { keys: [key, key] },
+    { keys: Array(257).fill(key) },
+    ...[
+      { joint: 79 },
+      { joint: -1 },
+      { step: steps },
+      { step: 0.25 },
+      { degrees: [0, 1] },
+      { degrees: [0, 181, 0] },
+      { degrees: [0, 1, null] },
+    ].map((patch) => ({ keys: [key, { ...key, step: 2, ...patch }] })),
   ];
   for (const bad of invalid) {
     assert.throws(() => core.load({ ...fresh(), ...bad }));
@@ -64,7 +81,7 @@ async function verifyBake(core, take) {
   const start = core.sample(0);
   const [, propName, grip] = subjects[take.species];
   const nodes = new Map();
-  scene.traverse(node => {
+  scene.traverse((node) => {
     if (node !== scene) {
       assert.ok(!nodes.has(node.userData.name), 'Repeated node');
       nodes.set(node.userData.name, node);
@@ -101,7 +118,7 @@ async function verifyBake(core, take) {
     const phase = i / steps;
     const tolerance = Number.isInteger(i) ? 3e-6 : 0.004;
     const time = (times[Math.floor(i)] + times[Math.ceil(i)]) / 2;
-    assert.ok(Math.abs(time - start.duration * phase / take.speed) < 1e-6);
+    assert.ok(Math.abs(time - (start.duration * phase) / take.speed) < 1e-6);
     mixer.setTime(time);
     scene.updateMatrixWorld(true);
     const pose = core.sample(phase);
@@ -126,8 +143,12 @@ for (const [species, [name, prop]] of subjects.entries()) {
   for (const acting of [false, true]) {
     test(`${name} ${acting ? prop : 'walk'} GLB reproduces all ${steps + 1} poses`, async () => {
       const take = {
-        ...fresh(species), acting, travel: acting, speed: acting ? 0.75 : 1.5,
-        stride: acting ? 1.2 : 0.5, lift: acting ? 0.5 : 1.5,
+        ...fresh(species),
+        acting,
+        travel: acting,
+        speed: acting ? 0.75 : 1.5,
+        stride: acting ? 1.2 : 0.5,
+        lift: acting ? 0.5 : 1.5,
       };
       await verifyBake(new Core(wasm), take);
     });
@@ -158,46 +179,79 @@ test('cyclic keys blend across the seam, move the prop and survive export', asyn
 });
 
 const executable = process.platform === 'win32' ? 'actionfigure.exe' : 'actionfigure';
-const cli = ['Release/', ''].map(dir =>
-  fileURLToPath(new URL(`../build/native/${dir}${executable}`, import.meta.url))).find(existsSync);
+const cli = ['Release/', '']
+  .map((dir) => fileURLToPath(new URL(`../build/native/${dir}${executable}`, import.meta.url)))
+  .find(existsSync);
 
-test('native CSV agrees with WASM after coordinate conversion', {
-  skip: !cli && 'Build the native CLI to compare both targets',
-}, () => {
-  const core = new Core(wasm);
-  const convert = (x, y, z) => new Vector3(+x, +z, -y);
-  for (const [species, [name, prop]] of subjects.entries()) {
-    for (const acting of [false, true]) {
-      const args = [name.toLowerCase(), acting ? 'act' : 'walk', '--frames', '12', '--travel',
-        '--action', '0.7', '--lift', '1.1', '--stride', '0.9'];
-      const csv = execFileSync(cli, args, { encoding: 'utf8' });
-      core.load({ ...fresh(species), acting, action: 0.7, lift: 1.1, stride: 0.9 });
-      const frames = Array.from({ length: 13 }, (_, i) => core.sample(i / 12));
-      const rows = csv.trimEnd().split(/\r?\n/).slice(1);
-      assert.equal(rows.length, frames.length * frames[0].joints.length);
-      for (const row of rows) {
-        const [i, seconds, phase, id, parent, label, x, y, z, radius, foot, planted,
-          item, dx, dy, dz, length] = row.split(',');
-        const frame = frames[i];
-        const joint = frame.joints[id];
-        assert.equal(label, joint.name);
-        assert.equal(+parent, joint.parent);
-        assert.equal(+phase, +i / 12);
-        assert.ok(Math.abs(+seconds - frame.duration * phase) < 1e-12);
-        assert.equal(+radius, joint.radius);
-        assert.equal(+foot, Number(joint.foot));
-        assert.equal(+planted, Number(joint.planted));
-        const world = joint.p.clone();
-        world.x += frame.travel * phase;
-        near(convert(x, y, z), world, label, 1e-10);
-        if (frame.prop?.joint === +id) {
-          assert.equal(item, prop.toLowerCase());
-          assert.equal(+length, frame.prop.length);
-          near(convert(dx, dy, dz), frame.prop.axis, prop, 1e-10);
-        } else {
-          assert.equal(item, 'none');
+test(
+  'native CSV agrees with WASM after coordinate conversion',
+  {
+    skip: !cli && 'Build the native CLI to compare both targets',
+  },
+  () => {
+    const core = new Core(wasm);
+    const convert = (x, y, z) => new Vector3(+x, +z, -y);
+    for (const [species, [name, prop]] of subjects.entries()) {
+      for (const acting of [false, true]) {
+        const args = [
+          name.toLowerCase(),
+          acting ? 'act' : 'walk',
+          '--frames',
+          '12',
+          '--travel',
+          '--action',
+          '0.7',
+          '--lift',
+          '1.1',
+          '--stride',
+          '0.9',
+        ];
+        const csv = execFileSync(cli, args, { encoding: 'utf8' });
+        core.load({ ...fresh(species), acting, action: 0.7, lift: 1.1, stride: 0.9 });
+        const frames = Array.from({ length: 13 }, (_, i) => core.sample(i / 12));
+        const rows = csv.trimEnd().split(/\r?\n/).slice(1);
+        assert.equal(rows.length, frames.length * frames[0].joints.length);
+        for (const row of rows) {
+          const [
+            i,
+            seconds,
+            phase,
+            id,
+            parent,
+            label,
+            x,
+            y,
+            z,
+            radius,
+            foot,
+            planted,
+            item,
+            dx,
+            dy,
+            dz,
+            length,
+          ] = row.split(',');
+          const frame = frames[i];
+          const joint = frame.joints[id];
+          assert.equal(label, joint.name);
+          assert.equal(+parent, joint.parent);
+          assert.equal(+phase, +i / 12);
+          assert.ok(Math.abs(+seconds - frame.duration * phase) < 1e-12);
+          assert.equal(+radius, joint.radius);
+          assert.equal(+foot, Number(joint.foot));
+          assert.equal(+planted, Number(joint.planted));
+          const world = joint.p.clone();
+          world.x += frame.travel * phase;
+          near(convert(x, y, z), world, label, 1e-10);
+          if (frame.prop?.joint === +id) {
+            assert.equal(item, prop.toLowerCase());
+            assert.equal(+length, frame.prop.length);
+            near(convert(dx, dy, dz), frame.prop.axis, prop, 1e-10);
+          } else {
+            assert.equal(item, 'none');
+          }
         }
       }
     }
-  }
-});
+  },
+);

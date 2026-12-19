@@ -63,3 +63,9 @@ The design references in `docs/physics-animation` are preserved as supplied.
 
 - Built separate authoring-only and runtime-only configurations and ran their four and three tests, respectively. Each branch builds without the other branch's targets.
 - Added the opt-in Unreal Engine 5 Win64 probe. Reviewed staged DLL ownership, duplicate tick rejection, ticker shutdown and the activation flag. The helper exercised 32 independent sessions against the staged DLL. UnrealBuildTool and an Unreal installation were unavailable, so the plugin's engine build, automation test and packaged run remain unverified.
+
+## 10. Editor and camera review
+
+- Fixed one-shot replay from the final step, keyboard key insertion after leaving Pose, focus-mode drag persistence, and touch access to Undo. Chose the equivalent Euler representation nearest the original key so small drags at a large pitch avoid unwanted half-turns.
+- Front view could put a traveling crocodile behind the camera. A new projection test also caught clipping in a wide cheetah view. Camera fitting now accounts for the depth of all eight bounds corners.
+- Rebuilt Studio and passed 18 Node tests including all four camera modes at three aspect ratios, a 140-degree elbow drag and replay across the loop seam. Formatting checks passed. The Chrome workflow ran before these last refinements. The in-app browser does not accept local file URLs.

@@ -2,16 +2,21 @@ import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Shapes, makeProp } from './shapes.js';
 import { beginDrag } from './drag.js';
+import { frameCamera } from './framing.js';
 
 const up = new T.Vector3(0, 1, 0);
-const white = '#ececf3', graphite = '#34394b', purple = '#ae91ff';
-const accent = name => name.startsWith('Left') ? '#51e0cb' :
-  name.startsWith('Right') ? '#ffab71' : '#b59eff';
+const white = '#ececf3',
+  graphite = '#34394b',
+  purple = '#ae91ff';
+const accent = (name) =>
+  name.startsWith('Left') ? '#51e0cb' : name.startsWith('Right') ? '#ffab71' : '#b59eff';
 
 function floorGrid() {
   const material = new T.ShaderMaterial({
-    transparent: true, depthWrite: false, side: T.DoubleSide,
-    uniforms: { scale: { value: .25 }, shift: { value: 0 } },
+    transparent: true,
+    depthWrite: false,
+    side: T.DoubleSide,
+    uniforms: { scale: { value: 0.25 }, shift: { value: 0 } },
     vertexShader: `
       varying vec2 floorPoint;
       void main() {
@@ -41,95 +46,121 @@ function floorGrid() {
 
 function shadow() {
   const mat = new T.ShaderMaterial({
-    transparent: true, depthWrite: false,
+    transparent: true,
+    depthWrite: false,
     vertexShader: `varying vec2 v;
       void main(){v=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
     fragmentShader: `varying vec2 v;
       void main(){float d = length(v-.5);gl_FragColor=vec4(.018,.02,.04,.66*(1.-smoothstep(0.,.5,d)));}`,
   });
-  const mesh = new T.Mesh(new T.PlaneGeometry(1,1), mat);
-  mesh.rotation.x = -Math.PI/2;
+  const mesh = new T.Mesh(new T.PlaneGeometry(1, 1), mat);
+  mesh.rotation.x = -Math.PI / 2;
   mesh.renderOrder = -1;
   return mesh;
 }
 
 function bone(shapes, joint, human, thin, index) {
   const { name, radius: r } = joint;
-  const end = new T.Group(), link = new T.Group();
+  const end = new T.Group(),
+    link = new T.Group();
   const part = (...args) => shapes.part(...args);
-  const head = name === 'Head', face = name === 'Face';
+  const head = name === 'Head',
+    face = name === 'Face';
   const trunk = /Spine|Chest/.test(name);
   const marker = /toe|claw|tip|ear|horn|tusk|Hinge/.test(name);
   const nearFloor = joint.foot || /toe|claw/.test(name);
   const axis = new T.Vector3();
   let shell;
   if (!thin && head && human) {
-    shell = part(end,'ball',white,[.101,.123,.099]);
-    part(end,'ball','#24283b',[.061,.063,.094],[.051,.008,0]);
-    part(end,'ball','#72ebde',[.022,.011,.069],[.094,.011,0],true);
-    for (let side of [-1,1]) {
-      part(end,'ball',graphite,[.042,.044,.021],[-.015,.006,side*.09]);
-      part(end,'ball',purple,[.025,.025,.012],[-.015,.006,side*.103]);
+    shell = part(end, 'ball', white, [0.101, 0.123, 0.099]);
+    part(end, 'ball', '#24283b', [0.061, 0.063, 0.094], [0.051, 0.008, 0]);
+    part(end, 'ball', '#72ebde', [0.022, 0.011, 0.069], [0.094, 0.011, 0], true);
+    for (let side of [-1, 1]) {
+      part(end, 'ball', graphite, [0.042, 0.044, 0.021], [-0.015, 0.006, side * 0.09]);
+      part(end, 'ball', purple, [0.025, 0.025, 0.012], [-0.015, 0.006, side * 0.103]);
     }
   } else if (!thin && !human && head) {
-    shell = part(end,'ball',white,[r*1.25,r,r]);
-    for (const s of [-1,1]) {
-      part(end,'ball',graphite,[r*.24,r*.24,r*.24],[r*.49,r*.32,r*.78]);
-      part(end,'ball','#8ef8e9',[r*.1,r*.1,r*.1],[r*.6,r*.36,r*.94],true);
+    shell = part(end, 'ball', white, [r * 1.25, r, r]);
+    for (const s of [-1, 1]) {
+      part(end, 'ball', graphite, [r * 0.24, r * 0.24, r * 0.24], [r * 0.49, r * 0.32, r * 0.78]);
+      part(end, 'ball', '#8ef8e9', [r * 0.1, r * 0.1, r * 0.1], [r * 0.6, r * 0.36, r * 0.94], true);
     }
   } else if (!(human && face && !thin)) {
-    const size = thin ? Math.max(.014, r*.48) : r * (marker ? .61 : .92);
+    const size = thin ? Math.max(0.014, r * 0.48) : r * (marker ? 0.61 : 0.92);
     const jointColor = marker || /Tail|Trunk/.test(name) ? white : graphite;
-    shell = part(end,'ball',thin ? accent(name) : jointColor,
-      [size, nearFloor ? size*.58 : size, size], [0, nearFloor ? size*.5 : 0, 0],thin);
+    shell = part(
+      end,
+      'ball',
+      thin ? accent(name) : jointColor,
+      [size, nearFloor ? size * 0.58 : size, size],
+      [0, nearFloor ? size * 0.5 : 0, 0],
+      thin,
+    );
     if (!thin && !marker && !/Tail|Trunk/.test(name)) {
-      for (const s of [-1,1]) {
-        part(end,'ball',accent(name),[size*.56,size*.56,size*.23],
-          [0,nearFloor ? size*.5 : 0,s*size*.85]);
+      for (const s of [-1, 1]) {
+        part(
+          end,
+          'ball',
+          accent(name),
+          [size * 0.56, size * 0.56, size * 0.23],
+          [0, nearFloor ? size * 0.5 : 0, s * size * 0.85],
+        );
       }
     }
   }
 
   let body;
   if (index && (!face || thin)) {
-    const factor = thin ? .19 : 1;
+    const factor = thin ? 0.19 : 1;
     const w = r * factor;
-    const color = thin ? accent(name) : (/ear|horn/.test(name) ? '#d2c9ef' : white);
-    body = part(link, thin ? 'cylinder' : 'bone', color,
-      [w * (trunk && human ? 1.45 : 1), thin ? 1 : .93, w * (trunk && human ? 1.28 : 1)], [0,0,0], thin);
+    const color = thin ? accent(name) : /ear|horn/.test(name) ? '#d2c9ef' : white;
+    body = part(
+      link,
+      thin ? 'cylinder' : 'bone',
+      color,
+      [w * (trunk && human ? 1.45 : 1), thin ? 1 : 0.93, w * (trunk && human ? 1.28 : 1)],
+      [0, 0, 0],
+      thin,
+    );
     if (!thin && /knee|wrist|elbow|ankle|shoulder/.test(name)) {
-      part(link,'cylinder',accent(name),[w*1.02,.066,w*1.02],[0,-.25,0]);
+      part(link, 'cylinder', accent(name), [w * 1.02, 0.066, w * 1.02], [0, -0.25, 0]);
     }
     if (!thin && human && name === 'Chest') {
-      for (const s of [-1,1]) {
-        part(link,'ball','#c1c8da',[.08,.38,.068],[.004,.11,s*.074]);
+      for (const s of [-1, 1]) {
+        part(link, 'ball', '#c1c8da', [0.08, 0.38, 0.068], [0.004, 0.11, s * 0.074]);
       }
     }
   }
 
-  for (const group of [end,link]) group.traverse(node => { node.userData.bone = index; });
-  const pad = joint.foot ? part(new T.Group(),'ring',accent(name),[r*2.1,r*2.1,1],[0,0,0],true) : null;
-  if (pad) pad.rotation.x = -Math.PI/2;
+  for (const group of [end, link])
+    group.traverse((node) => {
+      node.userData.bone = index;
+    });
+  const pad = joint.foot
+    ? part(new T.Group(), 'ring', accent(name), [r * 2.1, r * 2.1, 1], [0, 0, 0], true)
+    : null;
+  if (pad) pad.rotation.x = -Math.PI / 2;
   const selected = shapes.material(purple, true);
-  const normal = body?.material, normalJoint = shell?.material;
+  const normal = body?.material,
+    normalJoint = shell?.material;
   function update(j, parent, active, forward) {
     end.position.copy(j.p);
     if (shell) shell.material = active ? selected : normalJoint;
     if (head && forward) {
       axis.subVectors(forward.p, j.p).normalize();
-      end.quaternion.setFromUnitVectors(new T.Vector3(1,0,0),axis);
+      end.quaternion.setFromUnitVectors(new T.Vector3(1, 0, 0), axis);
     }
     if (parent && body) {
       axis.subVectors(j.p, parent.p);
-      link.position.lerpVectors(j.p, parent.p, .5);
-      if (nearFloor && !joint.foot) link.position.y += r*.55;
+      link.position.lerpVectors(j.p, parent.p, 0.5);
+      if (nearFloor && !joint.foot) link.position.y += r * 0.55;
       link.scale.y = axis.length();
       link.quaternion.setFromUnitVectors(up, axis.normalize());
       body.material = active ? selected : normal;
     }
     if (pad) {
       pad.visible = j.planted;
-      pad.position.set(j.p.x,.003,j.p.z);
+      pad.position.set(j.p.x, 0.003, j.p.z);
     }
   }
   return { end, link, pad, update };
@@ -138,7 +169,7 @@ function bone(shapes, joint, human, thin, index) {
 export class Viewport {
   #renderer;
   #scene = new T.Scene();
-  #camera = new T.PerspectiveCamera(32, 1, .01, 200);
+  #camera = new T.PerspectiveCamera(32, 1, 0.01, 200);
   #controls;
   #shapes = new Shapes();
   #grid = floorGrid();
@@ -157,29 +188,52 @@ export class Viewport {
   #view = 'orbit';
 
   constructor(canvas, axes, onOrbit) {
-    this.#renderer = new T.WebGLRenderer({ canvas, alpha:true, antialias:true });
+    this.#renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true });
     this.#renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-    this.#controls = new OrbitControls(this.#camera,canvas);
-    this.#controls.maxPolarAngle = Math.PI/2 - .01;
-    this.#controls.addEventListener('change', () => { this.#dirty = true; });
-    this.#controls.addEventListener('start', () => { this.#view = 'orbit'; onOrbit(); });
-    this.#scene.add(this.#grid, this.#shadow, this.#figure,
-      new T.HemisphereLight('#f5f6ff','#928eb8',1.55));
-    for (const [color,power,x,y,z] of [['#fff6ec',2.25,4,8,4],['#bda4ff',3,-4,5,-5],
-                                        ['#acdfff',1.1,-5,2,2]]) {
-      const light = new T.DirectionalLight(color,power);
-      light.position.set(x,y,z);
+    this.#controls = new OrbitControls(this.#camera, canvas);
+    this.#controls.maxPolarAngle = Math.PI / 2 - 0.01;
+    this.#controls.addEventListener('change', () => {
+      this.#dirty = true;
+    });
+    this.#controls.addEventListener('start', () => {
+      this.#view = 'orbit';
+      onOrbit();
+    });
+    this.#scene.add(
+      this.#grid,
+      this.#shadow,
+      this.#figure,
+      new T.HemisphereLight('#f5f6ff', '#928eb8', 1.55),
+    );
+    for (const [color, power, x, y, z] of [
+      ['#fff6ec', 2.25, 4, 8, 4],
+      ['#bda4ff', 3, -4, 5, -5],
+      ['#acdfff', 1.1, -5, 2, 2],
+    ]) {
+      const light = new T.DirectionalLight(color, power);
+      light.position.set(x, y, z);
       this.#scene.add(light);
     }
-    for (const [name,unit,color] of [['X',[1,0,0],'#ff8d8b'],['Y',[0,0,-1],'#82dfac'],['Z',[0,1,0],'#9bb9ff']]) {
-      const g = document.createElementNS(axes.namespaceURI,'g');
-      g.innerHTML = '<line stroke="'+color+'" stroke-width="1.6"/><text fill="'+color+'" text-anchor="middle">'+name+'</text>';
+    for (const [name, unit, color] of [
+      ['X', [1, 0, 0], '#ff8d8b'],
+      ['Y', [0, 0, -1], '#82dfac'],
+      ['Z', [0, 1, 0], '#9bb9ff'],
+    ]) {
+      const g = document.createElementNS(axes.namespaceURI, 'g');
+      g.innerHTML =
+        '<line stroke="' +
+        color +
+        '" stroke-width="1.6"/><text fill="' +
+        color +
+        '" text-anchor="middle">' +
+        name +
+        '</text>';
       axes.append(g);
-      this.#axes.push({ unit:new T.Vector3(...unit), g });
+      this.#axes.push({ unit: new T.Vector3(...unit), g });
     }
     this.#resize = new ResizeObserver(() => {
       if (!canvas.clientWidth || !canvas.clientHeight) return;
-      this.#renderer.setSize(canvas.clientWidth,canvas.clientHeight,false);
+      this.#renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
       this.#camera.aspect = canvas.clientWidth / canvas.clientHeight;
       this.#camera.updateProjectionMatrix();
       this.fit(this.#view);
@@ -190,18 +244,20 @@ export class Viewport {
   rebuild(pose, human, thin) {
     this.#figure.clear();
     this.#pickable.length = 0;
-    this.#look = pose.joints.findIndex(j => j.name === 'Face' || j.name === 'Snout');
-    this.#nodes = pose.joints.map((j,i) => {
-      const node = bone(this.#shapes,j,human,thin,i);
-      this.#figure.add(node.link,node.end);
+    this.#look = pose.joints.findIndex((j) => j.name === 'Face' || j.name === 'Snout');
+    this.#nodes = pose.joints.map((j, i) => {
+      const node = bone(this.#shapes, j, human, thin, i);
+      this.#figure.add(node.link, node.end);
       if (node.pad) this.#figure.add(node.pad);
-      this.#pickable.push(node.link,node.end);
+      this.#pickable.push(node.link, node.end);
       return node;
     });
-    this.#item = pose.prop && makeProp(this.#shapes,pose.prop.kind);
+    this.#item = pose.prop && makeProp(this.#shapes, pose.prop.kind);
     if (this.#item) {
       this.#item.scale.setScalar(pose.prop.length);
-      this.#item.traverse(o => { o.userData.bone = pose.prop.joint; });
+      this.#item.traverse((o) => {
+        o.userData.bone = pose.prop.joint;
+      });
       this.#figure.add(this.#item);
       this.#pickable.push(this.#item);
     }
@@ -209,8 +265,8 @@ export class Viewport {
 
   bounds(poses, travel) {
     const box = new T.Box3();
-    poses.forEach((pose,i) => {
-      const dx = travel ? pose.travel * i/(poses.length - 1) : 0;
+    poses.forEach((pose, i) => {
+      const dx = travel ? (pose.travel * i) / (poses.length - 1) : 0;
       for (const j of pose.joints) {
         const p = j.p.clone();
         p.x += dx;
@@ -219,49 +275,60 @@ export class Viewport {
       }
       if (pose.prop) {
         const { joint, axis, length } = pose.prop;
-        const tip = pose.joints[joint].p.clone().addScaledVector(axis,length);
+        const tip = pose.joints[joint].p.clone().addScaledVector(axis, length);
         tip.x += dx;
         box.expandByPoint(tip);
       }
     });
     box.getSize(this.#size);
     box.getCenter(this.#center);
-    const d = Math.max(this.#size.x,this.#size.y);
-    this.#grid.material.uniforms.scale.value = d > 3 ? .5 : .25;
-    this.#shadow.scale.set(Math.max(this.#size.x - (travel ? poses[0].travel : 0),d*.69),
-      Math.max(d*.45,this.#size.z*1.5),1);
+    const d = Math.max(this.#size.x, this.#size.y);
+    this.#grid.material.uniforms.scale.value = d > 3 ? 0.5 : 0.25;
+    this.#shadow.scale.set(
+      Math.max(this.#size.x - (travel ? poses[0].travel : 0), d * 0.69),
+      Math.max(d * 0.45, this.#size.z * 1.5),
+      1,
+    );
   }
 
   fit(mode = this.#view) {
     this.#view = mode;
-    const dirs = { orbit:[.94,.3,1], side:[0,.06,1], front:[1,.09,0], top:[0,1,.001] };
-    const dir = new T.Vector3(...dirs[mode]).normalize();
-    const s = this.#size, aspect = this.#camera.aspect;
-    const span = Math.max(.2, mode === 'top' ? s.z : s.y + s.z*dir.y*.36,
-      (mode === 'front' ? s.z : s.x + s.z*dir.x*.7) / aspect);
-    const dist = span * 2.16 + .12*s.z;
+    const { dir, distance: dist } = frameCamera(this.#size, this.#camera.aspect, mode, this.#camera.fov);
     this.#controls.target.copy(this.#center);
-    this.#controls.minDistance = dist*.14;
-    this.#controls.maxDistance = dist*5;
-    this.#camera.position.copy(this.#center).addScaledVector(dir,dist);
+    this.#controls.minDistance = dist * 0.14;
+    this.#controls.maxDistance = dist * 5;
+    this.#camera.position.copy(this.#center).addScaledVector(dir, dist);
     this.#controls.update();
     this.#dirty = true;
   }
 
-  grid(value) { this.#grid.visible = value; this.#dirty = true; }
+  grid(value) {
+    this.#grid.visible = value;
+    this.#dirty = true;
+  }
   drag(index, start, pose, angles) {
-    return beginDrag(this.#camera,this.#renderer.domElement.getBoundingClientRect(),
-      pose,this.#figure.position.x,index,start,angles);
+    return beginDrag(
+      this.#camera,
+      this.#renderer.domElement.getBoundingClientRect(),
+      pose,
+      this.#figure.position.x,
+      index,
+      start,
+      angles,
+    );
   }
 
-  pick(x,y) {
+  pick(x, y) {
     const rect = this.#renderer.domElement.getBoundingClientRect();
-    this.#ray.setFromCamera(new T.Vector2((x-rect.left)*2/rect.width-1,1-(y-rect.top)*2/rect.height),this.#camera);
-    return this.#ray.intersectObjects(this.#pickable,true)[0]?.object.userData.bone;
+    this.#ray.setFromCamera(
+      new T.Vector2(((x - rect.left) * 2) / rect.width - 1, 1 - ((y - rect.top) * 2) / rect.height),
+      this.#camera,
+    );
+    return this.#ray.intersectObjects(this.#pickable, true)[0]?.object.userData.bone;
   }
 
   wrapGrid(distance) {
-    return distance % (5*this.#grid.material.uniforms.scale.value);
+    return distance % (5 * this.#grid.material.uniforms.scale.value);
   }
 
   pose(pose, phase, travel, selected, walked) {
@@ -269,11 +336,11 @@ export class Viewport {
     const dx = pose.travel * phase;
     this.#figure.position.x = travel ? dx : 0;
     this.#grid.material.uniforms.shift.value = travel ? 0 : dx + walked;
-    this.#shadow.position.x = this.#figure.position.x + (joints[0].p.x + joints[2].p.x)*.5;
-    joints.forEach((j,i) => this.#nodes[i].update(j,joints[j.parent],selected === i,joints[this.#look]));
+    this.#shadow.position.x = this.#figure.position.x + (joints[0].p.x + joints[2].p.x) * 0.5;
+    joints.forEach((j, i) => this.#nodes[i].update(j, joints[j.parent], selected === i, joints[this.#look]));
     if (prop) {
       this.#item.position.copy(joints[prop.joint].p);
-      this.#item.quaternion.setFromUnitVectors(up,prop.axis);
+      this.#item.quaternion.setFromUnitVectors(up, prop.axis);
     }
     this.#dirty = true;
   }
@@ -281,14 +348,14 @@ export class Viewport {
   render() {
     if (!this.#dirty) return;
     const inverse = this.#camera.quaternion.clone().invert();
-    for (const { unit,g } of this.#axes) {
+    for (const { unit, g } of this.#axes) {
       const v = unit.clone().applyQuaternion(inverse);
-      g.firstChild.setAttribute('x2',v.x*21);
-      g.firstChild.setAttribute('y2',-v.y*21);
-      g.lastChild.setAttribute('x',v.x*29);
-      g.lastChild.setAttribute('y',3-v.y*29);
+      g.firstChild.setAttribute('x2', v.x * 21);
+      g.firstChild.setAttribute('y2', -v.y * 21);
+      g.lastChild.setAttribute('x', v.x * 29);
+      g.lastChild.setAttribute('y', 3 - v.y * 29);
     }
-    this.#renderer.render(this.#scene,this.#camera);
+    this.#renderer.render(this.#scene, this.#camera);
     this.#dirty = false;
   }
 
@@ -296,7 +363,7 @@ export class Viewport {
     this.#resize.disconnect();
     this.#controls.dispose();
     this.#shapes.dispose();
-    for (const mesh of [this.#shadow,this.#grid]) {
+    for (const mesh of [this.#shadow, this.#grid]) {
       mesh.material.dispose();
       mesh.geometry.dispose();
     }

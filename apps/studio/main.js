@@ -2,16 +2,18 @@ import { Core, fresh, rigs, steps } from './core.js';
 import { bake } from './glb.js';
 import { Viewport } from './viewport.js';
 import { icon, miniature } from './icons.js';
-import { initializeTimeline, drawTracks, showTime } from './timeline.js';
+import { initializeTimeline, drawTracks, showTime, advancePhase, startPhase, stepAt } from './timeline.js';
 
-const el = id => document.getElementById(id);
-const press = (id,value) => el(id).setAttribute('aria-pressed',value);
+const el = (id) => document.getElementById(id);
+const press = (id, value) => el(id).setAttribute('aria-pressed', value);
 let messageTimer;
 function notify(message) {
   clearTimeout(messageTimer);
   el('notice').textContent = message;
   el('notice').hidden = false;
-  messageTimer = setTimeout(() => { el('notice').hidden = true; },3200);
+  messageTimer = setTimeout(() => {
+    el('notice').hidden = true;
+  }, 3200);
 }
 
 function download(name, blob) {
@@ -20,46 +22,66 @@ function download(name, blob) {
   a.href = url;
   a.download = name;
   a.click();
-  setTimeout(() => URL.revokeObjectURL(url),10000);
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
-function slider(parent,id,title,min,max,step,format,apply) {
+function slider(parent, id, title, min, max, step, format, apply) {
   const label = document.createElement('label');
   label.className = 'range';
   label.innerHTML = '<span class="rangeHead"><span></span><output></output></span><input type="range">';
   label.firstChild.firstChild.textContent = title;
   const input = label.lastChild;
   const output = label.firstChild.lastChild;
-  Object.assign(input,{ id,min,max,step });
-  input.setAttribute('aria-label',title);
+  Object.assign(input, { id, min, max, step });
+  input.setAttribute('aria-label', title);
   el(parent).append(label);
   let grouping = false;
-  input.oninput = () => { grouping = apply(Number(input.value),grouping); };
-  input.onchange = input.onblur = () => { grouping = false; };
-  return value => {
+  input.oninput = () => {
+    grouping = apply(Number(input.value), grouping);
+  };
+  input.onchange = input.onblur = () => {
+    grouping = false;
+  };
+  return (value) => {
     input.value = value;
-    input.style.setProperty('--value', (100*(value-min)/(max-min)) + '%');
+    input.style.setProperty('--value', (100 * (value - min)) / (max - min) + '%');
     output.textContent = format(value);
   };
 }
 
 function start() {
-  const core = new Core(Uint8Array.from(atob(AF_WASM), c => c.charCodeAt(0)));
-  const view = new Viewport(el('view'),el('axes'),() => { el('camera').value = 'orbit'; });
-  const rigsState = rigs.map((_,i) => ({ take:fresh(i), undo:[], redo:[], saved:JSON.stringify(fresh(i)) }));
+  const core = new Core(Uint8Array.from(atob(AF_WASM), (c) => c.charCodeAt(0)));
+  const view = new Viewport(el('view'), el('axes'), () => {
+    el('camera').value = 'orbit';
+  });
+  const rigsState = rigs.map((_, i) => ({
+    take: fresh(i),
+    undo: [],
+    redo: [],
+    saved: JSON.stringify(fresh(i)),
+  }));
   let state = rigsState[0];
-  let phase = .05, playing = false, looping = true, thin = false;
-  let selected = 1, posing = false, frames = [], seconds = 1;
-  let last = performance.now(), serial = 0, walked = 0;
-  const ranges = {}, rotation = [];
-  const currentStep = () => Math.min(steps-1, Math.floor(phase*steps+1e-7));
-  const changed = s => s.saved !== JSON.stringify(s.take);
-  const keyHere = k => k.joint === selected && k.step === currentStep();
+  let phase = 0.05,
+    playing = false,
+    looping = true,
+    thin = false;
+  let selected = 1,
+    posing = false,
+    frames = [],
+    seconds = 1;
+  let last = performance.now(),
+    serial = 0,
+    walked = 0;
+  const ranges = {},
+    rotation = [];
+  const currentStep = () => stepAt(phase);
+  const changed = (s) => s.saved !== JSON.stringify(s.take);
+  const keyHere = (k) => k.joint === selected && k.step === currentStep();
 
-  document.querySelectorAll('[data-i]').forEach(b => {
-    b.insertAdjacentHTML('afterbegin',icon(b.dataset.i));
+  document.querySelectorAll('[data-i]').forEach((b) => {
+    b.insertAdjacentHTML('afterbegin', icon(b.dataset.i));
     if (b.title && !b.textContent.trim()) {
-      b.setAttribute('aria-label',b.title);
+      b.setAttribute('aria-label', b.title);
       b.classList.add('icon-only');
     }
   });
@@ -73,79 +95,85 @@ function start() {
     playing = value;
     last = performance.now();
     el('play').innerHTML = icon(playing ? 'pause' : 'play');
-    press('play',playing);
+    press('play', playing);
   }
 
   function updateKeys() {
-    if (!posing) return;
-    const angles = core.angles(selected,phase);
-    rotation.forEach((set,i) => set(angles[i]));
     const exists = state.take.keys.some(keyHere);
-    el('removeKey').disabled = !exists;
     el('addKey').disabled = exists;
+    if (!posing) return;
+    const angles = core.angles(selected, phase);
+    rotation.forEach((set, i) => set(angles[i]));
+    el('removeKey').disabled = !exists;
     el('addKey').lastChild.textContent = exists ? 'Keyed' : 'Add key';
   }
 
   function show() {
     const t = state.take;
     const pose = core.sample(phase);
-    view.pose(pose,phase,t.travel,posing ? selected : -1,walked);
-    showTime(phase,seconds);
+    view.pose(pose, phase, t.travel, posing ? selected : -1, walked);
+    showTime(phase, seconds);
     updateKeys();
   }
 
   function seek(step) {
     playback(false);
-    phase = ((step % steps + steps) % steps)/steps;
+    phase = (((step % steps) + steps) % steps) / steps;
     show();
   }
   function setPanel(isPose, joint = selected) {
     if (isPose) seek(currentStep());
     selected = joint;
     posing = isPose;
-    press('poseTab',posing);
-    press('motionTab',!posing);
+    press('poseTab', posing);
+    press('motionTab', !posing);
     el('pose').hidden = !posing;
     el('motion').hidden = posing;
     el('joint').value = selected;
     const { joints } = frames[0];
     const parent = joints[selected].parent;
-    el('pivot').textContent = parent < 0 ? 'Rotate the whole rig about the pelvis.' :
-      'Pivot at ' + joints[parent].name + ' · Followers rotate with the bone.';
-    drawTracks(frames,state.take.keys,posing ? selected : -1);
+    el('pivot').textContent =
+      parent < 0
+        ? 'Rotate the whole rig about the pelvis.'
+        : 'Pivot at ' + joints[parent].name + ' · Followers rotate with the bone.';
+    drawTracks(frames, state.take.keys, posing ? selected : -1);
     show();
   }
 
   function refresh({ rebuild = false, fit = false, resetCamera = false } = {}) {
     const t = state.take;
-    const [name,prop,action] = rigs[t.species];
+    const [name, prop, action] = rigs[t.species];
     el('takeName').textContent = name + ' / ' + (t.acting ? action : 'Walk cycle');
     el('propLabel').textContent = prop;
     el('actName').textContent = action;
     el('travel').checked = t.travel;
     el('acting').checked = t.acting;
     el('action').disabled = !t.acting;
-    press('walk',!t.acting);
-    press('act',t.acting);
-    for (const [key,set] of Object.entries(ranges)) set(t[key]);
-    rigs.forEach((_,i) => press('rig'+i,t.species === i));
-    frames = Array.from({ length:steps+1 },(_,i) => core.sample(i/steps));
+    press('walk', !t.acting);
+    press('act', t.acting);
+    for (const [key, set] of Object.entries(ranges)) set(t[key]);
+    rigs.forEach((_, i) => press('rig' + i, t.species === i));
+    frames = Array.from({ length: steps + 1 }, (_, i) => core.sample(i / steps));
     const rig = frames[0];
     seconds = rig.duration / t.speed;
     el('duration').textContent = seconds.toFixed(2) + ' s';
     el('distance').textContent = rig.travel.toFixed(2) + ' m';
     el('keyCount').textContent = t.keys.length;
-    el('rigInfo').textContent = (t.species < 2 ? 'Biped' : 'Quadruped') + '  ·  ' +
-      rig.joints.length + ' joints' + (t.acting ? '  ·  ' + prop : '');
+    el('rigInfo').textContent =
+      (t.species < 2 ? 'Biped' : 'Quadruped') +
+      '  ·  ' +
+      rig.joints.length +
+      ' joints' +
+      (t.acting ? '  ·  ' + prop : '');
     if (rebuild) {
-      view.rebuild(rig,t.species === 0,thin);
-      el('joint').replaceChildren(...rig.joints.map((j,i) => new Option(j.name,i)));
+      view.rebuild(rig, t.species === 0, thin);
+      el('joint').replaceChildren(...rig.joints.map((j, i) => new Option(j.name, i)));
       el('joint').value = selected;
     }
-    view.bounds(frames,t.travel);
+    view.bounds(frames, t.travel);
     if (resetCamera) el('camera').value = 'orbit';
     if (fit) view.fit(el('camera').value);
-    drawTracks(frames,t.keys,posing ? selected : -1);
+    drawTracks(frames, t.keys, posing ? selected : -1);
     updateHistory();
     show();
   }
@@ -153,8 +181,9 @@ function start() {
   function commit(data, grouped = false) {
     const old = state.take;
     let next;
-    try { next = core.load(data); }
-    catch (error) {
+    try {
+      next = core.load(data);
+    } catch (error) {
       notify(error.message);
       updateKeys();
       return false;
@@ -167,7 +196,7 @@ function start() {
     state.redo.length = 0;
     state.take = next;
     const rebuild = old.acting !== next.acting;
-    refresh({ rebuild,fit:rebuild || old.travel !== next.travel });
+    refresh({ rebuild, fit: rebuild || old.travel !== next.travel });
     return true;
   }
 
@@ -181,7 +210,7 @@ function start() {
     ++serial;
     const fit = next.acting !== state.take.acting || next.travel !== state.take.travel;
     state.take = next;
-    refresh({ rebuild:fit,fit });
+    refresh({ rebuild: fit, fit });
   }
 
   function choose(species, loaded) {
@@ -195,65 +224,85 @@ function start() {
       state.take = loaded;
     }
     core.load(state.take);
-    phase = loaded ? 0 : .05;
+    phase = loaded ? 0 : 0.05;
     walked = 0;
     selected = 1;
     posing = false;
-    refresh({ rebuild:true,fit:true,resetCamera:true });
+    refresh({ rebuild: true, fit: true, resetCamera: true });
     setPanel(false);
   }
-  function key(change,grouped = false) {
+  function key(change, grouped = false) {
     if (!posing) setPanel(true);
     seek(currentStep());
     const t = state.take;
-    const degrees = change?.degrees || core.angles(selected,phase);
+    const degrees = change?.degrees || core.angles(selected, phase);
     if (change?.axis !== undefined) degrees[change.axis] = change.angle;
-    const keys = t.keys.filter(k => !keyHere(k));
-    keys.push({ joint:selected, step:currentStep(), degrees });
-    return commit({ ...t,keys },grouped);
+    const keys = t.keys.filter((k) => !keyHere(k));
+    keys.push({ joint: selected, step: currentStep(), degrees });
+    return commit({ ...t, keys }, grouped);
   }
   function removeKey() {
     if (!posing || !state.take.keys.some(keyHere)) return;
     seek(currentStep());
-    commit({ ...state.take,keys:state.take.keys.filter(k => !keyHere(k)) });
+    commit({ ...state.take, keys: state.take.keys.filter((k) => !keyHere(k)) });
   }
   function act(value) {
-    if (value !== state.take.acting) commit({ ...state.take,acting:value });
+    if (value !== state.take.acting) commit({ ...state.take, acting: value });
   }
   function focus() {
     document.body.classList.toggle('focus');
-    press('expand',document.body.classList.contains('focus'));
+    press('expand', document.body.classList.contains('focus'));
   }
 
-  for (const [i,[name]] of rigs.entries()) {
+  for (const [i, [name]] of rigs.entries()) {
     core.load(fresh(i));
     const button = document.createElement('button');
     button.id = 'rig' + i;
-    button.innerHTML = miniature(core.sample(.075));
+    button.innerHTML = miniature(core.sample(0.075));
     button.append(name);
-    button.onclick = () => { if (state !== rigsState[i]) choose(i); };
+    button.onclick = () => {
+      if (state !== rigsState[i]) choose(i);
+    };
     el('rigs').append(button);
   }
-  const pct = n => Math.round(n*100) + '%';
-  for (const [id,label,min,max,step,format] of [
-    ['speed','Speed',.25,2,.05,n => n.toFixed(2)+'×'],
-    ['stride','Stride length',.5,1.2,.01,pct],
-    ['lift','Step height',.5,1.5,.01,pct],
-    ['action','Intensity',0,1,.01,pct],
+  const pct = (n) => Math.round(n * 100) + '%';
+  for (const [id, label, min, max, step, format] of [
+    ['speed', 'Speed', 0.25, 2, 0.05, (n) => n.toFixed(2) + '×'],
+    ['stride', 'Stride length', 0.5, 1.2, 0.01, pct],
+    ['lift', 'Step height', 0.5, 1.5, 0.01, pct],
+    ['action', 'Intensity', 0, 1, 0.01, pct],
   ]) {
-    ranges[id] = slider(id === 'action' ? 'effort' : 'settings',id,label,min,max,step,format,
-      (value,grouped) => commit({ ...state.take,[id]:value },grouped));
+    ranges[id] = slider(
+      id === 'action' ? 'effort' : 'settings',
+      id,
+      label,
+      min,
+      max,
+      step,
+      format,
+      (value, grouped) => commit({ ...state.take, [id]: value }, grouped),
+    );
   }
-  ['Roll · X','Pitch · Y','Yaw · Z'].forEach((name,axis) => {
-    rotation.push(slider('rotations','axis'+axis,name,-180,180,1,n => Math.round(n)+'°',
-      (angle,grouped) => key({ axis,angle },grouped)));
+  ['Roll · X', 'Pitch · Y', 'Yaw · Z'].forEach((name, axis) => {
+    rotation.push(
+      slider(
+        'rotations',
+        'axis' + axis,
+        name,
+        -180,
+        180,
+        1,
+        (n) => Math.round(n) + '°',
+        (angle, grouped) => key({ axis, angle }, grouped),
+      ),
+    );
   });
 
   el('undo').onclick = () => history(true);
   el('redo').onclick = () => history(false);
   el('motionTab').onclick = () => setPanel(false);
   el('poseTab').onclick = () => setPanel(true);
-  el('joint').onchange = e => setPanel(true,Number(e.target.value));
+  el('joint').onchange = (e) => setPanel(true, Number(e.target.value));
   el('reset').onclick = () => {
     commit(fresh(state.take.species));
     seek(0);
@@ -262,65 +311,82 @@ function start() {
   };
   el('addKey').onclick = () => key();
   el('removeKey').onclick = removeKey;
-  el('travel').onchange = e => commit({ ...state.take,travel:e.target.checked });
+  el('travel').onchange = (e) => commit({ ...state.take, travel: e.target.checked });
   el('walk').onclick = () => act(false);
   el('act').onclick = () => act(true);
-  el('acting').onchange = e => act(e.target.checked);
-  el('camera').onchange = e => view.fit(e.target.value);
+  el('acting').onchange = (e) => act(e.target.checked);
+  el('camera').onchange = (e) => view.fit(e.target.value);
   el('fit').onclick = () => view.fit();
   el('expand').onclick = focus;
   el('grid').onclick = () => {
     const enabled = el('grid').getAttribute('aria-pressed') !== 'true';
     view.grid(enabled);
-    press('grid',enabled);
+    press('grid', enabled);
   };
   el('bones').onclick = () => {
     thin = !thin;
-    press('bones',thin);
-    refresh({ rebuild:true });
+    press('bones', thin);
+    refresh({ rebuild: true });
   };
   el('play').onclick = () => {
-    if (playing) seek(currentStep());
-    else playback(true);
+    if (playing) {
+      seek(currentStep());
+      return;
+    }
+    phase = startPhase(phase, looping);
+    playback(true);
   };
-  el('loop').onclick = () => { looping = !looping; press('loop',looping); };
+  el('loop').onclick = () => {
+    looping = !looping;
+    press('loop', looping);
+  };
   el('home').onclick = () => seek(0);
-  el('prev').onclick = () => seek(currentStep()-1);
-  el('next').onclick = () => seek(currentStep()+1);
-  el('help').onclick = () => { playback(false); el('guide').showModal(); };
+  el('prev').onclick = () => seek(currentStep() - 1);
+  el('next').onclick = () => seek(currentStep() + 1);
+  el('help').onclick = () => {
+    playback(false);
+    el('guide').showModal();
+  };
   el('close').onclick = () => el('guide').close();
 
-  const filename = () => rigs[state.take.species][0].toLowerCase() +
-    (state.take.acting ? '-action' : '-walk');
+  const filename = () =>
+    rigs[state.take.species][0].toLowerCase() + (state.take.acting ? '-action' : '-walk');
   el('save').onclick = () => {
     const text = JSON.stringify(state.take);
-    download(filename()+'.af.json',new Blob([text],{ type:'application/json' }));
+    download(filename() + '.af.json', new Blob([text], { type: 'application/json' }));
     state.saved = text;
     updateHistory();
     notify('Editable take sent to Downloads.');
   };
   el('open').onclick = () => el('file').click();
-  el('file').onchange = async e => {
+  el('file').onchange = async (e) => {
     const file = e.target.files[0];
     e.target.value = '';
     if (!file) return;
     const revision = ++serial;
     try {
-      if (file.size > 128*1024) throw new Error('Take files must be smaller than 128 KB.');
+      if (file.size > 128 * 1024) throw new Error('Take files must be smaller than 128 KB.');
       const data = JSON.parse(await file.text());
-      if (revision !== serial) { notify('Take changed while opening. Try again.'); return; }
+      if (revision !== serial) {
+        notify('Take changed while opening. Try again.');
+        return;
+      }
       const loaded = core.load(data);
       playback(false);
-      choose(loaded.species,loaded);
+      choose(loaded.species, loaded);
       notify('Take opened. Undo restores the previous take for this rig.');
-    } catch (error) { notify(error instanceof SyntaxError ? 'Invalid project JSON.' : error.message); }
+    } catch (error) {
+      notify(error instanceof SyntaxError ? 'Invalid project JSON.' : error.message);
+    }
   };
   el('export').onclick = () => {
     try {
-      const bytes = bake(core,state.take);
-      download(filename()+'.glb',new Blob([bytes],{ type:'model/gltf-binary' }));
+      const bytes = bake(core, state.take);
+      download(filename() + '.glb', new Blob([bytes], { type: 'model/gltf-binary' }));
       notify('Baked one skeleton loop with 121 samples.');
-    } catch (error) { notify(error.message); }
+    } catch (error) {
+      notify(error.message);
+    }
   };
 
   let gesture;
@@ -328,74 +394,119 @@ function start() {
   // Intercept bone gestures before OrbitControls sees the pointer. A drag
   // owns the initial orientation and makes one undoable edit, however many
   // pointer events the browser delivers.
-  canvas.addEventListener('pointerdown',e => {
-    el('hover').hidden = true;
-    if (e.button !== 0 || !e.isPrimary || gesture || e.altKey) return;
-    const index = view.pick(e.clientX,e.clientY);
-    if (index === undefined) return;
-    e.stopImmediatePropagation();
-    canvas.setPointerCapture(e.pointerId);
-    setPanel(true,index);
-    gesture = { id:e.pointerId, x:e.clientX, y:e.clientY, grouped:false,
-      serial, step:currentStep(), joint:index,
-      move:view.drag(index,e,core.sample(phase),i => core.angles(i,phase)) };
-  },true);
-  canvas.addEventListener('lostpointercapture',e => {
+  canvas.addEventListener(
+    'pointerdown',
+    (e) => {
+      el('hover').hidden = true;
+      if (e.button !== 0 || !e.isPrimary || gesture || e.altKey) return;
+      const index = view.pick(e.clientX, e.clientY);
+      if (index === undefined) return;
+      e.stopImmediatePropagation();
+      canvas.setPointerCapture(e.pointerId);
+      setPanel(true, index);
+      gesture = {
+        id: e.pointerId,
+        x: e.clientX,
+        y: e.clientY,
+        grouped: false,
+        serial,
+        step: currentStep(),
+        joint: index,
+        move: view.drag(index, e, core.sample(phase), (i) => core.angles(i, phase)),
+      };
+    },
+    true,
+  );
+  canvas.addEventListener('lostpointercapture', (e) => {
     if (gesture?.id !== e.pointerId) return;
     gesture = null;
-    if (document.body.classList.contains('focus')) focus();
   });
-  canvas.addEventListener('pointermove',e => {
+  canvas.addEventListener('pointermove', (e) => {
     if (e.pointerId === gesture?.id) {
-      if (serial !== gesture.serial || currentStep() !== gesture.step ||
-          selected !== gesture.joint || !posing || playing) return;
-      if (!gesture.grouped && Math.hypot(e.clientX-gesture.x,e.clientY-gesture.y) < 4) return;
-      gesture.grouped = key({degrees:gesture.move(e.clientX,e.clientY)},gesture.grouped);
+      if (
+        serial !== gesture.serial ||
+        currentStep() !== gesture.step ||
+        selected !== gesture.joint ||
+        !posing ||
+        playing
+      )
+        return;
+      if (!gesture.grouped && Math.hypot(e.clientX - gesture.x, e.clientY - gesture.y) < 4) return;
+      gesture.grouped = key({ degrees: gesture.move(e.clientX, e.clientY) }, gesture.grouped);
       gesture.serial = serial;
       return;
     }
     if (e.buttons) return;
-    const index = view.pick(e.clientX,e.clientY);
+    const index = view.pick(e.clientX, e.clientY);
     const tag = el('hover');
     tag.hidden = index === undefined;
     canvas.style.cursor = tag.hidden ? 'grab' : 'move';
     if (tag.hidden) return;
     tag.textContent = frames[0].joints[index].name;
-    tag.style.left = Math.min(e.offsetX + 12,canvas.clientWidth-115)+'px';
-    tag.style.top = Math.max(5,e.offsetY - 31)+'px';
+    tag.style.left = Math.min(e.offsetX + 12, canvas.clientWidth - 115) + 'px';
+    tag.style.top = Math.max(5, e.offsetY - 31) + 'px';
   });
-  canvas.addEventListener('pointerleave',() => { el('hover').hidden = true; });
-  window.addEventListener('keydown',e => {
+  canvas.addEventListener('pointerleave', () => {
+    el('hover').hidden = true;
+  });
+  window.addEventListener('keydown', (e) => {
     if (el('guide').open || e.altKey) return;
     const k = e.key.toLowerCase();
-    if (!e.ctrlKey && !e.metaKey && e.target.matches('input,select') &&
-        (k.startsWith('arrow') || ['home','end',' '].includes(k))) return;
-    const bindings = e.ctrlKey || e.metaKey ? {
-      s:'save',o:'open',z:e.shiftKey?'redo':'undo',y:'redo',
-    } : {
-      ' ':'play',home:'home',arrowleft:'prev',arrowright:'next',f:'fit',v:'expand',
-      k:'addKey',delete:'removeKey','?':'help',escape:document.body.classList.contains('focus')?'expand':'motionTab',
-    };
-    const id = Object.hasOwn(bindings,k) && bindings[k];
-    if (id) { e.preventDefault(); el(id).click(); }
+    if (
+      !e.ctrlKey &&
+      !e.metaKey &&
+      e.target.matches('input,select') &&
+      (k.startsWith('arrow') || ['home', 'end', ' '].includes(k))
+    )
+      return;
+    const bindings =
+      e.ctrlKey || e.metaKey
+        ? {
+            s: 'save',
+            o: 'open',
+            z: e.shiftKey ? 'redo' : 'undo',
+            y: 'redo',
+          }
+        : {
+            ' ': 'play',
+            home: 'home',
+            arrowleft: 'prev',
+            arrowright: 'next',
+            f: 'fit',
+            v: 'expand',
+            k: 'addKey',
+            delete: 'removeKey',
+            '?': 'help',
+            escape: document.body.classList.contains('focus') ? 'expand' : 'motionTab',
+          };
+    const id = Object.hasOwn(bindings, k) && bindings[k];
+    if (id) {
+      e.preventDefault();
+      el(id).click();
+    }
   });
-  window.addEventListener('beforeunload',e => {
-    if (rigsState.some(changed)) { e.preventDefault(); e.returnValue = true; }
+  window.addEventListener('beforeunload', (e) => {
+    if (rigsState.some(changed)) {
+      e.preventDefault();
+      e.returnValue = true;
+    }
   });
-  window.addEventListener('pagehide',e => { if (!e.persisted) view.dispose(); });
-  document.addEventListener('visibilitychange',() => { last = performance.now(); });
+  window.addEventListener('pagehide', (e) => {
+    if (!e.persisted) view.dispose();
+  });
+  document.addEventListener('visibilitychange', () => {
+    last = performance.now();
+  });
   initializeTimeline(seek);
   choose(0);
   playback(false);
   function animate(now) {
     if (playing) {
-      phase += Math.min(.1,Math.max(0,(now-last)/1000))/seconds;
-      if (phase >= 1 && !looping) seek(steps-1);
-      else {
-        if (phase >= 1) walked = view.wrapGrid(walked + frames[0].travel);
-        phase %= 1;
-        show();
-      }
+      const next = advancePhase(phase, (now - last) / 1000, seconds, looping);
+      if (next.wrapped) walked = view.wrapGrid(walked + frames[0].travel);
+      if (next.ended) playback(false);
+      phase = next.phase;
+      show();
     }
     last = now;
     view.render();
@@ -404,9 +515,11 @@ function start() {
   requestAnimationFrame(animate);
 }
 
-try { start(); }
-catch (error) {
+try {
+  start();
+} catch (error) {
   el('fatal').hidden = false;
-  el('fatal').textContent = 'Studio could not start. Use a browser with WebGL 2 and WebAssembly. ' + error.message;
+  el('fatal').textContent =
+    'Studio could not start. Use a browser with WebGL 2 and WebAssembly. ' + error.message;
   console.error(error);
 }

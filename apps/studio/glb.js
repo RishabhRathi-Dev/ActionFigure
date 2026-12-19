@@ -4,14 +4,26 @@ import { rigs, steps } from './core.js';
 // Pick a single roll reference over the whole clip. A per-frame choice can
 // flip a bone as it crosses a principal axis, even if its tip moves smoothly.
 function orientations(directions) {
-  const candidates = [[0,0,1], [1,0,0], [0,1,0], [1,1,1], [1,-1,1], [-1,1,1], [1,1,-1]];
-  let best = -1, pole;
+  const candidates = [
+    [0, 0, 1],
+    [1, 0, 0],
+    [0, 1, 0],
+    [1, 1, 1],
+    [1, -1, 1],
+    [-1, 1, 1],
+    [1, 1, -1],
+  ];
+  let best = -1,
+    pole;
   for (const basis of candidates) {
     const v = new Vector3(...basis).normalize();
-    const score = Math.min(...directions.map(d => 1 - Math.abs(d.dot(v))));
-    if (score > best) { best = score; pole = v; }
+    const score = Math.min(...directions.map((d) => 1 - Math.abs(d.dot(v))));
+    if (score > best) {
+      best = score;
+      pole = v;
+    }
   }
-  return directions.map(y => {
+  return directions.map((y) => {
     const x = new Vector3().crossVectors(y, pole).normalize();
     const z = new Vector3().crossVectors(x, y);
     return new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(x, y, z)).normalize();
@@ -23,9 +35,11 @@ export function bake(core, take) {
   const frames = Array.from({ length: steps + 1 }, (_, i) => core.sample(i / steps));
   const rig = frames[0];
   const seconds = rig.duration / take.speed;
-  const nodes = rig.joints.map(j => ({ name: j.name }));
+  const nodes = rig.joints.map((j) => ({ name: j.name }));
   if (rig.prop) nodes.push({ name: 'Prop ' + rigs[take.species][1], extras: { length: rig.prop.length } });
-  const blocks = [], bufferViews = [], accessors = [];
+  const blocks = [],
+    bufferViews = [],
+    accessors = [];
   let byteLength = 0;
   function store(samples, type, bounds = {}) {
     const values = new Float32Array(samples.flat());
@@ -38,9 +52,14 @@ export function bake(core, take) {
     return id;
   }
 
-  const times = store(frames.map((_, i) => i * seconds / steps), 'SCALAR',
-    { min: [0], max: [Math.fround(seconds)] });
-  const samplers = [], channels = [], world = [];
+  const times = store(
+    frames.map((_, i) => (i * seconds) / steps),
+    'SCALAR',
+    { min: [0], max: [Math.fround(seconds)] },
+  );
+  const samplers = [],
+    channels = [],
+    world = [];
   nodes.forEach((node, index) => {
     const prop = index === rig.joints.length;
     const parent = prop ? rig.prop.joint : rig.joints[index].parent;
@@ -49,12 +68,15 @@ export function bake(core, take) {
       if (prop) return new Vector3();
       const p = frame.joints[index].p.clone();
       if (parent >= 0) p.sub(frame.joints[parent].p);
-      else if (take.travel) p.x += frame.travel * t / steps;
+      else if (take.travel) p.x += (frame.travel * t) / steps;
       return p;
     });
-    world[index] = parent < 0 ? frames.map(() => new Quaternion()) :
-      orientations(prop ? frames.map(f => f.prop.axis) : offsets.map(p => p.clone().normalize()));
-    const positions = [], rotations = [];
+    world[index] =
+      parent < 0
+        ? frames.map(() => new Quaternion())
+        : orientations(prop ? frames.map((f) => f.prop.axis) : offsets.map((p) => p.clone().normalize()));
+    const positions = [],
+      rotations = [];
     let previous;
     frames.forEach((_, t) => {
       const inverse = parent < 0 ? new Quaternion() : world[parent][t].clone().invert();
@@ -66,16 +88,26 @@ export function bake(core, take) {
     });
     node.translation = positions[0];
     node.rotation = rotations[0];
-    for (const [path, samples, type] of [['translation', positions, 'VEC3'], ['rotation', rotations, 'VEC4']]) {
+    for (const [path, samples, type] of [
+      ['translation', positions, 'VEC3'],
+      ['rotation', rotations, 'VEC4'],
+    ]) {
       channels.push({ sampler: samplers.length, target: { node: index, path } });
       samplers.push({ input: times, output: store(samples, type), interpolation: 'LINEAR' });
     }
   });
 
   const name = rigs[take.species][0] + ' · ' + (take.acting ? rigs[take.species][2] : 'Walk');
-  const json = { asset: { version: '2.0', generator: 'ActionFigure Studio' }, scene: 0,
-    scenes: [{ nodes: [0] }], nodes, buffers: [{ byteLength }], bufferViews, accessors,
-    animations: [{ name, channels, samplers }] };
+  const json = {
+    asset: { version: '2.0', generator: 'ActionFigure Studio' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes,
+    buffers: [{ byteLength }],
+    bufferViews,
+    accessors,
+    animations: [{ name, channels, samplers }],
+  };
   const encoded = new TextEncoder().encode(JSON.stringify(json));
   const padded = Math.ceil(encoded.length / 4) * 4;
   const result = new Uint8Array(28 + padded + byteLength);
