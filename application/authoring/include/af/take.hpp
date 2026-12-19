@@ -1,0 +1,29 @@
+#pragma once
+
+#include <af/model.hpp>
+#include <span>
+
+namespace af {
+
+inline constexpr int steps = 120;
+inline constexpr std::size_t max_keys = 256;
+
+struct Key {
+    int joint{};
+    int step{}; // 0..119. The closing sample is the start of the next loop.
+    Vec3 degrees{}; // additive X, Y, Z rotations about the parent joint
+};
+
+// A Take owns its keys. It never stores views into editor or adapter memory.
+class Take {
+public:
+    [[nodiscard]] bool replace(Controls settings, std::span<const Key> keys) noexcept;
+    [[nodiscard]] bool evaluate(double phase, Pose& out) const noexcept;
+    [[nodiscard]] Vec3 angles(int joint, double phase) const noexcept;
+
+private:
+    Controls settings_{};
+    std::array<Key, max_keys> keys_{};
+    std::size_t count_{};
+};
+} // namespace af

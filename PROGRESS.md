@@ -18,6 +18,13 @@ The design references in `docs/physics-animation` are preserved as supplied.
 ## 2. Procedural walks and acting
 
 - Added six rigs and gait schedules, pole-directed leg IK, contact markers, free arm and tail motion and attached gestures. The poses are authored kinematics. They do not predict balance or friction.
-- Review caught an unreachable leg during a long human stride at phase 0.1375. Adjusted the proportions and rechecked the parameter range. The development sweep sampled 1,022,400 human poses and 432,000 animal poses.
+- Review caught an unreachable leg during a long human stride at phase 0.1375. Lowered the pelvis slightly at long strides and rechecked the parameter range. The development sweep sampled 1,022,400 human poses and 432,000 animal poses.
 - Release and AddressSanitizer CTest passed. Automated checks cover every requested walk, gesture versus carrying, stride and lift extremes, loop closure, attachment, invalid input, bone lengths and footfalls. Largest integrated default stance slip was 1.23e-14 m or less. Grip excursions measured 0.315–1.063 m.
 - Verified the first SHA-256 push to main.
+
+## 3. Authoring, batch jobs and the loaded-arm runtime
+
+- Added looped pose keys with bounded storage and transactional validation. Edits pivot around the parent, propagate down the hierarchy, rotate held props and release displaced contact flags. Invalid revisions leave the previous take intact.
+- Added the CSV CLI and bounded AF1 worker with revision checks. Reviewed view lifetimes, counted input, output failure and request bounds.
+- Implemented the isolated chapter 47 arm step and single-writer runtime. At the reference load the free wrist rate was −0.28044 rad/s and shelf-supported rate was +0.04530 rad/s. The step reports capacity shortfall independently of marker error.
+- Five native suites passed in both Release and AddressSanitizer builds, including replay, slip, failed step rollback, timing, key ownership, malformed jobs and all 12 motion cases.

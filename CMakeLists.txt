@@ -41,6 +41,27 @@ target_link_libraries(af_kinematics PUBLIC af_model af_math)
 af_library(planning core/planning core/planning/src/profile.cpp core/planning/src/motion.cpp)
 target_link_libraries(af_planning PUBLIC af_model PRIVATE af_kinematics af_math)
 
+af_library(authoring application/authoring application/authoring/src/take.cpp)
+target_link_libraries(af_authoring PUBLIC af_model PRIVATE af_planning)
+
+af_library(simulation core/simulation core/simulation/src/arm.cpp)
+target_link_libraries(af_simulation PUBLIC af_model)
+
+af_library(runtime application/runtime application/runtime/src/runtime.cpp)
+target_link_libraries(af_runtime PUBLIC af_model PRIVATE af_simulation)
+
+af_library(worker adapters/worker adapters/worker/src/worker.cpp)
+target_link_libraries(af_worker PUBLIC af_model PRIVATE af_planning)
+
+function(af_app name dir dependency)
+    add_executable(${name} apps/${dir}/main.cpp)
+    af_target(${name})
+    target_link_libraries(${name} PRIVATE ${dependency})
+endfunction()
+
+af_app(actionfigure cli af_worker)
+af_app(actionfigure-worker worker af_worker)
+
 if(BUILD_TESTING)
     function(af_test name)
         add_executable(af_${name}_tests tests/${name}.cpp)
@@ -50,4 +71,7 @@ if(BUILD_TESTING)
     endfunction()
     af_test(profile af_planning af_kinematics)
     af_test(motion af_planning af_kinematics)
+    af_test(authoring af_authoring)
+    af_test(runtime af_runtime af_simulation)
+    af_test(worker af_worker)
 endif()
