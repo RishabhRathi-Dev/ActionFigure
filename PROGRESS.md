@@ -74,3 +74,10 @@ The design references in `docs/physics-animation` are preserved as supplied.
 
 - Added a second Blender command for direct local AF1 jobs. A one-shot child receives a bounded request through a pipe. Revision, sample count, hierarchy, tick order, length and attachment checks run before scene writes. The watchdog has no Blender access and joins before returning.
 - Rebuilt the add-on ZIP and tested it with Blender 4.5.3 and the Release worker. All 12 direct takes matched corresponding GLB endpoints within 0.004 mm. The test also covered travel at maximum stride, failed jobs, malformed or excessive data, and stale revisions. Bone roll is computed separately in this route.
+
+## 12. Local delivery
+
+- Rebuilt Release and AddressSanitizer and reran all seven tests in each configuration. Rebuilt the WebAssembly bundle, passed all 18 Node tests, and generated 12 example GLBs.
+- Ran the packaged Blender importer and local worker together in a factory session with scripted auto-execution disabled. All 12 clips passed through each route. The intentional stale-reply test produced its expected rejection without modifying the scene.
+- Packaged the standalone editor, sample .blend, add-on, example GLBs, three Windows command-line tools and usage notes. Checked all 23 ZIP entries and compared the packaged files byte-for-byte with their local sources.
+- The editor and sources are tracked. Local build products, downloaded SDKs and the Windows ZIP remain outside Git. The supplied design files are unchanged.
