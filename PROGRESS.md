@@ -53,3 +53,8 @@ The design references in `docs/physics-animation` are preserved as supplied.
 - Built an offline, single-file 3D editor with an immediately visible human rig, six selectable rigs, walk and prop presets, motion sliders, looping transport, leg contact strips, bone selection, keyed rotation, undo and redo.
 - Reviewed material and geometry reuse, scene teardown, bounded history, versioned JSON validation and rejection of obsolete file reads. The browser test caught squeezed buttons in the rig list. Corrected the selector and inspected all six views.
 - Chrome completed all 12 animation downloads and validation, playback and timeline checks, save and restore, invalid import rejection, key insertion and deletion, undo and redo, focus mode and responsive layout checks.
+
+## 8. Direct manipulation and packaged replay
+
+- Added pointer posing in the camera plane. The editor rotates a fixed-length branch and records a single undoable key per drag. The test grabbed the near upper arm, dragged it, verified a nonzero saved angle and restored the original with one Undo. The grid now carries its offset across repeated in-place loops.
+- Reviewed Godot instance ownership and tick scheduling. Built and ran a native Godot 4.4.1 GDExtension and exported Windows release. Each accepted 72 ticks at 240 Hz with live force changes and rejected 288 invalid calls, matching a separate control instance.

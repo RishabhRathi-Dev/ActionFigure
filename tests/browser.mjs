@@ -34,6 +34,18 @@ try {
   await capture('start');
   assert.equal(await page.locator('#fatal').isVisible(),false, await text('fatal'));
   assert.equal(await text('takeName'),'Human / Walk cycle');
+  // Drag the near upper arm in the default projection.
+  await page.mouse.move(662,320);
+  assert.equal(await text('hover'),'Right elbow');
+  await page.mouse.down();
+  await page.mouse.move(610,286,{ steps:5 });
+  await page.mouse.up();
+  assert.equal(await text('keyCount'),'1');
+  const dragged = JSON.parse((await download('save')).toString());
+  assert.ok(dragged.keys[0].degrees.some(Math.abs));
+  await click('undo');
+  assert.equal(await text('keyCount'),'0');
+  await click('motionTab');
   await click('play');
   await page.waitForFunction(() => document.querySelector('#step').textContent !== '006');
   await click('play');

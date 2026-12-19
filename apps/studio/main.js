@@ -50,7 +50,7 @@ function start() {
   let state = rigsState[0];
   let phase = .05, playing = false, looping = true, thin = false;
   let selected = 1, posing = false, frames = [], seconds = 1;
-  let last = performance.now(), serial = 0;
+  let last = performance.now(), serial = 0, walked = 0;
   const ranges = {}, rotation = [];
   const currentStep = () => Math.min(steps-1, Math.floor(phase*steps+1e-7));
   const changed = s => s.saved !== JSON.stringify(s.take);
@@ -89,7 +89,7 @@ function start() {
   function show() {
     const t = state.take;
     const pose = core.sample(phase);
-    view.pose(pose,phase,t.travel,posing ? selected : -1);
+    view.pose(pose,phase,t.travel,posing ? selected : -1,walked);
     showTime(phase,seconds);
     updateKeys();
   }
@@ -196,6 +196,7 @@ function start() {
     }
     core.load(state.take);
     phase = loaded ? 0 : .05;
+    walked = 0;
     selected = 1;
     posing = false;
     refresh({ rebuild:true,fit:true,resetCamera:true });
@@ -205,8 +206,8 @@ function start() {
     if (!posing) setPanel(true);
     seek(currentStep());
     const t = state.take;
-    const degrees = core.angles(selected,phase);
-    if (change) degrees[change.axis] = change.angle;
+    const degrees = change?.degrees || core.angles(selected,phase);
+    if (change?.axis !== undefined) degrees[change.axis] = change.angle;
     const keys = t.keys.filter(k => !keyHere(k));
     keys.push({ joint:selected, step:currentStep(), degrees });
     return commit({ ...t,keys },grouped);
@@ -322,25 +323,42 @@ function start() {
     } catch (error) { notify(error.message); }
   };
 
-  let down;
+  let gesture;
   const canvas = el('view');
+  // Intercept bone gestures before OrbitControls sees the pointer. A drag
+  // owns the initial orientation and makes one undoable edit, however many
+  // pointer events the browser delivers.
   canvas.addEventListener('pointerdown',e => {
-    down = e.button === 0 ? [e.clientX,e.clientY] : null;
     el('hover').hidden = true;
-  });
-  canvas.addEventListener('pointerup',e => {
-    if (!down || Math.hypot(e.clientX-down[0],e.clientY-down[1]) > 4) return;
+    if (e.button !== 0 || !e.isPrimary || gesture || e.altKey) return;
     const index = view.pick(e.clientX,e.clientY);
-    if (index !== undefined) {
-      if (document.body.classList.contains('focus')) focus();
-      setPanel(true,index);
-    }
+    if (index === undefined) return;
+    e.stopImmediatePropagation();
+    canvas.setPointerCapture(e.pointerId);
+    setPanel(true,index);
+    gesture = { id:e.pointerId, x:e.clientX, y:e.clientY, grouped:false,
+      serial, step:currentStep(), joint:index,
+      move:view.drag(index,e,core.sample(phase),i => core.angles(i,phase)) };
+  },true);
+  canvas.addEventListener('lostpointercapture',e => {
+    if (gesture?.id !== e.pointerId) return;
+    gesture = null;
+    if (document.body.classList.contains('focus')) focus();
   });
   canvas.addEventListener('pointermove',e => {
+    if (e.pointerId === gesture?.id) {
+      if (serial !== gesture.serial || currentStep() !== gesture.step ||
+          selected !== gesture.joint || !posing || playing) return;
+      if (!gesture.grouped && Math.hypot(e.clientX-gesture.x,e.clientY-gesture.y) < 4) return;
+      gesture.grouped = key({degrees:gesture.move(e.clientX,e.clientY)},gesture.grouped);
+      gesture.serial = serial;
+      return;
+    }
     if (e.buttons) return;
     const index = view.pick(e.clientX,e.clientY);
     const tag = el('hover');
     tag.hidden = index === undefined;
+    canvas.style.cursor = tag.hidden ? 'grab' : 'move';
     if (tag.hidden) return;
     tag.textContent = frames[0].joints[index].name;
     tag.style.left = Math.min(e.offsetX + 12,canvas.clientWidth-115)+'px';
@@ -373,7 +391,11 @@ function start() {
     if (playing) {
       phase += Math.min(.1,Math.max(0,(now-last)/1000))/seconds;
       if (phase >= 1 && !looping) seek(steps-1);
-      else { phase %= 1; show(); }
+      else {
+        if (phase >= 1) walked = view.wrapGrid(walked + frames[0].travel);
+        phase %= 1;
+        show();
+      }
     }
     last = now;
     view.render();

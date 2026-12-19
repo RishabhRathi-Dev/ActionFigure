@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Shapes, makeProp } from './shapes.js';
+import { beginDrag } from './drag.js';
 
 const up = new T.Vector3(0, 1, 0);
 const white = '#ececf3', graphite = '#34394b', purple = '#ae91ff';
@@ -248,17 +249,26 @@ export class Viewport {
   }
 
   grid(value) { this.#grid.visible = value; this.#dirty = true; }
+  drag(index, start, pose, angles) {
+    return beginDrag(this.#camera,this.#renderer.domElement.getBoundingClientRect(),
+      pose,this.#figure.position.x,index,start,angles);
+  }
+
   pick(x,y) {
     const rect = this.#renderer.domElement.getBoundingClientRect();
     this.#ray.setFromCamera(new T.Vector2((x-rect.left)*2/rect.width-1,1-(y-rect.top)*2/rect.height),this.#camera);
     return this.#ray.intersectObjects(this.#pickable,true)[0]?.object.userData.bone;
   }
 
-  pose(pose, phase, travel, selected) {
+  wrapGrid(distance) {
+    return distance % (5*this.#grid.material.uniforms.scale.value);
+  }
+
+  pose(pose, phase, travel, selected, walked) {
     const { joints, prop } = pose;
     const dx = pose.travel * phase;
     this.#figure.position.x = travel ? dx : 0;
-    this.#grid.material.uniforms.shift.value = travel ? 0 : dx;
+    this.#grid.material.uniforms.shift.value = travel ? 0 : dx + walked;
     this.#shadow.position.x = this.#figure.position.x + (joints[0].p.x + joints[2].p.x)*.5;
     joints.forEach((j,i) => this.#nodes[i].update(j,joints[j.parent],selected === i,joints[this.#look]));
     if (prop) {
