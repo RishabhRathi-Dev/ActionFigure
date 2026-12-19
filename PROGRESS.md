@@ -28,3 +28,10 @@ The design references in `docs/physics-animation` are preserved as supplied.
 - Added the CSV CLI and bounded AF1 worker with revision checks. Reviewed view lifetimes, counted input, output failure and request bounds.
 - Implemented the isolated chapter 47 arm step and single-writer runtime. At the reference load the free wrist rate was −0.28044 rad/s and shelf-supported rate was +0.04530 rad/s. The step reports capacity shortfall independently of marker error.
 - Five native suites passed in both Release and AddressSanitizer builds, including replay, slip, failed step rollback, timing, key ownership, malformed jobs and all 12 motion cases.
+
+## 4. Studio adapter and export verification
+
+- Compiled the same take evaluator for WebAssembly without host imports. Bounded the edit staging area and latched overflow rejection. Project loads copy recognized fields only and commit after complete validation.
+- Implemented glTF 2.0 binary export with 121 local samples, continuous quaternion signs, optional forward translation and an oriented prop socket. The preview geometry stays in Studio.
+- Fifteen Node tests passed, including native CSV parity, malformed projects, all 12 cases and a keyed clip. The independent glTF validator found no errors or warnings. Playback checks covered 1,573 key samples and 1,560 midpoints.
+- Built the runtime-only arm diagnostic CLI. Verified default shelf versus unsupported trials, release, friction changes, substep refinement and rejection of malformed arguments.
