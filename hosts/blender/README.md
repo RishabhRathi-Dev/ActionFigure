@@ -18,6 +18,17 @@ Each scene has a separate armature, an editable Action and a camera fitted to th
 
 Each sample is keyed at the scene's frame rate, including subframes. The scene frame range, frame rate and existing Actions are preserved. The root follows the exported travel setting. One Studio metre becomes one Blender unit.
 
+## Create a take directly in Blender
+
+The optional **File → Import → ActionFigure Worker Take** command runs a local executable. Select only the trusted `actionfigure-worker.exe` from your own build or distribution. The Windows Release build places it in `build/native/Release`. The GLB importer works independently and never runs a worker.
+
+1. In **Object Mode**, place the playhead at the first frame and open **ActionFigure Worker Take**.
+2. Select the worker using its absolute file path. In the file browser options, select a rig, stride, foot lift and forward travel.
+3. Enable **Hold and act with prop** for the rig's gesture. Set strength to zero for a carry or one for the full action.
+4. Choose **Run ActionFigure Worker**. A successful job creates a fresh armature and Action with 121 keys per track.
+
+Each command starts one process without a shell. Blender waits for the response with an eight-second worker timeout and a 4 MiB reply limit. The importer checks the job revision, frame order, skeleton, numeric ranges and attachment before baking. AF1 supplies joint positions and prop directions. The adapter chooses bone roll consistently over one cycle, so roll can differ from the GLB route.
+
 ## What transfers
 
 The add-on reads Studio's animation-only GLB format. Each named segment becomes a bone from the parent joint to its endpoint. The pelvis is a short root control. A held prop becomes a bone at the grip with the exported direction and length. The first pose defines the rest pose.
@@ -35,7 +46,10 @@ python scripts/pack-blender.py
 node scripts/examples.mjs build/blender-examples
 $clips = (Get-ChildItem -Path build/blender-examples -Filter *.glb).FullName
 blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python hosts/blender/test_import.py -- $clips
+blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python hosts/blender/test_import.py -- $clips --worker build/native/Release/actionfigure-worker.exe
 blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/build-blender.py -- build/blender-examples
 ```
 
-The test loads the ZIP in a factory session. It checks every evaluated bone head, tail and roll against the GLB hierarchy at every exported key, with a position tolerance of 0.1 mm. It also checks repeated import, preservation of an existing Action, malformed input and cleanup after a failed bake. The last command regenerates `out/ActionFigure.blend`. Save your edits under another name first.
+The test loads the ZIP in a factory session. It checks every evaluated bone head, tail and roll against the GLB hierarchy at every exported key, with a position tolerance of 0.1 mm. It also checks repeated import, preservation of an existing Action, malformed input and cleanup after a failed bake.
+
+The optional `--worker` run requires the native build. It also compares direct worker endpoints with the GLB samples, exercises travel and rejects stale or oversized responses. A deliberately stale reply produces an expected error report during this test. The last command regenerates `out/ActionFigure.blend`. Save your edits under another name first.

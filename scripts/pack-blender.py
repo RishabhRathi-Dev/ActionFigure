@@ -1,4 +1,4 @@
-"""Create a self-contained Blender add-on ZIP from the two Python sources."""
+"""Create a self-contained Blender add-on ZIP from the Python sources."""
 
 from pathlib import Path
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
@@ -11,7 +11,7 @@ ARCHIVE = ROOT / "out" / "ActionFigure-Blender.zip"
 def main():
     ARCHIVE.parent.mkdir(parents=True, exist_ok=True)
     files = []
-    for name in ("__init__.py", "reader.py"):
+    for name in ("__init__.py", "reader.py", "worker.py"):
         path = MODULE / name
         code = path.read_text(encoding="utf-8").replace("\r\n", "\n")
         compile(code, str(path), "exec")

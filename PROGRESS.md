@@ -69,3 +69,8 @@ The design references in `docs/physics-animation` are preserved as supplied.
 - Fixed one-shot replay from the final step, keyboard key insertion after leaving Pose, focus-mode drag persistence, and touch access to Undo. Chose the equivalent Euler representation nearest the original key so small drags at a large pitch avoid unwanted half-turns.
 - Front view could put a traveling crocodile behind the camera. A new projection test also caught clipping in a wide cheetah view. Camera fitting now accounts for the depth of all eight bounds corners.
 - Rebuilt Studio and passed 18 Node tests including all four camera modes at three aspect ratios, a 140-degree elbow drag and replay across the loop seam. Formatting checks passed. The Chrome workflow ran before these last refinements. The in-app browser does not accept local file URLs.
+
+## 11. Blender worker jobs
+
+- Added a second Blender command for direct local AF1 jobs. A one-shot child receives a bounded request through a pipe. Revision, sample count, hierarchy, tick order, length and attachment checks run before scene writes. The watchdog has no Blender access and joins before returning.
+- Rebuilt the add-on ZIP and tested it with Blender 4.5.3 and the Release worker. All 12 direct takes matched corresponding GLB endpoints within 0.004 mm. The test also covered travel at maximum stride, failed jobs, malformed or excessive data, and stale revisions. Bone roll is computed separately in this route.

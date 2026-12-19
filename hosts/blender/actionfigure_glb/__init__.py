@@ -3,7 +3,7 @@
 bl_info = {
     "name": "ActionFigure Studio",
     "author": "ActionFigure",
-    "version": (0, 1, 0),
+    "version": (0, 2, 0),
     "blender": (4, 5, 0),
     "location": "File > Import > ActionFigure Studio (.glb)",
     "description": "Bake a standalone ActionFigure clip onto a new editable armature",
@@ -15,10 +15,11 @@ from pathlib import Path
 from struct import pack, unpack
 
 import bpy
-from bpy.props import StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, StringProperty
 from bpy_extras.io_utils import ImportHelper
 from mathutils import Matrix, Quaternion
 
+from . import worker
 from .reader import read_clip
 
 
@@ -114,21 +115,19 @@ def _animate(rig, action, tracks, frames, poses):
     animation.action_slot = slot
 
 
-def import_take(context, path):
+def _bake(context, title, tracks, times, lengths, poses):
     if context.mode != "OBJECT":
         raise ValueError("Switch to Object Mode before importing")
-    clip = read_clip(path)
-    lengths, poses = _poses(clip)
     scene = context.scene
     fps = scene.render.fps / scene.render.fps_base
-    frames = [scene.frame_current + t * fps for t in clip.times]
+    frames = [scene.frame_current + t * fps for t in times]
     # Blender stores frame coordinates as floats. Avoid merging adjacent samples
     # when importing a short, densely keyed clip far from the timeline origin.
     rounded = [unpack("f", pack("f", frame))[0] for frame in frames]
     if frames[-1] > 1048574 or any(b - a < 0.001 for a, b in zip(rounded, rounded[1:])):
         raise ValueError("Keys exceed the supported frame range or precision")
 
-    name = "AF " + Path(path).stem[:40]
+    name = "AF " + title[:40]
     selected = tuple(context.selected_objects)
     active = context.view_layer.objects.active
     data = bpy.data.armatures.new(name)
@@ -140,9 +139,9 @@ def import_take(context, path):
             obj.select_set(False)
         rig.select_set(True)
         context.view_layer.objects.active = rig
-        _build_rest(data, clip.tracks, lengths, poses[0])
+        _build_rest(data, tracks, lengths, poses[0])
         action = bpy.data.actions.new(name)
-        _animate(rig, action, clip.tracks, frames, poses)
+        _animate(rig, action, tracks, frames, poses)
         rig.show_in_front = True
         context.view_layer.update()
         return rig
@@ -157,6 +156,54 @@ def import_take(context, path):
             obj.select_set(True)
         context.view_layer.objects.active = active
         raise
+
+
+def import_take(context, path):
+    clip = read_clip(path)
+    return _bake(context, Path(path).stem, clip.tracks, clip.times, *_poses(clip))
+
+
+class IMPORT_OT_actionfigure_worker(bpy.types.Operator, ImportHelper):
+    bl_idname = "import_scene.actionfigure_worker"
+    bl_label = "Run ActionFigure Worker"
+    bl_description = "Run a trusted local ActionFigure executable and bake a new take"
+    bl_options = {"UNDO"}
+    filter_glob: StringProperty(default="actionfigure-worker;actionfigure-worker.exe", options={"HIDDEN"})
+    relative_path: BoolProperty(default=False, options={"HIDDEN"})
+    species: EnumProperty(name="Rig", items=[(s, s.title(), "") for s in worker.RIGS])
+    acting: BoolProperty(name="Hold and act with prop")
+    stride: FloatProperty(name="Stride", default=1, min=0.5, max=1.2)
+    lift: FloatProperty(name="Foot lift", default=1, min=0.5, max=1.5)
+    action: FloatProperty(name="Gesture strength", default=1, min=0, max=1)
+    travel: BoolProperty(name="Forward travel")
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == "OBJECT"
+
+    def draw(self, context):
+        self.layout.label(text="Select a trusted worker executable", icon="INFO")
+        self.layout.prop(self, "species")
+        self.layout.prop(self, "stride")
+        self.layout.prop(self, "lift")
+        self.layout.prop(self, "travel")
+        self.layout.prop(self, "acting")
+        if self.acting:
+            self.layout.prop(self, "action")
+
+    def execute(self, context):
+        title = self.species.title() + (" action" if self.acting else " walk")
+        try:
+            # Blender stores float properties in single precision, including the 1.2 bound.
+            result = worker.evaluate(self.filepath, self.species, self.acting, round(self.stride, 6),
+                                     self.lift, self.action, self.travel)
+            rig = _bake(context, title, *result)
+        except (ValueError, RuntimeError, OSError) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        start, end = rig.animation_data.action.frame_range
+        self.report({"INFO"}, f"Imported {rig.name} on frames {start:g} to {end:g}")
+        return {"FINISHED"}
 
 
 class IMPORT_OT_actionfigure(bpy.types.Operator, ImportHelper):
@@ -179,13 +226,16 @@ class IMPORT_OT_actionfigure(bpy.types.Operator, ImportHelper):
 
 def _import_menu(self, context):
     self.layout.operator(IMPORT_OT_actionfigure.bl_idname, text="ActionFigure Studio (.glb)")
+    self.layout.operator(IMPORT_OT_actionfigure_worker.bl_idname, text="ActionFigure Worker Take")
 
 
 def register():
     bpy.utils.register_class(IMPORT_OT_actionfigure)
+    bpy.utils.register_class(IMPORT_OT_actionfigure_worker)
     bpy.types.TOPBAR_MT_file_import.append(_import_menu)
 
 
 def unregister():
     bpy.types.TOPBAR_MT_file_import.remove(_import_menu)
+    bpy.utils.unregister_class(IMPORT_OT_actionfigure_worker)
     bpy.utils.unregister_class(IMPORT_OT_actionfigure)

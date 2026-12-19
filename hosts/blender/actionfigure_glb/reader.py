@@ -12,9 +12,13 @@ MAX_NODES = 81
 
 
 @dataclass(frozen=True)
-class Track:
+class Bone:
     name: str
     parent: int
+
+
+@dataclass(frozen=True)
+class Track(Bone):
     translations: tuple
     rotations: tuple
     prop_length: float | None

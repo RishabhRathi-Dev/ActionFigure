@@ -25,11 +25,15 @@ def blender_point(point):
     return Vector((point.x, -point.z, point.y))
 
 
-def test_pose(path):
+def test_pose(path, worker_path=None):
     clip = addon.read_clip(path)
     scene = bpy.context.scene
     scene.frame_set(7)
-    result = bpy.ops.import_scene.actionfigure(filepath=str(path))
+    if worker_path:
+        result = bpy.ops.import_scene.actionfigure_worker(
+            filepath=worker_path, species=path.stem.split("-")[0], acting=not path.stem.endswith("-walk"))
+    else:
+        result = bpy.ops.import_scene.actionfigure(filepath=str(path))
     require("FINISHED" in result, "Operator failed")
     obj = bpy.context.active_object
     require(obj.type == "ARMATURE" and len(obj.data.bones) == len(clip.tracks), "Missing bones")
@@ -50,9 +54,10 @@ def test_pose(path):
                 rotation = parent_rotation @ rotation
             worlds.append((point, rotation))
             bone = evaluated.pose.bones[track.name]
-            expected_x = blender_point(rotation @ Vector((1, 0, 0)))
-            require((expected_x - bone.matrix.to_3x3().col[0]).length < 1e-4,
-                    f"{track.name} roll differs at {frame}")
+            if not worker_path:  # AF1 exports points only, without authored roll.
+                expected_x = blender_point(rotation @ Vector((1, 0, 0)))
+                require((expected_x - bone.matrix.to_3x3().col[0]).length < 1e-4,
+                        f"{track.name} roll differs at {frame}")
             if track.prop_length is not None or not i:
                 tip = point + rotation @ Vector((0, track.prop_length or 0.12, 0))
                 head = point
@@ -62,7 +67,8 @@ def test_pose(path):
                 error = (blender_point(expected) - actual).length
                 require(error < 0.0001, f"{path} {track.name} at {frame}: {error} m")
                 maximum = max(error, maximum)
-    print(f"{path.name} {len(clip.tracks)} bones, {len(clip.times)} keys, max error {maximum:.8g} m")
+    route = "Worker" if worker_path else "GLB"
+    print(f"{route} {path.name} {len(clip.tracks)} bones, {len(clip.times)} keys, max error {maximum:.8g} m")
     return obj
 
 
@@ -113,8 +119,61 @@ def test_rollback(path):
     require(state() == original, "Import rollback left stale data or changed selection")
 
 
+def test_worker(path):
+    worker = addon.worker
+    request = "AF1 457 human act --frames 120\n"
+    for invalid_path in ("actionfigure-worker.exe", str(Path(__file__).resolve())):
+        try:
+            worker._request(invalid_path, request)
+        except ValueError:
+            continue
+        raise AssertionError("Accepted an invalid worker path")
+    with patch.object(worker, "MAX_REPLY", 128):
+        try:
+            worker._request(path, request)
+        except ValueError as exc:
+            require("exceeds" in str(exc), "Wrong response cap failure")
+        else:
+            raise AssertionError("Accepted oversized worker output")
+    reply = worker._request(path, request)
+    stale = worker._request(path, request + "AF1 456 human walk\n")
+    require(stale.rstrip().endswith(b"AF1 456 ERROR stale"), "Worker accepted a stale request")
+    original = (len(bpy.data.armatures), len(bpy.data.actions), bpy.context.active_object)
+    with patch.object(worker, "_request", return_value=reply):
+        try:
+            bpy.ops.import_scene.actionfigure_worker(filepath=path, species="human", acting=True)
+        except RuntimeError as exc:
+            require("Stale" in str(exc), "Wrong rejection reason")
+        else:
+            raise AssertionError("Blender accepted a stale reply")
+    require(original == (len(bpy.data.armatures), len(bpy.data.actions), bpy.context.active_object),
+            "Stale reply changed the scene")
+    for invalid in (reply[:-12], reply.replace(b"Pelvis", b"Jaw", 1),
+                    reply.replace(b",sword,", b",fish,", 1), reply.replace(b",0,0,0,0", b",nan,0,0,0", 1)):
+        try:
+            worker._parse(invalid, 457, "sword", "Right hand")
+        except ValueError:
+            continue
+        raise AssertionError("Accepted malformed worker output")
+    result = bpy.ops.import_scene.actionfigure_worker(filepath=path, species="human", acting=True,
+                                                     stride=1.2, lift=1.5, action=0.5, travel=True)
+    require("FINISHED" in result, "Control extrema failed")
+    obj = bpy.context.active_object
+    first, last = obj.animation_data.action.frame_range
+    locations = []
+    for frame in (first, last):
+        bpy.context.scene.frame_set(math.floor(frame), subframe=frame % 1)
+        locations.append(obj.pose.bones["Pelvis"].head.x)
+    require(abs(locations[1] - locations[0] - 1.2 * 1.06) < 1e-5, "Worker travel lost")
+
+
 def main():
-    paths = [Path(name).resolve() for name in sys.argv[sys.argv.index("--") + 1:]]
+    args = sys.argv[sys.argv.index("--") + 1:]
+    worker_path = None
+    if "--worker" in args:
+        worker_path = str(Path(args[args.index("--worker") + 1]).resolve())
+        args = args[:args.index("--worker")]
+    paths = [Path(name).resolve() for name in args]
     require(paths, "Pass at least one Studio GLB after --")
     scene = bpy.context.scene
     scene.render.fps_base = 1.001
@@ -126,6 +185,9 @@ def main():
         test_rollback(paths[0])
         rigs = [test_pose(path) for path in paths]
         rigs.append(test_pose(paths[0]))
+        if worker_path:
+            test_worker(worker_path)
+            rigs.extend(test_pose(path, worker_path) for path in paths)
         require(source.animation_data.action == original, "Replaced original Action")
         require(len({obj.animation_data.action for obj in rigs}) == len(rigs), "Reused an Action")
     finally:
