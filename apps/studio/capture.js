@@ -1,5 +1,7 @@
 import { Core, rigs } from './core.js';
-import { captureStep, links, retarget } from './retarget.js';
+import { captureStep, links, retarget, recordMotion } from './retarget.js';
+import { detectJumps, rawPose, assess, recordingPose } from './recording.js';
+import { runRecording } from './recording-player.js';
 import { until, trackVideo, correctLandmark } from './video-track.js';
 
 function preview(canvas, poses, front) {
@@ -28,13 +30,16 @@ function preview(canvas, poses, front) {
   }
 }
 
-export function createCapture({ el, bytes, take, pause, apply }) {
+export function createCapture({ el, bytes, take, pause, apply, showRecording }) {
   const get = (id) => el('capture' + id);
   const dialog = get(''),
     video = get('Video'),
     canvas = get('Canvas');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const mode = () => get('Mode').value;
+  const once = () => get('Output').value === 'once';
+  const limit = () => (once() ? 120 : 12);
+  let jumps = [];
   const marker = () => ['side', 'front'].includes(mode());
   let core,
     source,
@@ -61,7 +66,11 @@ export function createCapture({ el, bytes, take, pause, apply }) {
     const start = get('In').valueAsNumber,
       end = get('Out').valueAsNumber;
     return (
-      start >= 0 && start < end && end <= video.duration + 1e-6 && end - start >= 0.2 && end - start <= 12
+      start >= 0 &&
+      start < end &&
+      end <= video.duration + 1e-6 &&
+      end - start >= 0.2 &&
+      end - start <= limit()
     );
   }
   function sync() {
@@ -71,6 +80,9 @@ export function createCapture({ el, bytes, take, pause, apply }) {
       'Open',
       'Browse',
       'Count',
+      'Rate',
+      'Output',
+      'Lift',
       'Mode',
       'Bone',
       'Relative',
@@ -80,14 +92,23 @@ export function createCapture({ el, bytes, take, pause, apply }) {
       'Smooth',
     ])
       get(key).disabled = busy;
+    for (const key of ['Count', 'Fit', 'Feet']) get(key).parentElement.hidden = once();
+    get('Rate').parentElement.hidden = !once();
+    get('Events').hidden = !once();
+    get('Mark').disabled = busy || !frames.length || jumps.length >= 128;
+    get('Detect').disabled = busy || !frames.length || marker();
+    get('Marks')
+      .querySelectorAll('button')
+      .forEach((b) => (b.disabled = busy));
     get('Stop').hidden = !busy;
     for (const key of ['Scrub', 'In', 'Out', 'Play']) get(key).disabled = busy || !ready;
     get('Reset').disabled = busy || (!seeds.length && !frames.length);
     get('Track').disabled = busy || !ready || !validRange() || (marker() && seeds.length !== 2);
     get('Solve').disabled = busy || !candidate;
-    get('Apply').disabled = busy || !candidate;
-    get('Apply').textContent = solved ? 'Apply & play' : 'Edit keys';
+    get('Apply').disabled = busy || !candidate || (once() && !solved);
+    get('Apply').textContent = once() ? 'Play recording' : solved ? 'Apply & play' : 'Edit keys';
     get('Solved').hidden = !solved;
+    get('Before').textContent = once() ? 'Before planning' : 'Target';
     get('BoneRow').hidden = !marker();
     get('Time').textContent = video.currentTime.toFixed(2) + ' s';
     get('Hint').textContent = marker()
@@ -97,6 +118,13 @@ export function createCapture({ el, bytes, take, pause, apply }) {
           seeds.length +
           ' / 2 marked.'
       : 'Keep one person visible. Drag a detected joint to correct its position. Upper body leaves the gait in charge of the feet.';
+    if (once()) {
+      if (!marker())
+        get('Hint').textContent =
+          'Track one person with both feet in view. Use a fixed camera. Drag dots to correct a pose.';
+      get('Hint').textContent +=
+        ' After tracking, scrub to each high point to add a jump. Select a mark to seek or × to remove.';
+    }
     for (const id of ['Smooth', 'Blend']) {
       get(id + 'Value').textContent = get(id).value + '%';
       get(id).style.setProperty('--value', get(id).value + '%');
@@ -105,7 +133,7 @@ export function createCapture({ el, bytes, take, pause, apply }) {
       ? 'Foot contacts on. Leg movement steers ' +
         candidate.refits.join(', ') +
         ' up to 6° before the legs are refitted.'
-      : get('Feet').checked
+      : once() || get('Feet').checked
         ? ''
         : 'Direct keys can move planted feet and break the physics solve.';
     get('Summary').textContent = candidate
@@ -118,12 +146,25 @@ export function createCapture({ el, bytes, take, pause, apply }) {
         candidate.duration.toFixed(2) +
         ' s'
       : 'Use a section with matching start and end poses. The take loops at the rig’s supported speed.';
+    if (once())
+      get('Summary').textContent = candidate
+        ? frames.length +
+          ' samples · ' +
+          candidate.channels.length +
+          ' channels · ' +
+          candidate.duration.toFixed(2) +
+          ' s · ' +
+          jumps.length +
+          (jumps.length === 1 ? ' jump' : ' jumps')
+        : 'Up to 120 s, in place at Earth gravity. Uses the current rig, prop and drive. The original walk and its keys stay separate.';
     get('Angle').textContent = front ? 'Front' : 'Side';
   }
   function clearResult() {
     solved = candidate = undefined;
     index = 0;
     frames = [];
+    jumps = [];
+    get('Marks').replaceChildren();
     drag = undefined;
     get('Samples').replaceChildren();
   }
@@ -185,12 +226,20 @@ export function createCapture({ el, bytes, take, pause, apply }) {
         (best, f, i) => (Math.abs(t - f.time) < Math.abs(t - frames[best].time) ? i : best),
         0,
       );
-      for (const [i, b] of Array.from(get('Samples').children).entries())
-        b.setAttribute('aria-pressed', String(i === index));
+      if (once()) showSamples();
+      for (const b of get('Samples').children)
+        b.setAttribute('aria-pressed', String(Number(b.dataset.index) === index));
     }
     if (video.readyState >= 2) {
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
       overlay(frames[index]);
+    }
+    if (once()) {
+      const poses = [candidate ? rawPose(candidate, index) : core.stance(source.physics?.load)];
+      if (solved)
+        poses.push(recordingPose(solved, Math.round((index * (solved.count - 1)) / (frames.length - 1))));
+      preview(get('Rig'), poses, front);
+      return;
     }
     const step = frames.length ? captureStep(index, frames.length) : 0;
     const poses = [core.sample(step / 120)];
@@ -202,7 +251,8 @@ export function createCapture({ el, bytes, take, pause, apply }) {
     core.load(source);
     if (frames.length) {
       try {
-        candidate = retarget(core, source, frames, {
+        candidate = (once() ? recordMotion : retarget)(core, source, frames, {
+          jumps,
           mode: mode(),
           joint: Number(get('Bone').value),
           relative: get('Relative').checked,
@@ -255,7 +305,7 @@ export function createCapture({ el, bytes, take, pause, apply }) {
   }
   function timing() {
     if (!validRange()) {
-      say('Select 0.2 to 12 seconds inside this clip.', 'error');
+      say('Select 0.2 to ' + limit() + ' seconds inside this clip.', 'error');
       stopVideo();
       clearResult();
       seeds = [];
@@ -301,7 +351,7 @@ export function createCapture({ el, bytes, take, pause, apply }) {
         get('FileName').textContent = file.name;
         for (const key of ['In', 'Out', 'Scrub']) get(key).max = video.duration;
         get('In').value = 0;
-        get('Out').value = Math.min(12, video.duration);
+        get('Out').value = Math.min(limit(), video.duration);
         reset();
       } catch (error) {
         if (!signal.aborted) {
@@ -314,10 +364,21 @@ export function createCapture({ el, bytes, take, pause, apply }) {
     });
   };
   get('In').onchange = get('Out').onchange = timing;
-  get('Count').onchange = get('Reset').onclick = reset;
+  get('Output').onchange = () => {
+    if (sourceUrl) get('Out').value = Math.min(video.duration, get('In').valueAsNumber + limit());
+    get('Relative').checked = once() || marker() || source.species !== 0;
+    if (once() && source.species !== 0) get('Blend').value = 40;
+    reset();
+    say(
+      once()
+        ? 'Track a continuous performance. Jumps use in-place launch and landing dynamics.'
+        : 'Video poses become editable keys in one walk cycle.',
+    );
+  };
+  get('Count').onchange = get('Rate').onchange = get('Reset').onclick = reset;
   get('Mode').onchange = () => {
     front = mode() !== 'side';
-    get('Relative').checked = marker() || source.species !== 0;
+    get('Relative').checked = once() || marker() || source.species !== 0;
     reset();
   };
   for (const key of ['Blend', 'Smooth', 'Relative', 'Feet', 'Fit', 'Bone']) get(key).oninput = rebuild;
@@ -360,8 +421,10 @@ export function createCapture({ el, bytes, take, pause, apply }) {
     core.load(source);
     await run(async (signal) => {
       say(marker() ? 'Tracking your marks…' : 'Starting the local pose detector…');
-      const count = Number(get('Count').value),
-        start = Number(get('In').value);
+      const start = Number(get('In').value);
+      const count = once()
+        ? Math.ceil((get('Out').valueAsNumber - start) * Number(get('Rate').value)) + 1
+        : Number(get('Count').value);
       frames = await trackVideo({
         video,
         canvas,
@@ -369,6 +432,7 @@ export function createCapture({ el, bytes, take, pause, apply }) {
         start,
         end: Number(get('Out').value),
         count,
+        recording: once(),
         pair: marker() ? seeds : null,
         progress: (frame, i) => {
           overlay(frame);
@@ -376,25 +440,81 @@ export function createCapture({ el, bytes, take, pause, apply }) {
         },
       });
       if (signal.aborted) return;
-      get('Samples').replaceChildren(
-        ...frames.map((frame, i) => {
-          const b = document.createElement('button');
-          b.classList.toggle('missing', !frame.image && !frame.pair);
-          b.textContent = String(i + 1);
-          b.title = 'Sample ' + (i + 1) + ' · ' + frame.time.toFixed(3) + ' s';
-          b.onclick = () => {
-            if (!job) {
-              stopVideo();
-              video.currentTime = frame.time;
-              render();
-            }
-          };
-          return b;
-        }),
-      );
+      if (once() && !marker()) findJumps();
+      showSamples();
       video.currentTime = start;
       rebuild();
     });
+  };
+  function showSamples() {
+    const first = once() ? Math.max(0, Math.min(index - 9, frames.length - 20)) : 0;
+    if (Number(get('Samples').firstElementChild?.dataset.index) === first) return;
+    get('Samples').replaceChildren(
+      ...frames.slice(first, first + (once() ? 20 : 24)).map((frame, offset) => {
+        const i = first + offset;
+        const b = document.createElement('button');
+        b.dataset.index = i;
+        b.classList.toggle('missing', !frame.image && !frame.pair);
+        b.textContent = String(i + 1);
+        b.title = 'Sample ' + (i + 1) + ' · ' + frame.time.toFixed(3) + ' s';
+        b.onclick = () => {
+          if (!job) {
+            stopVideo();
+            video.currentTime = frame.time;
+            render();
+          }
+        };
+        return b;
+      }),
+    );
+  }
+  function showJumps() {
+    get('Marks').replaceChildren(
+      ...jumps.map(({ apex, lift }, i) => {
+        const row = document.createElement('span'),
+          seek = document.createElement('button'),
+          remove = document.createElement('button');
+        const time = get('In').valueAsNumber + apex;
+        seek.textContent = time.toFixed(2) + ' s · ' + lift + '×';
+        seek.title = 'Seek to apex in source video';
+        seek.onclick = () => {
+          stopVideo();
+          video.currentTime = time;
+        };
+        remove.textContent = '×';
+        remove.title = 'Remove jump at ' + time.toFixed(2) + ' s';
+        remove.onclick = () => {
+          jumps.splice(i, 1);
+          showJumps();
+          rebuild();
+        };
+        row.append(seek, remove);
+        return row;
+      }),
+    );
+  }
+  function findJumps() {
+    jumps = detectJumps(
+      frames,
+      get('Out').valueAsNumber - get('In').valueAsNumber,
+      core.stance(source.physics?.load).duration,
+    );
+    showJumps();
+  }
+  get('Mark').onclick = () => {
+    stopVideo();
+    const apex = video.currentTime - get('In').valueAsNumber;
+    if (apex <= 0 || apex >= get('Out').valueAsNumber - get('In').valueAsNumber)
+      return say('Choose an apex inside the selected section.', 'error');
+    jumps = jumps.filter((j) => Math.abs(j.apex - apex) > 0.025);
+    jumps.push({ apex, lift: Number(get('Lift').value) });
+    jumps.sort((a, b) => a.apex - b.apex);
+    showJumps();
+    rebuild();
+  };
+  get('Detect').onclick = () => {
+    findJumps();
+    rebuild();
   };
   get('Stop').onclick = () => {
     job?.abort();
@@ -405,104 +525,113 @@ export function createCapture({ el, bytes, take, pause, apply }) {
     render();
   };
   get('Solve').onclick = () =>
-    run(
-      (signal) =>
-        new Promise((resolve, reject) => {
-          say('Simulating contacts, balance and muscle forces…');
-          const url = URL.createObjectURL(new Blob([AF_WORKER], { type: 'text/javascript' }));
-          let worker;
-          try {
-            worker = new Worker(url);
-          } finally {
-            URL.revokeObjectURL(url);
-          }
-          const original = candidate.take;
-          const speeds = [original.speed];
-          if (get('Fit').checked) {
-            for (const speed of [1, 0.9, 0.8, 0.65, 0.5])
-              if (speed < original.speed - 0.001) speeds.push(speed);
-          }
-          let best,
-            attempt = 0;
-          const timeout = setTimeout(
-            () => finish(new Error('Simulation timed out. Try fewer samples.')),
-            45000,
-          );
-          const finish = (error) => {
-            clearTimeout(timeout);
-            worker.terminate();
-            if (error) reject(error);
-            else resolve();
-          };
-          signal.addEventListener('abort', () => finish(), { once: true });
-          worker.onerror = worker.onmessageerror = () => finish(new Error('Simulation unavailable.'));
-          function simulate() {
-            const take = { ...original, speed: speeds[attempt++] };
-            try {
-              worker.postMessage({ bytes, take, options: take.physics });
-            } catch (error) {
-              finish(error);
-            }
-          }
-          worker.onmessage = ({ data }) => {
-            if (signal.aborted) return;
-            if (data.trial) {
-              const score = Math.max(
-                ...data.trial.frames.map(({ stats }) => Math.max(stats.error / 0.05, stats.slip / 0.1)),
+    once()
+      ? run(async (signal) => {
+          say('Planning support and simulating the full recording…');
+          const result = await runRecording(bytes, candidate.take, candidate.track, signal);
+          if (signal.aborted) return;
+          solved = result;
+          const report = assess(result, jumps);
+          say(report.message, report.warning ? 'warn' : 'ok');
+        })
+      : run(
+          (signal) =>
+            new Promise((resolve, reject) => {
+              say('Simulating contacts, balance and muscle forces…');
+              const url = URL.createObjectURL(new Blob([AF_WORKER], { type: 'text/javascript' }));
+              let worker;
+              try {
+                worker = new Worker(url);
+              } finally {
+                URL.revokeObjectURL(url);
+              }
+              const original = candidate.take;
+              const speeds = [original.speed];
+              if (get('Fit').checked) {
+                for (const speed of [1, 0.9, 0.8, 0.65, 0.5])
+                  if (speed < original.speed - 0.001) speeds.push(speed);
+              }
+              let best,
+                attempt = 0;
+              const timeout = setTimeout(
+                () => finish(new Error('Simulation timed out. Try fewer samples.')),
+                45000,
               );
-              if (!best || score < best.score) best = { score, trial: data.trial };
-            }
-            if ((!best || best.score > 1) && attempt < speeds.length) {
-              say('Checking slower timing for foot contact and tracking…');
-              simulate();
-              return;
-            }
-            if (!best) {
-              finish(
-                new Error(
-                  'Physics could not follow these keys. Enable foot contacts, reduce influence or try upper body.',
-                ),
-              );
-              return;
-            }
-            solved = best.trial;
-            const slower = solved.take.speed < original.speed;
-            candidate.take = solved.take;
-            candidate.duration = solved.frames[0].duration;
-            const peak = Math.max(...solved.frames.map((f) => f.stats.error));
-            const slip = Math.max(...solved.frames.map((f) => f.stats.slip));
-            let change = 0,
-              name;
-            for (const [i, f] of solved.frames.entries()) {
-              const { joints } = core.sample(i / 120);
-              for (const [j, { p }] of f.joints.entries()) {
-                const gap = joints[j].p.distanceTo(p);
-                if (gap > change) {
-                  change = gap;
-                  name = joints[j].name;
+              const finish = (error) => {
+                clearTimeout(timeout);
+                worker.terminate();
+                if (error) reject(error);
+                else resolve();
+              };
+              signal.addEventListener('abort', () => finish(), { once: true });
+              worker.onerror = worker.onmessageerror = () => finish(new Error('Simulation unavailable.'));
+              function simulate() {
+                const take = { ...original, speed: speeds[attempt++] };
+                try {
+                  worker.postMessage({ bytes, take, options: take.physics });
+                } catch (error) {
+                  finish(error);
                 }
               }
-            }
-            const warning = peak > 0.05 || slip > 0.1;
-            say(
-              (slower ? 'Slowed to ' + candidate.duration.toFixed(2) + ' s. ' : '') +
-                'Largest pose correction ' +
-                (change * 1000).toFixed(1) +
-                ' mm' +
-                (name ? ' at ' + name : '') +
-                '. Peak sampled solver error ' +
-                (peak * 1000).toFixed(1) +
-                ' mm · slip ' +
-                (slip * 1000).toFixed(1) +
-                ' mm/s.' +
-                (warning ? ' High error or slip. Try less influence.' : ''),
-              warning ? 'warn' : 'ok',
-            );
-            finish();
-          };
-          simulate();
-        }),
-    );
+              worker.onmessage = ({ data }) => {
+                if (signal.aborted) return;
+                if (data.trial) {
+                  const score = Math.max(
+                    ...data.trial.frames.map(({ stats }) => Math.max(stats.error / 0.05, stats.slip / 0.1)),
+                  );
+                  if (!best || score < best.score) best = { score, trial: data.trial };
+                }
+                if ((!best || best.score > 1) && attempt < speeds.length) {
+                  say('Checking slower timing for foot contact and tracking…');
+                  simulate();
+                  return;
+                }
+                if (!best) {
+                  finish(
+                    new Error(
+                      'Physics could not follow these keys. Enable foot contacts, reduce influence or try upper body.',
+                    ),
+                  );
+                  return;
+                }
+                solved = best.trial;
+                const slower = solved.take.speed < original.speed;
+                candidate.take = solved.take;
+                candidate.duration = solved.frames[0].duration;
+                const peak = Math.max(...solved.frames.map((f) => f.stats.error));
+                const slip = Math.max(...solved.frames.map((f) => f.stats.slip));
+                let change = 0,
+                  name;
+                for (const [i, f] of solved.frames.entries()) {
+                  const { joints } = core.sample(i / 120);
+                  for (const [j, { p }] of f.joints.entries()) {
+                    const gap = joints[j].p.distanceTo(p);
+                    if (gap > change) {
+                      change = gap;
+                      name = joints[j].name;
+                    }
+                  }
+                }
+                const warning = peak > 0.05 || slip > 0.1;
+                say(
+                  (slower ? 'Slowed to ' + candidate.duration.toFixed(2) + ' s. ' : '') +
+                    'Largest pose correction ' +
+                    (change * 1000).toFixed(1) +
+                    ' mm' +
+                    (name ? ' at ' + name : '') +
+                    '. Peak sampled solver error ' +
+                    (peak * 1000).toFixed(1) +
+                    ' mm · slip ' +
+                    (slip * 1000).toFixed(1) +
+                    ' mm/s.' +
+                    (warning ? ' High error or slip. Try less influence.' : ''),
+                  warning ? 'warn' : 'ok',
+                );
+                finish();
+              };
+              simulate();
+            }),
+        );
   function location(event) {
     const rect = canvas.getBoundingClientRect();
     const k = Math.min(rect.width / canvas.width, rect.height / canvas.height);
@@ -562,6 +691,11 @@ export function createCapture({ el, bytes, take, pause, apply }) {
       say('The take changed. Reopen video capture.', 'error');
       return;
     }
+    if (once()) {
+      stopVideo();
+      if (solved) showRecording(candidate, solved);
+      return;
+    }
     if (apply({ ...source, ...candidate.take }, candidate.channels[0], solved)) dialog.close();
     else say('Cannot apply these keys. Check the current take and protected poses.', 'error');
   };
@@ -580,6 +714,7 @@ export function createCapture({ el, bytes, take, pause, apply }) {
     get('Target').textContent = source.design?.name ?? rigs[source.species][0];
     get('Bone').replaceChildren(...rig.joints.slice(1).map((j, i) => new Option(j.name, i + 1)));
     get('Bone').selectedIndex = 1;
+    get('Output').value = 'loop';
     get('Mode').value = source.species === 0 ? 'upper' : 'side';
     get('Feet').checked = true;
     get('Fit').checked = true;

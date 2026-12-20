@@ -3,6 +3,7 @@
   <div class="captureBody">
     <section class="captureEditor">
       <div class="captureActions">
+        <select id="captureOutput" aria-label="Capture format"><option value="loop">Walk cycle</option><option value="once">Full video · play once</option></select>
         <button class="secondary" id="captureOpen">Choose video</button>
         <input type="file" id="captureFile" accept="video/*" hidden>
         <span id="captureFileName">Local processing · no uploads</span>
@@ -11,8 +12,8 @@
       <div id="captureScreen">
         <video id="captureVideo" preload="auto" muted playsinline hidden></video>
         <canvas id="captureCanvas" width="640" height="360" aria-label="Video and editable tracking markers"></canvas>
-        <div id="captureWelcome"><b>Start with a short movement</b>
-          <p>Choose a local MP4 or WebM. Keep one person visible, or track a bone on any subject. Trim to one repeating action.</p>
+        <div id="captureWelcome"><b>Turn a video into motion</b>
+          <p>Choose a local MP4 or WebM. Use Full video for jumps and one-off actions, or Walk cycle for a repeating gesture.</p>
           <button class="primary" id="captureBrowse">Open footage</button>
         </div>
       </div>
@@ -25,6 +26,13 @@
         <label>In (s)<input id="captureIn" type="number" min="0" value="0" step=".01" disabled></label>
         <label>Out (s)<input id="captureOut" type="number" min="0" value="1" step=".01" disabled></label>
         <label>Samples<select id="captureCount"><option>8</option><option>12</option><option selected>16</option><option>20</option><option>24</option></select></label>
+        <label hidden>Samples / second<select id="captureRate"><option>6</option><option selected>12</option><option>15</option><option>24</option><option>30</option></select></label>
+      </div>
+      <div id="captureEvents" hidden>
+        <div class="captureActions"><b>Jumps</b><button id="captureDetect">Auto-detect</button>
+          <label>Lift <select id="captureLift"><option>0.5</option><option>0.75</option><option selected>1</option><option>1.25</option><option>1.5</option></select></label>
+          <button id="captureMark" class="secondary">Mark apex here</button></div>
+        <div id="captureMarks"></div>
       </div>
       <p id="captureHint"></p>
     </section>
@@ -42,7 +50,7 @@
       <button id="captureTrack" class="secondary" disabled>Track movement</button>
       <div id="capturePreview">
         <canvas width="500" height="276" id="captureRig" aria-label="Rig preview before and after simulation"></canvas>
-        <div><span>Target</span><span id="captureSolved">Physics</span></div>
+        <div><span id="captureBefore">Target</span><span id="captureSolved">Physics</span></div>
         <button id="captureAngle" title="Change preview direction">Side</button>
       </div>
       <output id="captureSummary"></output>
@@ -54,5 +62,27 @@
     <button id="captureStop" hidden>Stop</button>
     <button id="captureSolve" class="secondary" disabled>Test physics</button>
     <button id="captureApply" class="primary" disabled>Apply &amp; play</button>
+  </div>
+</dialog>
+
+<dialog id="recording" aria-labelledby="recordingTitle">
+  <h2><span id="recordingTitle">Recording</span><small>Play once</small><button id="recordingClose" title="Close recording" data-i="close"></button></h2>
+  <div class="recordingStage">
+    <canvas id="recordingCanvas" aria-label="Physics recording. Drag to orbit and scroll to zoom."></canvas>
+    <svg id="recordingGhost" hidden aria-hidden="true"><path/><path/><path/></svg>
+    <svg id="recordingAxes" width="66" height="66" viewBox="-33 -33 66 66" aria-hidden="true"></svg>
+    <output id="recordingStats"></output>
+  </div>
+  <div class="captureActions">
+    <button id="recordingPlay" class="primary">Play</button>
+    <input id="recordingScrub" type="range" min="0" step="1" value="0" aria-label="Recording frame">
+    <output id="recordingTime"></output>
+    <button id="recordingCompare" aria-pressed="false">Show target</button>
+    <button id="recordingFit">Fit</button>
+  </div>
+  <div class="captureFooter">
+    <output role="status" id="recordingStatus"></output>
+    <button id="recordingSave" class="secondary">Save motion</button>
+    <button id="recordingExport" class="primary">Export GLB</button>
   </div>
 </dialog>

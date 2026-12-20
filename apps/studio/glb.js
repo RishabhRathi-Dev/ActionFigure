@@ -1,5 +1,6 @@
 import { Vector3, Quaternion, Matrix4 } from 'three';
 import { rigs, steps, movements, validCycles } from './core.js';
+import { recordingPose } from './recording.js';
 
 // Pick a single roll reference over the whole clip. A per-frame choice can
 // flip a bone as it crosses a principal axis, even if its tip moves smoothly.
@@ -41,6 +42,15 @@ export function bake(core, take, trial = null) {
   )
     throw new Error('Run physics again after editing the take.');
   const frames = trial?.frames ?? Array.from({ length: steps + 1 }, (_, i) => core.sample(i / steps));
+  return encode(loaded, frames, trial, false);
+}
+
+export function bakeRecording(sequence) {
+  const frames = Array.from({ length: sequence.count }, (_, i) => recordingPose(sequence, i));
+  return encode(sequence.take, frames, null, true);
+}
+
+function encode(take, frames, trial, recording) {
   const intervals = frames.length - 1;
   const rig = frames[0];
   const seconds = trial ? rig.duration : rig.duration / take.speed;
@@ -106,11 +116,13 @@ export function bake(core, take, trial = null) {
     }
   });
 
-  const label = trial
-    ? movements[trial.movement] + ' · Physics'
-    : take.acting
-      ? rigs[take.species][2]
-      : 'Walk';
+  const label = recording
+    ? 'Capture · Physics'
+    : trial
+      ? movements[trial.movement] + ' · Physics'
+      : take.acting
+        ? rigs[take.species][2]
+        : 'Walk';
   const name = (take.design?.name ?? rigs[take.species][0]) + ' · ' + label;
   const json = {
     asset: { version: '2.0', generator: 'ActionFigure Studio' },
@@ -122,11 +134,11 @@ export function bake(core, take, trial = null) {
     accessors,
     animations: [{ name, channels, samplers }],
   };
-  if (loaded.design) {
-    const { size, grip, bones } = loaded.design;
+  if (take.design) {
+    const { size, grip, bones } = take.design;
     json.asset.extras = {
       actionFigureRig: {
-        species: loaded.species,
+        species: take.species,
         size,
         grip,
         radii: bones.map((b) => b.radius),
@@ -134,6 +146,7 @@ export function bake(core, take, trial = null) {
       },
     };
   }
+  if (recording) (json.asset.extras ??= {}).actionFigureCapture = { version: 1, loop: false };
   const encoded = new TextEncoder().encode(JSON.stringify(json));
   const padded = Math.ceil(encoded.length / 4) * 4;
   const result = new Uint8Array(28 + padded + byteLength);

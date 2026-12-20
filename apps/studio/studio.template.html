@@ -504,10 +504,12 @@
     <article data-title="Video to rig" data-icon="play" data-panel="videoCapture">
       <h3>Turn a video into a physics take</h3>
       <ol>
-        <li>Choose a rig, then <strong>Video to rig → Choose video</strong>. Trim one repeating action. Video stays on this device.</li>
+        <li>Choose a rig and optional prop, then <strong>Video to rig</strong>. Choose <strong>Full video · play once</strong> for 0.2–120 seconds at the original timing, or <strong>Walk cycle</strong> for a repeating action. Video stays on this device.</li>
         <li>For one person, start with <strong>Human · upper body</strong> to keep the gait. Full body also steers the legs. For any rig, pick a side or front view, select a bone and mark its parent and tip on high-contrast features.</li>
         <li>Choose <strong>Track movement</strong>. Click a numbered sample and drag any misplaced dot. Orange marks indicate low confidence. Motion from first frame adds changes to the existing pose.</li>
-        <li><strong>Keep foot contacts</strong> uses leg motion to steer the hips or shoulders. Turn it off for direct keys. <strong>Test physics</strong> overlays the solved rig in mint. Allow slower timing retries at lower speeds if tracking or slip is high.</li>
+        <li>For a recording, use a fixed camera and show both feet. Check detected jumps. Scrub to the highest point and choose <strong>Mark apex here</strong> for missed jumps. Remove incorrect marks with ×. Lower lift or move marks apart if launches overlap. The solver plans in-place jumps with supported landings.</li>
+        <li><strong>Test physics → Play recording</strong> opens a separate 3D view. Inspect the target and loaded feet. <strong>Save motion</strong> keeps a local recording for Studio. Export GLB for baked playback in Godot or Blender.</li>
+        <li>For loops, <strong>Keep foot contacts</strong> uses leg motion to steer the hips or shoulders. Turn it off for direct keys. <strong>Test physics</strong> overlays the solved rig in mint. Allow slower timing retries at lower speeds if tracking or slip is high.</li>
         <li>Check the duration and correction. Reduce video influence if needed. Apply and play, or edit keys directly. This replaces keys on tracked bones and sets one walk cycle. Undo restores your prior take.</li>
       </ol>
       <p>Save the project to replay it in Godot, Lab or Blender. Footage is omitted. The rig supplies root movement, contacts and prop handling.</p>

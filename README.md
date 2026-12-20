@@ -8,7 +8,7 @@ Each editor includes an offline **Help** section. For a first exercise, play the
 | --- | --- | --- |
 | Run a live simulation, compare a change or play a baked clip | [Godot Muscle Studio](hosts/godot/README.md) | **Help** or **F1** in live and baked playback |
 | Pose a skeleton, add keys or compare two edits | [Studio](ActionFigure.html) in Chrome or Edge | **Help**, **F1** or **?**. Search and choose **Go to** to open the controls for a topic. |
-| Turn a short video into editable movement | [Studio](ActionFigure.html) → **Video to rig** | **Help → Video to rig**. Save the take for the other editors. |
+| Capture a video, jump or landing | [Studio](ActionFigure.html) → **Video to rig** | Choose **Full video** to play once or **Walk cycle** to edit a loop. |
 | Inspect contact forces, test a kick or export a trace | [Windows Physics Lab](apps/desktop/README.md) | **Help** or **F1**. Use the arrow keys to change topics. |
 | Bake a project into an Action or use a GLB in a scene | [Blender add-on](hosts/blender/README.md) | In the 3D Viewport press **N**, then open **ActionFigure → Help**. |
 
@@ -18,6 +18,20 @@ To keep editing across applications, save a physical project as `.af.json`. Use 
 
 ## Capture a motion from video
 
+### Play a full recording once
+
+To see the result immediately, open [Studio](ActionFigure.html), click **Open** and choose [Jump.afmotion.json](fixtures/video/Jump.afmotion.json). It contains the rig, local rotations, jump marks and drive settings. It omits the footage. You can also open [Jump.glb](fixtures/video/Jump.glb) in the Godot baked viewer or import it with the Blender add-on.
+
+1. Choose the rig, prop and drive in Studio. Open **Video to rig**, switch **Walk cycle** to **Full video · play once**, then choose [Jump.webm](fixtures/video/Jump.webm) or a local video. The example is an original 3.5-second animation with a jump and a raised hand at the end. For the example use Human, full body, motion from first frame, 12 samples per second and 65% influence.
+2. Choose a section of 0.2–120 seconds, sampled at 6–30 Hz. Both endpoints are kept. The original timing stays fixed. Choose **Track movement**. For one person, keep the camera still and show the whole body. A simultaneous rise of both ankles and hips suggests a jump. For manual tracking, select a bone and mark its parent and tip. Use **Mark apex here** at the highest point of each jump.
+3. Click a jump time to inspect the source frame. Use **×** to remove an incorrect detection. To replace one, scrub to its apex, select the lift and mark it again. **Auto-detect** replaces the mark list. Lift scales the rig's normal jump height from 0.5× to 1.5×. Leave room before and after each jump for takeoff and landing. Landing and preparation intervals cannot overlap between jumps.
+4. Scrub through the samples, drag misplaced dots and adjust influence. Choose **Test physics**. The purple preview shows the measured rotations before planning. Mint shows the simulation. If a limb cannot reach or the rig would go through the ground, reduce influence. Try 40% on animal rigs. The original walk keys remain unchanged.
+5. Choose **Play recording**. Drag to orbit, scroll to zoom and scrub to inspect the force, loaded pads and tracking error. **Show target** overlays the balanced target. The player holds the last pose. **Save motion** stores a separate `.afmotion.json` file. Choose **Export GLB** for baked Godot and Blender playback. Live Godot project controls remain available for ordinary `.af.json` cycles.
+
+Recordings use a stationary stance at Earth gravity. The rig supplies leg reach, grip, propulsion, flight and braking. Lower-limb measurements steer the mounts within six degrees, and the solver places the feet. This mode does not reconstruct travel through the scene, infer object trajectories or identify arbitrary animal anatomy. Occluded segments can be interpolated or omitted. Check the actual pads and visual motion before using a bake. A supported landing requires a force-free apex with loaded feet on both sides of flight.
+
+### Edit a repeating walk cycle
+
 **Try the example** with [ArmRaise.webm](fixtures/video/ArmRaise.webm), an original two-second animated figure. Start with Human, choose upper body, use 16 samples, 60% smoothing and 100% video influence. Leave **Motion from first frame** off. For immediate playback, open the [editable result](fixtures/video/ArmRaise.af.json) or the [baked GLB](fixtures/video/ArmRaise.glb). Both wrists should rise above the shoulders near the middle of the cycle.
 
 1. Open **ActionFigure.html** in desktop Chrome or Edge. Choose a rig, optional prop and drive, then **Video to rig → Choose video**. Trim a local MP4 or WebM to a repeating section of 0.2–12 seconds. Choose 8–24 samples. The end returns to the first pose.
@@ -25,7 +39,7 @@ To keep editing across applications, save a physical project as `.af.json`. Use 
 3. Click **Track movement**. Scrub or select a numbered sample. Drag a misplaced dot to correct it. Orange indicates low confidence. With **Motion from first frame** on, movement is relative to the first reliable measurement on each bone. With it off, the measured directions steer the rig directly. Adjust smoothing and influence. Bones with too few measurements are skipped.
 4. **Keep foot contacts** redirects leg movements to a limited swing of each hip or shoulder. The gait solver places the feet. Turn this off to write direct lower-leg keys, which can break support. **Test physics** overlays the simulated pose in mint on the purple target. The largest correction compares those poses. Solver error is measured against the internally planned target. The figures use playback samples. If sampled error exceeds 50 mm or slip exceeds 100 mm/s, **Allow slower timing** tries lower speeds without changing the keys. Check the resulting duration and any warnings.
 5. **Apply & play** uses the tested simulation. **Edit keys** applies the authored pose without a simulation. This replaces the keys on affected bones, keeps the other channels and creates one repeating walk cycle at 0.25–2× speed. It replaces any jump or leap setting. Undo restores the previous take. Unlock protected poses first. A project holds up to 256 keys.
-6. Save a physical **.af.json** to open in **Godot → Project → Open project**, Windows Lab or Blender. Use **Export GLB** for baked playback. The recording and detector outputs stay out of the project. The rig supplies root movement, contacts and prop behaviour. This workflow does not infer camera motion, object trajectories, flight timing or arbitrary non-looping performances.
+6. Save a physical **.af.json** to open in **Godot → Project → Open project**, Windows Lab or Blender. Use **Export GLB** for baked playback. The video and detector outputs stay out of the project. The rig supplies root movement, contacts and prop behaviour. For flight timing and a distinct final pose, choose **Full video**.
 
 ## Build a custom rig and compare the results
 

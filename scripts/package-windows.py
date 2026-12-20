@@ -18,6 +18,9 @@ def contents(godot):
     for extension in (".webm", ".af.json", ".glb"):
         sample = "fixtures/video/ArmRaise" + extension
         yield ROOT / sample, sample
+    for extension in (".webm", ".afmotion.json", ".glb"):
+        sample = "fixtures/video/Jump" + extension
+        yield ROOT / sample, sample
     for name in ("ActionFigure.blend", "ActionFigure-Blender.zip"):
         yield OUT / name, name
     for name in ("LiveBody.exe", "LiveBody.pck", "af_godot_body.dll", "af_godot_compiler.dll"):
@@ -79,7 +82,10 @@ def main():
                 "Extract the entire archive. Open Godot/LiveBody.exe for Muscle Studio.\n"
                 "Open Custom/human-prop.af.json for an editable example with two crest bones.\n"
                 "Use Project > Create rig in Godot, or Create rig in ActionFigure.html.\n"
-                "Video capture starts in ActionFigure.html > Video to rig. Trim a repeating motion.\n"
+                "In ActionFigure.html open fixtures/video/Jump.afmotion.json to play a recording.\n"
+                "Video to rig > Full video uses the original timing. Try fixtures/video/Jump.webm.\n"
+                "Track movement, Test physics and Play recording. Export GLB for Godot or Blender.\n"
+                "For a repeating motion, switch to Walk cycle and trim to one stride.\n"
                 "Try fixtures/video/ArmRaise.webm on Human, upper body, 16 samples, 100% influence.\n"
                 "Track movement, Test physics and Apply & play. Save the .af.json and open it in Godot.\n"
                 "The same folder has the finished project and GLB for immediate playback.\n"

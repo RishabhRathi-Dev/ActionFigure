@@ -23,7 +23,8 @@ TOPICS = {
          "external program."),
         ("Try other editors", "Use Godot for live kicks and comparison or Windows Lab for physical trials. "
          "In Web Studio choose Video to rig → Track movement → Test physics → Apply & play. "
-         "Save a project and open it here to bake an Action."),
+         "Save a project and open it here to bake an Action. For a full video, use Play recording "
+         "and Export GLB, then import the GLB here to keep the landing and final pose."),
     )),
     "TOOLS": ("Find the tools", (
         ("Locate the files", "Extract the Windows package and open Tools. In a source build, look in "

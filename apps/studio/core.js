@@ -325,6 +325,101 @@ export class Core {
     return this.#unpack(this.#api.evaluate(phase));
   }
 
+  stance(load = 1) {
+    return this.#unpack(this.#api.recordStance(load));
+  }
+
+  solveRecording(data, track) {
+    const take = this.load(data);
+    const fail = () => {
+      throw new Error('Invalid recording data or unsupported timing.');
+    };
+    if (
+      !track ||
+      !take.physics ||
+      take.keys.length ||
+      take.speed !== 1 ||
+      take.physics.movement !== 1 ||
+      take.travel
+    )
+      fail();
+    const { seconds, joints, rotations, jumps } = track;
+    if (
+      !Number.isFinite(seconds) ||
+      seconds < 0.2 ||
+      seconds > 120 ||
+      !Array.isArray(joints) ||
+      !joints.length ||
+      joints.length > 16 ||
+      !Array.isArray(rotations) ||
+      rotations.length < joints.length * 8 ||
+      rotations.length % (4 * joints.length) ||
+      rotations.length > 3601 * 4 * joints.length ||
+      !Array.isArray(jumps) ||
+      jumps.length > 128
+    )
+      fail();
+    const api = this.#api;
+    api.beginRecording(seconds);
+    for (const j of joints) if (!integer(j, 80) || !api.recordJoint(j)) fail();
+    for (let i = 0; i < rotations.length; i += 4) {
+      const q = rotations.slice(i, i + 4);
+      if (!q.every(Number.isFinite) || !api.recordRotation(...q)) fail();
+    }
+    for (const j of jumps) {
+      if (!Number.isFinite(j?.apex) || !Number.isFinite(j?.lift) || !api.recordJump(j.apex, j.lift)) fail();
+    }
+    const {
+      friction,
+      load,
+      strength,
+      assisted,
+      kick,
+      muscleOnly,
+      capacity,
+      condition = healthyDrive,
+    } = take.physics;
+    const rig = this.stance(load);
+    rig.duration = seconds;
+    const count = api.solveRecording(
+      friction,
+      load,
+      strength,
+      Number(assisted),
+      kick,
+      Number(muscleOnly),
+      capacity,
+      condition.point,
+      condition.channel,
+      condition.scale,
+      condition.responseMs,
+    );
+    if (count < 0)
+      throw new Error(
+        [
+          '',
+          'Check the rig, muscle routes and recording channels.',
+          'Leave space for takeoff and landing. Move jumps apart or lower their lift.',
+          'A limb cannot reach its target. Reduce video influence or correct the pose.',
+          'Could not balance this motion. Reduce influence, increase smoothing or check the jump marks.',
+          'Simulation lost contact or exceeded its limits. Reduce influence or check the drive.',
+        ][-count],
+      );
+    if (count !== Math.ceil(seconds * 60) + 1) fail();
+    const peaks = Array.from(new Float64Array(api.memory.buffer, api.recordPeaks(), 7));
+    const points = rig.joints.length + Number(!!rig.prop);
+    const width = 8 + 7 * points;
+    const samples = new Float64Array(width * count);
+    for (let i = 0; i < count; ++i) {
+      const ptr = api.recordFrame(i, points);
+      if (!ptr) fail();
+      samples.set(new Float64Array(api.memory.buffer, ptr, width), i * width);
+    }
+    const template = take.design && this.rigTemplate(take.species);
+    const roles = take.design?.bones.map((b) => template.bones[b.source]?.name ?? 'Custom');
+    return { rig, count, width, samples, peaks, take, roles };
+  }
+
   simulate(data, options = data?.physics ?? {}) {
     const previous = this.#active;
     try {

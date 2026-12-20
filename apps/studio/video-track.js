@@ -37,19 +37,31 @@ export function seekVideo(video, t, signal) {
   });
 }
 
-export async function trackVideo({ video, canvas, signal, start, end, count, pair, progress }) {
+export async function trackVideo({
+  video,
+  canvas,
+  signal,
+  start,
+  end,
+  count,
+  pair,
+  progress,
+  recording = false,
+}) {
   if (
     !Number.isFinite(start) ||
     !Number.isFinite(end) ||
     start < 0 ||
     end > video.duration + 1e-6 ||
     end - start < 0.2 ||
-    end - start > 12 ||
+    end - start > (recording ? 120 : 12) ||
     !Number.isInteger(count) ||
     count < 2 ||
-    count > 24
+    count > (recording ? 3601 : 24)
   )
-    throw new Error('Select between 0.2 and 12 seconds of the video.');
+    throw new Error(
+      recording ? 'Choose 0.2 to 120 seconds.' : 'Select between 0.2 and 12 seconds of the video.',
+    );
   const context = canvas.getContext('2d', { willReadFrequently: true });
   const source = document.createElement('canvas');
   source.width = canvas.width;
@@ -60,7 +72,9 @@ export async function trackVideo({ video, canvas, signal, start, end, count, pai
   const detector = pair ? null : await openDetector(signal);
   let previous = start;
   for (let i = 0; i < count; i++) {
-    const t = start + (captureStep(i, count) * (end - start)) / 120;
+    const t = recording
+      ? start + (i * (end - start)) / (count - 1)
+      : start + (captureStep(i, count) * (end - start)) / 120;
     // Track intermediate frames to avoid jumping between similar features
     // when the requested key rate is low. Only retain the actual samples.
     const sub = pair ? Math.max(1, Math.ceil((t - previous) * 30)) : 1;

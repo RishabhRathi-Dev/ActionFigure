@@ -208,6 +208,131 @@ function checkInterpolation(keys) {
   }
 }
 
+// Unwrap the logarithm of the swing from a fixed reference *before*
+// scaling the angle. Scaling successive deltas accumulates drift around
+// closed 3D paths. Scaling each principal angle instead reverses at π.
+function continuousSwing({ joint, track, first }, joints, relative) {
+  const bone = joints[joint];
+  const reference = relative ? first : unit(model(bone.p).sub(model(joints[bone.parent].p)));
+  if (!reference) throw new Error('Zero length source bone.');
+  const result = [];
+  let prior = new Vector3(),
+    last = -1;
+  for (const [i, direction] of track.entries()) {
+    if (!direction) continue;
+    const axis = new Vector3().crossVectors(reference, direction);
+    const sine = axis.length(),
+      cosine = reference.dot(direction);
+    let angle = Math.atan2(sine, cosine);
+    if (cosine < 0 && sine < 0.2 && prior.lengthSq() > 1e-12) {
+      // Near antipodal measurements the swing plane is ill-conditioned.
+      // Project onto the last reliable plane, then ease back to the
+      // observed axis as its transverse component becomes reliable.
+      const cross = axis.clone();
+      const previous = prior.clone().normalize();
+      if (axis.dot(previous) < 0) axis.negate();
+      const weight = MathUtils.smoothstep(sine, 0.06, 0.2);
+      axis
+        .normalize()
+        .lerp(previous, 1 - weight)
+        .normalize();
+      angle = Math.atan2(cross.dot(axis), cosine);
+    } else if (sine > 1e-7) axis.divideScalar(sine);
+    else if (prior.lengthSq() > 1e-12) axis.copy(prior).normalize();
+    else
+      axis
+        .crossVectors(reference, Math.abs(reference.x) < 0.8 ? new Vector3(1, 0, 0) : new Vector3(0, 1, 0))
+        .normalize();
+    const turn = 2 * Math.PI;
+    angle += turn * Math.round((prior.dot(axis) - angle) / turn);
+    const next = axis.multiplyScalar(angle);
+    // Interior gaps interpolate between observations. For missing ends
+    // retain the nearest reliable measurement without extrapolating.
+    for (let k = last + 1; k < i; k++)
+      result.push(last < 0 ? next : prior.clone().lerp(next, (k - last) / (i - last)));
+    result.push(next);
+    prior = next;
+    last = i;
+  }
+  while (result.length < track.length) result.push(prior);
+  return result;
+}
+
+// A play-once recording has its own inclusive time axis. Keep local
+// quaternions rather than quantizing the clip onto the walk key grid.
+export function recordMotion(
+  core,
+  source,
+  frames,
+  { mode, joint, seconds, blend = 0.65, smoothing = 0.6, relative = true, jumps = [] },
+) {
+  if (
+    !Array.isArray(frames) ||
+    frames.length < 2 ||
+    frames.length > 3601 ||
+    ![blend, smoothing, seconds].every(Number.isFinite) ||
+    typeof relative !== 'boolean' ||
+    !(blend > 0 && blend <= 1) ||
+    !(smoothing >= 0 && smoothing <= 1) ||
+    !(seconds >= 0.2 && seconds <= 120)
+  )
+    throw new Error('Invalid recording settings.');
+  const physics = {
+    ...defaults,
+    assisted: false,
+    muscleOnly: true,
+    ...source.physics,
+    movement: 1,
+    gravity: 9.81,
+  };
+  delete physics.cycles;
+  const take = core.load({ ...source, keys: [], speed: 1, travel: false, physics });
+  const base = core.stance(physics.load);
+  const channels = trackedChannels(core, take, frames, mode, joint, smoothing);
+  if (!channels.size) throw new Error('Too few reliable samples. Adjust the trim or mark a bone.');
+  const groups = drivers(base.joints, channels, true, []);
+  const joints = [...groups.keys()].sort((a, b) => a - b);
+  const refits = joints.filter((j) => !channels.has(j));
+  const rotations = [];
+  const continuous = new Map();
+  for (const [j, group] of groups)
+    continuous.set(
+      j,
+      group.map((channel) => continuousSwing(channel, base.joints, relative)),
+    );
+  for (let i = 0; i < frames.length; ++i) {
+    const parents = [];
+    for (const [j, bone] of base.joints.entries()) {
+      const parent = bone.parent < 0 ? new Quaternion() : parents[bone.parent];
+      const group = groups.get(j);
+      if (!group) {
+        parents.push(parent);
+        continue;
+      }
+      const tracks = continuous.get(j);
+      const v = new Vector3();
+      for (const track of tracks) v.add(track[i]);
+      const angle = (v.length() * blend) / tracks.length;
+      const limit = MathUtils.degToRad(6);
+      const swing = new Quaternion().setFromAxisAngle(
+        v.normalize(),
+        refits.includes(j) ? limit * Math.tanh(angle / limit) : angle,
+      );
+      const local = parent.clone().invert().multiply(swing).normalize();
+      rotations.push(...local.toArray());
+      parents.push(parent.clone().multiply(local));
+    }
+  }
+  return {
+    take,
+    base,
+    track: { seconds, joints, rotations, jumps },
+    duration: seconds,
+    channels: joints,
+    refits: refits.map((i) => base.joints[i].name),
+  };
+}
+
 // Reconstruct the true cumulative orientation at each sample, including
 // existing upstream keys. Convert measured world swings to local rotations
 // with the inverse parent orientation, exactly matching Take::evaluate.

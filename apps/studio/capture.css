@@ -1,3 +1,112 @@
+#recording {
+  width: 1030px;
+  max-width: 95vw;
+  padding: 0 22px 18px;
+  background: var(--surface);
+}
+#recording h2 {
+  gap: 16px;
+}
+#recording h2 small {
+  margin-right: auto;
+  color: var(--violet);
+}
+#recordingStats,
+#recordingTime,
+#recordingStatus {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+#recordingStatus[data-warning='true'] {
+  color: var(--gold);
+}
+#recordingStats {
+  position: absolute;
+  top: 16px;
+  left: 18px;
+  pointer-events: none;
+  max-width: 80%;
+}
+.recordingStage {
+  position: relative;
+  margin: 0 0 15px;
+  height: min(60dvh, 600px);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: radial-gradient(ellipse at center, #282938, #14151f);
+  overflow: hidden;
+}
+#recordingCanvas,
+#recordingGhost {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+#recordingCanvas {
+  cursor: grab;
+  touch-action: none;
+}
+#recordingGhost {
+  pointer-events: none;
+  fill: none;
+  stroke: #99aaff;
+  stroke-width: 2;
+  opacity: 0.75;
+}
+#recordingAxes {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  pointer-events: none;
+}
+#recordingScrub,
+#recordingStatus {
+  flex: 1;
+  min-width: 70px;
+}
+#recordingPlay {
+  min-width: 80px;
+}
+#captureEvents {
+  margin-top: 12px;
+  font-size: 12px;
+}
+#captureMarks,
+.captureActions {
+  flex-wrap: wrap;
+}
+#captureMarks {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+#captureMarks span {
+  display: inline-flex;
+  align-items: center;
+  background: var(--raised);
+  border-radius: 6px;
+}
+#captureMarks button {
+  font-size: 12px;
+  min-height: 27px;
+}
+#captureEvents b {
+  margin-right: auto;
+}
+#capture label select#captureLift {
+  display: inline-block;
+  width: auto;
+  margin: 0 0 0 6px;
+}
+#captureOutput {
+  font-size: 12px;
+  background: var(--raised);
+  border: 1px solid var(--edge);
+  padding: 7px;
+  border-radius: 6px;
+}
 #videoCapture {
   width: 100%;
   margin-top: 10px;

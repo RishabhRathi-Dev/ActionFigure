@@ -118,6 +118,61 @@ try {
   }
   try {
     await $('rig5').waitFor({ timeout: 30000 });
+    // The full-video path keeps both endpoints, transports a marked
+    // flight through the real physics worker and stops at the final pose.
+    await click('videoCapture');
+    await $('captureOutput').selectOption('once');
+    await $('captureMode').selectOption('body');
+    const jump = resolve(process.argv[3] ?? '.', 'fixtures/video/Jump.webm');
+    await load({ name: 'Jump.webm', mimeType: 'video/webm', buffer: await readFile(jump) });
+    await run('captureTrack');
+    assert.equal(await page.locator('#captureMarks span').count(), 1);
+    await page.locator('#captureMarks button').first().click();
+    await page.waitForFunction(() => !document.querySelector('#captureVideo').seeking);
+    await page.locator('#captureMarks button').last().click();
+    await click('captureMark');
+    assert.equal(await page.locator('#captureMarks span').count(), 1);
+    await click('captureDetect');
+    await run('captureSolve');
+    assert.match(await status(), /1 \/ 1 supported landings/);
+    await page.screenshot({ path: 'build/screens/jump-capture.png' });
+    await click('captureApply');
+    await $('recording').waitFor();
+    await click('recordingCompare');
+    await $('recordingScrub').evaluate((el) => {
+      el.value = '95';
+      el.dispatchEvent(new Event('input'));
+    });
+    await page.waitForFunction(() =>
+      document.querySelector('#recordingStats').textContent.includes('Airborne'),
+    );
+    await page.screenshot({ path: 'build/screens/jump-air.png' });
+    const motion = JSON.parse(await save('recordingSave', 'build/Jump.afmotion.json'));
+    assert.equal(motion.track.seconds, 3.5);
+    assert.equal(motion.track.rotations.length, 43 * 4 * motion.track.joints.length);
+    assert.equal(motion.track.jumps.length, 1);
+    assert.ok(!JSON.stringify(motion).includes('webm'));
+    const jumpGlb = await save('recordingExport', 'build/Jump.glb');
+    assert.equal((await validateBytes(new Uint8Array(jumpGlb))).issues.numErrors, 0);
+    await click('recordingClose');
+    await click('captureClose');
+    await $('file').setInputFiles('build/Jump.afmotion.json');
+    await $('recording').waitFor();
+    await page.waitForFunction(
+      () => document.querySelector('#recordingPlay').textContent === 'Replay',
+      {},
+      { timeout: 15000 },
+    );
+    assert.match(await $('recordingTime').textContent(), /3.50 \/ 3.50/);
+    await click('recordingPlay');
+    await page.waitForFunction(() => Number(document.querySelector('#recordingScrub').value) < 100);
+    await click('recordingClose');
+    assert.deepEqual(errors, []);
+    console.log('Detected, solved, exported, reopened, held and replayed a full jump recording.');
+    if (process.argv[2] === '--jump') {
+      await browser.close();
+      process.exit(0);
+    }
     const clip = await record(null);
     await writeFile('build/video-markers.webm', clip.buffer);
     await click('videoCapture');

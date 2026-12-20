@@ -1,5 +1,6 @@
 import { createDesigner } from './designer.js';
 import { createCapture } from './capture.js';
+import { createPlayer } from './recording-player.js';
 import { sameSkeleton } from './rig.js';
 import { createComparison } from './comparison.js';
 import { createHelp } from './help.js';
@@ -185,7 +186,9 @@ function start() {
     pose: (i) => setPanel(true, i),
   });
 
+  const showRecording = createPlayer(el, bytes, download, () => playback(false));
   createCapture({
+    showRecording,
     el,
     bytes,
     take: () => state.take,
@@ -609,10 +612,17 @@ function start() {
     if (!file) return;
     const revision = ++serial;
     try {
-      if (file.size > 256 * 1024) throw new Error('Take files must fit in 256 KB.');
+      const motion = file.name.toLowerCase().endsWith('.afmotion.json');
+      if (file.size > (motion ? 16 * 1024 * 1024 : 256 * 1024))
+        throw new Error(motion ? 'Motion files must fit in 16 MiB.' : 'Take files must fit in 256 KB.');
       const data = JSON.parse(await file.text());
       if (revision !== serial) {
         notify('Take changed while opening. Try again.');
+        return;
+      }
+      if (data?.format === 'ActionFigure motion') {
+        if (data.version !== 1 || !data.track) throw new Error('Unsupported recording.');
+        await showRecording(data);
         return;
       }
       const loaded = review.read(data);
@@ -704,7 +714,7 @@ function start() {
     el('hover').hidden = true;
   });
   window.addEventListener('keydown', (e) => {
-    if (e.altKey || el('capture').open) return;
+    if (e.altKey || el('capture').open || el('recording').open) return;
     if (
       !e.ctrlKey &&
       !e.metaKey &&
@@ -770,6 +780,7 @@ function start() {
   window.addEventListener('pagehide', (e) => {
     if (!e.persisted) {
       panel.cancel(false);
+      el('recording').close();
       el('capture').close();
       comparison.dispose();
       view.dispose();
