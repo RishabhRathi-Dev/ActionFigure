@@ -336,6 +336,23 @@ test(
             condition: { point: 5, channel: 4, scale: 0.95, responseMs: 1.95 },
           },
         };
+        if (!movement) {
+          const keys = [
+            { joint: 1, step: 40, degrees: [0, 0.04, 0] },
+            { joint: 1, step: 75, degrees: [-0.01, 0.01, 0.02] },
+          ];
+          const anchored = core.simulate({ ...project, keys });
+          assert.deepEqual(anchored.take.keys, keys);
+          for (const frame of anchored.frames.slice(1)) {
+            assert.equal(frame.stats.guide, 0);
+            assert.equal(frame.stats.motorWork, 0);
+            assert.ok(frame.joints.some((joint) => joint.planted));
+            assert.ok(frame.joints.every((j) => j.p.y >= -1e-8));
+          }
+          writeFileSync(path, JSON.stringify(anchored.take));
+          checkNative(anchored, ['--project', path, '--bake'], false);
+          await checkBake(core, anchored);
+        }
         const trial = core.simulate(project);
         writeFileSync(path, JSON.stringify(trial.take));
         checkNative(trial, ['--project', path, '--bake'], project.travel);

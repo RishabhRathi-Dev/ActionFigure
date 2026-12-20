@@ -62,6 +62,24 @@ void roundtrip(const fs::path& path, Species species, bool acting, Movement move
     require(loadProject(path, loaded) && encode(loaded) == saved, "changed project");
     PhysicsClip replay, expected;
     require(simulateProject(loaded, replay), "replay failed");
+    if (movement == Movement::walk) {
+        auto torso = loaded;
+        torso.keys = {{1, 40, {0, .04, 0}}, {1, 75, {-.01, .01, .02}}};
+        PhysicsClip anchored;
+        require(simulateProject(torso, anchored), "keyed walk lost stance");
+        for (std::size_t i = 1; i < anchored.frames.size(); ++i) {
+            const auto& frame = anchored.frames[i];
+            require(frame.assistForce == 0 && frame.motorWork == 0 && frame.maxStretch < 1.1e-9,
+                    "keyed walk added guidance or stretch");
+            require(frame.contacts > 0, "lost support");
+            for (std::size_t j = 0; j < frame.pose.count; ++j)
+                require(frame.pose.joints[j].position.z >= -1e-8, "keyed walk below floor");
+        }
+        const auto* previous = anchored.frames.data();
+        torso.keys = {{4, 0, {0, 1, 0}}};
+        require(!simulateProject(torso, anchored) && anchored.frames.data() == previous,
+                "unsupported leg edit changed accepted take");
+    }
     auto s = p.physics;
     s.push.y = p.kick * replay.mass;
     require(simulate(p.controls, s, expected, p.keys, p.speed, &p.profile.rig, p.cycles), "reference failed");

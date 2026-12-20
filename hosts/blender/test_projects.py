@@ -41,7 +41,9 @@ def make_take(species, acting):
     head = next(i for i, b in enumerate(bones) if b.name == "Head")
     routes[0]["name"] = "膝の曲げ / Left knee"
     keys = [{"joint": head, "step": 0, "degrees": [0, 0, 0]},
-            {"joint": head, "step": 43, "degrees": [.521213323, 1.145124332, 2.32323232]}]
+            {"joint": head, "step": 43, "degrees": [.521213323, 1.145124332, 2.32323232]},
+            {"joint": 1, "step": 40, "degrees": [0, .04, 0]},
+            {"joint": 1, "step": 75, "degrees": [-.01, .01, .02]}]
     physics = {"movement": 0, "load": 1, "strength": 1, "friction": .8, "gravity": 9.75,
                "assisted": False, "muscleOnly": True, "capacity": 1, "kick": 0,
                "condition": {"point": 4, "channel": 2, "scale": .9777777, "responseMs": 2.3343444}}
@@ -143,7 +145,7 @@ def check_take(folder, state, species, acting):
     state.pose_keys[1].x = .625
     require(muscles._cached_trace(exe, state) is None, "Editing a pose key left a stale monitor")
     ops.pose_key(operation="ADD")
-    require(len(state.pose_keys) == 3 and state.key_index == 2, "Cannot add a key")
+    require(len(state.pose_keys) == 5 and state.key_index == 4, "Cannot add a key")
     ops.pose_key(operation="REMOVE")
     take["keys"][1]["degrees"][0] = .625
     ops.save_profile(filepath=str(destination))

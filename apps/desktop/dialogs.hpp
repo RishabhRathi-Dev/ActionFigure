@@ -84,14 +84,15 @@ class TextPrompt final {
 };
 
 inline std::optional<double> numberInput(HWND parent, const Hit& hit, double current) {
-    const auto caption = std::format(L"Value  ·  {:g} to {:g}", hit.low * hit.units, hit.high * hit.units);
+    const auto caption = hit.action == Action::keyStep ? L"Whole step  ·  0 to 119"
+        : std::format(L"Value  ·  {:g} to {:g}", hit.low * hit.units, hit.high * hit.units);
     const auto value = TextPrompt::ask(parent, caption, std::format(L"{:.14g}", current * hit.units));
     if (!value) return std::nullopt;
     double result{};
     const auto end = value->data() + value->size();
     const auto parsed = std::from_chars(value->data(), end, result);
     if (parsed.ec == std::errc{} && parsed.ptr == end && result >= hit.low * hit.units &&
-        result <= hit.high * hit.units)
+        result <= hit.high * hit.units && (hit.action != Action::keyStep || result == std::round(result)))
         return result / hit.units;
     MessageBoxW(parent, L"Enter a number within the displayed range.", caption.c_str(), MB_ICONWARNING);
     return std::nullopt;

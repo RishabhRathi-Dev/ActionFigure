@@ -63,7 +63,7 @@ if(AF_BUILD_AUTHORING)
     target_link_libraries(af_planning PUBLIC af_model PRIVATE af_kinematics af_math)
 
     af_library(authoring application/authoring application/authoring/src/take.cpp)
-    target_link_libraries(af_authoring PUBLIC af_model PRIVATE af_planning)
+    target_link_libraries(af_authoring PUBLIC af_model PRIVATE af_planning af_kinematics)
 
     af_library(worker adapters/worker adapters/worker/src/worker.cpp)
     target_link_libraries(af_worker PUBLIC af_model PRIVATE af_planning)

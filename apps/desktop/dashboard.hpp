@@ -6,7 +6,7 @@
 #include <vector>
 
 namespace lab {
-enum class Page { trial, routes, pull, estimate, drive };
+enum class Page { trial, routes, pull, estimate, drive, pose };
 constexpr std::array channelNames{L"+X", L"−X", L"+Y", L"−Y", L"+Z", L"−Z"};
 
 enum class Action {
@@ -48,6 +48,15 @@ enum class Action {
     intensity,
     gravity,
     page,
+    selectKey,
+    keyJoint,
+    keyStep,
+    keyX,
+    keyY,
+    keyZ,
+    resetKey,
+    applyKey,
+    deleteKey,
     route,
     add,
     remove,
@@ -100,14 +109,22 @@ struct Hit {
                action == Action::insertionFraction;
     }
     // Large physical ranges need considerably more resolution near zero.
-    bool curved() const { return high >= 100; }
+    bool angle() const { return action >= Action::keyX && action <= Action::keyZ; }
+    bool poseInput() const { return action == Action::keyStep || angle(); }
+    bool curved() const { return high >= 100 && !poseInput(); }
     double position(double value) const {
+        if (angle()) return .5 + .5 * std::cbrt(value / high);
         if (estimates() && low > 0) return std::log(value / low) / std::log(high / low);
         const double fraction = (value - low) / (high - low);
         return curved() ? std::cbrt(fraction) : fraction;
     }
     double valueAt(double fraction) const {
         const double u = std::clamp(fraction, 0., 1.);
+        if (angle()) {
+            const double v = u * 2 - 1;
+            const auto ticks = std::round((high / increment) * v * v * v);
+            return ticks == 0 ? 0 : ticks * increment;
+        }
         if (estimates() && low > 0) return std::clamp(low * std::pow(high / low, u), low, high);
         const double ticks = std::round((high - low) * (curved() ? u * u * u : u) / increment);
         return std::clamp(low + ticks * increment, low, high);
@@ -137,6 +154,12 @@ inline double& parameter(Session& s, Action control) {
         return trial.controls.action;
     case Action::gravity:
         return trial.physics.gravity;
+    case Action::keyX:
+        return s.keyEdit.degrees.x;
+    case Action::keyY:
+        return s.keyEdit.degrees.y;
+    case Action::keyZ:
+        return s.keyEdit.degrees.z;
     case Action::originFraction:
         return s.edits.route().origin.fraction;
     case Action::guideFraction:
@@ -176,6 +199,10 @@ inline double& parameter(Session& s, Action control) {
     }
 }
 
+inline double readParameter(Session& session, Action action) {
+    return action == Action::keyStep ? session.poseStep() : parameter(session, action);
+}
+
 class Dashboard {
     std::vector<Hit> hits_;
     std::vector<af::Pose> icons_;
@@ -194,7 +221,7 @@ class Dashboard {
     void slider(Paint& g, Action id, float x, float y, float w, std::wstring_view title, double low,
                 double high, double increment, std::wstring_view suffix = L"", bool enabled = true,
                 double units = 1) {
-        const double value = parameter(session, id);
+        const double value = readParameter(session, id);
         Hit hit{id, {x, y + 20, w, 24}, 0, low, high, increment, units};
         const Box number{x + w - 106, y, 106, 20};
         if (enabled) {
@@ -206,8 +233,9 @@ class Dashboard {
         const auto tint = enabled ? lilac : muted;
         g.label(title, {x, y, w - number.Width, 20}, 13, enabled ? ink : muted);
         if (enabled && hover.action == id && hover.number) g.card(number, tile);
-        const auto reading = hit.estimates() ? std::format(L"{:.6g}{}", value * units, suffix)
-                                             : std::format(L"{:.2f}{}", value * units, suffix);
+        const auto reading = id == Action::keyStep ? std::to_wstring(session.poseStep())
+                             : hit.estimates()     ? std::format(L"{:.6g}{}", value * units, suffix)
+                                                   : std::format(L"{:.2f}{}", value * units, suffix);
         g.right(!enabled && id == Action::guideFraction ? L"–" : reading, number, 13, tint);
         const float pos = x + w * static_cast<float>(hit.position(value));
         const float middle = low < 0 ? x + w * .5f : x;
@@ -236,8 +264,8 @@ class Dashboard {
                compact ? (changed ? L"Save •" : L"Save") : (changed ? L"Save project •" : L"Save project"),
                changed, 0, session.clip() && !session.busy());
         button(g, Action::page, {356, 13, 128, 34},
-               session.edits.changed ? L"Muscle editor •" : L"Muscle editor", page != Page::trial,
-               static_cast<int>(page == Page::trial ? Page::routes : Page::trial));
+               session.edits.changed ? L"Muscle editor •" : L"Muscle editor", musclePage(),
+               static_cast<int>(musclePage() ? Page::trial : Page::routes));
         const bool canRepeat = session.trial.canRepeat();
         g.label(L"Cycles", {495, 0, 46, top}, 13, canRepeat ? ink : muted);
         for (int i = 1; i <= af::max_walk_cycles; ++i)
@@ -262,7 +290,9 @@ class Dashboard {
         g.block({0, top, left, height_ - top - footer}, panel);
         g.line({left, top}, {left, height_ - footer}, rule);
         const float h = std::clamp((height_ - footer - top - 265) / 3, 83.f, 112.f);
-        g.label(L"Rig library", {16, top + 6, 140, 37}, 16, ink, true);
+        g.label(L"Rig library", {16, top + 6, 96, 37}, 16, ink, true);
+        button(g, Action::page, {115, top + 9, 85, 30}, L"Pose keys", page == Page::pose,
+               static_cast<int>(page == Page::pose ? Page::trial : Page::pose), session.walking());
         for (std::size_t i = 0; i < presets.size(); ++i) {
             const auto& pose = icons_[i];
             Box b{16 + 96.f * float(i % 2), top + 48 + (h + 8) * float(i / 2), 88, h};
@@ -439,12 +469,53 @@ class Dashboard {
         button(g, Action::presets, {x + 114, 510, 98, 30}, L"Load anatomy", false, 1);
     }
 
+    void poseEditor(Paint& g, float x, float w) {
+        const auto& edit = session.keyEdit;
+        const auto& keys = session.trial.keys;
+        const bool ready = session.canEditPose();
+        const bool existing = session.hasPoseKey();
+        const bool room = existing || keys.size() < af::max_keys;
+        const bool preview = edit.changed();
+        const auto& joint = session.reference(0).joints.at(edit.joint);
+        g.label(L"Pose keys", {x, top + 6, w, 37}, 16, ink, true);
+        button(g, Action::page, {x + w - 72, 69, 72, 28}, L"‹ Trial", false, static_cast<int>(Page::trial));
+        button(g, Action::selectKey, {x, 108, w, 30},
+               std::format(L"Select key  ·  {} / {}   ▾", keys.size(), af::max_keys), false, 0,
+               ready && !keys.empty());
+        g.label(L"Joint", {x, 146, 42, 30}, 13, soft);
+        button(g, Action::keyJoint, {x + 44, 146, w - 44, 30},
+               (edit.joint ? L"" : L"Root · ") + wide(joint.name) + L"  ▾", false, 0, ready);
+        slider(g, Action::keyStep, x, 190, w, L"Step · 0–119", 0, af::steps - 1, 1, L"", ready);
+        g.line({x, 244}, {x + w, 244}, rule);
+        g.label(L"Additive rotation", {x, 254, w - 70, 30}, 14, ink, true);
+        button(g, Action::resetKey, {x + w - 63, 254, 63, 30}, L"Revert", false, 0, ready && preview);
+        slider(g, Action::keyX, x, 292, w, L"X · Forward", -180, 180, .1, L"°", ready && room);
+        slider(g, Action::keyY, x, 342, w, L"Y · Left", -180, 180, .1, L"°", ready && room);
+        slider(g, Action::keyZ, x, 392, w, L"Z · Up", -180, 180, .1, L"°", ready && room);
+        const bool apply = ready && room && (!existing || preview);
+        button(g, Action::applyKey, {x, 450, w - 101, 34}, existing ? L"Update key" : L"Add key",
+               apply, 0, apply);
+        button(g, Action::deleteKey, {x + w - 94, 450, 94, 34}, L"Delete key", false, 0,
+               ready && existing && !preview);
+        g.label(!room ? L"Key limit reached" : preview ? L"Preview only" :
+                existing ? L"Key at this step" : L"Interpolated angles",
+                {x, 498, w, 22}, 13, !room || preview ? gold : mint, true);
+        g.label(!room ? L"Select a key to edit or delete." :
+                preview ? L"Apply before changing steps." : L"Click an angle to type degrees.",
+                {x, 522, w, 22}, 12, soft);
+        g.label(L"Keys repeat each walk cycle.", {x, 544, w, 22}, 12, soft);
+    }
+
     void controls(Paint& g) {
         const auto& t = session.trial;
         const float x = width_ - sidebar + 20, w = sidebar - 40;
         g.block({width_ - sidebar, top, sidebar, height_ - footer - top}, panel);
         g.line({x - 20, top}, {x - 20, height_ - footer}, rule);
-        if (page != Page::trial) {
+        if (page == Page::pose && session.walking()) {
+            poseEditor(g, x, w);
+            return;
+        }
+        if (musclePage()) {
             editor(g, x, w);
             return;
         }
@@ -545,12 +616,25 @@ class Dashboard {
         const double dx = session.trialOffset(session.frame);
         const double target = session.targetOffset(session.frame);
         projection.grid(g, dx);
-        if (!f || session.authored) {
+        const bool editing = page == Page::pose && session.walking();
+        af::Pose proposed;
+        const bool preview = editing && session.previewPose(proposed);
+        if (preview) {
+            stickFigure(g, ref, projection, 0xb4c4a4ff, 2.2f, false, target);
+            drawSkeleton(g, projection, proposed, target, session.trial.controls.species);
+        } else if (!f || session.authored) {
             drawSkeleton(g, projection, ref, target, session.trial.controls.species);
         } else {
             if (session.ghost) stickFigure(g, ref, projection, 0xb4c4a4ff, 2.2f, false, target);
             drawSkeleton(g, projection, f->pose, dx, session.trial.controls.species);
             if (session.forces) drawForce(g, projection, *f, dx, session.clip()->mass);
+        }
+        if (editing) {
+            const bool physical = !preview && f && !session.authored;
+            const auto& pose = preview ? proposed : physical ? f->pose : ref;
+            const auto& joint = pose.joints.at(session.keyEdit.joint);
+            const auto at = projection.project(joint.position - Vec3{physical ? dx : target, 0, 0});
+            g.ring(circle(at, std::max(9.f, 5 + projection.size(joint.radius))), gold, 2);
         }
         if (showingRoute()) {
             const bool simulated = f && !session.authored;
@@ -570,7 +654,10 @@ class Dashboard {
                !session.authored);
         button(g, Action::fit, {end - 61, top + 15, 61, 31}, L"Fit");
         const float status = view.GetBottom() - 111;
-        if (session.authored && f) {
+        if (preview) {
+            g.label(L"Pose preview  ·  Trial measurements unchanged.",
+                    {start, status, view.Width - 32, 23}, 12, gold);
+        } else if (session.authored && f) {
             g.label(L"Target preview  ·  Readings below belong to the trial.",
                     {start, status, view.Width - 32, 23}, 12, gold);
         } else if (showingRoute()) {
@@ -692,12 +779,17 @@ class Dashboard {
         for (int i = af::steps; i < end; i += af::steps)
             g.line({tx(i), y + 34}, {tx(i), y + 130}, 0x90b79cff, 1.2f);
         if (!session.trial.keys.empty()) {
-            std::array<bool, af::steps> keyed{};
-            for (const auto& key : session.trial.keys) keyed.at(key.step) = true;
+            std::array<RGB32, af::steps> keyed{};
+            for (const auto& key : session.trial.keys) {
+                auto& color = keyed.at(key.step);
+                if (!color) color = lilac;
+                if (page == Page::pose && key.joint == session.keyEdit.joint) color = gold;
+            }
             for (int i = 0; i < end; ++i) {
                 if (!keyed[i % af::steps]) continue;
                 const auto cx = tx(i);
-                g.polygon({{cx, y + 130}, {cx - 4, y + 135}, {cx, y + 140}, {cx + 4, y + 135}}, lilac);
+                g.polygon({{cx, y + 130}, {cx - 4, y + 135}, {cx, y + 140}, {cx + 4, y + 135}},
+                          keyed[i % af::steps]);
             }
         }
         if (session.trial.kick != 0) g.line({tx(end / 4), y + 34}, {tx(end / 4), y + 130}, gold, 1.4f);
@@ -712,6 +804,8 @@ class Dashboard {
     Orbit orbit;
     Hit hover;
     bool loop{true};
+
+    bool musclePage() const { return page != Page::trial && page != Page::pose; }
 
     void resetView() {
         orbit = {};

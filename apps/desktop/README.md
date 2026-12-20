@@ -1,6 +1,6 @@
 # ActionFigure Physics Lab
 
-Physics Lab is an offline Windows simulation and muscle editor for the six built-in rigs. It runs the C++ trial locally and draws an orbitable skeleton with Win32 and GDI+. Lab opens and saves Studio physical projects. Studio provides the tools for editing individual pose keys and managing review history.
+Physics Lab is an offline Windows editor for walk poses, muscles and physical trials on the six built-in rigs. It runs the C++ simulation locally and draws an orbitable skeleton with Win32 and GDI+. Lab opens and saves Studio physical projects. Use Studio to manage review history.
 
 ## Run a trial
 
@@ -18,6 +18,9 @@ The human opens mid-stride. Press **Space** to play and **P** to add the sword. 
 | --- | --- |
 | 1–6 | Select human, dinosaur, crocodile, cheetah, giraffe or elephant |
 | P | Toggle the rig's prop |
+| K | Open the walk pose editor or return to trial settings |
+| Enter / Esc | Apply or revert the previewed pose key |
+| Delete | Delete the current pose key when no preview is pending |
 | M | Open the muscle editor or return to trial settings |
 | Ctrl+O / Ctrl+S | Open a Studio project / save the active physical take |
 | Ctrl+E | Export the simulated take as GLB |
@@ -32,13 +35,25 @@ The human opens mid-stride. Press **Space** to play and **P** to add the sword. 
 
 Walk speed and gravity are adjustable. Jump and leap use fixed timing at Earth gravity. Lift changes the height, and stride controls forward distance in walks and leaps. The landing of a turning leap differs from its starting pose. Looping replays the same trial from the start. Animal jumps are synthetic stress tests.
 
+## Edit a walk pose
+
+Choose **Walk** and press **K** or click **Pose keys** beside the rig library. A gold ring marks the selected joint. Try a nod with the human carrying a sword.
+
+1. Choose **Head** and scrub to step 0. Click the **Y · Left** value, enter `1` degree and press **Add key**.
+2. Set **Step** to 60 and change Y to `-1`. Press **Add key**, then play the walk. A single key rotates the full cycle. Two keys blend in both directions around the loop.
+3. Choose either key from **Select key**. Drag the angle sliders to preview a change. Press **Update key** or **Enter** to simulate. **Revert** or **Esc** clears the preview. **Delete key** removes the selected joint's key at that step.
+
+The joint list includes the root. X, Y and Z apply additive rotations in degrees from −180 to 180. The sliders have finer control near zero. The preview shows the authored target before foot placement and simulation. Apply the preview before changing steps, joints or panels. Only applied keys go into saved projects and baked animations. A failed trial restores the last successful walk and its keys.
+
+Each walk supports 256 keys, one per joint and step. Steps 0–119 repeat each stride, with the closing sample returning to step 0. Gold diamonds mark the selected joint's keys and lilac diamonds mark other keyed steps. Leg edits can interrupt ground contact and cause a trial rejection. Start with small head or spine rotations. Jump and leap use their built-in poses.
+
 ## Exchange a physical project
 
 Use **Open project** or **Ctrl+O** and choose a Studio `.af.json` file. In compact windows the buttons read **Open** and **Save**. Lab selects the incoming rig and simulates a new take in its background worker. The current preview stays visible until the simulation succeeds. If the file contains Studio review history, Lab warns before loading the current physical take. Use a new filename to keep the original review data.
 
 **Save project** or **Ctrl+S** writes the current physical take for Studio, including the rig, movement, prop, pose keys, root motion, speed, stride, lift, gesture, muscle routes, gravity, load, friction, strength, capacity, drive condition, kick and cycle count. A dot marks unsaved changes. Saving requires a successful simulation. Studio's review history and Godot's live events have separate formats. Use **Save profile** in the muscle editor for just the current muscle layer.
 
-Lab remembers trial controls and pose keys for each rig and movement while the window is open. Muscle routes are shared across movements of the same rig. Imported walk keys appear as lilac diamonds on each stride. Use **Root motion** to show the whole world-space path, or turn it off to keep the camera centered on the walk. This also controls the saved Studio travel option. CSV exports always use world coordinates.
+Lab remembers trial controls and pose keys for each rig and movement while the window is open. Muscle routes are shared across movements of the same rig. Walk keys appear as diamonds on each stride. Use **Root motion** to show the whole world-space path, or turn it off to keep the camera centered on the walk. This also controls the saved Studio travel option. CSV exports always use world coordinates.
 
 ## Export a baked animation
 
@@ -92,4 +107,4 @@ To see a limit, try the human walk with a sword and set **All capacities** to 0.
 ctest --preset native -R '^desktop$'
 ```
 
-The test renders all 36 rig, motion and prop combinations in `build/native/native-views` and the four editor panels in its `editor` subdirectory. It runs the full matrix with assisted motion, generated muscle drive, an excited route with local channel scaling and an anatomical profile with a changed knee capacity. It checks timing, grip removal, route limits, refitting, rejected edits, per-rig state, rapid resubmission and stale results. Export checks cover joint and grip rows, first-limit navigation and preservation of the previous file when replacement fails. Five-cycle trials cover all six rigs with and without props, including scrubbing and playback across seams. A separate matrix opens and saves 36 physical projects and checks the exported GLB for each trial. A keyed three-cycle trial checks rig and motion switches, stale results, malformed files and rollback after a rejected simulation. The test compares both root motion settings, checks the previous animation survives a failed edit and verifies the saved bytes of `editor/project.glb`. The matching `editor/project.png` shows world travel and pose keys. The `editor/cycles.png` view shows a five-cycle muscle trace. To run without saving images, invoke the executable with `--smoke` and omit the output folder.
+The test renders all 36 rig, motion and prop combinations in `build/native/native-views` and the muscle and pose editor panels in its `editor` subdirectory. It runs the full matrix with assisted motion, generated muscle drive, an excited route with local channel scaling and an anatomical profile with a changed knee capacity. It checks timing, grip removal, route limits, refitting, rejected edits, per-rig state, rapid resubmission and stale results. Export checks cover joint and grip rows, first-limit navigation and preservation of the previous file when replacement fails. Five-cycle trials cover all six rigs with and without props, including scrubbing and playback across seams. A separate matrix opens and saves 36 physical projects and checks the exported GLB for each trial. A keyed three-cycle trial checks rig and motion switches, stale results, malformed files and rollback after a rejected simulation. The test compares both root motion settings, checks the previous animation survives a failed edit and verifies the saved bytes of `editor/project.glb`. The matching `editor/project.png` shows world travel and pose keys. The `editor/cycles.png` view shows a five-cycle muscle trace. The `editor/pose.png` view shows a head rotation preview. The pose tests add, update, save, reopen and delete head keys on each rig with and without props. They also exercise rejected knee edits, invalid angles, step 119, the closing sample and the 256-key limit. To run without saving images, invoke the executable with `--smoke` and omit the output folder.

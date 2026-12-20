@@ -1,5 +1,6 @@
 #include <af/take.hpp>
 #include <af/motion.hpp>
+#include <af/ik.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -28,6 +29,37 @@ Rotation rotation(Vec3 degrees) noexcept {
     return Rotation{{0, 0, std::sin(a.z)}, std::cos(a.z)} *
            Rotation{{0, std::sin(a.y), 0}, std::cos(a.y)} *
            Rotation{{std::sin(a.x), 0, 0}, std::cos(a.x)};
+}
+// All built-in legs are mount -> bend -> ankle -> pad -> toe. Preserve
+// the original swing as well as stance so the two meet without a snap.
+// The solver still integrates the resulting targets without pinning feet.
+bool preserveFeet(const Pose& base, std::span<const Key> keys, Pose& pose) noexcept {
+    std::array<bool, max_joints> keyed{};
+    for (const auto& key : keys) keyed[static_cast<std::size_t>(key.joint)] = true;
+    const auto& b = base.joints;
+    auto& q = pose.joints;
+    for (std::size_t i = 0; i < pose.count; ++i) {
+        if (!b[i].foot) continue;
+        if (i < 3 || i + 1 >= pose.count) return false;
+        for (auto j = i - 2; j <= i + 1; ++j)
+            if (b[j].parent != static_cast<int>(j - 1)) return false;
+        if (keyed[i-2] || keyed[i-1] || keyed[i] || keyed[i+1]) continue;
+        // Leave unrelated branches (such as a keyed head) bit-for-bit alone.
+        if (length(b[i-1].position - q[i-1].position) <= 1e-12 &&
+            length(b[i].position - q[i].position) <= 1e-12 &&
+            length(b[i+1].position - q[i+1].position) <= 1e-12) continue;
+        const auto root = q[i-3].position;
+        const auto thigh = q[i-2].position - root;
+        const auto axis = normalized(q[i-1].position - root);
+        const auto pole = thigh - dot(thigh, axis) * axis;
+        const auto upper = length(b[i-2].position - b[i-3].position);
+        const auto lower = length(b[i-1].position - b[i-2].position);
+        if (!solveTwoLink(root, b[i-1].position, pole, upper, lower, q[i-2].position)) return false;
+        q[i-1] = b[i-1];
+        q[i] = b[i];
+        q[i+1] = b[i+1];
+    }
+    return true;
 }
 } // namespace
 
@@ -75,13 +107,17 @@ Vec3 Take::angles(int joint, double phase) const noexcept {
     return a + blend * (b - a);
 }
 
-bool Take::evaluate(double phase, Pose& out) const noexcept {
+bool Take::evaluate(double phase, Pose& out, FootPlacement feet) const noexcept {
+    if (feet != FootPlacement::authored && feet != FootPlacement::preserveGait) return false;
     auto request = settings_;
     request.phase = phase;
     Pose base;
     if (!sample(request, base)) return false;
-    out = base;
-    if (count_ == 0) return true;
+    if (count_ == 0) {
+        out = base;
+        return true;
+    }
+    Pose result = base;
 
     std::array<Rotation, max_joints> orientation{};
     for (std::size_t i = 0; i < base.count; ++i) {
@@ -93,17 +129,20 @@ bool Take::evaluate(double phase, Pose& out) const noexcept {
         }
         const auto p = static_cast<std::size_t>(joint.parent);
         orientation[i] = orientation[p] * local;
-        auto& edited = out.joints[i];
-        edited.position = out.joints[p].position +
+        auto& edited = result.joints[i];
+        edited.position = result.joints[p].position +
                           orientation[i].apply(joint.position - base.joints[p].position);
         // An authored override may break the original contact.
         if (edited.planted && length(edited.position - joint.position) > 1e-6) {
             edited.planted = false;
         }
         if (base.prop.joint == static_cast<int>(i)) {
-            out.prop.axis = orientation[i].apply(base.prop.axis);
+            result.prop.axis = orientation[i].apply(base.prop.axis);
         }
     }
+    if (feet == FootPlacement::preserveGait &&
+        !preserveFeet(base, std::span(keys_).first(count_), result)) return false;
+    out = result;
     return true;
 }
 } // namespace af

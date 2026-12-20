@@ -124,7 +124,17 @@ class Window final {
     }
 
     void setValue(const Hit& hit, double value) {
-        auto& setting = parameter(ui_.session, hit.action);
+        auto& s = ui_.session;
+        if (hit.poseInput()) {
+            if (ui_.page != Page::pose || !s.canEditPose()) return;
+            s.playing = false;
+            if (hit.action == Action::keyStep)
+                s.selectPose(s.keyEdit.joint, static_cast<int>(value));
+            else
+                parameter(s, hit.action) = value;
+            return;
+        }
+        auto& setting = parameter(s, hit.action);
         if (setting == value) return;
         setting = value;
         if (hit.estimates()) return; // scratch inputs have no effect on the active trial
@@ -229,6 +239,44 @@ class Window final {
         }
     }
 
+    void poseAction(HWND hwnd, Action id) {
+        auto& s = ui_.session;
+        if (ui_.page != Page::pose || !s.canEditPose()) return;
+        s.playing = false;
+        auto& edit = s.keyEdit;
+        if (id == Action::keyJoint) {
+            const auto& rig = s.reference(0);
+            std::vector<std::wstring> names;
+            for (std::size_t i = 0; i < rig.count; ++i)
+                names.push_back((i ? L"" : L"Root · ") + wide(rig.joints[i].name));
+            if (auto selected = choose(hwnd, names, edit.joint))
+                s.selectPose(static_cast<int>(*selected), s.poseStep());
+        } else if (id == Action::selectKey) {
+            auto keys = s.trial.keys;
+            if (keys.empty()) return;
+            std::sort(keys.begin(), keys.end(), [](const af::Key& a, const af::Key& b) {
+                return a.step == b.step ? a.joint < b.joint : a.step < b.step;
+            });
+            std::vector<std::wstring> names;
+            for (const auto& key : keys)
+                names.push_back(std::format(L"Step {}  ·  {}", key.step,
+                                            wide(s.reference(0).joints.at(key.joint).name)));
+            const auto index = static_cast<std::size_t>(edit.find(keys, s.poseStep()) - keys.begin());
+            if (auto selected = choose(hwnd, names, index)) {
+                const auto& key = keys.at(*selected);
+                s.selectPose(key.joint, key.step);
+            }
+        } else if (id == Action::resetKey) {
+            edit.degrees = edit.original;
+        } else {
+            if (id == Action::deleteKey && edit.changed()) return;
+            if (auto request = s.editPose(id == Action::deleteKey)) {
+                worker_.submit(std::move(*request));
+                ui_.fit();
+            }
+        }
+    }
+
     void edit(HWND hwnd, Action id, int index) {
         auto& s = ui_.session;
         auto& edits = s.edits;
@@ -238,8 +286,19 @@ class Window final {
                         MB_YESNO | MB_DEFBUTTON2) != IDYES)
             return;
         switch (id) {
-        case Action::page:
-            ui_.page = static_cast<Page>(index);
+        case Action::page: {
+            const auto next = static_cast<Page>(index);
+            if (next == Page::pose && !s.walking()) return;
+            if (next == Page::pose || ui_.page == Page::pose) s.seek(s.frame);
+            ui_.page = next;
+            break;
+        }
+        case Action::selectKey:
+        case Action::keyJoint:
+        case Action::resetKey:
+        case Action::applyKey:
+        case Action::deleteKey:
+            poseAction(hwnd, id);
             break;
         case Action::openProfile:
             if (auto path = documentPath(hwnd, false, s.trial.preset(), Document::profile)) {
@@ -361,6 +420,7 @@ class Window final {
                                : s.switchTrial(t.controls.species, static_cast<af::Movement>(index));
             if (request) {
                 worker_.submit(std::move(*request));
+                if (!s.walking() && ui_.page == Page::pose) ui_.page = Page::trial;
                 if (id == Action::rig) ui_.resetView();
                 ui_.fit();
             }
@@ -547,8 +607,9 @@ class Window final {
             if (ui_.session.opening()) return 0;
             const auto p = mouse();
             const auto hit = ui_.hit(p);
+            if (hit.poseInput()) ui_.session.playing = false;
             if (hit.number) {
-                if (auto next = numberInput(hwnd, hit, parameter(ui_.session, hit.action))) {
+                if (auto next = numberInput(hwnd, hit, readParameter(ui_.session, hit.action))) {
                     setValue(hit, *next);
                     InvalidateRect(hwnd, nullptr, FALSE);
                 }
@@ -601,7 +662,15 @@ class Window final {
                 if (key == 'G') activate(hwnd, Action::guide);
                 if (key == 'M')
                     activate(hwnd, Action::page,
-                             static_cast<int>(ui_.page == Page::trial ? Page::routes : Page::trial));
+                             static_cast<int>(ui_.musclePage() ? Page::trial : Page::routes));
+                if (key == 'K')
+                    activate(hwnd, Action::page,
+                             static_cast<int>(ui_.page == Page::pose ? Page::trial : Page::pose));
+                if (ui_.page == Page::pose) {
+                    if (key == VK_RETURN) activate(hwnd, Action::applyKey);
+                    if (key == VK_ESCAPE) activate(hwnd, Action::resetKey);
+                    if (key == VK_DELETE) activate(hwnd, Action::deleteKey);
+                }
                 if (key >= '1' && key <= '6') activate(hwnd, Action::rig, static_cast<int>(key - '1'));
             }
             return 0;
@@ -824,9 +893,9 @@ bool checkProjects(const fs::path& folder, const CLSID& png) {
         af::Project ignored;
         if (!saveExport(file.path(), "{") || af::loadProject(file.path(), ignored)) return false;
     }
-    // Roll the entire human upside down. The authored pose is legal, but
-    // beginning a dynamic solve with a buried head must fail.
-    invalid.keys = {{0, 0, {180, 0, 0}}};
+    // Explicitly overriding the knee is a legal pose but breaks ground
+    // contact. Rejecting the solve must restore the accepted walk.
+    invalid.keys = {{4, 0, {0, 1, 0}}};
     const auto bad = s.open(invalid);
     if (!bad || !s.accept(runTrial(*bad)) || !s.rejected() || s.clip() != prior ||
         s.frame != 260 || projectText(s.project()) != accepted) return false;
@@ -841,6 +910,115 @@ bool checkProjects(const fs::path& folder, const CLSID& png) {
     if (!prepareExport(restored, s, Action::exportGlb) || restored.view() != stationary.view()) return false;
     if (!folder.empty() && (!s.saveProject(file.path()) || s.wouldReplaceEdits(keyed))) return false;
     return true;
+}
+
+bool checkPoseEditor(const fs::path& folder, const CLSID& png) {
+    Dashboard ui;
+    ui.page = Page::pose;
+    auto& s = ui.session;
+    auto& edit = s.keyEdit;
+    const auto run = [&](const std::optional<Request>& request) {
+        return request && s.accept(runTrial(*request)) && s.clip() && !s.rejected();
+    };
+    TemporaryFile file(folder);
+    if (!folder.empty() && !file.path()) return false;
+    for (std::size_t i = 0; i < presets.size(); ++i) {
+        af::Project p;
+        p.controls.species = static_cast<af::Species>(i);
+        p.physics.assisted = false;
+        p.physics.muscleOnly = true;
+        if (!af::presetProfile(p.controls.species, p.profile, true)) return false;
+        for (bool prop : {false, true}) {
+            p.controls.acting = prop;
+            if (!run(s.open(p)) || !s.canEditPose()) return false;
+            const int head = edit.joint;
+            if (head <= 0 || s.reference(0).joints.at(head).name != "Head" ||
+                s.selectPose(head, af::steps) || s.selectPose(-1, 0) ||
+                !s.selectPose(0, 119) || edit.joint || !s.selectPose(head, 0)) return false;
+            af::Pose preview;
+            edit.degrees.y = 1;
+            if (!s.previewPose(preview) || !s.trial.keys.empty() || s.trial.changed ||
+                !run(s.editPose(false)) || !s.hasPoseKey() || !s.trial.changed || edit.changed() ||
+                s.trial.keys.size() != 1 || s.editPose(false) ||
+                af::length(preview.joints.at(head).position - s.reference(0).joints.at(head).position) > 1e-12)
+                return false;
+            if (!s.selectPose(head, 60) || edit.degrees.y != 1 || s.hasPoseKey()) return false;
+            edit.degrees.y = -1;
+            if (!run(s.editPose(false)) || !s.selectPose(head, 30) || edit.degrees.y != 0 ||
+                !s.selectPose(head, 60) || edit.degrees.y != -1) return false;
+            edit.degrees = {.5, -1, .25};
+            const auto update = s.editPose(false);
+            if (!update || s.editPose(true) || s.canEditPose() || !run(update) || s.trial.keys.size() != 2 ||
+                !s.hasPoseKey() || !checkGlb(s, p.travel)) return false;
+
+            if (!i && prop) {
+                ui.fit();
+                gd::Bitmap bitmap(1280, 800, PixelFormat32bppPARGB);
+                {
+                    gd::Graphics surface(&bitmap);
+                    Paint paint(surface, 1);
+                    ui.paint(paint, 1280, 800);
+                    const auto angle = ui.hit({1140, 374});
+                    if (surface.GetLastStatus() != gd::Ok || ui.hit({141, 80}).action != Action::page ||
+                        ui.hit({1080, 124}).action != Action::selectKey ||
+                        ui.hit({1160, 160}).action != Action::keyJoint ||
+                        ui.hit({1180, 222}).action != Action::keyStep ||
+                        ui.hit({1200, 465}).action != Action::deleteKey ||
+                        angle.action != Action::keyY || angle.valueAt(0) != -180 || angle.valueAt(1) != 180 ||
+                        angle.valueAt(.5) != 0 || angle.valueAt(angle.position(-1)) != -1) return false;
+                    edit.degrees.y = 10;
+                    ui.paint(paint, 1280, 800);
+                    if (ui.hit({1100, 465}).action != Action::applyKey ||
+                        ui.hit({1200, 465}).action == Action::deleteKey ||
+                        ui.hit({1240, 270}).action != Action::resetKey) return false;
+                    edit.degrees = edit.original;
+                }
+                if (!folder.empty()) {
+                    fs::create_directories(folder / "editor");
+                    if (bitmap.Save((folder / "editor/pose.png").c_str(), &png, nullptr) != gd::Ok) return false;
+                }
+            }
+            const auto expected = projectText(s.project());
+            if (!folder.empty()) {
+                af::Project saved;
+                if (!s.saveProject(file.path()) || !af::loadProject(file.path(), saved) ||
+                    !run(s.open(std::move(saved))) || projectText(s.project()) != expected) return false;
+            }
+            const auto* prior = s.clip();
+            const bool changed = s.trial.changed;
+            edit.degrees.x = 181;
+            if (s.editPose(false) || !s.rejected() || edit.changed() || s.clip() != prior ||
+                projectText(s.project()) != expected || !s.selectPose(4, 0)) return false;
+
+            // A direct knee override lifts the foot off its planned stance.
+            // Reject the worker result and recover the exact keyed project.
+            edit.degrees.y = 1;
+            const auto invalid = s.editPose(false);
+            if (!invalid || !s.accept(runTrial(*invalid)) || !s.rejected() || s.clip() != prior ||
+                s.trial.changed != changed || edit.joint != 4 || edit.changed() || s.frame ||
+                s.hasPoseKey() || projectText(s.project()) != expected || !s.selectPose(head, 60) ||
+                !run(s.editPose(true)) || s.trial.keys.size() != 1 || s.hasPoseKey() ||
+                s.editPose(true) || !s.selectPose(head, 0) || !run(s.editPose(true)) ||
+                !s.trial.keys.empty() || !s.trial.changed) return false;
+        }
+    }
+    // At capacity one can still update and delete an existing key. End of
+    // playback is step zero. Selecting step 119 stays in the final cycle.
+    af::Project full;
+    full.physics.assisted = false;
+    full.physics.muscleOnly = true;
+    full.cycles = 2;
+    for (int n = 0; n < static_cast<int>(af::max_keys); ++n)
+        full.keys.push_back({n / af::steps, n % af::steps, {}});
+    if (!run(s.open(full))) return false;
+    s.seek(s.lastFrame());
+    if (!s.hasPoseKey() || s.poseStep() || !s.selectPose(2, 119) || s.frame != s.lastFrame() - 1 ||
+        s.editPose(false) || s.trial.keys.size() != af::max_keys || !s.selectPose(2, 0)) return false;
+    edit.degrees.y = .1;
+    if (!run(s.editPose(false)) || s.trial.keys.size() != af::max_keys || !run(s.editPose(true)) ||
+        s.trial.keys.size() != af::max_keys - 1) return false;
+    return run(s.switchTrial(af::Species::human, af::Movement::jump)) && !s.canEditPose() &&
+           !s.editPose(false) && s.trial.keys.empty();
 }
 
 bool checkCalibration(Dashboard& ui, const auto& render) {
@@ -1169,6 +1347,7 @@ int smoke(std::wstring_view args) {
     gd::Bitmap bitmap(1280, 800, PixelFormat32bppPARGB);
     const CLSID png{0x557cf406, 0x1a04, 0x11d3, {0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e}};
     if (!checkProjects(folder, png)) return 12;
+    if (!checkPoseEditor(folder, png)) return 13;
     auto& s = ui.session;
     const auto obsolete = s.revise();
     if (!obsolete) return 2;

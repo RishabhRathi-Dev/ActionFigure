@@ -14,11 +14,16 @@ struct Key {
     Vec3 degrees{}; // additive X, Y, Z rotations about the parent joint
 };
 
+// Free posing is the editor default. A physical walk keeps the planned
+// sole path unless the author explicitly keyed the lower limb.
+enum class FootPlacement { authored, preserveGait };
+
 // A Take owns its keys. It never stores views into editor or adapter memory.
 class Take {
 public:
     [[nodiscard]] bool replace(Controls settings, std::span<const Key> keys) noexcept;
-    [[nodiscard]] bool evaluate(double phase, Pose& out) const noexcept;
+    [[nodiscard]] bool evaluate(double phase, Pose& out,
+                                FootPlacement feet = FootPlacement::authored) const noexcept;
     [[nodiscard]] Vec3 angles(int joint, double phase) const noexcept;
 
 private:

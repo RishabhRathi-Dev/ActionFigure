@@ -9,10 +9,56 @@ namespace {
 void require(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
+void checkStance() {
+    using namespace af;
+    for (int id = 0; id < 6; ++id) for (bool acting : {false, true}) {
+        Controls c{.species = static_cast<Species>(id), .acting = acting};
+        Take neutral, edited;
+        require(neutral.replace(c, {}), "neutral rig");
+        for (int joint : {0, 1, 2}) {
+            const std::array keys{Key{joint, 40, {0, 1, 0}}, Key{joint, 75, {-.1, -1, .2}}};
+            require(edited.replace(c, keys), "torso keys");
+            bool changed = false;
+            for (int step = 0; step <= steps; ++step) {
+                const double phase = static_cast<double>(step) / steps;
+                Pose base, pose;
+                require(neutral.evaluate(phase, base) &&
+                        edited.evaluate(phase, pose, FootPlacement::preserveGait), "walk refit");
+                for (std::size_t i = 1; i < pose.count; ++i) {
+                    const auto& a = base.joints[i];
+                    const auto& b = pose.joints[i];
+                    const auto p = static_cast<std::size_t>(a.parent);
+                    const auto rest = length(a.position - base.joints[p].position);
+                    require(std::abs(length(b.position - pose.joints[p].position) - rest) < 1e-10,
+                            "keyed rod changed length");
+                    changed |= length(a.position - b.position) > 1e-4;
+                    if (!a.foot) continue;
+                    for (auto j : {i - 1, i, i + 1})
+                        require(length(base.joints[j].position - pose.joints[j].position) < 1e-11 &&
+                                base.joints[j].planted == pose.joints[j].planted, "lost pad trajectory");
+                }
+            }
+            require(changed, "missing torso motion");
+        }
+        const std::array direct{Key{4, 0, {0, 1, 0}}};
+        Pose raw, target;
+        require(edited.replace(c, direct) && edited.evaluate(0, raw) &&
+                edited.evaluate(0, target, FootPlacement::preserveGait), "explicit leg");
+        require(length(raw.joints[6].position - target.joints[6].position) == 0, "overrode explicit knee");
+        // Raising the elephant's forequarters this far puts the shoulders
+        // outside the reach of both fixed front paws.
+        if (c.species != Species::elephant) continue;
+        Pose unchanged = target;
+        const std::array impossible{Key{1, 0, {0, -90, 0}}};
+        require(edited.replace(c, impossible) && !edited.evaluate(0, target, FootPlacement::preserveGait) &&
+                length(target.joints[6].position - unchanged.joints[6].position) == 0, "failed IK publication");
+    }
+}
 }
 
 int main() try {
     using namespace af;
+    checkStance();
     Take take;
     Pose base, pose;
     const Controls input{.acting = true};

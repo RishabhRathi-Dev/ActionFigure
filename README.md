@@ -22,7 +22,7 @@ Start with `Projects/human-leap-prop.af.json` in the extracted Windows package o
 | --- | --- | --- |
 | Godot Muscle Studio | **Project** menu or **Ctrl+Shift+O** and **Ctrl+Shift+S** | Live replay starts at tick zero using the bundled motion, drive and profile. Use **Save take** for a playhead, timed impulses or release. |
 | Web Studio | **Open** and **Save** | Edit pose keys and the motion. Choose **Physics** for simulation. Comparison history and protected poses belong to Studio. |
-| Windows Lab | **Ctrl+O** and **Ctrl+S** | Inspect, adjust and replay physics. Lab keeps imported pose keys and restores per-motion drafts. Use **R** for root motion. |
+| Windows Lab | **Ctrl+O** and **Ctrl+S** | Inspect, adjust and replay physics. Use **K** for pose keys and **R** for root motion. Lab restores per-motion drafts. |
 | Blender | **ActionFigure → Open Project** and **Save Project As** | Select the local physics executable first. Edit walk keys and timing, then bake a separate Action. |
 
 All four support the six bundled skeletons, prop selection, walks, jumps, turning leaps, the three drive modes, local drive conditions, muscle routes and one to five continuous muscle-driven strides. Godot live needs the bundled stride, lift, gesture, speed, gravity, friction, load and strength. It rejects unrepresentable edits before replacing the current take. The live solver uses its own tick grid and landing hold. Use an offline bake for exact sampled playback.
@@ -33,7 +33,7 @@ For baked playback, choose **Export GLB** in Studio or Lab (**Ctrl+E** in Lab), 
 ./build/native/Release/actionfigure-physics.exe --project out/Projects/human-leap-prop.af.json --glb out/sword.glb
 ```
 
-Studio, Lab and Blender can replay the same keyed walk and change its speed and gravity. Jump and leap require no walk keys, 1× speed and 9.81 m/s² gravity. A lateral kick in m/s is converted to impulse using total mass, including the scaled prop. Save copies of Studio reviews separately. Lab warns before flattening a reviewed physical take. Blender and Godot reject protected projects.
+Studio, Lab and Blender can edit the same keyed walk and change its speed and gravity. In Lab, press **K**, choose a joint and step, set the rotation and press **Enter**. In a physical walk, a small torso edit preserves the planned ankle and foot paths through inverse kinematics. An explicitly keyed knee or ankle can break a contact. Unreachable or unsupported targets may fail the simulation. Jump and leap require no walk keys, 1× speed and 9.81 m/s² gravity. A lateral kick in m/s is converted to impulse using total mass, including the scaled prop. Save copies of Studio reviews separately. Lab warns before flattening a reviewed physical take. Blender and Godot reject protected projects.
 
 ## Make a take
 

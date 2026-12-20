@@ -154,6 +154,37 @@ struct CapacityEstimate {
     }
 };
 
+// Rotation handles are temporary. Only an explicit Add or Update changes
+// trial keys. Joint selection and the interpolated angles stay in Lab.
+struct PoseEdits {
+    int joint{-1};
+    af::Vec3 degrees{};
+    af::Vec3 original{};
+
+    bool changed() const noexcept {
+        return degrees.x != original.x || degrees.y != original.y || degrees.z != original.z;
+    }
+    auto find(auto& keys, int step) const {
+        return std::find_if(keys.begin(), keys.end(), [&](const auto& k) {
+            return k.joint == joint && k.step == step;
+        });
+    }
+    bool modify(std::vector<af::Key>& keys, int step, bool remove) const {
+        const auto current = find(keys, step);
+        if (remove) {
+            if (current == keys.end()) return false;
+            keys.erase(current);
+        } else if (current != keys.end()) {
+            if (!changed()) return false;
+            current->degrees = degrees;
+        } else {
+            if (keys.size() >= af::max_keys) return false;
+            keys.push_back({joint, step, degrees});
+        }
+        return true;
+    }
+};
+
 struct Request {
     std::uint64_t revision{};
     af::Project project;
@@ -271,6 +302,7 @@ class Session final {
         std::vector<af::Pose> reference;
         std::unique_ptr<const af::PhysicsClip> clip;
         std::size_t monitored;
+        int poseJoint;
         int frame;
     };
     std::unique_ptr<Retained> retained_;
@@ -278,7 +310,8 @@ class Session final {
     void retain() {
         if (!clip_) return;
         retained_ = std::make_unique<Retained>(accepted_, profiles_, drafts_, latest_, estimate,
-                                               std::move(reference_), std::move(clip_), monitored_, frame);
+                                               std::move(reference_), std::move(clip_), monitored_,
+                                               keyEdit.joint, frame);
     }
 
     void restore() {
@@ -291,6 +324,7 @@ class Session final {
         reference_ = std::move(prior->reference);
         clip_ = std::move(prior->clip);
         monitored_ = prior->monitored;
+        keyEdit.joint = prior->poseJoint;
         trial = accepted_;
         edits = profiles_.at(trial.index());
         seek(prior->frame);
@@ -304,6 +338,25 @@ class Session final {
 
     // A seam is the preceding stride's endpoint in the preview adapter.
     static int localFrame(int position) noexcept { return position > 0 ? 1 + (position - 1) % af::steps : 0; }
+
+    void refreshPose(bool reset = false) noexcept {
+        if (reference_.empty() || !walking()) return;
+        const auto& rig = reference_.front();
+        if (reset || keyEdit.joint < 0 || static_cast<std::size_t>(keyEdit.joint) >= rig.count) {
+            keyEdit.joint = 0;
+            for (std::size_t i = 0; i < rig.count; ++i)
+                if (rig.joints[i].name == "Head") {
+                    keyEdit.joint = static_cast<int>(i);
+                    break;
+                }
+            if (!trial.keys.empty()) keyEdit.joint = trial.keys.front().joint;
+        }
+        af::Take take;
+        keyEdit.original = !trial.keys.empty() && take.replace(trial.controls, trial.keys)
+                            ? take.angles(keyEdit.joint, double(poseStep()) / af::steps)
+                            : af::Vec3{};
+        keyEdit.degrees = keyEdit.original;
+    }
 
     bool prepareMuscles(bool fit) {
         auto& rig = edits.profile.rig;
@@ -341,7 +394,7 @@ class Session final {
             auto control = candidate.controls;
             control.phase = double(i) / af::steps;
             if (walk) {
-                if (!take.evaluate(control.phase, pose)) return false;
+                if (!take.evaluate(control.phase, pose, af::FootPlacement::preserveGait)) return false;
             } else {
                 if (!af::jumpTarget(control, candidate.physics, pose)) return false;
                 for (std::size_t j = 0; j < pose.count; ++j)
@@ -386,6 +439,7 @@ class Session final {
             frame = localFrame(frame);
             cursor_ = frame;
         }
+        refreshPose(opened || rigChanged);
         edits.profile.rig.revision = revision_;
         profiles_.at(trial.index()) = edits;
     }
@@ -394,6 +448,7 @@ class Session final {
     Trial trial;
     MuscleEdits edits;
     CapacityEstimate estimate;
+    PoseEdits keyEdit;
     int frame{6};
     bool authored{};
     bool ghost{true};
@@ -553,6 +608,36 @@ class Session final {
     double trialOffset(int i) const { return trial.travel ? 0 : travel() * i / lastFrame(); }
     double targetOffset(int i) const { return trial.travel ? -travel() * i / lastFrame() : 0; }
 
+    // A walk key is shared by every stride. The closing sample reads key
+    // zero and edits in that view stay in the final stride.
+    int poseStep() const noexcept { return frame % af::steps; }
+    bool canEditPose() const noexcept { return walking() && clip_ && !busy_; }
+    bool hasPoseKey() const {
+        return keyEdit.find(trial.keys, poseStep()) != trial.keys.end();
+    }
+    bool selectPose(int joint, int step) {
+        if (!canEditPose() || joint < 0 || static_cast<std::size_t>(joint) >= reference_.front().count ||
+            step < 0 || step >= af::steps) return false;
+        keyEdit.joint = joint;
+        const auto cycle = std::min(frame / af::steps, trial.cycles() - 1);
+        seek(step == poseStep() ? frame : cycle * af::steps + step);
+        return true;
+    }
+    bool previewPose(af::Pose& out) const {
+        if (!canEditPose() || !keyEdit.changed()) return false;
+        auto keys = trial.keys;
+        af::Take take;
+        return keyEdit.modify(keys, poseStep(), false) && take.replace(trial.controls, keys) &&
+               take.evaluate(double(poseStep()) / af::steps, out);
+    }
+    std::optional<Request> editPose(bool remove) {
+        if (!canEditPose() || !keyEdit.modify(trial.keys, poseStep(), remove)) return std::nullopt;
+        playing = false;
+        auto request = revise(false, true);
+        if (!request) refreshPose();
+        return request;
+    }
+
     std::size_t monitorPoint() const noexcept { return monitored_; }
     bool monitor(std::size_t point) noexcept {
         if (!validMonitor(point)) return false;
@@ -593,6 +678,7 @@ class Session final {
         playing = false;
         frame = std::clamp(position, 0, lastFrame());
         cursor_ = frame;
+        refreshPose();
     }
     void scrub(double fraction) noexcept {
         if (std::isfinite(fraction))
@@ -613,7 +699,10 @@ class Session final {
             if (!loop) return seek(end);
             cursor_ = std::fmod(cursor_, static_cast<double>(end));
         }
-        frame = static_cast<int>(cursor_);
+        if (frame != static_cast<int>(cursor_)) {
+            frame = static_cast<int>(cursor_);
+            refreshPose();
+        }
     }
 };
 } // namespace lab

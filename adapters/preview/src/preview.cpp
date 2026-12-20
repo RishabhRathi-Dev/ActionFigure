@@ -58,7 +58,7 @@ bool simulate(const Controls& controls, const PhysicsSettings& settings, Physics
             c.phase = phase;
             return jumpTarget(c, settings, p);
         }
-        if (!take.evaluate(phase, p)) return false;
+        if (!take.evaluate(phase, p, FootPlacement::preserveGait)) return false;
         p.duration /= speed;
         for (std::size_t i = 0; i < p.count; ++i) p.joints[i].position.x += phase * p.travel;
         return true;
