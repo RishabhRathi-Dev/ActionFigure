@@ -29,7 +29,7 @@ function Invoke-PlaybackCheck {
     $code = $LASTEXITCODE
     $output | Write-Host
     $summary = @($output | Select-String '^AF_PLAYBACK_MATRIX_OK clips=156 samples=24636 point_samples=907426 ')
-    $between = @($output | Select-String '^AF_PLAYBACK_MIDPOINTS_OK clips=156 samples=24480 points=901680 props=12240 contacts=55757 transitions=1971 ')
+    $between = @($output | Select-String '^AF_PLAYBACK_MIDPOINTS_OK clips=156 samples=24480 points=901680 props=12240 contacts=56068 transitions=1925 ')
     if ($between.Count -ne 1) { throw "$Label missed the half-step mixer checks. See $log" }
     $calibrated = @($output | Select-String '^AF_PLAYBACK_ANATOMY_OK clips=36 ')
     $raw = @($output | Select-String '^AF_PLAYBACK_RAW_OK samples=121 points=25 clip=human-leap-prop ')

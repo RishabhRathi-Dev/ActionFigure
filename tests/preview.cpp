@@ -37,8 +37,13 @@ PhysicsClip preview(Controls c, PhysicsSettings settings = {}, double speed = 1)
     require(clip.ticks > 0 && clip.ticks % steps == 0, "invalid integration stride");
     require(clip.duration / clip.ticks >= 1.0 / 2000 && clip.duration / clip.ticks <= 1.0 / 240,
             "integration interval outside supported bounds");
+    const auto& peak = clip.floorPeak;
+    require(peak.tick <= static_cast<std::uint64_t>(clip.ticks) &&
+            (peak.tick == 0) == (peak.force == 0), "invalid peak tick");
+    close(peak.seconds, clip.duration * static_cast<double>(peak.tick) / clip.ticks, "peak interval end");
     const auto& start = clip.frames.front().pose;
     for (const auto& f : clip.frames) {
+        require(peak.force >= f.groundForce.z, "solver peak below a sample");
         const auto& p = f.pose;
         require(p.count == start.count && p.prop.kind == start.prop.kind, "rig changed during preview");
         close(p.duration, clip.duration, "pose duration");
@@ -212,7 +217,7 @@ void replay(const PhysicsClip& clip, Controls controls, const PhysicsSettings& s
     const auto target = [&](int t) {
         const double phase = static_cast<double>(t) / clip.ticks;
         Pose p;
-        require(take.evaluate(phase, p), "reference sample rejected");
+        require(take.evaluate(phase, p, FootPlacement::preserveGait), "reference sample rejected");
         for (std::size_t i = 0; i < p.count; ++i) p.joints[i].position.x += phase * p.travel;
         return p;
     };
@@ -222,15 +227,23 @@ void replay(const PhysicsClip& clip, Controls controls, const PhysicsSettings& s
     close(clip.duration, planned.front().duration, "replay duration");
     const double dt = clip.duration / clip.ticks;
     BodyModel model;
-    require(compileBody(controls.species, planned.front(), settings.loadScale, model) &&
-            balanceWalk(model, dt, settings.gravity, planned), "replay plan failed");
-    require(body.begin(controls.species, planned[0], planned[1], settings, dt,
-                       nullptr, &planned.at(clip.ticks-1)),
-            "replay initialization failed");
+    if (!settings.assisted)
+        require(compileBody(controls.species, planned.front(), settings.loadScale, model) &&
+                balanceWalk(model, dt, settings.gravity, planned), "replay plan failed");
+    const auto begin = [&]() {
+        return body.begin(controls.species, planned[0], planned[1], settings, dt,
+                          nullptr, settings.assisted ? nullptr : &planned.at(clip.ticks-1));
+    };
+    require(begin(), "replay initialization failed");
+    FloorPeak expected{};
     const int stride = clip.ticks / steps;
     for (int t = 0; t <= clip.ticks; ++t) {
         const auto kick = t == stride * (steps / 4) ? settings.push : Vec3{};
         if (t > 0) require(body.advance(t, planned.at(t), kick), "fixed-rate replay failed");
+        const auto force = body.report().groundForce.z;
+        if (force > expected.force) expected = {force, static_cast<std::uint64_t>(t), t * dt};
+        require(body.floorPeak().tick == expected.tick && body.floorPeak().force == expected.force,
+                "running peak lost a solver step");
         if (t % stride != 0) continue;
         const auto& f = clip.frames.at(t / stride);
         const auto& r = body.report();
@@ -243,11 +256,31 @@ void replay(const PhysicsClip& clip, Controls controls, const PhysicsSettings& s
             close(length(f.pose.joints[i].position - body.state().position[i]), 0, "replay pose");
         }
     }
+    close(clip.floorPeak.force, expected.force, "replay peak force");
+    close(clip.floorPeak.seconds, expected.seconds, "replay peak interval end");
+    require(clip.floorPeak.tick == expected.tick, "replay peak tick");
+    const BodySession checkpoint = body;
+    require(!body.advance(1, planned[1]) && body.floorPeak().tick == expected.tick &&
+            body.floorPeak().force == expected.force, "failed advance changed peak");
+    require(begin() && !body.floorPeak().tick && body.floorPeak().force == 0 &&
+            body.floorPeak().seconds == 0, "restart retained prior peak");
+    body = checkpoint;
+    require(body.floorPeak().tick == expected.tick && body.floorPeak().force == expected.force &&
+            body.floorPeak().seconds == expected.seconds, "checkpoint lost peak");
 }
 
 void checkRetries() {
     for (auto rig : {Species::human, Species::dinosaur, Species::crocodile, Species::cheetah,
                      Species::giraffe, Species::elephant}) {
+        for (bool loaded : {false, true}) {
+            const Controls input{.species = rig, .acting = loaded};
+            const auto clip = preview(input);
+            replay(clip, input, {});
+            if (rig == Species::human && !loaded) {
+                for (const auto& f : clip.frames)
+                    require(clip.floorPeak.force > f.groundForce.z, "missed between-frame maximum");
+            }
+        }
         for (auto movement : {Movement::walk, Movement::jump, Movement::leap}) {
             for (bool loaded : {false, true}) {
                 const Controls input{.species = rig, .acting = loaded};
@@ -273,8 +306,11 @@ void checkRejection() {
     const auto snapshot = csv(clip);
     const auto* storage = clip.frames.data();
     const auto ticks = clip.ticks;
+    const auto peak = clip.floorPeak;
     const auto rejected = [&](bool success) {
-        require(!success && clip.frames.data() == storage && clip.ticks == ticks,
+        require(!success && clip.frames.data() == storage && clip.ticks == ticks &&
+                clip.floorPeak.force == peak.force && clip.floorPeak.tick == peak.tick &&
+                clip.floorPeak.seconds == peak.seconds,
                 "rejected preview replaced previous data");
     };
     for (double speed : {nanValue, 0., .249, 2.001}) rejected(simulate({}, {}, clip, {}, speed));

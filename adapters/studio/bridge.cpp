@@ -300,6 +300,13 @@ AF_EXPORT(physicalDrive) const double* physicalDrive(unsigned i) {
     return driveStats.data();
 }
 
+AF_EXPORT(physicalFloorPeak) const double* physicalFloorPeak() {
+    if (clip.frames.empty()) return nullptr;
+    static std::array<double, 3> peak{};
+    peak = {clip.floorPeak.force, static_cast<double>(clip.floorPeak.tick), clip.floorPeak.seconds};
+    return peak.data();
+}
+
 AF_EXPORT(physicalStats) const double* physicalStats() {
     return stats.data();
 }

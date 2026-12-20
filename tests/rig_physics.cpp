@@ -155,6 +155,7 @@ void exercise(bool bare, int mode, int species, bool prop, Movement movement, do
     PhysicsClip clip;
     require(simulate(c, settings, clip, {}, 1, routes), "simulation rejected");
     const auto peaks = replay(c, settings, routes, clip);
+    require(clip.floorPeak.force == peaks.normal, "incorrect full-rate reaction peak");
     if (movement != Movement::walk) {
         require(peaks.tracking < (bare ? .003 : .001), "flight tracking error");
         require(peaks.slip < (bare ? .02 : .001), "flight support slip");

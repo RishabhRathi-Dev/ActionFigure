@@ -36,6 +36,7 @@ bool BodySession::begin(Species species, const Pose& start, const Pose& next,
     dt_ = dt;
     state_ = state;
     report_ = report;
+    floorPeak_ = {};
     return true;
 }
 
@@ -46,6 +47,8 @@ bool BodySession::advance(std::uint64_t tick, const Pose& target, Vec3 impulse) 
     if (!trialBody(model_, state_, settings_, dt_, target, impulse, next, report, &muscles_)) return false;
     state_ = next;
     report_ = report;
+    if (report.groundForce.z > floorPeak_.force)
+        floorPeak_ = {report.groundForce.z, tick, static_cast<double>(tick) * dt_};
     return true;
 }
 

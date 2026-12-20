@@ -81,6 +81,9 @@
             <span>Pads</span><span id="aPads"></span><span id="bPads"></span>
             <span title="Highest horizontal speed of a loaded foot pad at this sample.">Slip (mm/s)</span><span id="aSlip"></span><span id="bSlip"></span>
             <span>Guide (N)</span><span id="aGuide"></span><span id="bGuide"></span>
+            <span title="Largest vertical ground reaction across every solver step of the whole trial.">Peak floor (N)</span><span id="aFloorPeak"></span><span id="bFloorPeak"></span>
+            <span>Peak tick</span><span id="aPeakTick"></span><span id="bPeakTick"></span>
+            <span title="End of the first solver interval with this peak.">Peak time (s)</span><span id="aPeakTime"></span><span id="bPeakTime"></span>
           </div>
         </div>
         <div class="row"><button id="simRestore" class="secondary">Revert to A</button><button id="simAccept" class="secondary">Accept B</button></div>
@@ -392,7 +395,9 @@
       </section>
       <dl id="measures" hidden>
         <dt>Mass with load</dt><dd id="bodyMass"></dd>
-        <dt>Floor force</dt><dd id="reaction"></dd>
+        <dt title="Vertical ground reaction at this sample.">Floor force</dt><dd id="reaction"></dd>
+        <dt title="Largest vertical ground reaction across every solver step of the whole trial, including between samples.">Peak floor force</dt><dd id="floorPeak"></dd>
+        <dt title="End of the first solver interval with this peak.">Peak tick</dt><dd id="floorAt"></dd>
         <dt>Guide effort</dt><dd id="guideForce"></dd>
         <dt>Tracking error</dt><dd id="tracking"></dd>
         <dt>Foot slip</dt><dd id="slip"></dd>

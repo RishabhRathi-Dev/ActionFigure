@@ -27,13 +27,13 @@ using Text = std::string_view;
 
 constexpr Text help =
     "Usage: actionfigure-physics --matrix [--muscles]\n"
-    "       actionfigure-physics --project take.af.json [--trace point | --bake | --glb output.glb]\n"
+    "       actionfigure-physics --project take.af.json [--trace point | --floor-peak | --bake | --glb output.glb]\n"
     "       actionfigure-physics --project take.af.json --presets [--anatomy]\n"
     "       actionfigure-physics <species> --design\n"
     "       actionfigure-physics <species> --presets [--anatomy]\n"
     "       actionfigure-physics --estimate mass_kg fibre_m pennation_deg stress_Pa\n"
     "       actionfigure-physics <species> walk|jump|leap [--prop] [--unassisted | --muscles [--capacity 0..2]]\n"
-    "         [--cycles 1..5] [--trace point] [--profile take.af.json] [--condition point channel scale response_ms]\n"
+    "         [--cycles 1..5] [--trace point | --floor-peak] [--profile take.af.json] [--condition point channel scale response_ms]\n"
     "         [--stride 0.5..1.2] [--lift 0.5..1.5] [--action 0..1] [--load 0.1..5]\n"
     "         [--strength 0..2] [--friction 0..2] [--push x y z]\n"
     "Species: human, dinosaur, crocodile, cheetah, giraffe, elephant\n"
@@ -46,7 +46,10 @@ constexpr Text help =
     "capacity scale 0..1 and response time 1..50 ms.\n"
     "Writes world-space particle CSV to stdout. --matrix instead writes measured\n"
     "metrics and simulation wall times for 36 default clips with and without props.\n"
+    "--floor-peak writes JSON for the largest vertical floor reaction across all solver steps,\n"
+    "with its first tick and interval end time. Tick zero means no positive reaction.\n"
     "Examples from the executable directory\n"
+    "  ./actionfigure-physics human walk --floor-peak\n"
     "  ./actionfigure-physics human --design > rig.af.json\n"
     "  ./actionfigure-physics --project rig.af.json --presets --anatomy > profile.af.json\n"
     "  ./actionfigure-physics human leap --prop > sword.csv\n"
@@ -78,7 +81,7 @@ bool integer(Text input, T& value) noexcept {
 }
 
 bool parse(int argc, const char* const* argv, Controls& c, PhysicsSettings& settings,
-           int& profile, int& cycles, std::size_t& trace) noexcept {
+           int& profile, int& cycles, std::size_t& trace, bool& peak) noexcept {
     if (argc < 3) return false;
     const auto subject = std::ranges::find(subjects, Text{argv[1]}, &Subject::name);
     const auto motion = std::ranges::find(motions, Text{argv[2]}, &Motion::name);
@@ -99,7 +102,9 @@ bool parse(int argc, const char* const* argv, Controls& c, PhysicsSettings& sett
         } else if ((flag == "--unassisted" || flag == "--muscles") && settings.assisted) {
             settings.assisted = false;
             settings.muscleOnly = flag == "--muscles";
-        } else if (flag == "--trace" && !trace && i + 1 < argc) {
+        } else if (flag == "--floor-peak" && !peak && !trace) {
+            peak = true;
+        } else if (flag == "--trace" && !trace && !peak && i + 1 < argc) {
             if (!integer(argv[++i], trace) || !trace || trace >= max_points) return false;
         } else if (flag == "--cycles" && !repeated && i + 1 < argc) {
             if (!integer(argv[++i], cycles) || cycles < 1 || cycles > max_walk_cycles) return false;
@@ -132,6 +137,14 @@ bool parse(int argc, const char* const* argv, Controls& c, PhysicsSettings& sett
            ((!conditioned && !trace) || settings.muscleOnly) && valid(c) && valid(settings);
 }
 
+int writePeak(const PhysicsClip& clip) {
+    const auto& peak = clip.floorPeak;
+    std::cout << std::setprecision(17) << "{\"forceN\":" << peak.force << ",\"tick\":" << peak.tick
+              << ",\"seconds\":" << peak.seconds << ",\"ticks\":" << clip.ticks
+              << ",\"duration\":" << clip.duration << "}\n";
+    return std::cout.flush() ? 0 : 1;
+}
+
 bool measure(const Subject& subject, const Motion& motion, bool loaded, bool muscles) {
     using Clock = std::chrono::steady_clock;
     const Controls controls{.species = subject.id, .acting = loaded};
@@ -141,7 +154,7 @@ bool measure(const Subject& subject, const Motion& motion, bool loaded, bool mus
     if (!simulate(controls, settings, clip) || clip.frames.size() != steps + 1) return false;
     const std::chrono::duration<double, std::milli> elapsed = Clock::now() - start;
     const Vec3 origin = clip.frames.front().com;
-    double rise{}, clearance{}, force{}, assist{}, tracking{}, stretch{}, slip{};
+    double rise{}, clearance{}, assist{}, tracking{}, stretch{}, slip{};
     for (const auto& f : clip.frames) {
         if (muscles && (f.assistForce != 0 || f.motorWork != 0 ||
                         (&f != &clip.frames.front() && (f.peakTension <= 0 || f.saturated)))) return false;
@@ -157,7 +170,6 @@ bool measure(const Subject& subject, const Motion& motion, bool loaded, bool mus
         if (!std::isfinite(lowestPad)) return false;
         clearance = std::max(clearance, lowestPad);
         rise = std::max(rise, f.com.z - origin.z);
-        force = std::max(force, f.groundForce.z);
         assist = std::max(assist, f.assistForce);
         tracking = std::max(tracking, f.trackingError);
         stretch = std::max(stretch, f.maxStretch);
@@ -166,7 +178,7 @@ bool measure(const Subject& subject, const Motion& motion, bool loaded, bool mus
     std::cout << subject.name << ',' << motion.name << ',' << loaded << ',' << clip.mass << ','
               << clip.propMass << ',' << clip.duration << ',' << clip.frames.size() << ','
               << elapsed.count() << ',' << clip.travel << ',' << clip.frames.back().com.x - origin.x
-              << ',' << rise << ',' << clearance << ',' << force << ',' << assist << ','
+              << ',' << rise << ',' << clearance << ',' << clip.floorPeak.force << ',' << assist << ','
               << tracking << ',' << stretch << ',' << slip << ',' << clip.ticks << '\n';
     return std::cout.good();
 }
@@ -226,6 +238,7 @@ int main(int argc, char** argv) try {
         Project p;
         std::size_t trace{};
         const bool bake = argc == 4 && Text{argv[3]} == "--bake";
+        const bool peak = argc == 4 && Text{argv[3]} == "--floor-peak";
         const bool monitor = argc == 5 && Text{argv[3]} == "--trace" && integer(argv[4], trace) &&
                              trace > 0 && trace < max_points;
         const bool glb = argc == 5 && Text{argv[3]} == "--glb";
@@ -240,7 +253,7 @@ int main(int argc, char** argv) try {
                 return 2;
             }
         }
-        if ((!bake && !monitor && !glb && !presets && argc != 3) || !loadProject(native[2], p) ||
+        if ((!bake && !peak && !monitor && !glb && !presets && argc != 3) || !loadProject(native[2], p) ||
             (monitor && !p.physics.muscleOnly)) {
             std::cerr << "Invalid physical project or unsupported project options.\n";
             return 2;
@@ -253,6 +266,7 @@ int main(int argc, char** argv) try {
             std::cerr << "Project simulation rejected.\n";
             return 1;
         }
+        if (peak) return writePeak(clip);
         if (glb) {
             if (saveGlb(native[4], clip, p.travel)) return 0;
             std::cerr << "Could not write GLB.\n";
@@ -297,7 +311,8 @@ int main(int argc, char** argv) try {
         int profile{}, cycles = 1;
         std::size_t trace{};
         MuscleProfile custom;
-        if (!parse(argc, flags, controls, settings, profile, cycles, trace)) {
+        bool peak{};
+        if (!parse(argc, flags, controls, settings, profile, cycles, trace, peak)) {
             std::cerr << help;
             return 2;
         }
@@ -307,6 +322,7 @@ int main(int argc, char** argv) try {
         }
         PhysicsClip clip;
         if (simulate(controls, settings, clip, {}, 1, profile ? &custom.rig : nullptr, cycles)) {
+            if (peak) return writePeak(clip);
             if (trace && trace >= clip.frames.front().pose.count + controls.acting) {
                 std::cerr << "Trace point is outside this skeleton and its active grip.\n";
                 return 2;

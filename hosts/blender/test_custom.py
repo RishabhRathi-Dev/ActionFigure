@@ -99,6 +99,13 @@ def run_case(folder, state, species, acting):
     raw = worker._run(exe, "actionfigure-physics", ["--project", str(path), "--bake"],
                       bake=(species, acting, 1, len(design["bones"])))
     bones, times, points = worker._parse_physics(raw, species, acting, 1, False, design=design)
+    ops.floor_peak()
+    force, tick, seconds = muscles._cached_peak(exe, state)
+    force_index = worker.PHYSICS_HEADER.split(",").index("floor_z_N")
+    sampled = max(float(row.split(b",")[force_index]) for row in raw.splitlines()[1:])
+    # Particle CSV carries 15 significant digits. The peak retains all 17.
+    require(force >= sampled * (1 - 1e-14) and tick > 0 and 0 < seconds <= times[-1] + 1e-12,
+            f"Floor peak {force} N at {tick} ({seconds} s), sampled {sampled} N")
     bpy.context.scene.frame_set(1)
     ops.bake()
     obj = bpy.context.active_object
@@ -110,6 +117,7 @@ def run_case(folder, state, species, acting):
     bpy.data.actions.remove(action)
     bpy.data.armatures.remove(armature)
     ops.pose_key(operation="RESET")
+    require(muscles._cached_peak(exe, state) is None, "Stale solver peak after editing")
     for movement in ("jump", "leap"):
         state.movement = movement
         ops.export_glb(filepath=str(glb))

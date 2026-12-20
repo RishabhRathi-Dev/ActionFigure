@@ -77,6 +77,15 @@ struct WorkBalance {
     }
 };
 
+// Largest vertical floor reaction (contact impulse / dt) across accepted
+// solver intervals. Equal peaks retain the first interval. Tick zero means
+// no positive contact so far. Time marks the end of the measured interval.
+struct FloorPeak {
+    double force{}; // N
+    std::uint64_t tick{};
+    double seconds{};
+};
+
 struct StepReport {
     PointVectors contact{}; // floor impulse per particle, N s
     PointVectors assist{};  // explicit external guide impulse per particle

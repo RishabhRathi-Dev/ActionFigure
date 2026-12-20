@@ -192,10 +192,18 @@ export function createComparison({ el, bytes, take, current, slot, seek, redraw 
         (el('syncMode').value === 'time' && seconds(a) < seconds(b) ? ', A holds its last frame.' : '.');
       el('simA').textContent = 'A · ' + label(a);
       el('simB').textContent = 'B · ' + label(b);
+      showPeak('a', a.floorPeak);
+      showPeak('b', b.floorPeak);
       el('simResults').hidden = false;
       el('simPeak').textContent = 'Peak ' + mm(max) + ' · step ' + peak;
     }
     return { frames: a.frames, take: { travel: b.take.travel } };
+  }
+
+  function showPeak(prefix, { forceN, tick, seconds }) {
+    el(prefix + 'FloorPeak').textContent = forceN.toFixed(0);
+    el(prefix + 'PeakTick').textContent = tick || '—';
+    el(prefix + 'PeakTime').textContent = tick ? seconds.toFixed(4) : '—';
   }
 
   function metrics(prefix, frame, i, count) {

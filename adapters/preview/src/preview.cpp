@@ -149,6 +149,7 @@ bool simulate(const Controls& controls, const PhysicsSettings& settings, Physics
             }
         }
         if (clip.frames.size() == frameCount) {
+            clip.floorPeak = session.floorPeak();
             out = std::move(clip);
             return true;
         }

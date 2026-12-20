@@ -93,6 +93,7 @@ var ref_tag: Label
 var test_tag: Label
 var displacement: Label
 var stat_labels: Array[Label] = []
+var peak_when: Label
 var routes: OptionButton
 var anchors: Array[OptionButton] = []
 var controls := {}
@@ -209,10 +210,14 @@ func draw_shell() -> void:
     displacement = label("", 258, 697, 440, 17)
     info = label("", 704, 697, 370, 15, MUTED, HORIZONTAL_ALIGNMENT_RIGHT)
     for i in range(4):
-        var x := 258 + i * 207
-        panel(x, 732, 196, 62, TILE, 8)
-        label(["Loaded pads", "Floor reaction", "Guide force", "Foot slip"][i], x + 15, 736, 165, 14, MUTED)
-        stat_labels.append(label("", x + 15, 760, 170, 18))
+        var x := 258 + i * 154
+        panel(x, 732, 146, 62, TILE, 8)
+        label(["Loaded pads", "Floor reaction", "Guide force", "Foot slip"][i], x + 10, 736, 126, 14, MUTED)
+        stat_labels.append(label("", x + 10, 760, 126, 17))
+    panel(874, 732, 201, 62, TILE, 8)
+    label("Peak floor force so far", 884, 728, 181, 13, MUTED)
+    stat_labels.append(label("", 884, 746, 181, 17, TEAL))
+    peak_when = label("", 884, 767, 181, 13, MUTED)
     drive_stats = label("", 258, 798, 817, 14, TEAL)
     button("|‹", 258, 834, 42, 40, request_seek.bind(0.0))
     button("‹", 306, 834, 42, 40, step.bind(-1))
@@ -1685,6 +1690,9 @@ func refresh() -> void:
     stat_labels[1].text = "%.1f N" % data[1]
     stat_labels[2].text = "%.1f N" % data[2]
     stat_labels[3].text = "%.3f m/s" % data[5]
+    var floor_peak := test.get_floor_peak()
+    stat_labels[4].text = "%.1f N" % floor_peak[0]
+    peak_when.text = "Tick %d  ·  %.4f s" % [floor_peak[1], floor_peak[2]] if floor_peak[1] > 0 else "—"
     var sample := test.get_drive()
     if monitor.visible:
         monitor.sample(test)

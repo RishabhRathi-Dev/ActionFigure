@@ -40,16 +40,20 @@ function position(joint, frame, index, travel, intervals) {
   return world;
 }
 
-function checkPhysicalFrames({ frames, take, movement, muscleOnly, cycles }) {
+function checkPhysicalFrames({ frames, take, movement, muscleOnly, cycles, floorPeak }) {
   assert.equal(frames.length, steps * cycles + 1);
   const start = frames[0];
   assert.ok(start.duration > 0 && Number.isFinite(start.duration));
   assert.ok(start.stats.mass > start.stats.propMass);
   assert.equal(start.stats.propMass > 0, take.acting);
+  assert.ok(Number.isFinite(floorPeak.forceN) && floorPeak.forceN > 0);
+  assert.ok(Number.isInteger(floorPeak.tick) && floorPeak.tick > 0 && floorPeak.tick <= start.stats.ticks);
+  near(floorPeak.seconds, (start.duration * floorPeak.tick) / start.stats.ticks, 'peak time', 1e-12);
   let airborne = 0;
   for (const [index, frame] of frames.entries()) {
     const { joints, prop, stats } = frame;
     assert.ok(Object.values(stats).every(Number.isFinite));
+    assert.ok(stats.force <= floorPeak.forceN, 'sample force exceeds the solver peak');
     if (muscleOnly) {
       assert.equal(stats.guide, 0);
       assert.equal(stats.motorWork, 0);

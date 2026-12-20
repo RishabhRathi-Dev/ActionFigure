@@ -75,7 +75,9 @@ def _run(path, program, arguments, text="", *, bake=None):
     if program not in ("actionfigure-worker", "actionfigure-physics"):
         raise ValueError("Unknown ActionFigure program")
     limit = MAX_REPLY
-    if program == "actionfigure-physics" and "--trace" in arguments:
+    if program == "actionfigure-physics" and "--floor-peak" in arguments:
+        limit = 512
+    elif program == "actionfigure-physics" and "--trace" in arguments:
         limit = min(MAX_REPLY, MAX_TRACE)
     elif bake is not None:
         if program != "actionfigure-physics" or arguments[0] != "--project" or arguments[-1] != "--bake":
@@ -411,7 +413,8 @@ def _parse_trace(reply, species, movement, acting, point, cycles, capacity, cond
     return DriveTrace(tuple(samples), "\r\n".join(lines).encode("ascii"))
 
 
-def project(path, payload, species, acting, physics, trace_point=None, *, glb=False, design=None, reference=False):
+def project(path, payload, species, acting, physics, trace_point=None, *, glb=False, design=None,
+            reference=False, floor_peak=False):
     """Send a validated, bounded copy of the editor's complete take to the native preview."""
     if (not isinstance(payload, bytes) or not 0 < len(payload) <= MAX_PROFILE or
             type(acting) is not bool or species not in PHYSICS_RIGS):
@@ -419,8 +422,8 @@ def project(path, payload, species, acting, physics, trace_point=None, *, glb=Fa
     cycles = physics.get("cycles", 1)
     _check_cycles(cycles)
     count = PHYSICS_RIGS[species][0] if design is None else len(design["bones"])
-    if glb and trace_point is not None:
-        raise ValueError("Choose a GLB or a drive trace")
+    if sum((glb, trace_point is not None, reference, floor_peak)) > 1:
+        raise ValueError("Choose one project output")
     if trace_point is not None and (not physics["muscleOnly"] or type(trace_point) is not int or
                                     not 1 <= trace_point < count + int(acting)):
         raise ValueError("Select an active joint or grip in Muscles only mode")
@@ -428,6 +431,8 @@ def project(path, payload, species, acting, physics, trace_point=None, *, glb=Fa
         snapshot = Path(directory).resolve() / "project.af.json"
         snapshot.write_bytes(payload)
         arguments = ["--project", str(snapshot)]
+        if floor_peak:
+            return _run(path, "actionfigure-physics", [*arguments, "--floor-peak"])
         if glb:
             # Give the executable only a fresh private path. The adapter will
             # publish the bytes after checking the clip against the request.

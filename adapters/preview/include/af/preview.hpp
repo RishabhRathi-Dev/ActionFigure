@@ -39,6 +39,7 @@ struct PhysicsClip {
     double travel{}; // planned forward travel, used for treadmill view
     int cycles{1}; // continuous muscle walks, with 120 sample intervals per stride
     int ticks{}; // successful fixed-rate integration intervals, dt = duration / ticks
+    FloorPeak floorPeak{}; // includes solver intervals between captured frames
 };
 
 // Offline only. Failure leaves out unchanged. Each frame retains its design

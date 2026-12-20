@@ -29,6 +29,7 @@ public:
     [[nodiscard]] const BodyState& state() const noexcept { return state_; }
     [[nodiscard]] const StepReport& report() const noexcept { return report_; }
     [[nodiscard]] const BodyModel& model() const noexcept { return model_; }
+    [[nodiscard]] FloorPeak floorPeak() const noexcept { return floorPeak_; }
     [[nodiscard]] double dt() const noexcept { return dt_; }
 
 private:
@@ -38,5 +39,6 @@ private:
     double dt_{};
     BodyState state_{};
     StepReport report_{};
+    FloorPeak floorPeak_{};
 };
 } // namespace af

@@ -126,6 +126,9 @@ export class TrialPanel {
           return;
         }
         if (trial.muscleOnly) this.#monitor.complete(trial);
+        const { forceN, tick, seconds } = trial.floorPeak;
+        el('floorPeak').textContent = forceN.toFixed(1) + ' N';
+        el('floorAt').textContent = tick ? tick + ' · ' + seconds.toFixed(4) + ' s' : '—';
         this.#publish(restoreVectors(trial));
         el('measures').hidden = false;
         el('driveReadout').hidden = !trial.muscleOnly;

@@ -47,6 +47,7 @@ static func _record(s) -> bool:
     if not s.replay(end) or s.test.get_history() == first:
         return false
     var kicked: PackedFloat64Array = s.test.get_history()
+    var peak: PackedFloat64Array = s.test.get_floor_peak()
     var text := Takes.encode(id, end, s.test, s.names, s.impulses, false)
     var record := Takes.decode(text)
     if record.is_empty() or not s.select_rig(id % 12, record):
@@ -57,10 +58,14 @@ static func _record(s) -> bool:
     bad.motion_sha256 = "0".repeat(64)
     if not Takes.decode(JSON.stringify(bad, "", true, true)).is_empty():
         return false
+    if s.test.get_floor_peak() != peak or not s.replay(0):
+        return false
+    if s.test.get_floor_peak() != PackedFloat64Array([0, 0, 0]):
+        return false
     if not s.replay(step - 1) or not s.replay(end) or s.test.get_history() != kicked:
         return false
     var trace := Trace.generate(s.test, 7, s.impulses, false)
-    return trace.count("\n") == end + 1 and s.test.get_history() == kicked
+    return trace.count("\n") == end + 1 and s.test.get_history() == kicked and s.test.get_floor_peak() == peak
 
 
 static func _switches(s) -> bool:
@@ -202,8 +207,15 @@ static func _compare_walks(s, root: String, custom: bool) -> bool:
             return false
         if custom and Projects.design_from(encoded) != Projects.design_from(s.design_text):
             return false
+        var expected_peak := PackedFloat64Array([0, 0, 0])
         for t in range(n + 1):
             if t and not s.advance():
+                return false
+            var force := body.get_measurements()[1]
+            if force > expected_peak[0]:
+                expected_peak = PackedFloat64Array([force, t, t * body.get_dt()])
+            if body.get_floor_peak() != expected_peak:
+                push_error("%s tick %d lost the floor peak" % [name, t])
                 return false
             if t % (n / 120):
                 continue

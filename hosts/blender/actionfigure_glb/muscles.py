@@ -4,6 +4,7 @@ import json
 from math import dist, isclose
 from pathlib import Path
 from struct import pack, unpack
+from sys import float_info
 from tempfile import NamedTemporaryFile
 
 import bpy
@@ -44,8 +45,9 @@ MAX_KEYS = 256
 AXES = ("x", "y", "z")
 GENERIC_ARCHITECTURE = (.106, .1, 0, 300000)  # kg, m, degrees, Pa
 _engine = ""
-# One immutable worker reply at most. No scene, RNA or executable handles.
+# One immutable reply per tool at most. No scene, RNA or executable handles.
 _monitor_cache = None
+_peak_cache = None
 
 
 def _engine_path(_owner):
@@ -54,9 +56,10 @@ def _engine_path(_owner):
 
 def _choose_engine(_owner, value):
     # Keep explicit user selection in this add-on session, outside scene files.
-    global _engine, _monitor_cache
+    global _engine, _monitor_cache, _peak_cache
     _engine = bpy.path.abspath(value) if value else ""
     _monitor_cache = None
+    _peak_cache = None
 
 
 def _number(value, minimum, maximum, label, *, integral=False):
@@ -990,6 +993,47 @@ def _monitor_point(state):
     return point
 
 
+def _decode_peak(payload, cycles):
+    data = _document(payload)
+    force = _number(data.get("forceN"), 0, float_info.max, "peak force")
+    ticks = _number(data.get("ticks"), worker.STEPS, 240000, "solver steps", integral=True)
+    tick = _number(data.get("tick"), 0, ticks, "peak tick", integral=True)
+    duration = _number(data.get("duration"), 0, 120, "duration")
+    seconds = _number(data.get("seconds"), 0, 120, "peak time")
+    if (ticks % (worker.STEPS * cycles) or not .0005 <= duration / ticks <= 1 / 240 + 1e-15 or
+            (tick == 0) != (force == 0) or not isclose(seconds, duration * tick / ticks, abs_tol=1e-12)):
+        raise ValueError("Inconsistent solver steps or peak timing")
+    return force, tick, seconds
+
+
+def _cached_peak(engine, state):
+    if _peak_cache is None:
+        return None
+    key, peak = _peak_cache
+    try:
+        current = (engine, state.id_data.session_uid, _encode(_snapshot(state)))
+    except (ValueError, OverflowError):
+        return None
+    return peak if key == current else None
+
+
+class AF_OT_floor_peak(_Edit, bpy.types.Operator):
+    bl_idname = "actionfigure.floor_peak"
+    bl_label = "Measure Peak Floor Force"
+    bl_description = "Find the highest vertical floor reaction, including solver steps between baked frames"
+
+    def apply(self, context, state):
+        global _peak_cache
+        _peak_cache = None
+        engine = context.window_manager.af_engine
+        data = _snapshot(state)
+        payload = _encode(data)
+        reply = worker.project(engine, payload, SPECIES[data["species"]], data["acting"],
+                               data["physics"], design=data.get("design"), floor_peak=True)
+        peak = _decode_peak(reply, data["physics"].get("cycles", 1))
+        _peak_cache = (engine, state.id_data.session_uid, payload), peak
+
+
 def _trace_key(engine, state, data, point):
     return (engine, state.id_data.session_uid, point, _encode(data))
 
@@ -1230,6 +1274,13 @@ class AF_PT_physics(bpy.types.Panel):
                     layout.label(text="Choose a valid segment", icon="ERROR")
                 layout.prop(state, "channel")
                 layout.prop(state, "scale", slider=True)
+        layout.operator("actionfigure.floor_peak", icon="FILE_REFRESH")
+        peak = _cached_peak(context.window_manager.af_engine, state)
+        if peak is not None:
+            force, tick, seconds = peak
+            layout.label(text=f"Peak floor force {force:.1f} N")
+            if tick:
+                layout.label(text=f"Tick {tick} · {seconds:.5f} s")
         layout.operator("actionfigure.bake", icon="ACTION")
         layout.operator("actionfigure.export_glb", icon="EXPORT")
 
@@ -1275,7 +1326,7 @@ class AF_PT_drive(bpy.types.Panel):
 
 
 _CLASSES = (AF_Joint, AF_StoredRig, AF_Key, AF_Route, AF_Editor, AF_OT_presets, AF_OT_estimate, AF_OT_route,
-            AF_OT_create_rig, AF_OT_design_bone, AF_OT_resume,
+            AF_OT_create_rig, AF_OT_design_bone, AF_OT_resume, AF_OT_floor_peak,
             AF_OT_pose_key, AF_OT_open_project, AF_OT_open, AF_OT_save, AF_OT_refresh_drive,
             AF_OT_export_drive, AF_OT_export_glb, AF_OT_bake, AF_PT_muscles, AF_PT_keys, AF_PT_physics, AF_PT_drive)
 
@@ -1291,8 +1342,9 @@ def register():
 
 
 def unregister():
-    global _monitor_cache, _engine
+    global _monitor_cache, _engine, _peak_cache
     _monitor_cache = None
+    _peak_cache = None
     _engine = ""
     del bpy.types.WindowManager.af_engine
     del bpy.types.Scene.actionfigure

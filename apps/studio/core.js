@@ -377,6 +377,10 @@ export class Core {
           ? 'Trial rejected. Try a heavier grip branch, a lighter prop or a smaller movement.'
           : 'Trial rejected. Try a smaller adjustment or reset physics.',
       );
+    const peakPtr = api.physicalFloorPeak();
+    if (!peakPtr) throw new Error('Missing floor reaction peak.');
+    const [forceN, tick, seconds] = new Float64Array(api.memory.buffer, peakPtr, 3);
+    const floorPeak = { forceN, tick, seconds };
     let firstLimit;
     const frames = Array.from({ length: steps * cycles + 1 }, (_, i) => {
       const frame = this.#unpack(api.physicalFrame(i));
@@ -404,7 +408,7 @@ export class Core {
       }
       return frame;
     });
-    return { frames, movement, muscleOnly, take, firstLimit, cycles };
+    return { frames, movement, muscleOnly, take, firstLimit, cycles, floorPeak };
   }
 
   experiment(kind, value) {

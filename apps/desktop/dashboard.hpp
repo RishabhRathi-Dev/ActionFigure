@@ -862,7 +862,14 @@ class Dashboard {
             g.line({start + 132, status + 12}, {start + 145, status + 12}, mint, 2);
             g.label(L"Ground reaction", {start + 151, status, 122, 23}, 12, soft);
         }
-        g.right(L"Drag to orbit   ·   Scroll to zoom", {end - 226, status, 226, 23}, 12, muted);
+        if (f && !preview && !session.authored && !showingRoute() && session.clip()->floorPeak.tick) {
+            const auto& peak = session.clip()->floorPeak;
+            g.right(std::format(L"Peak floor {:.1f} N  ·  tick {}  ·  {:.4f} s",
+                                peak.force, peak.tick, peak.seconds),
+                    {end - 312, status, 312, 23}, 12, gold);
+        } else {
+            g.right(L"Drag to orbit   ·   Scroll to zoom", {end - 226, status, 226, 23}, 12, muted);
+        }
         diagnostics(g, {start, view.GetBottom() - 79, end - start, 61});
         g.unclip();
     }
@@ -925,9 +932,8 @@ class Dashboard {
         }
         if (const auto* clip = session.clip()) {
             const auto& f = clip->frames;
-            const auto graph = [&](float bottom, auto get, RGB32 color) {
+            const auto graph = [&](float bottom, auto get, RGB32 color, double maxLoad = 0) {
                 // Scale to the whole run so a 1% activation pulse remains visible.
-                double maxLoad = 0;
                 for (const auto& frame : f) maxLoad = std::max(maxLoad, get(frame));
                 if (maxLoad == 0) maxLoad = 1;
                 const auto at = [&](int i) {
@@ -940,7 +946,13 @@ class Dashboard {
                 [=](const auto& frame) {
                     return route ? frame.muscles.at(index).activation : frame.groundForce.z;
                 },
-                mint);
+                mint, route ? 0 : clip->floorPeak.force);
+            if (!route && clip->floorPeak.tick && clip->ticks > 0) {
+                // Mark the actual solver interval, without moving a sampled value.
+                const float at = x + w * static_cast<float>(clip->floorPeak.tick) / clip->ticks;
+                g.line({at, y + 42}, {at, y + 64}, gold, 1);
+                g.oval(circle({at, y + 42}, 3), gold);
+            }
             graph(
                 y + 96,
                 [=](const auto& frame) {

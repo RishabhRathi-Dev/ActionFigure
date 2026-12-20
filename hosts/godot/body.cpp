@@ -122,6 +122,7 @@ protected:
         ClassDB::bind_method(D_METHOD("get_positions"), &AFBody::get_positions);
         ClassDB::bind_method(D_METHOD("sample_walk", "tick", "steps"), &AFBody::sample_walk);
         ClassDB::bind_method(D_METHOD("get_measurements"), &AFBody::get_measurements);
+        ClassDB::bind_method(D_METHOD("get_floor_peak"), &AFBody::get_floor_peak);
         ClassDB::bind_method(D_METHOD("get_history"), &AFBody::get_history);
     }
 
@@ -568,6 +569,12 @@ public:
             }
         }
         return result;
+    }
+
+    PackedFloat64Array get_floor_peak() const {
+        if (!ready_) return {};
+        const auto p = live_.body.floorPeak();
+        return {p.force, static_cast<double>(p.tick), p.seconds};
     }
 
     PackedFloat64Array get_measurements() const {
