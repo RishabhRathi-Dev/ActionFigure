@@ -81,3 +81,9 @@ The design references in `docs/physics-animation` are preserved as supplied.
 - Ran the packaged Blender importer and local worker together in a factory session with scripted auto-execution disabled. All 12 clips passed through each route. The intentional stale-reply test produced its expected rejection without modifying the scene.
 - Packaged the standalone editor, sample .blend, add-on, example GLBs, three Windows command-line tools and usage notes. Checked all 23 ZIP entries and compared the packaged files byte-for-byte with their local sources.
 - The editor and sources are tracked. Local build products, downloaded SDKs and the Windows ZIP remain outside Git. The supplied design files are unchanged.
+
+## 13. Mechanical rigs
+
+- Added a checked, value-owned mechanical layout for the six built-in skeletons. Every node has positive mass. Each attachment adds one particle at its midpoint and one rod connected to the grip. The body budgets and payloads are illustrative animation parameters.
+- Reviewed all parent links, name and floor-pad bindings, lengths, finite inputs, units and rejected updates. Fixed-capacity storage holds no references to a source take.
+- Eight Release and AddressSanitizer suites passed. The model tests compile 24 trials over 241 poses, including unloaded rigs and payload scales of 0.1, 1 and 5. Existing walk and gesture tests stayed green.
