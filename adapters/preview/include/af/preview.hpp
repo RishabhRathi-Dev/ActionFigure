@@ -1,0 +1,31 @@
+#pragma once
+
+#include <af/physics.hpp>
+#include <af/take.hpp>
+#include <vector>
+
+namespace af {
+struct PhysicsFrame {
+    Pose pose{}; // full forward translation in metres
+    Vec3 com{};
+    Vec3 groundForce{};
+    double trackingError{};
+    double maxStretch{};
+    double slip{};
+    double assistForce{};
+    int contacts{};
+};
+
+struct PhysicsClip {
+    std::vector<PhysicsFrame> frames;
+    double duration{};
+    double mass{}; // includes prop
+    double propMass{};
+    double travel{}; // planned forward travel, used for treadmill view
+};
+
+// Offline only. Failure leaves out unchanged. Frames own their data and use
+// the built-in rig's static joint labels. Includes the last physical sample.
+[[nodiscard]] bool simulate(const Controls& controls, const PhysicsSettings& settings,
+                            PhysicsClip& out, std::span<const Key> keys = {}, double speed = 1);
+} // namespace af

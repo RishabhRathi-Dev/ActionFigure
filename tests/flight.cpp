@@ -1,0 +1,141 @@
+#include <af/body.hpp>
+#include <af/preview.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+namespace {
+using namespace af;
+
+struct Case {
+    Species species;
+    std::string_view name;
+    Prop prop;
+    std::string_view grip;
+};
+
+constexpr Case cases[]{
+    {Species::human, "Human", Prop::sword, "Right hand"},
+    {Species::dinosaur, "Dinosaur", Prop::stone, "Right hand"},
+    {Species::crocodile, "Crocodile", Prop::fish, "Jaw"},
+    {Species::cheetah, "Cheetah", Prop::fish, "Jaw"},
+    {Species::giraffe, "Giraffe", Prop::grass, "Jaw"},
+    {Species::elephant, "Elephant", Prop::tree, "Trunk tip"},
+};
+
+void require(bool ok, std::string_view message) {
+    if (!ok) throw std::runtime_error(std::string(message));
+}
+
+void limit(double value, double bound, std::string_view label) {
+    if (!(std::abs(value) <= bound)) {
+        std::cerr << label << " measured " << value << ", bound " << bound << '\n';
+        throw std::runtime_error(std::string(label));
+    }
+}
+
+double norm(Vec3 v) { return std::hypot(v.x, v.y, v.z); }
+
+Vec3 average(const BodyModel& model, const PointVectors& values) {
+    Vec3 total{};
+    for (std::size_t i = 0; i < model.count; ++i) total = total + model.points[i].mass * values[i];
+    return total / model.totalMass;
+}
+
+// Reconstruct the airborne interval from actual foot positions and forces.
+// This also catches an adapter that exports its planned pose instead of the
+// simulated one, or drops the load when reconstructing world coordinates.
+void takeoff(const Case& scene, Movement movement, bool loaded) {
+    const Controls input{.species = scene.species, .acting = loaded};
+    const PhysicsSettings settings{.movement = movement};
+    PhysicsClip clip;
+    require(simulate(input, settings, clip), "could not simulate takeoff");
+    const auto& frames = clip.frames;
+    require(frames.size() > 3 && clip.duration > 0, "too few flight samples");
+    const auto& start = frames.front();
+    const double dt = clip.duration / static_cast<double>(frames.size() - 1);
+    BodyModel model;
+    require(compileBody(scene.species, start.pose, 1, model), "malformed initial physical pose");
+    limit(clip.mass - model.totalMass, 1e-9, "clip mass");
+    limit(clip.propMass - model.propMass, 1e-9, "clip load");
+    double highestGap{}, rise{}, flightTime{};
+    bool supported = false, airborne = false, landed = false;
+    for (std::size_t t = 1; t < frames.size(); ++t) {
+        const auto& f = frames[t];
+        const auto& pose = f.pose;
+        require(pose.count == start.pose.count && pose.prop.kind == (loaded ? scene.prop : Prop::none),
+                "takeoff changed rig or load");
+        double gap = std::numeric_limits<double>::infinity();
+        PointVectors positions{};
+        for (std::size_t i = 0; i < pose.count; ++i) {
+            const auto& j = pose.joints[i];
+            require(finite(j.position), "nonfinite flight state");
+            positions[i] = j.position;
+            if (j.foot) gap = std::min(gap, j.position.z);
+        }
+        if (loaded) {
+            const auto& grip = pose.joints.at(pose.prop.joint);
+            require(grip.name == scene.grip, "wrong grip during flight");
+            limit(norm(pose.prop.axis) - 1, 1e-8, "prop axis magnitude");
+            limit(pose.prop.length - start.pose.prop.length, 1e-8, "prop length changed");
+            positions.at(pose.count) = grip.position + .5 * pose.prop.length * pose.prop.axis;
+        }
+        limit(norm(average(model, positions) - f.com), 5e-4, "airborne mass distribution");
+        limit(f.maxStretch, 5e-4, "airborne rod stretch");
+        require(gap >= -1e-5, "landing below floor");
+        highestGap = std::max(highestGap, gap);
+        rise = std::max(rise, f.com.z - start.com.z);
+        if (f.contacts > 0) {
+            limit(gap, 1e-5, "grounded above floor");
+            require(f.groundForce.z > 0, "reported contact without a force");
+            if (airborne) landed = true;
+            supported = true;
+        } else if (gap > .001) {
+            require(supported, "flight without takeoff support");
+            airborne = true;
+            flightTime += dt;
+            require(norm(f.groundForce) == 0 && f.assistForce == 0, "external force in flight");
+            // A decimated frame can span the instant of launch or landing.
+            // Use only interior intervals for the second difference.
+            if (t >= 3 && t + 1 < frames.size() && frames[t + 1].contacts == 0 &&
+                frames[t - 1].contacts == 0 && frames[t - 2].contacts == 0 && frames[t - 3].contacts == 0) {
+                const auto accel = (f.com - 2 * frames[t - 1].com + frames[t - 2].com) / (dt * dt);
+                limit(norm(accel + Vec3{0, 0, settings.gravity}), 1e-5, "non-ballistic COM flight");
+            }
+        }
+    }
+    const double forward = frames.back().com.x - start.com.x;
+    std::cout << scene.name << (movement == Movement::jump ? " jump" : " leap")
+              << (loaded ? " loaded" : " unloaded") << ", COM rise " << rise << " m, flight "
+              << flightTime << " s, clearance " << highestGap << " m, travel " << forward << " m\n";
+    require(landed && frames.back().contacts > 0, "missing landing or final support");
+    require(flightTime >= .08 && highestGap > .03 && rise > .03, "insufficient flight");
+    if (movement == Movement::jump) limit(forward, .1, "forward drift in standing jump");
+    else require(forward > .1, "leap lacks forward motion");
+}
+
+} // namespace
+
+int main() {
+    int failures = 0;
+    const auto run = [&](std::string_view rig, std::string_view test, auto check) {
+        try {
+            check();
+        } catch (const std::exception& e) {
+            ++failures;
+            std::cerr << rig << ' ' << test << " failed (" << e.what() << ")\n";
+        }
+    };
+    for (const auto& scene : cases) {
+        for (bool loaded : {false, true}) {
+            run(scene.name, loaded ? "loaded jump" : "jump", [&] { takeoff(scene, Movement::jump, loaded); });
+            run(scene.name, loaded ? "loaded leap" : "leap", [&] { takeoff(scene, Movement::leap, loaded); });
+        }
+    }
+    return failures == 0 ? 0 : 1;
+}

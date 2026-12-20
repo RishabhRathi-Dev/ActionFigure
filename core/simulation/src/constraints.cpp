@@ -211,7 +211,9 @@ bool constrain(const BodyModel& model, const PointVectors& x, const PointVectors
     if (!tree.factor(model, x)) return false;
     Floor floor;
     Scalars b{};
-    for (int iter = 0; iter < 80; ++iter) {
+    // A retimed landing can take hundreds of iterations near simultaneous
+    // pad and toe contact. Keep a hard limit even for a stalled solve.
+    for (int iter = 0; iter < 320; ++iter) {
         v = free;
         tree.project(v, b);
         if (!floor.solve(model, tree, x, dt, friction, v, report.contact, b)) return false;

@@ -1,0 +1,166 @@
+#include <af/csv.hpp>
+#include <af/preview.hpp>
+
+#include <algorithm>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <exception>
+#include <iomanip>
+#include <iostream>
+#include <iterator>
+#include <limits>
+#include <string_view>
+#include <system_error>
+
+namespace {
+using namespace af;
+using Text = std::string_view;
+
+constexpr Text help =
+    "Usage: actionfigure-physics --matrix\n"
+    "       actionfigure-physics <species> walk|jump|leap [--prop] [--unassisted]\n"
+    "         [--stride 0.5..1.2] [--lift 0.5..1.5] [--action 0..1] [--load 0.1..5]\n"
+    "         [--strength 0..2] [--friction 0..2] [--push x y z]\n"
+    "Species: human, dinosaur, crocodile, cheetah, giraffe, elephant\n"
+    "Use --prop with --action and --load. A push applies an impulse in N s at 25%.\n"
+    "Writes world-space particle CSV to stdout. --matrix instead writes measured\n"
+    "metrics and simulation wall times for 36 default clips with and without props.\n";
+
+struct Subject { Text name; Species id; };
+struct Motion { Text name; Movement id; };
+constexpr Subject subjects[]{
+    {"human", Species::human}, {"dinosaur", Species::dinosaur}, {"crocodile", Species::crocodile},
+    {"cheetah", Species::cheetah}, {"giraffe", Species::giraffe}, {"elephant", Species::elephant},
+};
+constexpr Motion motions[]{
+    {"walk", Movement::walk}, {"jump", Movement::jump}, {"leap", Movement::leap},
+};
+
+bool number(Text input, double& value) noexcept {
+    if (input.empty()) return false;
+    const auto end = input.data() + input.size();
+    const auto [next, error] = std::from_chars(input.data(), end, value);
+    return error == std::errc{} && next == end && std::isfinite(value);
+}
+
+bool parse(int argc, char** argv, Controls& c, PhysicsSettings& settings) noexcept {
+    if (argc < 3) return false;
+    const auto subject = std::ranges::find(subjects, Text{argv[1]}, &Subject::name);
+    const auto motion = std::ranges::find(motions, Text{argv[2]}, &Motion::name);
+    if (subject == std::end(subjects) || motion == std::end(motions)) return false;
+    c.species = subject->id;
+    settings.movement = motion->id;
+    struct Option { Text name; double& value; bool propOnly{}; bool used{}; };
+    Option options[]{
+        {"--stride", c.stride}, {"--lift", c.lift}, {"--action", c.action, true},
+        {"--load", settings.loadScale, true}, {"--strength", settings.strength},
+        {"--friction", settings.friction},
+    };
+    bool pushed = false;
+    for (int i = 3; i < argc; ++i) {
+        const Text flag = argv[i];
+        if (flag == "--prop" && !c.acting) {
+            c.acting = true;
+        } else if (flag == "--unassisted" && settings.assisted) {
+            settings.assisted = false;
+        } else if (flag == "--push" && !pushed) {
+            auto& p = settings.push;
+            if (argc - i < 4 || !number(argv[i+1], p.x) ||
+                !number(argv[i+2], p.y) || !number(argv[i+3], p.z)) return false;
+            pushed = true;
+            i += 3;
+        } else {
+            const auto option = std::ranges::find(options, flag, &Option::name);
+            if (option == std::end(options) || option->used || ++i == argc ||
+                !number(argv[i], option->value)) return false;
+            option->used = true;
+        }
+    }
+    for (const auto& option : options)
+        if (option.used && option.propOnly && !c.acting) return false;
+    return valid(c) && valid(settings);
+}
+
+bool measure(const Subject& subject, const Motion& motion, bool loaded) {
+    using Clock = std::chrono::steady_clock;
+    const Controls controls{.species = subject.id, .acting = loaded};
+    const PhysicsSettings settings{.movement = motion.id};
+    PhysicsClip clip;
+    const auto start = Clock::now();
+    if (!simulate(controls, settings, clip) || clip.frames.size() != steps + 1) return false;
+    const std::chrono::duration<double, std::milli> elapsed = Clock::now() - start;
+    const Vec3 origin = clip.frames.front().com;
+    double rise{}, clearance{}, force{}, assist{}, tracking{}, stretch{}, slip{};
+    for (const auto& f : clip.frames) {
+        if (!finite(f.com) || !finite(f.groundForce) || !std::isfinite(f.assistForce) ||
+            !std::isfinite(f.trackingError) || !std::isfinite(f.maxStretch) ||
+            !std::isfinite(f.slip)) return false;
+        double lowestPad = std::numeric_limits<double>::infinity();
+        for (std::size_t i = 0; i < f.pose.count; ++i) {
+            const auto& joint = f.pose.joints.at(i);
+            if (!finite(joint.position)) return false;
+            if (joint.foot) lowestPad = std::min(lowestPad, joint.position.z);
+        }
+        if (!std::isfinite(lowestPad)) return false;
+        clearance = std::max(clearance, lowestPad);
+        rise = std::max(rise, f.com.z - origin.z);
+        force = std::max(force, f.groundForce.z);
+        assist = std::max(assist, f.assistForce);
+        tracking = std::max(tracking, f.trackingError);
+        stretch = std::max(stretch, f.maxStretch);
+        slip = std::max(slip, f.slip);
+    }
+    std::cout << subject.name << ',' << motion.name << ',' << loaded << ',' << clip.mass << ','
+              << clip.propMass << ',' << clip.duration << ',' << clip.frames.size() << ','
+              << elapsed.count() << ',' << clip.travel << ',' << clip.frames.back().com.x - origin.x
+              << ',' << rise << ',' << clearance << ',' << force << ',' << assist << ','
+              << tracking << ',' << stretch << ',' << slip << '\n';
+    return std::cout.good();
+}
+
+bool matrix() {
+    std::cout << std::setprecision(10)
+              << "species,movement,loaded,mass_kg,prop_kg,duration_s,frames,simulation_ms,"
+                 "planned_travel_m,com_dx_m,com_rise_m,all_pads_clearance_m,peak_floor_z_N,"
+                 "peak_guide_N,max_tracking_m,max_stretch_m,max_slip_m_s\n";
+    for (const auto& subject : subjects) {
+        for (const auto& motion : motions) {
+            for (bool loaded : {false, true}) {
+                if (!measure(subject, motion, loaded)) {
+                    std::cerr << "Failed " << subject.name << ' ' << motion.name
+                              << (loaded ? " with prop.\n" : " without prop.\n");
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+} // namespace
+
+int main(int argc, char** argv) try {
+    std::ios::sync_with_stdio(false);
+    if (argc == 2 && Text{argv[1]} == "--help") {
+        std::cout << help;
+        return std::cout.flush() ? 0 : 1;
+    }
+    if (argc == 2 && Text{argv[1]} == "--matrix") {
+        if (matrix() && std::cout.flush()) return 0;
+    } else {
+        Controls controls;
+        PhysicsSettings settings;
+        if (!parse(argc, argv, controls, settings)) {
+            std::cerr << help;
+            return 2;
+        }
+        PhysicsClip clip;
+        if (simulate(controls, settings, clip) && writePhysicsCsv(std::cout, clip) &&
+            std::cout.flush()) return 0;
+    }
+    std::cerr << "Simulation or output failed. Discard partial CSV.\n";
+    return 1;
+} catch (const std::exception& error) {
+    std::cerr << "Simulation failed: " << error.what() << '\n';
+    return 1;
+}
