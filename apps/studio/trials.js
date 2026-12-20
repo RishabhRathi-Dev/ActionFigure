@@ -53,13 +53,15 @@ export class TrialPanel {
     };
   }
 
-  cancel() {
+  // When the take is changing, the caller rebuilds the matching scene.
+  // Never render new core data into the previous rig's mesh hierarchy.
+  cancel(redraw = true) {
     if (this.#job) {
       this.#job.worker.terminate();
       URL.revokeObjectURL(this.#job.url);
       this.#job = undefined;
     }
-    this.#publish(null);
+    this.#publish(null, redraw);
     this.#status('Showing the authored walk.');
     this.#el('measures').hidden = true;
     this.#el('runTrial').disabled = false;

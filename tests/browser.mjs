@@ -124,6 +124,22 @@ try {
   assert.deepEqual(await download('export'), physical);
   await click('clearTrial');
   await ready();
+  await click('walk');
+  await ready();
+  assert.equal(await text('bodyMass'), '75.0 kg');
+  await click('act');
+  await ready();
+  assert.equal(await text('bodyMass'), '76.2 kg');
+  await page.locator('label:has(#trialTravel)').click();
+  await ready();
+  assert.equal(await page.locator('#trialTravel').isChecked(), true);
+  await click('rig5');
+  await ready();
+  await page
+    .locator('#file')
+    .setInputFiles({ name: 'trial.af.json', mimeType: 'application/json', buffer: trialFile });
+  await page.locator('#trialStatus[data-state="ready"]').filter({ hasText: 'Turning leap' }).waitFor();
+  assert.equal(await page.locator('#trialTravel').isChecked(), false);
   await click('rig5');
   await click('rig0');
   await ready();

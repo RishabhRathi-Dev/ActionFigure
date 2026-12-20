@@ -98,11 +98,11 @@ function start() {
     act,
     take: () => state.take,
     change: (options, grouped, run) => commit({ ...state.take, physics: options }, grouped, run),
-    publish(result) {
+    publish(result, redraw = true) {
       const prior = trial;
       trial = result;
       el('export').disabled = physics && !trial;
-      if (trial || prior) {
+      if (redraw && (trial || prior)) {
         playback(false);
         if (trial) {
           phase = trial.movement ? 0.5 : 0.05;
@@ -186,6 +186,7 @@ function start() {
     el('propLabel').textContent = prop;
     el('actName').textContent = action;
     el('travel').checked = t.travel;
+    el('trialTravel').checked = t.travel;
     el('acting').checked = t.acting;
     el('action').disabled = !t.acting;
     press('walk', !t.acting);
@@ -233,7 +234,7 @@ function start() {
     }
     ++serial;
     state.redo.length = 0;
-    if (physics) panel.cancel();
+    if (physics) panel.cancel(false);
     state.take = next;
     const rebuild = old.acting !== next.acting;
     refresh({ rebuild, fit: rebuild || old.travel !== next.travel });
@@ -250,7 +251,7 @@ function start() {
     from.pop();
     ++serial;
     const fit = next.acting !== state.take.acting || next.travel !== state.take.travel;
-    if (physics) panel.cancel();
+    if (physics) panel.cancel(false);
     state.take = next;
     refresh({ rebuild: fit, fit });
     if (physics) panel.run();
@@ -258,7 +259,7 @@ function start() {
 
   function choose(species, loaded, reopenTrial = false) {
     ++serial;
-    panel.cancel();
+    panel.cancel(false);
     state = rigsState[species];
     if (loaded) {
       state.undo.push(state.take);
@@ -356,7 +357,8 @@ function start() {
   };
   el('addKey').onclick = () => key();
   el('removeKey').onclick = removeKey;
-  el('travel').onchange = (e) => commit({ ...state.take, travel: e.target.checked });
+  el('travel').onchange = el('trialTravel').onchange = (e) =>
+    commit({ ...state.take, travel: e.target.checked });
   el('walk').onclick = () => act(false);
   el('act').onclick = () => act(true);
   el('acting').onchange = (e) => act(e.target.checked);
@@ -540,7 +542,7 @@ function start() {
   });
   window.addEventListener('pagehide', (e) => {
     if (!e.persisted) {
-      panel.cancel();
+      panel.cancel(false);
       view.dispose();
     }
   });

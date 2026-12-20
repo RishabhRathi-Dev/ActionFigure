@@ -181,3 +181,8 @@ The design references in `docs/physics-animation` are preserved as supplied.
 
 - Studio now plots two-hand catch, latched door, loaded reach, yielding strap and hinged cape experiments. The time cursor shows three channels at each sample. The parameter slider recalculates the trace in the C++ core. The native actionfigure-scenarios command reads the same parameter and emits CSV.
 - All five native experiment tests in the scenarios suite passed in Release and AddressSanitizer. Across 28 traces and 10,164 values the maximum native-to-WebAssembly difference was 1.43e-14. All 65 Node tests passed without skips. The offline browser test covered each plot, the simultaneous catch result and 121-row CSV export.
+
+## 30. Editor transition review
+
+- A worker cancellation could redraw a newly selected take with the old rig's visual objects. Deferred that redraw when a take swap is already about to rebuild the scene. Added a root-motion control in the Physics tab.
+- The offline browser test now toggles the payload on a completed trial, changes root motion, reopens an unrelated saved rig during physics playback, checks the resulting export and then exercises rapid rig changes. It passed along with Prettier and all 65 Node tests.
