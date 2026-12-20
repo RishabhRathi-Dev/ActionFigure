@@ -1,18 +1,13 @@
 #pragma once
 
 #include <af/physics.hpp>
+#include <af/motion_limits.hpp>
 
 namespace af {
-// The nominal drive takes .82 v/g. Preload and propulsion share 3.5
-// nominal drives, so heavy legs can spend longer lowering without
-// shifting takeoff. Flight takes 2 v/g.
-inline constexpr double driveTimeScale = .82;
-inline constexpr double launchPhase = (3.5 * driveTimeScale) / (7 * driveTimeScale + 2);
-
 // One non-looping world-space jump or turning leap, at Earth gravity.
 // Phase 0 and 1 are at rest. Lift scales the apex. The requested stride
-// can be shortened for custom support and reach. Pose::travel reports
-// the effective distance.
+// can be shortened for traction or reach. Turns can extend preparation
+// and settling. Pose::travel and duration report the effective motion.
 // The output is unchanged for unsupported settings or unreachable poses.
 [[nodiscard]] bool jumpTarget(const Controls& controls, const PhysicsSettings& settings,
                               Pose& world) noexcept;

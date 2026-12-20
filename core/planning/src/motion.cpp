@@ -1,5 +1,5 @@
 #include <af/motion.hpp>
-#include "support_mass.hpp"
+#include <af/motion_limits.hpp>
 #include <af/body.hpp>
 #include <af/motion_math.hpp>
 #include <af/ik.hpp>

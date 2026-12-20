@@ -96,6 +96,35 @@ static func _air_replay(s, pane, id: int) -> bool:
     return not pane.pending and not pane.changed and s.test.get_motion_recipe().is_empty() and s.test.get_project_kick() == 0
 
 
+static func _low_turn(s, pane) -> bool:
+    var original: AFBody = s.test
+    var duration := original.get_action_steps() * original.get_dt()
+    pane.boxes[4].value = 1.2
+    pane.boxes[5].value = 0.5
+    pane.submit()
+    var body: AFBody = s.test
+    if pane.pending or pane.changed or body == original:
+        return false
+    var n := body.get_action_steps()
+    # Actual distance is traction-limited. The requested stride and
+    # lift must still survive a round trip through the live reader.
+    var recipe := body.get_motion_recipe()
+    if recipe.size() < 3 or recipe[1] != 1.2 or recipe[2] != 0.5:
+        return false
+    if absf(body.get_travel() - 0.5 * original.get_travel()) > 1e-10 or n * body.get_dt() <= duration:
+        return false
+    var origin := body.get_history()[1]
+    if not s.replay(n / 2) or s.test.get_measurements()[0] != 0:
+        return false
+    if not s.replay(n) or s.test.get_measurements()[0] <= 0:
+        return false
+    if absf(s.test.get_history()[1] - origin - body.get_travel()) > 0.03 or not s.replay(0):
+        return false
+    pane.reset_settings()
+    pane.submit()
+    return not pane.pending and not pane.changed and s.test.get_motion_recipe().is_empty()
+
+
 static func verify(s) -> bool:
     var pane = s.walk_editor
     var ticks := 0
@@ -116,6 +145,9 @@ static func verify(s) -> bool:
             if not _air_replay(s, pane, id):
                 push_error("Air replay failed on motion %d, rig %d, tick %d, %s" %
                            [motion, id, s.current, pane.status.text])
+                return false
+            if motion == s.Movement.LEAP and not _low_turn(s, pane):
+                push_error("Low turn failed on rig %d, tick %d, %s" % [id, s.current, pane.status.text])
                 return false
             pane.finish()
     s.air_settings.clear()

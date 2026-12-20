@@ -109,7 +109,21 @@ void longestLink(Species species) {
 void checkHeavyArc(Controls c, const PhysicsSettings& settings) {
     constexpr std::array apex{.18, .18, .045, .18, .20, .12};
     const double height = c.design->size * c.lift * apex.at(static_cast<std::size_t>(c.species));
-    const double duration = (7 * driveTimeScale + 2) * std::sqrt(2 * height / settings.gravity);
+    const double nominal = (7 * driveTimeScale + 2) * std::sqrt(2 * height / settings.gravity);
+    Pose start;
+    require(jumpTarget(c, settings, start), "missing heavy feet launch");
+    const double duration = start.duration;
+    const double release = .5 * (1 - std::sqrt(8 * height / settings.gravity) / duration);
+    const bool scaffoldOnly = std::all_of(c.design->bones.begin(), c.design->bones.end(),
+        [&](const RigBone& bone) { return bone.source < 0 || requiredSource(c.species, bone.source); });
+    if (settings.movement == Movement::jump || scaffoldOnly)
+        require(std::abs(duration - nominal) < 1e-12 && std::abs(release - launchPhase) < 1e-12,
+                "changed bare support or vertical jump timing");
+    else
+        require(duration > nominal && duration < 1.5 * nominal, "missing heavy branch turn reserve");
+    auto planned = settings;
+    require(launchPlan(c, start, planned) && planned.launch &&
+            std::abs(planned.launch->time - release * duration) < 1e-12, "heavy feet launch timing");
     BodyModel model;
     Vec3 origin{}, previous{}, previousStep{};
     int airborne = 0;
@@ -126,7 +140,7 @@ void checkHeavyArc(Controls c, const PhysicsSettings& settings) {
             com = com + positions[i] * model.points[i].mass;
         com = com / model.totalMass;
         if (!step) origin = com;
-        if (c.phase <= launchPhase || c.phase >= 1 - launchPhase) continue;
+        if (c.phase <= release || c.phase >= 1 - release) continue;
         const double dt = (c.phase - .5) * duration;
         const double z = height - .5 * settings.gravity * dt * dt;
         require(std::abs(com.z - origin.z - z) < 1e-10 && std::abs(com.y - origin.y) < 1e-10,

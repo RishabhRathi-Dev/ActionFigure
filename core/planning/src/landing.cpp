@@ -2,7 +2,7 @@
 #include <af/ik.hpp>
 #include <af/support.hpp>
 #include "jump_detail.hpp"
-#include "support_mass.hpp"
+#include <af/motion_limits.hpp>
 
 #include <algorithm>
 #include <array>
@@ -353,7 +353,7 @@ bool balanceJump(const BodyModel& model, double dt, double gravity, std::span<Po
     // closer to the middle of the foot, penalize shear in the projection
     // and leave more knee flexion to accommodate the turn.
     if (world.front().count > world.front().joints.size()) return false;
-    const bool compactTurn = turningHuman && jump_detail::compactHuman(model, world.front());
+    const bool compactTurn = turningHuman && planning_detail::compactHuman(model.species, world.front());
     const auto solve = [&](double crouch, bool compact = false, double soleCenter = .5) {
         path.assign(world.size(), Sample{});
         Stance stance;

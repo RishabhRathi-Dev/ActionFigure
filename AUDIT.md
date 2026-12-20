@@ -20,7 +20,7 @@ Slip measures horizontal speed of the fastest loaded pad at that step. It exclud
 ## Remaining boundaries from stress testing
 
 - A 0.12 kg sword on the 50 g fin previously reached 111.55 mm guided tracking error. The compact turning planner now keeps the blade direction relative to the moving grip during balance. At nominal lift the measured errors were 0.91 mm guided and 1.26 mm or less on both unassisted drives.
-- At half lift and 1.2× stride, some stock and fully populated custom rigs can slip or reject an infeasible turn. With uniform masses on a full human carrying a prop, for example, the muscle-only solve can fail. Reduce stride or increase lift. The equal-mass support-frame tests cover a different distribution.
+- Low turns can shorten the distance and extend the preparation and settling time. At half lift and 1.2× stride, the 144 stock and fully populated cases passed at full solver rate. The worst tracking error was 1.884 mm and the worst loaded pad speed was 22.65 mm/s. Across 264 muscle-driven trials with lifts from 0.5 to 1.5 the largest values were 3.554 mm and 13.67 mm/s. The time reserve estimates turning demand from branch mass. Recheck any new mass distribution.
 - A video can ask for a pose beyond the available reach, friction or muscle capacity. A slower solve can improve tracking but cannot guarantee support. Check the warning, correct misplaced landmarks and reduce influence when necessary. One camera cannot uniquely determine depth or limb twist.
 
 These are synthetic tests of a point-mass and constrained-link model. The anatomical parameters are examples. They have not been validated against measured animal or human biomechanics. The built-in support frames and prop types remain part of each custom design.

@@ -1,10 +1,15 @@
+#include <af/anatomy.hpp>
 #include <af/body.hpp>
+#include <af/motion.hpp>
 #include <af/preview.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <memory>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -121,6 +126,56 @@ void takeoff(const Case& scene, Movement movement, bool loaded) {
     else require(forward > .1, "leap lacks forward motion");
 }
 
+// A full uniform-mass design keeps the tail and neck inertia absent on
+// the bare support fixtures. Exercise both generated and authored pulls.
+void lowTurn(const Case& scene, bool loaded, bool custom) {
+    constexpr std::array mass{3., 10., 4., 1., 21., 65.};
+    constexpr std::array apex{.18, .18, .045, .18, .20, .12};
+    constexpr std::array distance{.62, .77, .20, .67, .90, .58};
+    const auto index = static_cast<std::size_t>(scene.species);
+    Controls c{.species = scene.species, .stride = 1.2, .lift = .5};
+    if (custom) {
+        RigDesign rig;
+        require(describeRig(c.species, rig), "missing template");
+        for (auto& bone : rig.bones) bone.mass = mass.at(index);
+        rig.size = 1.05;
+        rig.grip = static_cast<int>(rig.bones.size());
+        rig.bones.push_back({"Crest", 2, -1, {.15, 0, .18}, .018, .5});
+        c.design = std::make_shared<const RigDesign>(rig);
+    }
+    const double size = custom ? c.design->size : 1;
+    Pose neutral;
+    AnatomicalProfile anatomy;
+    require(sample(c, neutral) && anatomicalMuscles(c.species, neutral, anatomy), "missing anatomy");
+    c.acting = loaded;
+    const PhysicsSettings settings{.assisted = false, .movement = Movement::leap, .muscleOnly = true};
+    for (bool authored : {false, true}) {
+        PhysicsClip clip;
+        require(simulate(c, settings, clip, {}, 1, authored ? &anatomy.rig : nullptr), "low turn rejected");
+        require(clip.frames.size() == 121 && (clip.propMass > 0) == loaded, "low turn binding");
+        const auto& first = clip.frames.front();
+        const auto& last = clip.frames.back();
+        require(clip.travel > .05 && clip.travel <= distance.at(index) * size * c.lift + 1e-12,
+                "low turn outside traction envelope");
+        require(!clip.frames[60].contacts && last.contacts, "missing low flight or landing");
+        limit(clip.frames[60].com.z - first.com.z - apex.at(index) * size * c.lift, .006, "low apex");
+        limit(norm(last.com - first.com - Vec3{clip.travel, 0, 0}), .03, "low turn destination");
+        const auto yaw = [](const Pose& p) {
+            const auto hip = p.joints[3].position - p.joints[0].position;
+            return std::atan2(-hip.x, hip.y);
+        };
+        limit((yaw(last.pose) - yaw(first.pose)) * 180 / std::numbers::pi - 20, .5, "low turn heading");
+        for (const auto& f : clip.frames) {
+            require(f.pose.design == c.design && f.pose.prop.kind == (loaded ? scene.prop : Prop::none),
+                    "low turn lost rig or prop");
+            require(f.assistForce == 0 && f.motorWork == 0 && !f.limitTick, "unexpected external drive");
+            limit(f.maxStretch, 1e-7, "low turn link stretch");
+            limit(f.trackingError, .05, "low turn tracking");
+            limit(f.slip, .05, "low turn slip");
+        }
+    }
+}
+
 // A chest impulse should engage the stance guide even though deterministic
 // playback of a balanced flight requires almost no external correction.
 void disturbedLeap() {
@@ -151,6 +206,9 @@ int main() {
         for (bool loaded : {false, true}) {
             run(scene.name, loaded ? "loaded jump" : "jump", [&] { takeoff(scene, Movement::jump, loaded); });
             run(scene.name, loaded ? "loaded leap" : "leap", [&] { takeoff(scene, Movement::leap, loaded); });
+            run(scene.name, loaded ? "loaded low turn" : "low turn", [&] { lowTurn(scene, loaded, false); });
+            run(scene.name, loaded ? "loaded custom low turn" : "custom low turn",
+                [&] { lowTurn(scene, loaded, true); });
         }
     }
     run("Human", "disturbed leap", disturbedLeap);

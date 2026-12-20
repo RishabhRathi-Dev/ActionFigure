@@ -25,7 +25,7 @@ const PAGES := [
         ["Keep your work", "Apply each draft before switching controls, seeking or playing. If the solver rejects a change, try a smaller angle or [b]Revert[/b] to the last accepted values."],
     ]],
     ["Jumps & releases", "Jump, turn or release a prop", [
-        ["Set up the flight", "Choose [b]Jump[/b] for a standing jump or [b]Turning leap[/b] to travel forward. Press [b]K[/b] to adjust [b]Apex height[/b]. The leap also has a [b]Distance[/b] control."],
+        ["Set up the flight", "Choose [b]Jump[/b] for a standing jump or [b]Turning leap[/b] to travel forward. Press [b]K[/b] to adjust [b]Apex height[/b] and request a leap [b]Distance[/b]. Low turns can shorten the distance and take longer to launch and settle. Raise the apex to reach farther."],
         ["Check the landing", "Choose [b]Apply settings[/b], then [b]Done[/b]. Play the motion. In unassisted modes the solver keeps running after touchdown so you can inspect how the body settles."],
         ["Release the load", "Use [b]Muscles only[/b] or [b]Motors[/b]. With a prop equipped, enable [b]Drop at apex[/b] and [b]Compare[/b]. The reference keeps the prop. A gold sphere follows the released mass."],
         ["Replay it later", "Choose [b]Save take[/b] to keep the release. To export a portable project or bake a GLB, turn off [b]Drop at apex[/b] and clear manual impulses first."],

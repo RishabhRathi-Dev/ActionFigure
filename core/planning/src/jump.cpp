@@ -1,6 +1,5 @@
 #include <af/jump.hpp>
 #include "jump_detail.hpp"
-#include "support_mass.hpp"
 
 #include <af/ik.hpp>
 #include <af/motion.hpp>
@@ -44,7 +43,7 @@ struct Path {
 // Integrate a nonnegative normal force in body weights. During propulsion
 // N/(mg) = 1 - 3r^2 + 2r^3 + A sin^2(pi r). Its integral sets takeoff speed
 // and its second integral sets crouch depth. Reverse the curve for landing.
-Path trajectory(double phase, double apex, double driveScale) noexcept {
+Path trajectory(double phase, double apex, planning_detail::AirLimits limits) noexcept {
     const double v = std::sqrt(2 * g * apex);
     const double flight = 2 * v / g;
     // Shorten propulsion when a heavy stance would need to fold beyond
@@ -52,9 +51,10 @@ Path trajectory(double phase, double apex, double driveScale) noexcept {
     // airborne motion stay fixed. Reintegrate the force below at this
     // drive duration to retain the exact takeoff speed and COM height.
     const double nominal = driveTimeScale * v / g;
-    const double drive = nominal * driveScale;
-    const double lower = 2.5 * nominal + (nominal - drive);
-    const double release = 2.5 * nominal + nominal;
+    const double drive = nominal * limits.driveScale;
+    const double extension = limits.extraGround * v / g;
+    const double lower = 2.5 * nominal + (nominal - drive) + extension;
+    const double release = 2.5 * nominal + nominal + extension;
     const double duration = 2 * release + flight;
     const double t = phase * duration;
     const bool landing = phase > .5;
@@ -185,22 +185,10 @@ bool jumpTarget(const Controls& controls, const PhysicsSettings& settings, Pose&
     if (!sample(stand, pose) || !compileBody(stand.species, pose, settings.loadScale, model) ||
         !prepare(model, style, inset, pose, stance)) return false;
 
-    // The lift range limits this factor to [2/3, 1]. At full blend,
-    // v * drive stays constant above nominal lift, capping crouch depth.
-    const double driveScale = 1 / (1 + mass.blend * std::max(0., controls.lift - 1));
-    const Path path = trajectory(controls.phase, style.apex * controls.lift * model.size, driveScale);
+    const auto limits = planning_detail::airLimits(controls, pose, mass, leap);
+    const Path path = trajectory(controls.phase, style.apex * controls.lift * model.size, limits);
     pose.duration = path.duration;
-    // Keep the full turn and ballistic height. With heavy legs, leave
-    // fore-aft reserve to brake over two short soles or to keep a four-
-    // foot landing in reach even at the largest stride setting (1.2).
-    // Report the effective distance to launch planning, preview and export.
-    const auto reserve = stance.count == 2 ? mass.stride : 1 / (1 + .2 * mass.blend);
-    // Flight time squared scales with lift. Shorter arcs and briefer
-    // drives need less travel to bound the required horizontal force.
-    double stride = controls.stride * mass.stride * reserve * (1 - lowArc) * driveScale;
-    if (leap && jump_detail::compactHuman(model, pose))
-        stride = std::min({stride, controls.lift, 1.});
-    pose.travel = leap ? style.travel * stride * model.size : 0;
+    pose.travel = style.travel * limits.stride * model.size;
     const double angle = leap ? jump_detail::turn : 0;
     const Yaw bodyYaw{angle * path.progress}, padYaw{angle * path.padProgress};
     const Vec3 origin = centre(model, pose);
@@ -263,8 +251,10 @@ bool launchPlan(const Controls& c, const Pose& start, PhysicsSettings& settings)
     BodyModel model;
     if (!compileBody(c.species, start, settings.loadScale, model)) return false;
     constexpr int intervals = 24;
-    constexpr double release = launchPhase;
-    constexpr double width = (1 - 2*release);
+    const auto mass = planning_detail::supportMass(c.species, c.design);
+    const auto limits = planning_detail::airLimits(c, start, mass, settings.movement == Movement::leap);
+    const double release = limits.releasePhase();
+    const double width = 1 - 2*release;
     PointVectors previous{};
     Vec3 sum{};
     for (int k = 0; k <= intervals; ++k) {

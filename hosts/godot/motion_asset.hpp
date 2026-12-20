@@ -2,6 +2,7 @@
 
 #include "motion_bind.hpp"
 #include <af/body.hpp>
+#include <af/motion_limits.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_float64_array.hpp>
 
@@ -87,16 +88,16 @@ class Asset final {
         return true;
     }
 
-    // Lift scales the ballistic height. Duration and time to takeoff
-    // therefore scale with its square root, up to floating point rounding.
-    bool readLaunch(double lift, double duration) {
+    // Only the ballistic interval scales strictly with sqrt(lift).
+    // Validate the extended support intervals against the recipe as well.
+    bool readLaunch(double lift, double duration, af::planning_detail::AirLimits limits) {
         Record launch{};
         std::memcpy(launch.data(), bytes_.ptr() + inputEnd() - sizeof(launch), sizeof(launch));
         const auto& base = plans[id_];
-        const double scale = std::sqrt(lift);
+        const double scale = std::sqrt(lift) * (1 + limits.extraGround / (3.5 * af::driveTimeScale + 1));
         constexpr double tolerance = 16 * std::numeric_limits<double>::epsilon();
         if (!(std::abs(duration - base.duration * scale) <= tolerance &&
-              std::abs(launch[3] - base.launch.time * scale) <= tolerance)) return false;
+              std::abs(launch[3] - duration * limits.releasePhase()) <= tolerance)) return false;
         settings_.launch = af::LaunchGoal{{launch[0], launch[1], launch[2]}, launch[3]};
         return af::valid(settings_);
     }
@@ -119,10 +120,18 @@ class Asset final {
         std::memcpy(recipe.data(), bytes_.ptr() + recipeOffset, recipeSize_ * sizeof(double));
         af::Controls controls;
         const double size = start_.design ? start_.design->size : 1;
-        if (!readRecipe(id_, std::span(recipe).first(recipeSize_), start_.count, controls, settings_) ||
-            travel != plans[id_].travel * controls.stride * size) return false;
-        if (walking ? duration != start_.duration / recipe[0] : !readLaunch(controls.lift * size, duration))
+        if (!readRecipe(id_, std::span(recipe).first(recipeSize_), start_.count, controls, settings_))
             return false;
+        const auto mass = af::planning_detail::supportMass(controls.species, start_.design);
+        if (walking) {
+            if (travel != plans[id_].travel * controls.stride * mass.stride * size ||
+                duration != start_.duration / recipe[0]) return false;
+        } else {
+            const auto limits = af::planning_detail::airLimits(
+                controls, start_, mass, settings_.movement == af::Movement::leap);
+            if (travel != plans[id_].travel * limits.stride * size ||
+                !readLaunch(controls.lift * size, duration, limits)) return false;
+        }
         steps_ = sampleSteps(duration, refinement_);
         if (!steps_ || steps_ > maxWalkSteps) return false;
         start_.duration = duration;

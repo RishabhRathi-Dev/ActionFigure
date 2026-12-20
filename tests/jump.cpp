@@ -39,7 +39,10 @@ double yaw(const Pose& pose) {
 
 void checkPath(const Trial& trial, Controls controls, const PhysicsSettings& settings) {
     const bool leap = settings.movement == Movement::leap;
-    const double travel = leap ? trial.distance * controls.stride : 0;
+    // At fixed nominal force ratio, distance scales with flight time
+    // squared, hence with apex. No cap is needed at or above that lift.
+    const double stride = leap ? std::min(controls.stride, controls.lift) : 0;
+    const double travel = trial.distance * stride;
     const double apex = trial.apex * controls.lift;
     const double angle = leap ? std::numbers::pi / 9 : 0;
     Pose start, end;
@@ -54,6 +57,14 @@ void checkPath(const Trial& trial, Controls controls, const PhysicsSettings& set
     const double flight = std::sqrt(8 * apex / settings.gravity);
     const double release = .5 * (1 - flight / start.duration);
     check(release > 0 && release < .5, "missing ground or air phase");
+    const double nominal = (7 * driveTimeScale + 2) * std::sqrt(2 * trial.apex / settings.gravity);
+    const double scale = leap ? std::max({1., stride, std::sqrt(controls.lift)}) : std::sqrt(controls.lift);
+    const double reserve = driveTimeScale * (scale * std::sqrt(8 * trial.apex / settings.gravity) - flight);
+    check(std::abs(start.duration - nominal * scale - reserve) < 1e-12, "incorrect support time");
+    auto planned = settings;
+    check(launchPlan(controls, start, planned) && planned.launch &&
+          std::abs(planned.launch->time - release * start.duration) < 1e-12,
+          "incorrect time to takeoff");
 
     auto samplePoints = [&](double phase, Pose& pose) {
         controls.phase = phase;
@@ -105,10 +116,10 @@ void checkPath(const Trial& trial, Controls controls, const PhysicsSettings& set
             if (flying && phase - 2.0 / steps > release) {
                 check(length(force) < 1e-5, "external impulse during flight");
             }
-            if (controls.lift == 1 && controls.stride == 1) {
-                check(std::abs(force.x) <= settings.friction * force.z + 2e-5,
-                      "default leap exceeds friction");
-            }
+            const double demand = trial.distance / (trial.apex * std::pow(2 + driveTimeScale, 2));
+            check(demand < settings.friction &&
+                  std::hypot(force.x, force.y) <= demand * force.z + 2e-5,
+                  "leap exceeds nominal traction budget");
         }
         before = previous;
         previous = com;
