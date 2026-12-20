@@ -170,3 +170,9 @@ The design references in `docs/physics-animation` are preserved as supplied.
 
 - Added a tension-only yielding strap with accumulated permanent extension, rupture time, work and dissipation. Tested checkpoint restoration, a momentum-preserving two-piece split, aerodynamic drag on either side of a triangle and a hinged rectangular cape at two resolutions.
 - Release and AddressSanitizer showed 200 N versus 50 N at the same 10 mm extension after different histories. The rupture interval carried 2.4375 N s. Both cape grids gave 0.12 kg and 4.608 N. The angular difference at one second was below 0.001 rad. The cape uses a single swing coordinate and surface integration.
+
+## 28. Frame calibration and spinning tool
+
+- Added frame composition and inverse transforms with separate treatment for axial and polar vectors. The chapter 29 calibration checks a moving parent, reflected basis and lateral grip marker.
+- Tested the chapter 10 tool with an unwrapped rotation, grip velocity, panel sweep and capture. The sweep located contact between 0.453953132092 and 0.453953132150 s, before the 24 fps corner sample. No-turn and longer-flight controls cleared. A pin left 18.035 J of kinetic energy. A weld required an extra 1.68094 N m s couple.
+- Release and AddressSanitizer passed. A bounded search can return unresolved. Such a result cannot certify clearance.
