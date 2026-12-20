@@ -29,6 +29,7 @@ struct Muscle {
     double damping{};      // N s/m
     double activationTime{.04}; // exponential time constant in seconds
     MuscleAnchor guide{};
+    double onset{}, release{1}; // excitation on [onset, release) in cycle fractions
 };
 
 struct MuscleRig {
@@ -68,7 +69,7 @@ public:
 private:
     friend bool compileMuscles(const BodyModel&, const MuscleRig&, CompiledMuscles&) noexcept;
     friend bool stepMuscles(const CompiledMuscles&, const PointVectors&, const PointVectors&,
-                            double, MuscleState&, MuscleReport&) noexcept;
+                            double, MuscleState&, MuscleReport&, double, double) noexcept;
     MuscleRig rig_{};
     std::array<int, max_points> parents_{};
     std::array<double, max_points> mass_{};
@@ -82,8 +83,10 @@ private:
 [[nodiscard]] bool defaultMuscles(const BodyModel&, const Pose&, MuscleRig&) noexcept;
 [[nodiscard]] bool fitMuscle(const BodyModel&, const Pose&, Muscle&) noexcept;
 [[nodiscard]] bool compileMuscles(const BodyModel&, const MuscleRig&, CompiledMuscles&) noexcept;
+// dt is in seconds. Phase starts in [0, 1] and advances by phaseStep in (0, 1].
+// A tick may cross the loop seam. Activation history carries across that seam.
 [[nodiscard]] bool stepMuscles(const CompiledMuscles&, const PointVectors& position,
                                const PointVectors& velocity, double dt, MuscleState& state,
-                               MuscleReport& report) noexcept;
+                               MuscleReport& report, double phase = 0, double phaseStep = 1) noexcept;
 
 } // namespace af

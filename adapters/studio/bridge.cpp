@@ -13,7 +13,7 @@ af::Take take;
 af::Controls controls;
 af::PhysicsClip clip;
 af::MuscleRig stagedRig, activeRig;
-std::array<double, 14> route{};
+std::array<double, 16> route{};
 std::array<double, 1 + 6 * af::max_muscles> muscleStats{};
 
 bool reference(int species, af::Pose& pose, af::BodyModel& body) {
@@ -52,7 +52,7 @@ AF_EXPORT(presetMuscle) const double* presetMuscle(int species, unsigned slot) {
     route = {static_cast<double>(m.origin.joint), m.origin.fraction,
              static_cast<double>(m.insertion.joint), m.insertion.fraction,
              static_cast<double>(m.guide.joint), m.guide.fraction,
-             m.capacity, m.excitation, m.restLength, m.stiffness, m.damping, m.activationTime,
+             m.capacity, m.excitation, m.restLength, m.stiffness, m.damping, m.activationTime, m.onset, m.release,
              static_cast<double>(reinterpret_cast<std::uintptr_t>(name.data())), static_cast<double>(name.size())};
     return route.data();
 }
@@ -67,13 +67,13 @@ AF_EXPORT(fitRoute) double fitRoute(int species, int a, double u, int b, double 
 
 AF_EXPORT(appendMuscle) bool appendMuscle(int a, double u, int b, double v, int g, double w,
                                          double capacity, double excitation, double restLength,
-                                         double stiffness, double damping, double time) {
+                                         double stiffness, double damping, double time, double onset, double release) {
     if (stagedRig.count >= af::max_muscles) {
         overflow = true;
         return false;
     }
     stagedRig.muscles[stagedRig.count++] =
-        {{a, u}, {b, v}, capacity, excitation, restLength, stiffness, damping, time, {g, w}};
+        {{a, u}, {b, v}, capacity, excitation, restLength, stiffness, damping, time, {g, w}, onset, release};
     return true;
 }
 

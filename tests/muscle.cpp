@@ -1,6 +1,7 @@
 #include <af/motion.hpp>
 #include <af/muscle.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -58,6 +59,10 @@ void walk(Species species, bool loaded) {
         check(!muscleName(i).empty() && muscle.capacity > 0, "unnamed or ineffective preset");
         near(muscle.restLength, report.samples.at(i).length, "wrong preset rest geometry");
         muscle.excitation = .6;
+        if (i % 2) {
+            muscle.onset = .203;
+            muscle.release = .608;
+        }
     }
     const double rest = rig.muscles[0].restLength;
     rig.muscles[0].origin.fraction = .8;
@@ -77,13 +82,21 @@ void walk(Species species, bool loaded) {
             x[i].x += pose.travel * controls.phase;
             v[i] = (x[i] - previous[i]) / dt;
         }
-        check(stepMuscles(model, x, v, dt, state, report), "walk muscle step failed");
+        check(stepMuscles(model, x, v, dt, state, report, (frame - 1) * dt, dt),
+              "walk muscle step failed");
         mechanics(body, x, v, report);
         double sum = 0;
         for (std::size_t i = 0; i < count; ++i) {
             const auto& s = report.samples.at(i);
-            check(s.length > 0 && s.tension > 0 && finite(s.momentArm), "missing cable tension");
-            near(s.activation, .6 * (1 - std::exp(-frame * dt / .04)), "activation timing");
+            const double onset = i % 2 ? .203 : 0;
+            const double release = i % 2 ? .608 : 1;
+            const double time = frame * dt;
+            const double rise = std::max(0.0, std::min(time, release) - onset);
+            const double decay = std::max(0.0, time - release);
+            check(s.length > 0 && (rise > 0 ? s.tension > 0 : s.tension == 0) &&
+                  finite(s.momentArm), "bad cable tension");
+            near(s.activation, -.6 * std::expm1(-rise / .04) * std::exp(-decay / .04),
+                 "activation timing");
             near(s.work, -s.tension * s.rate * dt, "cable work sign");
             sum += s.work;
         }
@@ -197,6 +210,79 @@ void mechanicsLimits() {
     near(report.samples[0].tension, 100 * (1 - decay), "first impulse integration");
 }
 
+void windows() {
+    Jaw jaw;
+    auto& m = jaw.rig.muscles[0];
+    m.onset = .25;
+    m.release = .75;
+    m.excitation = .8;
+    m.stiffness = 1000;
+    m.damping = 5;
+    CompiledMuscles model;
+    check(compileMuscles(jaw.body, jaw.rig, model), "window compile");
+    MuscleState initial;
+    initial.revision = jaw.rig.revision;
+    initial.count = 1;
+    initial.species = jaw.rig.species;
+    initial.activation[0] = .3;
+    const double ratio = dt / m.activationTime;
+    const auto verify = [&](double phase, double step, double duty, double pulse) {
+        auto state = initial;
+        MuscleReport report;
+        check(stepMuscles(model, jaw.position, jaw.velocity, dt, state, report, phase, step),
+              "window crossing rejected");
+        mechanics(jaw.body, jaw.position, jaw.velocity, report);
+        const auto& s = report.samples[0];
+        const double endpoint = .3 * std::exp(-ratio) + m.excitation * pulse;
+        // Independent integral from tau * (a1 - a0) = integral(u - a).
+        const double mean = duty * m.excitation + (.3 - endpoint) / ratio;
+        const double passive = m.stiffness * (s.length - m.restLength) + m.damping * s.rate;
+        near(state.activation[0], endpoint, "window history");
+        near(s.activation, endpoint, "window sample");
+        near(s.tension, m.capacity * mean + passive, "window mean and passive pull");
+        return report;
+    };
+    const double half = -std::expm1(-.5 * ratio);
+    const double quarter = -std::expm1(-.25 * ratio);
+    verify(0, .25, 0, 0);                               // ends at onset
+    verify(.75, .25, 0, 0);                             // starts at release
+    verify(.25, .5, 1, -std::expm1(-ratio));            // exactly on
+    verify(0, .5, .5, half);                            // partial rise
+    verify(.5, .5, .5, half * std::exp(-.5 * ratio));   // partial decay
+    verify(1, .5, .5, half);                            // wrap at start
+    verify(.5, 1, .5, quarter * (1 + std::exp(-.75 * ratio)));
+    const auto whole = verify(0, 1, .5, half * std::exp(-.25 * ratio));
+
+    // Changing the tick partition must preserve the endpoint and accumulated
+    // impulse for fixed geometry, even if the edges fall inside different ticks.
+    for (int n : {2, 4, 7, 59}) {
+        auto state = initial;
+        Vec3 impulse{};
+        double work = 0;
+        for (int i = 0; i < n; ++i) {
+            MuscleReport report;
+            check(stepMuscles(model, jaw.position, jaw.velocity, dt / n, state, report,
+                              static_cast<double>(i) / n, 1.0 / n), "partition rejected");
+            impulse = impulse + report.impulse[2];
+            work += report.work;
+        }
+        near(length(impulse - whole.impulse[2]), 0, "partition changed impulse");
+        near(work, whole.work, "partition changed work");
+        near(state.activation[0], whole.samples[0].activation, "partition changed history");
+    }
+
+    m.activationTime = max_activation_time;
+    m.release = m.onset + 1e-6;
+    m.stiffness = m.damping = 0;
+    MuscleState fresh;
+    MuscleReport shortPulse;
+    check(compileMuscles(jaw.body, jaw.rig, model) &&
+          stepMuscles(model, jaw.position, jaw.velocity, 1e-7, fresh, shortPulse),
+          "narrow pulse rejected");
+    check(shortPulse.samples[0].tension > 0 && shortPulse.samples[0].tension < 1e-11 &&
+          fresh.activation[0] > 0, "narrow pulse lost");
+}
+
 void rejection() {
     Jaw jaw;
     CompiledMuscles model;
@@ -223,9 +309,18 @@ void rejection() {
         reject(rig);
     }
     for (const auto field : {&Muscle::excitation, &Muscle::capacity, &Muscle::restLength,
-                             &Muscle::stiffness, &Muscle::damping, &Muscle::activationTime}) {
+                             &Muscle::stiffness, &Muscle::damping, &Muscle::activationTime,
+                             &Muscle::onset, &Muscle::release}) {
         rig = jaw.rig;
         rig.muscles[0].*field = nanValue;
+        reject(rig);
+    }
+    rig = jaw.rig;
+    rig.muscles[0].onset = -.1;
+    reject(rig);
+    rig.muscles[0].onset = .5;
+    for (double end : {.4, .5, 1.1}) {
+        rig.muscles[0].release = end;
         reject(rig);
     }
     rig = jaw.rig;
@@ -247,14 +342,19 @@ void rejection() {
     MuscleState state;
     MuscleReport report;
     report.work = 99;
-    const auto invalidStep = [&](double duration) {
-        check(!stepMuscles(model, jaw.position, jaw.velocity, duration, state, report),
+    const auto invalidStep = [&](double duration, double phase = 0, double phaseStep = 1) {
+        check(!stepMuscles(model, jaw.position, jaw.velocity, duration, state, report, phase, phaseStep),
               "bad step accepted");
         check(state.revision == 0 && report.work == 99, "step published partial results");
     };
     invalidStep(nanValue);
     invalidStep(0);
     invalidStep(1);
+    for (double value : {-.1, 1.1, nanValue, std::numeric_limits<double>::infinity()}) {
+        invalidStep(dt, value);
+        invalidStep(dt, 0, value);
+    }
+    invalidStep(dt, 0, 0);
     state.activation[0] = 2;
     invalidStep(dt);
     state = {};
@@ -273,8 +373,9 @@ int main() try {
         for (bool loaded : {false, true}) walk(species, loaded);
     leverage();
     mechanicsLimits();
+    windows();
     rejection();
-    std::cout << "Twelve moving muscle rigs, leverage, momentum, work and rollback passed.\n";
+    std::cout << "Twelve moving muscle rigs, timed excitation, leverage, momentum, work and rollback passed.\n";
     return 0;
 } catch (const std::exception& e) {
     std::cerr << "Muscle regression failed: " << e.what() << '\n';

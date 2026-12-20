@@ -246,3 +246,9 @@ The supplied design files were left unchanged. Generated packages and engine exp
 
 - Moved angular momentum planning out of the preview adapter into af_planning. The engine goal generator can now use the same flight integration and timing as the standalone editor.
 - Reviewed the public boundary and rejected mismatched travel or duration before publishing a launch. The Release jump test passed all 72 trajectories, including exercise of the new invalid-duration rollback guard.
+
+## 39. Timed muscle excitation
+
+- Added normalized onset and release to each route. Start and Release in Studio use percentages of the played clip. Response time stays in physical seconds. Old profiles default to excitation throughout the take.
+- Split a solver tick at command boundaries and across the cycle seam for exact first-order activation and interval-mean active tension. Passive spring and damping remain independent. The tests cover short pulses, substep partitions, retimed clips and rejection of invalid windows without mutating the current take.
+- Release passed 24 suites. Individual optimized and ASan muscle tests passed. All 79 Node tests and the offline Chrome suite passed, including duration scaling, editor rollback and saving timed pulls. Rebuilt both the standalone HTML and the 48 validated GLBs.

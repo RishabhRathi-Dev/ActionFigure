@@ -282,8 +282,13 @@ bool trialBody(const BodyModel& model, const BodyState& state, const PhysicsSett
     if (!driveBody(model, state, next.target, settings, dt, free, report)) return false;
     next.muscles = state.muscles;
     if (muscles && muscles->count()) {
+        // The clip duration includes retiming. Excitation is phase-based
+        // while the activation time constant always remains in seconds.
+        const double phaseStep = dt / target.duration;
+        const double phase = std::fmod(static_cast<double>(state.tick) * phaseStep, 1.);
         if (!muscles->matches(model) ||
-            !stepMuscles(*muscles, state.position, state.velocity, dt, next.muscles, report.muscles)) return false;
+            !stepMuscles(*muscles, state.position, state.velocity, dt, next.muscles,
+                         report.muscles, phase, phaseStep)) return false;
         for (std::size_t i = 0; i < model.count; ++i)
             free[i] = free[i] + report.muscles.impulse[i] / model.points[i].mass;
     }

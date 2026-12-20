@@ -2,6 +2,8 @@
 // Only the selected slot and uncommitted form values live in this inspector.
 export function createMuscles({ el, core, take, commit, redraw, notify }) {
   const fields = [
+    ['muscleOnset', 'onset', 100],
+    ['muscleRelease', 'release', 100],
     ['muscleCapacity', 'capacity', 1],
     ['muscleResponse', 'activationTime', 1000],
     ['muscleRest', 'restLength', 1000],
@@ -42,6 +44,11 @@ export function createMuscles({ el, core, take, commit, redraw, notify }) {
     const selected = list[index];
     if (!selected) return;
     const muscle = { ...selected, ...change };
+    if (muscle.onset >= muscle.release) {
+      notify('Start excitation before release.');
+      refresh(joints);
+      return;
+    }
     if (fit) {
       try {
         muscle.restLength = core.fitMuscle(species, muscle);

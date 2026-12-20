@@ -193,7 +193,10 @@
           </details>
           <details id="muscleProperties">
             <summary>Muscle settings</summary>
-            <label>Name<input id="muscleName" type="text" maxlength="64" required></label>
+              <label>Name<input id="muscleName" type="text" maxlength="64" required></label>
+              <label>Start (%)<input type="number" id="muscleOnset" min="0" max="100" step="any" required></label>
+              <label>Release (%)<input type="number" id="muscleRelease" min="0" max="100" step="any" required></label>
+              <p>Excitation runs between these points in the clip. Activation rises and fades with the response time.</p>
             <label>Capacity (N)<input type="number" id="muscleCapacity" min="0" max="100000" step="any" required></label>
             <label>Response (ms)<input type="number" id="muscleResponse" min="1" max="2000" step="any" required></label>
             <label>Slack (mm)<input type="number" id="muscleRest" min="0.01" max="100000" step="any" required></label>

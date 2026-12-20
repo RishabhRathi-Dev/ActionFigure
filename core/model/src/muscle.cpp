@@ -62,10 +62,58 @@ bool validRoute(const Muscle& m, const BodyModel& model, std::size_t count) noex
 bool validParameters(const Muscle& m) noexcept {
     return m.capacity >= 0 && m.capacity <= max_muscle_capacity &&
            m.excitation >= 0 && m.excitation <= 1 &&
+           m.onset >= 0 && m.onset < m.release && m.release <= 1 &&
            m.restLength >= min_muscle_length && m.restLength <= max_muscle_length &&
            m.stiffness >= 0 && m.stiffness <= max_muscle_stiffness &&
            m.damping >= 0 && m.damping <= max_muscle_damping &&
            m.activationTime >= min_activation_time && m.activationTime <= max_activation_time;
+}
+
+struct Activation {
+    double endpoint, mean;
+};
+
+// Exact endpoint and time integral for a held command. Using the endpoint
+// to drive the whole tick nearly doubles a first impulse. The series avoids
+// cancellation in the mean for short intervals, including near a window edge.
+Activation hold(double old, double command, double interval) noexcept {
+    const double blend = -std::expm1(-interval);
+    const double meanBlend = interval < 1e-4
+        ? interval * (.5 - interval * (1.0 / 6 - interval / 24))
+        : 1 - blend / interval;
+    return {std::clamp(old + blend * (command - old), 0.0, 1.0),
+            old + meanBlend * (command - old)};
+}
+
+Activation activate(const Muscle& m, double old, double dt, double phase, double phaseStep) noexcept {
+    const double interval = dt / m.activationTime;
+    if ((m.onset == 0 && m.release == 1) || m.excitation == 0)
+        return hold(old, m.excitation, interval);
+
+    // Split at command edges in chronological order. Use fractions of the
+    // tick so an edge inside even a very short tick has the correct weight.
+    double cursor = 0;
+    double mean = 0;
+    const auto advance = [&](double offset, double command) {
+        if (offset <= 0) return;
+        const double end = offset >= phaseStep ? 1 : offset / phaseStep;
+        if (end <= cursor) return;
+        const double share = end - cursor;
+        const auto part = hold(old, command, share * interval);
+        old = part.endpoint;
+        mean += share * part.mean;
+        cursor = end;
+    };
+    advance(m.onset - phase, 0);
+    advance(m.release - phase, m.excitation);
+    // At most one wrap since a tick cannot exceed a full cycle.
+    const double seam = 1 - phase;
+    if (phaseStep > seam) {
+        advance(seam + m.onset, 0);
+        advance(seam + m.release, m.excitation);
+    }
+    advance(phaseStep, 0);
+    return {old, std::clamp(mean, 0.0, 1.0)};
 }
 
 struct Site {
@@ -226,9 +274,10 @@ bool CompiledMuscles::matches(const BodyModel& model) const noexcept {
 
 bool stepMuscles(const CompiledMuscles& model, const PointVectors& position,
                  const PointVectors& velocity, double dt, MuscleState& state,
-                 MuscleReport& report) noexcept {
+                 MuscleReport& report, double phase, double phaseStep) noexcept {
     const auto& rig = model.rig_;
     if (!model.points_ || !(dt >= 1e-7 && dt <= .02) ||
+        !(phase >= 0 && phase <= 1 && phaseStep > 0 && phaseStep <= 1) ||
         (state.revision && (state.revision != rig.revision || state.species != rig.species ||
                             state.count != rig.count))) return false;
     for (std::size_t i = 0; i < model.points_; ++i) {
@@ -249,21 +298,13 @@ bool stepMuscles(const CompiledMuscles& model, const PointVectors& position,
         auto& sample = candidate.samples[i];
         sample.length = route.length;
         sample.rate = route.rate;
-        // Exact endpoint and time integral for a held excitation. Using the
-        // endpoint to drive the whole tick nearly doubles a first impulse.
-        const double interval = dt / m.activationTime;
-        const double blend = -std::expm1(-interval);
-        const double meanBlend = interval < 1e-4
-            ? interval * (.5 - interval * (1.0 / 6 - interval / 24))
-            : 1 - blend / interval;
-        next.activation[i] = std::clamp(old + blend * (m.excitation - old), 0.0, 1.0);
-        const double mean = old + meanBlend * (m.excitation - old);
-        sample.activation = next.activation[i];
+        const auto activation = activate(m, old, dt, phase, phaseStep);
+        sample.activation = next.activation[i] = activation.endpoint;
         // A parallel contractile source and passive tension-only spring.
         // A slack passive branch does not transmit damping or compression.
         const double stretch = route.length - m.restLength;
         const double passive = stretch > 0 ? std::max(0.0, m.stiffness * stretch + m.damping * route.rate) : 0;
-        sample.tension = std::min(max_muscle_capacity, m.capacity * mean + passive);
+        sample.tension = std::min(max_muscle_capacity, m.capacity * activation.mean + passive);
         scatter(route, model.parents_, position, sample.tension * dt,
                 candidate.impulse, sample.momentArm);
     }

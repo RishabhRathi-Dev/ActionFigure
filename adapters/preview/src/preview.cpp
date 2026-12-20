@@ -48,13 +48,14 @@ bool simulate(const Controls& controls, const PhysicsSettings& settings, Physics
             return jumpTarget(c, settings, p);
         }
         if (!take.evaluate(phase, p)) return false;
+        p.duration /= speed;
         for (std::size_t i = 0; i < p.count; ++i) p.joints[i].position.x += phase * p.travel;
         return true;
     };
     Pose first, target;
     if (!sample(0, first)) return false;
     PhysicsClip clip;
-    clip.duration = first.duration / speed;
+    clip.duration = first.duration;
     clip.travel = first.travel;
     if (!(clip.duration > 0 && clip.duration <= 30)) return false;
     auto planned = settings;

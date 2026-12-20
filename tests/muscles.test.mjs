@@ -31,6 +31,34 @@ test('Muscle edits are value owned, bounded and committed atomically', () => {
   assert.throws(() => core.fitMuscle(0, { ...data.muscles[0], guide: data.muscles[0].origin }));
 });
 
+test('Excitation follows clip phase while activation follows elapsed seconds', () => {
+  const core = new Core(wasm);
+  const [m] = core.musclePresets(0);
+  const timed = { ...m, onset: 0.226, release: 0.622, excitation: 0.75 };
+  for (const speed of [0.5, 1, 1.5]) {
+    const { frames } = core.simulate({ ...fresh(), speed, muscles: [timed] });
+    const { duration } = frames[0];
+    for (let i = 0; i < frames.length; i++) {
+      const phase = i / (frames.length - 1);
+      const pulse = Math.max(0, Math.min(phase, timed.release) - timed.onset);
+      const off = Math.max(0, phase - timed.release);
+      const expected =
+        timed.excitation *
+        (1 - Math.exp((-pulse * duration) / m.activationTime)) *
+        Math.exp((-off * duration) / m.activationTime);
+      assert.ok(Math.abs(frames[i].muscles[0].activation - expected) < 1e-12);
+    }
+  }
+  const prior = { ...timed };
+  delete prior.onset;
+  delete prior.release;
+  const [restored] = core.load({ ...fresh(), muscles: [prior] }).muscles;
+  assert.equal(restored.onset, 0);
+  assert.equal(restored.release, 1);
+  for (const bad of [{ onset: null }, { release: 2 }, { onset: 0.7 }, { release: 0.226 }])
+    assert.throws(() => core.load({ ...fresh(), muscles: [{ ...timed, ...bad }] }));
+});
+
 for (const [species, [name]] of rigs.entries()) {
   test(name + ' active muscles in free walks, jumps and turns', () => {
     const core = new Core(wasm);

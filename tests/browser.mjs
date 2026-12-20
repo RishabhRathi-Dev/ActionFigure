@@ -199,12 +199,18 @@ try {
   await page.locator('#muscleProperties summary').click();
   await setField('muscleName', 'Front flexor');
   await setField('muscleCapacity', '10');
+  await setField('muscleOnset', '20');
+  await setField('muscleRelease', '68');
+  await setField('muscleRelease', '12');
+  assert.equal(await value('muscleRelease'), '68');
   await click('muscleFit');
   await ready();
   const edited = await download('save');
   const muscles = JSON.parse(edited).muscles;
   assert.equal(muscles[0].name, 'Front flexor');
   assert.equal(muscles[0].capacity, 10);
+  assert.equal(muscles[0].onset, 0.2);
+  assert.equal(muscles[0].release, 0.68);
   assert.equal(muscles[0].origin.fraction, 0.42);
   assert.equal(muscles[0].excitation, 0.45);
   assert.equal(muscles[0].guide.joint, 2);

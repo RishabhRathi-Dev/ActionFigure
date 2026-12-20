@@ -58,6 +58,8 @@ function decodeMuscle(name, d) {
     stiffness: d[9],
     damping: d[10],
     activationTime: d[11],
+    onset: d[12],
+    release: d[13],
   };
 }
 
@@ -101,8 +103,8 @@ export class Core {
       const ptr = api.presetMuscle(species, slot);
       if (!ptr) break;
       const buffer = api.memory.buffer;
-      const d = new Float64Array(buffer, ptr, 14);
-      presets.push(decodeMuscle(this.#decoder.decode(new Uint8Array(buffer, d[12], d[13])), d));
+      const d = new Float64Array(buffer, ptr, 16);
+      presets.push(decodeMuscle(this.#decoder.decode(new Uint8Array(buffer, d[14], d[15])), d));
     }
     if (!presets.length) throw new Error('Muscle presets unavailable.');
     return presets;
@@ -157,7 +159,16 @@ export class Core {
       if (!Array.isArray(data.muscles) || data.muscles.length > 32) reject();
       muscles = Array.from(data.muscles, (m) => {
         const endpoints = anchors(m);
-        const params = [m.capacity, m.excitation, m.restLength, m.stiffness, m.damping, m.activationTime];
+        const params = [
+          m.capacity,
+          m.excitation,
+          m.restLength,
+          m.stiffness,
+          m.damping,
+          m.activationTime,
+          m.onset === undefined ? 0 : m.onset,
+          m.release === undefined ? 1 : m.release,
+        ];
         if (
           typeof m.name !== 'string' ||
           !m.name.trim() ||
