@@ -153,3 +153,9 @@ The design references in `docs/physics-animation` are preserved as supplied.
 - Added a second Godot extension for the sword walk. The build-time planner emits reference targets. The game links the runtime, simulation, model and native Godot bindings. An independent control and a disturbed human advance at 250 Hz. Space applies a new kick and R resets the comparison.
 - Both project and exported Windows game passed rollback from tick 24, including 246 repeated steps and 1,080 rejected invalid calls. Twenty additional randomized packaged runs and 384 native kick timings and magnitudes passed. A representative impulse of 3.420851 N s at tick 159 caused 1.8177 mm peak chest separation with support for all 270 ticks.
 - Reviewed history ownership, momentum, work and exact replay within one process. For two solver calls plus readback the representative p99 was 41 µs and worst was 119 µs. The comparison uses a solver-owned ground plane. Window controls and drawing callbacks were exercised headlessly.
+
+## 25. Authority transfer and recovery
+
+- Added a one-axis, two-mass interaction with named response owners. An accepted interval alone can change the owner. Host reports are reconciled against the reference law, including energy, impulse, event count, velocity and position. A stale or incompatible report leaves the previous state intact.
+- Reproduced the chapter 27 capture at 0.25 m/s, 1.5 N s and 0.75 J loss. Tested a host-owned impact at tick 84, changed loading before handback, then release under core ownership. Restarts on either side gave identical results. A duplicate internal impulse failed despite conserving total momentum.
+- Checked the undamped 0.05 kg reduced-mass mode at 240, 480 and 960 Hz for a physical second. Phase and energy checks passed along with a dissipative negative control. Release and AddressSanitizer passed. This tests a local handoff protocol. A separate game engine has not assumed full-body contact ownership.
