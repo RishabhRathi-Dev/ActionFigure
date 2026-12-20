@@ -8,6 +8,7 @@ const PROPS := ["Sword slash", "Stone lift", "Fish shake", "Fish snatch", "Grass
 const INTRO := "Drag to orbit   ·   Wheel to zoom   ·   F to fit"
 const STRIDE := Profiles.STRIDE
 enum Movement { WALK, JUMP, LEAP }
+enum Drive { MUSCLES, MOTORS, GUIDED }
 # Motion file groups indexed by Movement. Each contains twelve rig/prop pairs.
 const ASSISTED_GROUPS := [0, 2, 3]
 const UNASSISTED_GROUPS := [1, 4, 5]
@@ -18,7 +19,9 @@ var reference_view := Stage.new()
 var trial_view := Stage.new()
 var comparison := true
 var routed := true
-var assisted := false
+var drive := Drive.MUSCLES
+var capacity := 1.0
+var dragging_capacity := false
 var movement := Movement.WALK
 var motion_menu: OptionButton
 var seconds_per_tick := 0.004
@@ -55,7 +58,10 @@ var exercise := false
 var rig_cards: Array[Button] = []
 var rig_title: Label
 var prop_button: Button
-var assistance: Button
+var drive_menu: OptionButton
+var capacity_slider: HSlider
+var capacity_reading: Label
+var drive_stats: Label
 var compare_button: Button
 var muscle_button: Button
 var play: Button
@@ -108,7 +114,7 @@ func draw_shell() -> void:
     add_child(mark)
     label("ActionFigure", 60, 20, 180, 23)
     label("Muscle Studio", 258, 21, 175, 18, MUTED)
-    mode_text = label("", 414, 21, 326, 14, TEAL)
+    mode_text = label("", 400, 21, 340, 14, TEAL)
     button("Open take", 749, 16, 116, 38, open_file.bind(false, true))
     button("Save take", 876, 16, 116, 38, open_file.bind(true, true))
     button("Open profile", 1003, 16, 130, 38, open_file.bind(false))
@@ -133,9 +139,10 @@ func draw_shell() -> void:
     info = label("", 704, 697, 370, 15, MUTED, HORIZONTAL_ALIGNMENT_RIGHT)
     for i in range(4):
         var x := 258 + i * 207
-        panel(x, 738, 196, 68, TILE, 8)
-        label(["Loaded pads", "Floor reaction", "Guide force", "Foot slip"][i], x + 15, 744, 165, 14, MUTED)
-        stat_labels.append(label("", x + 15, 770, 170, 18))
+        panel(x, 732, 196, 62, TILE, 8)
+        label(["Loaded pads", "Floor reaction", "Guide force", "Foot slip"][i], x + 15, 736, 165, 14, MUTED)
+        stat_labels.append(label("", x + 15, 760, 170, 18))
+    drive_stats = label("", 258, 798, 817, 14, TEAL)
     button("|‹", 258, 834, 42, 40, request_seek.bind(0.0))
     button("‹", 306, 834, 42, 40, step.bind(-1))
     play = button("Pause", 354, 834, 88, 40, toggle_play)
@@ -154,15 +161,24 @@ func draw_shell() -> void:
 func draw_library() -> void:
     label("Rig library", 22, 94, 190, 20)
     for i in range(6):
-        var b := button("%d    %s" % [i + 1, RIGS[i]], 19, 142 + 57 * i, 198, 48, pick.bind(i))
+        var b := button("%d    %s" % [i + 1, RIGS[i]], 19, 135 + 49 * i, 198, 41, pick.bind(i))
         b.alignment = HORIZONTAL_ALIGNMENT_LEFT
         b.text = "   " + b.text
         rig_cards.append(b)
-    prop_button = button("", 19, 504, 198, 44, toggle_prop)
-    drop_button = button("Drop at apex", 19, 554, 198, 36, toggle_drop)
+    prop_button = button("", 19, 437, 198, 42, toggle_prop)
+    drop_button = button("Drop at apex", 19, 487, 198, 36, toggle_drop)
     drop_button.tooltip_text = "Release halfway through an unassisted jump at the planned apex. Gold marks the released mass."
-    label("Balance", 22, 598, 190, 17)
-    assistance = button("", 19, 631, 198, 38, toggle_assisted)
+    label("Drive", 22, 537, 190, 17)
+    drive_menu = choice(19, 571, 198, change_drive)
+    for title in ["Muscles only", "Motors", "Motors + guide"]:
+        drive_menu.add_item(title)
+    drive_menu.tooltip_text = "Muscles only uses opposing tension routes. Motors can run with or without a ground guide."
+    label("Tension scale", 22, 614, 128, 14, MUTED)
+    capacity_reading = label("", 147, 614, 70, 14, LILAC, HORIZONTAL_ALIGNMENT_RIGHT)
+    capacity_slider = slider(19, 643, 198, 0, 2, 0.01, change_capacity)
+    capacity_slider.drag_started.connect(func(): dragging_capacity = true)
+    capacity_slider.drag_ended.connect(finish_capacity_drag)
+    capacity_slider.tooltip_text = "Scale locomotion muscle capacity on the edited rig. The reference stays at 100%. The muscle editor controls additional routes."
     label("Chest impulse", 22, 686, 192, 17)
     button("Kick left", 19, 728, 95, 42, push.bind(-1))
     button("Kick right", 122, 728, 95, 42, push.bind(1))
@@ -172,7 +188,7 @@ func draw_library() -> void:
 
 
 func draw_inspector() -> void:
-    label("Muscle editor", 1121, 94, 285, 20)
+    label("Custom muscles", 1121, 94, 285, 20)
     routes = choice(1121, 138, 204, choose_muscle)
     add_button = button("+", 1333, 138, 38, 36, add_route)
     add_button.tooltip_text = "Duplicate this muscle or add a new one"
@@ -234,26 +250,66 @@ func change_motion(index: int) -> void:
     motion_menu.select(movement)
 
 
-func toggle_assisted() -> void:
-    assisted = not assisted
-    if not select_rig(variant):
-        assisted = not assisted
+func change_drive(index: int) -> void:
+    if not select_rig(variant, {}, index as Drive):
+        drive_menu.select(drive)
 
 
-func select_rig(id: int, record: Dictionary = {}) -> bool:
+func sync_drive_controls() -> void:
+    drive_menu.select(drive)
+    capacity_slider.editable = drive == Drive.MUSCLES
+    capacity_slider.set_value_no_signal(capacity)
+    capacity_reading.text = "%.0f%%" % (100 * capacity) if capacity_slider.editable else "—"
+
+
+func finish_capacity_drag(modified: bool) -> void:
+    dragging_capacity = false
+    if modified:
+        change_capacity(capacity_slider.value)
+
+
+func change_capacity(value: float) -> void:
+    if drive != Drive.MUSCLES:
+        return
+    # Replay can require over 500 solver steps. While the user drags,
+    # preview the scale and apply it once on release.
+    if dragging_capacity:
+        capacity_reading.text = "%.0f%%" % (100 * value)
+        return
+    if capacity == value:
+        return
+    # Keep the reference at full capacity and replay the current events,
+    # timeline and profile against the new edited body.
+    var clip := test.get_motion_id()
+    var bytes := FileAccess.get_file_as_bytes("res://%d.afmotion" % clip)
+    var edited := AFBody.new()
+    if not edited.load_motion(clip, bytes, false, true, value) or not edited.set_profile(values):
+        sync_drive_controls()
+        notice("Could not apply the new tension scale.", true)
+        return
+    test = edited
+    capacity = value
+    sync_drive_controls()
+    replay(current)
+
+
+func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive) -> bool:
     var index := id >> 1
-    var group: int = ASSISTED_GROUPS[movement] if assisted else UNASSISTED_GROUPS[movement]
+    var group: int = ASSISTED_GROUPS[movement] if mode == Drive.GUIDED else UNASSISTED_GROUPS[movement]
     if not record.is_empty():
         if record.id % 12 != id:
             return false
         group = int(record.id / 12)
+        mode = Drive.GUIDED if group in ASSISTED_GROUPS else (Drive.MUSCLES if record.muscle_only else Drive.MOTORS)
     var jumping := group >= 2
-    var guide := group in ASSISTED_GROUPS
+    var guide := mode == Drive.GUIDED
+    var muscles := mode == Drive.MUSCLES
+    var scale_factor: float = record.get("capacity", capacity) if muscles else 1.0
     var clip := id + RIGS.size() * 2 * group
     var bytes := FileAccess.get_file_as_bytes("res://%d.afmotion" % clip)
     var a := AFBody.new()
     var b := AFBody.new()
-    if not a.load_motion(clip, bytes, guide) or not b.load_motion(clip, bytes, guide):
+    if not a.load_motion(clip, bytes, guide, muscles) or not b.load_motion(clip, bytes, guide, muscles, scale_factor):
         notice("Motion unavailable. Previous rig retained.", true)
         return false
     var new_defaults := b.get_profile()
@@ -267,7 +323,6 @@ func select_rig(id: int, record: Dictionary = {}) -> bool:
         for tick in range(1, record.tick + 1):
             if not step_pair(a, b, tick, record.impulses, record.drop_at_apex, packet).is_empty():
                 return false
-        assisted = guide
         movement = (Movement.WALK if not jumping else (Movement.JUMP if group % 2 == 0 else Movement.LEAP))
         motion_menu.select(movement)
         profiles[index] = {"values": record["values"].duplicate(), "names": record.names.duplicate()}
@@ -282,6 +337,9 @@ func select_rig(id: int, record: Dictionary = {}) -> bool:
         play.text = "Pause"
     baseline = a
     test = b
+    drive = mode
+    capacity = scale_factor
+    sync_drive_controls()
     seconds_per_tick = b.get_dt()
     remaining = 0.0
     initial_height = start_height
@@ -302,7 +360,7 @@ func select_rig(id: int, record: Dictionary = {}) -> bool:
     var acting := bool(id % 2)
     drop_at_apex = record.get("drop_at_apex", false)
     released = packet
-    drop_button.disabled = not acting or assisted or not jumping
+    drop_button.disabled = not acting or guide or not jumping
     update_drop()
     var labels := test.get_labels()
     presets = baseline.get_muscle_names()
@@ -327,10 +385,6 @@ func select_rig(id: int, record: Dictionary = {}) -> bool:
     prop_button.text = ("✓   " if acting else "+   ") + prop
     accent(prop_button, acting)
     rig_title.text = RIGS[index] + ("   /   " + prop if acting else "")
-    assistance.text = "Assisted" if assisted else "Unassisted"
-    assistance.tooltip_text = "Toggle external assistance on the ground. Flight is always ballistic."
-    accent(assistance, assisted)
-    mode_text.text = "%s    ·    %.1f Hz    ·    %.2f kg" % [assistance.text, 1 / seconds_per_tick, test.get_mass()]
     trial_view.bind_rig(baseline, index, acting)
     reference_view.bind_rig(baseline, index, acting)
     fit_camera()
@@ -446,6 +500,7 @@ func reset_profile() -> void:
     update_drop()
     hit_tick = -1
     impulses.clear()
+    change_capacity(1.0)
     if commit_profile(defaults, presets):
         profiles.erase(variant >> 1)
 
@@ -804,9 +859,9 @@ func refresh() -> void:
     var distance := test.get_travel() * mini(current, test.get_action_steps()) / test.get_action_steps()
     var elapsed := (current - (test.get_action_steps() >> 1)) * seconds_per_tick
     trial_view.pose(actual, distance, route, released, elapsed)
-    var release_info := "" if released.is_empty() else "  ·  −%.2f kg" % released[0]
-    mode_text.text = "%s  ·  %.1f Hz  ·  %.2f kg%s" % [
-        assistance.text, 1 / seconds_per_tick, test.get_mass(), release_info]
+    var release_info := "" if released.is_empty() else " (−%.2f)" % released[0]
+    mode_text.text = "%s  ·  %.1f Hz  ·  %.2f%s kg" % [
+        drive_menu.text, 1 / seconds_per_tick, test.get_mass(), release_info]
     if comparison:
         reference_view.pose(reference, distance, PackedFloat64Array())
         if not released.is_empty():
@@ -831,6 +886,14 @@ func refresh() -> void:
     stat_labels[1].text = "%.1f N" % data[1]
     stat_labels[2].text = "%.1f N" % data[2]
     stat_labels[3].text = "%.3f m/s" % data[5]
+    var sample := test.get_drive()
+    if drive == Drive.MUSCLES:
+        drive_stats.text = "Peak tension  %.1f N    ·    Peak activation  %.1f%%    ·    At limit  %d / %d    ·    Drive  %.3f J    ·    Motors  %.3f J" % [
+            sample[2], 100 * sample[3], sample[4], sample[5], sample[6], sample[7]]
+    else:
+        drive_stats.text = "Step work     Motors  %.3f J    ·    Guide  %.3f J    ·    Edited muscles  %.3f J" % [
+            sample[7], data[11], data[16]]
+    drive_stats.add_theme_color_override("font_color", AMBER if sample[4] > 0 else TEAL)
     var m := test.muscle_sample(selected)
     if m.size() == 6:
         live_values[0].text = "%.1f mm" % (m[0] * 1000)
@@ -849,15 +912,17 @@ func run_ui_checks() -> void:
     # Exercise the same rig picker, authoring commands and rendering callbacks
     # as the windowed project in a headless process.
     playing = false
+    if not check_drive_controls():
+        return fatal("Muscle drive controls")
     for id in range(72):
-        var use_guide := id < 12 or (id >= 24 and id < 48)
-        if use_guide != assisted:
-            toggle_assisted()
+        var mode := Drive.GUIDED if id / 12 in ASSISTED_GROUPS else Drive.MOTORS
+        if drive != mode:
+            change_drive(mode)
         if id in [24, 48]:
             change_motion(Movement.JUMP)
         if id in [36, 60]:
             change_motion(Movement.LEAP)
-        if not select_rig(id % 12) or assistance.disabled or assisted != use_guide:
+        if not select_rig(id % 12) or drive_menu.disabled or drive != mode or capacity_slider.editable:
             return fatal("Rig or motion selection")
         playing = false
         choose_muscle(routes.item_count - 1)
@@ -934,7 +999,7 @@ func run_ui_checks() -> void:
         compare()
         refresh()
         await get_tree().process_frame
-    if not check_takes():
+    if not check_takes(false) or not check_takes(true):
         return fatal("Live take round trip")
     for argument in OS.get_cmdline_user_args():
         if argument.begins_with("--profiles-dir="):
@@ -947,16 +1012,50 @@ func run_ui_checks() -> void:
     get_tree().quit()
 
 
+func check_drive_controls() -> bool:
+    if drive != Drive.MUSCLES or not capacity_slider.editable:
+        return false
+    if not test.set_walk_cycles(2) or not Takes.encode(test.get_motion_id(), 0, test, names, {}, false).is_empty():
+        return false
+    if not test.set_walk_cycles(1) or not replay(10):
+        return false
+    refresh()
+    var enabled := test.get_drive()
+    if enabled[0] != 1 or enabled[2] <= 0 or enabled[5] <= 0 or enabled[7] != 0:
+        return false
+    if not drive_stats.text.contains("Peak tension") or test.get_measurements()[2] != 0:
+        return false
+    var reference := baseline.get_history()
+    capacity_slider.drag_started.emit()
+    capacity_slider.value = 0
+    if capacity_reading.text != "0%" or capacity != 1:
+        return false
+    capacity_slider.drag_ended.emit(true)
+    var passive := test.get_drive()
+    if current != 10 or passive[1] != 0 or passive[2] != 0 or passive[6] != 0 or passive[7] != 0:
+        return false
+    if reference != baseline.get_history() or reference == test.get_history():
+        return false
+    reset_profile()
+    return capacity == 1 and enabled == test.get_drive() and reference == test.get_history()
+
+
 # Replay serialized inputs through fresh solver pairs, including a branch
 # with a release. No state snapshot is read from the saved document.
-func check_takes() -> bool:
+func check_takes(muscles: bool) -> bool:
     profiles.clear()
     var count := 0
+    var cases := 0
     for id in range(72):
-        assisted = id < 12 or (id >= 24 and id < 48)
+        var guided := id / 12 in ASSISTED_GROUPS
+        if muscles and guided:
+            continue
+        var mode := Drive.GUIDED if guided else (Drive.MUSCLES if muscles else Drive.MOTORS)
         movement = Movement.WALK if id < 24 else (Movement.JUMP if (id / 12) % 2 == 0 else Movement.LEAP)
-        if not select_rig(id % 12):
+        if not select_rig(id % 12, {}, mode):
             return false
+        if muscles:
+            change_capacity(1.13)
         if id >= 48:
             impulses[test.get_action_steps() >> 1] = Vector3(0, 0, test.get_mass() * 0.01)
             if id % 2:
@@ -966,18 +1065,39 @@ func check_takes() -> bool:
         var end := test.get_history()
         var base := baseline.get_history()
         var sample := released.duplicate()
+        var stats := test.get_drive()
+        var channels := test.get_routes()
         var text := Takes.encode(id, current, test, names, impulses, drop_at_apex)
         var data := Takes.decode(text)
+        if muscles and id == 61:
+            change_drive(Drive.GUIDED)
         if data.is_empty() or not select_rig(id % 12, data):
             push_error("Replay failed for variant %d" % id)
             return false
         if end != test.get_history() or base != baseline.get_history() or sample != released:
             push_error("Take diverged on variant %d" % id)
             return false
+        if mode != drive_menu.selected or capacity_slider.editable != muscles:
+            return false
+        if stats != test.get_drive() or channels != test.get_routes():
+            return false
+        if muscles and (capacity != 1.13 or stats[1] != capacity or baseline.get_drive()[1] != 1):
+            return false
         count += current
+        cases += 1
         if id == 61:
             var source: Dictionary = JSON.parse_string(text)
             var broken := source.duplicate(true)
+            if muscles:
+                for invalid in ["", "000000000000f87f", "0000000000000840", "000000000000f0bf"]:
+                    broken.capacity_f64le = invalid  # Truncation, NaN, 3 and −1.
+                    if not Takes.decode(JSON.stringify(broken)).is_empty():
+                        return false
+                broken = source.duplicate(true)
+                broken.version = 1
+                if not Takes.decode(JSON.stringify(broken)).is_empty():
+                    return false
+                broken = source.duplicate(true)
             broken.motion_sha256 = "0".repeat(64)
             if not Takes.decode(JSON.stringify(broken)).is_empty():
                 return false
@@ -998,8 +1118,9 @@ func check_takes() -> bool:
                 return false
             if not select_rig(data.id % 12, data) or end != test.get_history():
                 return false
-    print("AF_TAKES_OK variants=72 steps=%d" % count)
-    return true
+    var marker := "AF_MUSCLE_TAKES_OK" if muscles else "AF_TAKES_OK"
+    print("%s variants=%d steps=%d" % [marker, cases, count])
+    return cases == (36 if muscles else 72)
 
 
 func check_saved_takes(folder: String) -> bool:
@@ -1021,7 +1142,7 @@ func check_saved_takes(folder: String) -> bool:
 
 func check_examples(folder: String) -> bool:
     profiles.clear()
-    assisted = false
+    change_drive(Drive.MOTORS)
     change_motion(Movement.WALK)
     dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
     var steps := 0

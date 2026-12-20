@@ -31,6 +31,7 @@ function Invoke-LiveTrial {
     if ($Options -contains '--exercise-extensions') {
         if ($code -ne 0 -or -not ($lines -match '^AF_ENSEMBLE_OK bodies=72 frames=600 ') -or
             -not ($lines -match '^AF_CORRECTION_OK variants=36 delay=12 ') -or
+            -not ($lines -match '^AF_LOCOMOTION_OK variants=36 cycles=5 ') -or
             -not ($lines -match '^AF_ELASTIC_OK pairs=18 ')) {
             throw "$Label failed an extension check. See $log"
         }
@@ -48,6 +49,9 @@ function Invoke-LiveTrial {
     $walks = @($lines | Select-String '^AF_WALKS_OK variants=24 steps=9040$')
     $flight = @($lines | Select-String '^AF_FLIGHT_OK variants=48 steps=17280 ')
     $landing = @($lines | Select-String '^AF_LANDING_OK variants=24 steps=[1-9][0-9]* ')
+    if ($ui -and -not ($lines -match '^AF_MUSCLE_TAKES_OK variants=36 steps=16484$')) {
+        throw "$Label failed to reopen the muscle-only takes. See $log"
+    }
     if ($ui -and -not ($lines -match '^AF_TAKES_OK variants=72 steps=29644$')) {
         throw "$Label did not replay all 72 saved motions. See $log"
     }

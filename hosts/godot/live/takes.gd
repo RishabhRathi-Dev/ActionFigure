@@ -1,10 +1,11 @@
 extends RefCounted
 
-# Version 1 records inputs for a fixed Godot motion asset. No executable
-# objects, resource paths or simulated states come from the document.
+# V1 identifies a motor-driven take. V2 adds the muscle-only drive and
+# its force capacity. Neither version embeds resources or solver states.
 const Profiles = preload("res://profiles.gd")
 const FORMAT := "ActionFigure.LiveTake"
-const VERSION := 1
+const MOTOR_VERSION := 1
+const MUSCLE_VERSION := 2
 const MAX_BYTES := 1048576
 const VARIANTS := 72
 const MAX_ROUTES := 32
@@ -12,6 +13,7 @@ const MAX_IMPULSE_NS := 100000.0
 const FIELDS := ["format", "version", "id", "species", "loaded", "assisted",
                  "motion_sha256", "dt", "steps", "action_steps", "tick", "drop_at_apex",
                  "names", "values_f64le", "impulses"]
+const MUSCLE_FIELDS := ["muscle_only", "capacity_f64le"]
 
 
 static func _index(x: Variant, minimum: int, maximum: int) -> bool:
@@ -37,11 +39,24 @@ static func _valid_impulse(v: Vector3) -> bool:
     return v.is_finite() and v.x * v.x + v.y * v.y + v.z * v.z <= MAX_IMPULSE_NS * MAX_IMPULSE_NS
 
 
+static func _valid_hex(value: Variant, doubles: int) -> bool:
+    if not value is String or value.length() != doubles * 16:
+        return false
+    for digit in value:
+        if digit not in "0123456789abcdef":
+            return false
+    return true
+
+
 static func encode(id: int, tick: int, body: AFBody, names: PackedStringArray,
                    impulses: Dictionary, drop_at_apex: bool) -> String:
     if not is_instance_valid(body) or id < 0 or id >= VARIANTS or body.get_motion_id() != id:
         return ""
     var steps := body.get_steps()
+    # The editor saves one walk cycle. A continuous host run has no
+    # corresponding playback horizon in either take version.
+    if id < 24 and steps != body.get_action_steps():
+        return ""
     if tick < 0 or tick > steps or impulses.size() > steps or (drop_at_apex and not _can_drop(id)):
         return ""
     var values := body.get_profile()
@@ -69,14 +84,22 @@ static func encode(id: int, tick: int, body: AFBody, names: PackedStringArray,
         return ""
     # Profile values retain all 64 bits in the same little-endian format
     # as the native motion asset. Event vectors are Godot coordinates in N·s.
-    var text := JSON.stringify({
-        "format": FORMAT, "version": VERSION, "id": id,
+    var drive := body.get_drive()
+    if drive.size() != 8:
+        return ""
+    var record := {
+        "format": FORMAT, "version": MOTOR_VERSION, "id": id,
         "species": (id % 12) >> 1, "loaded": id % 2 == 1, "assisted": _assisted(id),
         "motion_sha256": digest, "dt": body.get_dt(), "steps": steps,
         "action_steps": body.get_action_steps(), "tick": tick, "drop_at_apex": drop_at_apex,
         "names": Array(names), "values_f64le": values.to_byte_array().hex_encode(),
         "impulses": events,
-    }, "  ", true, true)
+    }
+    if drive[0] == 1:
+        record.version = MUSCLE_VERSION
+        record.muscle_only = true
+        record.capacity_f64le = drive.slice(1, 2).to_byte_array().hex_encode()
+    var text := JSON.stringify(record, "  ", true, true)
     # Godot rounds some tiny numbers to zero even in full-precision mode.
     # Refuse a lossy export instead of silently replaying a different kick.
     var saved: Dictionary = JSON.parse_string(text)
@@ -93,9 +116,21 @@ static func decode(text: String) -> Dictionary:
     if source.parse(text) != OK or not source.data is Dictionary:
         return {}
     var data: Dictionary = source.data
-    if data.size() != FIELDS.size() or not data.has_all(FIELDS):
+    if not data.has_all(FIELDS) or not data.format is String or data.format != FORMAT:
         return {}
-    if not data.format is String or data.format != FORMAT or not _index(data.version, VERSION, VERSION):
+    if not _index(data.version, MOTOR_VERSION, MUSCLE_VERSION):
+        return {}
+    var muscle_only := int(data.version) == MUSCLE_VERSION
+    var capacity := 1.0
+    if muscle_only:
+        if data.size() != FIELDS.size() + MUSCLE_FIELDS.size() or not data.has_all(MUSCLE_FIELDS):
+            return {}
+        if not data.muscle_only is bool or not data.muscle_only or not _valid_hex(data.capacity_f64le, 1):
+            return {}
+        capacity = data.capacity_f64le.hex_decode().decode_double(0)
+        if not is_finite(capacity) or capacity < 0 or capacity > 2:
+            return {}
+    elif data.size() != FIELDS.size():
         return {}
     if not _index(data.id, 0, VARIANTS - 1):
         return {}
@@ -103,7 +138,7 @@ static func decode(text: String) -> Dictionary:
     var species := (id % 12) >> 1
     if not _index(data.species, species, species) or not data.loaded is bool or data.loaded != (id % 2 == 1):
         return {}
-    if not data.assisted is bool or data.assisted != _assisted(id):
+    if not data.assisted is bool or data.assisted != _assisted(id) or (muscle_only and data.assisted):
         return {}
     if not data.drop_at_apex is bool or (data.drop_at_apex and not _can_drop(id)):
         return {}
@@ -111,7 +146,7 @@ static func decode(text: String) -> Dictionary:
         return {}
     var asset := FileAccess.get_file_as_bytes("res://%d.afmotion" % id)
     var body := AFBody.new()
-    if data.motion_sha256 != _digest(asset) or not body.load_motion(id, asset, data.assisted):
+    if data.motion_sha256 != _digest(asset) or not body.load_motion(id, asset, data.assisted, muscle_only, capacity):
         return {}
     var steps := body.get_steps()
     var action := body.get_action_steps()
@@ -121,19 +156,15 @@ static func decode(text: String) -> Dictionary:
         return {}
 
     var names := PackedStringArray()
-    if not data.names is Array or data.names.size() > MAX_ROUTES or not data.values_f64le is String:
+    if not data.names is Array or data.names.size() > MAX_ROUTES:
         return {}
     for title in data.names:
         if not title is String or not Profiles.valid_name(title):
             return {}
         names.append(title)
-    var hex: String = data.values_f64le
-    if hex.length() != names.size() * Profiles.STRIDE * 16:
+    if not _valid_hex(data.values_f64le, names.size() * Profiles.STRIDE):
         return {}
-    for digit in hex:
-        if digit not in "0123456789abcdef":
-            return {}
-    var bytes := hex.hex_decode()
+    var bytes: PackedByteArray = data.values_f64le.hex_decode()
     var values := bytes.to_float64_array()
     # Exact round-trip also rejects zero rest lengths, which are requests
     # to refit the route in the editor and would silently change a replay.
@@ -156,6 +187,7 @@ static func decode(text: String) -> Dictionary:
         last = int(event[0])
         events[last] = v
     return {"id": id, "tick": int(data.tick), "names": names, "values": values,
+            "muscle_only": muscle_only, "capacity": capacity,
             "impulses": events, "drop_at_apex": data.drop_at_apex}
 
 

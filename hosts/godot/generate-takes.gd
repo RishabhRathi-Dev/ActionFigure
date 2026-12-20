@@ -20,7 +20,7 @@ func _initialize() -> void:
         var id := 61 + 2 * i
         var body := AFBody.new()
         var profile := Profiles.read(args[0].path_join("Profiles/%s.af.json" % rig), i)
-        if profile.is_empty() or not body.load_motion(id, FileAccess.get_file_as_bytes("res://%d.afmotion" % id), false):
+        if profile.is_empty() or not body.load_motion(id, FileAccess.get_file_as_bytes("res://%d.afmotion" % id), false, true):
             quit(1)
             return
         if not body.set_profile(profile["values"]):

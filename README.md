@@ -1,6 +1,6 @@
 # ActionFigure
 
-**Start with [Godot Muscle Studio](hosts/godot/README.md#muscle-studio).** Extract the full Windows package and run `Godot/LiveBody.exe`. Keep the PCK and DLL beside it. The human starts walking with a sword, with the external balance guide off. Drag to orbit, scroll to zoom and press **F** to fit. **Space** pauses playback, **1–6** select a rig and **P** toggles the prop. Use the motion menu to jump or perform a turning leap.
+**Start with [Godot Muscle Studio](hosts/godot/README.md#muscle-studio).** Extract the full Windows package and run `Godot/LiveBody.exe`. Keep the PCK and DLL beside it. The human starts walking with a sword, using **Muscles only**. Change **Tension scale** to compare the edited rig against a full-strength reference. **Motors** and **Motors + guide** remain available in the Drive menu. Drag to orbit, scroll to zoom and press **F** to fit. **Space** pauses playback, **1–6** select a rig and **P** toggles the prop. Use the motion menu to jump or perform a turning leap.
 
 **Open a recorded take.** Choose **Open take**, select `Takes/human.aftake.json` from the package and press **Space**. Compare the sword carrier with a second run that receives a chest impulse and releases the load. **Save take** preserves the playhead, rig, motion, impulses, release and muscle settings.
 
