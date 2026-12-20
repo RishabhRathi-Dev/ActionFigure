@@ -54,7 +54,8 @@ def navigate(manager):
     for label in ("Load Rig Presets", "Open Project", "Bake Muscle Trial", "Export Physical GLB",
                   "Save Project As", "Refresh Drive", "Side impulse", "slow-crocodile-fish.af.json",
                   "actionfigure-physics.exe", "actionfigure-worker.exe", "ActionFigure Studio (.glb)",
-                  "Godot", "Web Studio", "Windows Lab"):
+                  "Godot", "Web Studio", "Windows Lab", "Create Rig", "Edit Segment", "Add Child",
+                  "Resume Selected Rig"):
         require(label in " ".join(content), f"Missing help for {label}")
 
 

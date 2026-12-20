@@ -183,6 +183,57 @@ def _document(payload):
         raise ValueError("Project nesting is too deep") from exc
 
 
+def _design(data, species):
+    """Keep only known structural data, never executable paths or Blender references."""
+    if "design" not in data:
+        return None
+    raw = _object(data["design"])
+    rows = raw.get("bones")
+    if not isinstance(rows, list) or not 2 <= len(rows) < reader.MAX_NODES:
+        raise ValueError("Expected a custom design with at most 80 bones")
+
+    def label(value):
+        if (not isinstance(value, str) or not value.strip() or not value.isprintable() or
+                len(value.encode("utf-8")) > 48 or value[0] in "=+-@ " or
+                value.endswith(" ") or '"' in value or "," in value):
+            raise ValueError("Invalid rig or bone name")
+        return value
+
+    names, bones = set(), []
+    for i, row in enumerate(rows):
+        name = label(_object(row).get("name"))
+        offset = row.get("offset")
+        if name in names or not isinstance(offset, list) or len(offset) != 3:
+            raise ValueError("Duplicate bone or missing XYZ offset")
+        names.add(name)
+        bones.append({
+            "name": name,
+            "parent": _number(row.get("parent"), 0 if i else -1, i - 1, "parent", integral=True),
+            "source": _number(row.get("source"), -1, worker.PHYSICS_RIGS[species][0] - 1, "source", integral=True),
+            "mass": _number(row.get("mass"), .001, 10000, "bone mass"),
+            "radius": _number(row.get("radius"), .001, 2, "bone radius"),
+            "scale": _number(row.get("scale"), .25, 4, "bone scale"),
+            "offset": [_number(v, -5, 5, "bone offset") for v in offset],
+        })
+    return {"name": label(raw.get("name")), "bones": bones,
+            "size": _number(raw.get("size"), .5, 2, "rig size"),
+            "grip": _number(raw.get("grip"), 0, len(rows) - 1, "grip", integral=True)}
+
+
+def _stored_design(state):
+    if not state.design_json:
+        return None
+    return _design({"design": _document(state.design_json.encode("utf-8"))}, state.species)
+
+
+def _reference(species, design):
+    # Ask the native compiler to validate the driver roles and hierarchy.
+    # The unloaded, unkeyed walk at sample zero matches Studio's slack fit.
+    return _encode({"version": 1, "species": SPECIES.index(species), "design": design,
+                    "stride": 1, "lift": 1, "action": 1, "speed": 1, "travel": False,
+                    "acting": False, "keys": []})
+
+
 def _decode(payload, species, skeleton, *, anatomy=False):
     return _decode_take(_document(payload), species, skeleton, anatomy=anatomy)
 
@@ -212,7 +263,13 @@ def _decode_take(data, species, skeleton, *, anatomy=False, project=False):
 
 
 def _skeleton(state):
-    if state.loaded != state.species or len(state.joints) != worker.PHYSICS_RIGS[state.species][0]:
+    if state.loaded != state.species:
+        raise ValueError("Load presets for the selected rig first")
+    design = _stored_design(state)
+    if design:
+        if [(j.name, j.parent) for j in state.joints] != [(j["name"], j["parent"]) for j in design["bones"]]:
+            raise ValueError("The custom skeleton changed. Reopen the project.")
+    elif len(state.joints) != worker.PHYSICS_RIGS[state.species][0]:
         raise ValueError("Load presets for the selected rig first")
     return [(joint.name, joint.parent, tuple(joint.position)) for joint in state.joints]
 
@@ -301,6 +358,8 @@ def _snapshot(state):
     data = {"version": 1, "species": SPECIES.index(state.species), "acting": state.acting,
             "travel": state.travel, "speed": _value(state, "speed"), "keys": _keys(state, skeleton),
             "muscles": rows, "physics": physics, "preview": "physics"}
+    if state.design_json:
+        data["design"] = _stored_design(state)
     for key in TRIAL:
         destination = data if key in BASE else physics
         destination[key] = _value(state, key, TRIAL[key][1:])
@@ -337,6 +396,11 @@ def _save(path, payload, suffix=".af.json"):
 class AF_Joint(bpy.types.PropertyGroup):
     parent: IntProperty()
     position: FloatVectorProperty(size=3)
+
+
+class AF_StoredRig(bpy.types.PropertyGroup):
+    payload: StringProperty(options={"HIDDEN"})
+    source: StringProperty(options={"HIDDEN"})
 
 
 def _key_label(key, _context):
@@ -389,6 +453,12 @@ def _motion_changed(state, _context):
 class AF_Editor(bpy.types.PropertyGroup):
     species: EnumProperty(name="Rig", items=[(s, s.title(), "") for s in SPECIES])
     loaded: StringProperty()
+    # Do not round design parameters to Blender's 32-bit RNA precision.
+    design_json: StringProperty(options={"HIDDEN"})
+    design_name: StringProperty(options={"HIDDEN"})
+    design_bone: StringProperty(name="Segment")
+    stored: CollectionProperty(type=AF_StoredRig)
+    stored_index: IntProperty(min=0)
     joints: CollectionProperty(type=AF_Joint)
     routes: CollectionProperty(type=AF_Route)
     index: IntProperty(min=0)
@@ -406,7 +476,8 @@ class AF_Editor(bpy.types.PropertyGroup):
     monitor_grip: BoolProperty(name="Monitor grip")
     monitor_step: IntProperty(name="Step", min=1, max=worker.MAX_WALK_CYCLES * worker.STEPS,
                               default=1, update=_scrub_changed)
-    point: IntProperty(name="Weaken segment", min=0, max=47, description="0 leaves every segment at full strength")
+    point: IntProperty(name="Weaken segment", min=0, max=reader.MAX_NODES - 1,
+                       description="0 leaves every segment at full strength")
     channel: EnumProperty(name="Channel", items=[(str(i - 1), label, "") for i, label in
                           enumerate(("All", "+X", "-X", "+Y", "-Y", "+Z", "-Z"))])
     scale: FloatProperty(name="Remaining force", min=0, max=1, default=1)
@@ -425,18 +496,57 @@ class _Edit:
         return {"FINISHED"}
 
 
-def _set_skeleton(state, species, skeleton):
-    if state.loaded != species:
+def _set_skeleton(state, species, skeleton, design=None):
+    encoded = _encode(design).decode("utf-8") if design else ""
+    if state.loaded != species or encoded != state.design_json:
         state.pose_keys.clear()
         state.key_index = 0
     state.species = species
+    state.design_json = encoded
+    state.design_name = design["name"] if design else ""
     state.joints.clear()
     for name, parent, position in skeleton:
         joint = state.joints.add()
         joint.name, joint.parent, joint.position = name, parent, position
     state.loaded = species
+    state.design_bone = skeleton[2 if len(skeleton) > 2 else 1][0]
     state.point = 0
     state.monitor_joint, state.monitor_grip, state.monitor_step = "Left ankle", False, 1
+    if design:
+        state.monitor_joint = next((b["name"] for b in design["bones"] if b["source"] == 5), skeleton[1][0])
+
+
+def _slot_name(species, custom):
+    return f"{species.title()} / {custom}" if custom else species.title()
+
+
+def _suspend(state, species, design, *, switching=False):
+    # Keep a complete project per named design, including a separate template
+    # slot. A template selector change does not itself change the loaded rig.
+    if not state.loaded or (not switching and not state.design_json and not design):
+        return
+    name = _slot_name(state.loaded, state.design_name)
+    if not switching and name == _slot_name(species, design["name"] if design else ""):
+        return
+    if state.loaded not in SPECIES:
+        raise ValueError("Unknown loaded rig")
+    previous = state.species
+    try:
+        state.species = state.loaded
+        encoded = _encode(_snapshot(state)).decode("utf-8")
+    finally:
+        state.species = previous
+    # Opening an external file can reuse a name that already has unsaved
+    # edits in this scene. Keep those versions independently resumable.
+    label = name
+    version = 1
+    while state.stored.get(label) is not None:
+        version += 1
+        label = f"({version}) {name}"
+    slot = state.stored.add()
+    slot.name, slot.source = label, name
+    slot.payload = encoded
+    state.stored_index = len(state.stored) - 1
 
 
 class AF_OT_presets(_Edit, bpy.types.Operator):
@@ -445,14 +555,38 @@ class AF_OT_presets(_Edit, bpy.types.Operator):
     bl_description = "Replace routes with presets and reference joints from the selected local executable"
     bl_options = {"UNDO"}
     anatomy: BoolProperty(name="Anatomical calibration", default=False, options={"SKIP_SAVE"})
+    original: BoolProperty(name="Return to built-in rig", default=False, options={"SKIP_SAVE"})
 
     def apply(self, context, state):
+        if self.original and state.design_json:
+            saved = state.stored.get(_slot_name(state.species, ""))
+            if saved is not None:
+                _resume(context, state, saved)
+                return
+        if state.loaded == state.species and state.design_json and not self.original:
+            skeleton = _skeleton(state)
+            document = worker.preset_document(
+                context.window_manager.af_engine, state.species, anatomy=self.anatomy,
+                project_payload=_reference(state.species, _stored_design(state)))
+            rows, _, _ = _decode(document, state.species, skeleton, anatomy=self.anatomy)
+            if not rows:
+                raise ValueError("No presets for this design. Add a muscle by hand.")
+            _replace(state, rows, skeleton)
+            return
         document, bones, points = worker.presets(
             context.window_manager.af_engine, state.species, anatomy=self.anatomy)
         skeleton = [(b.name, b.parent, tuple(point)) for b, point in zip(bones, points)]
         rows, _, _ = _decode(document, state.species, skeleton, anatomy=self.anatomy)
         if not rows:
             raise ValueError("No presets for this rig")
+        _suspend(state, state.species, None)
+        if state.design_json:
+            # A fresh built-in does not inherit the custom slot's trial.
+            settings = _controls({}, len(skeleton))
+            settings["drive"] = "MUSCLES"
+            _set_skeleton(state, state.species, skeleton)
+            _restore(state, rows, skeleton, settings)
+            return
         _set_skeleton(state, state.species, skeleton)
         _replace(state, rows, skeleton)
 
@@ -465,7 +599,8 @@ def _selected(state):
 
 def _estimate_inputs(path, state):
     name = _selected(state).name
-    document = worker.preset_document(path, state.species, anatomy=True)
+    payload = _reference(state.species, _stored_design(state)) if state.design_json else None
+    document = worker.preset_document(path, state.species, anatomy=True, project_payload=payload)
     _, _, priors = _decode(document, state.species, _skeleton(state), anatomy=True)
     mass, fibre, angle, stress = priors.get(name, GENERIC_ARCHITECTURE)
     return mass, fibre * 1000, angle, stress / 1000
@@ -494,7 +629,7 @@ class AF_OT_estimate(_Edit, bpy.types.Operator):
         state = context.scene.actionfigure
         try:
             self._defaults(context)
-            self._target = (state.species, state.index, _selected(state).name)
+            self._target = (state.species, state.index, _selected(state).name, state.design_json)
         except (OSError, ValueError, RuntimeError, OverflowError) as exc:
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
@@ -509,7 +644,7 @@ class AF_OT_estimate(_Edit, bpy.types.Operator):
 
     def apply(self, context, state):
         route = _selected(state)
-        target = (state.species, state.index, route.name)
+        target = (state.species, state.index, route.name, state.design_json)
         if getattr(self, "_target", target) != target:
             raise ValueError("Selection changed. Reopen the force estimator.")
         self._defaults(context)
@@ -627,6 +762,178 @@ def _read(path):
     return data
 
 
+def _publish_project(context, state, data, *, refit=False, switching=False):
+    if "take" in data or not {"version", "species", *BASE, "acting", "speed", "travel", "keys"} <= data.keys():
+        raise ValueError("Expected a complete Studio project")
+    required = {"movement", "assisted", "load", "friction", "strength", "kick"}
+    if "physics" in data and not required <= _object(data["physics"]).keys():
+        raise ValueError("Incomplete physics settings")
+    _number(data["version"], 1, 1, "version")
+    species = SPECIES[_number(data["species"], 0, len(SPECIES) - 1, "rig", integral=True)]
+    design = _design(data, species)
+    _controls(data, len(design["bones"]) if design else worker.PHYSICS_RIGS[species][0])
+    # Resolve the neutral skeleton through the trusted session executable.
+    # No path or scene object is taken from the project document.
+    if design:
+        bones, points = worker.project(context.window_manager.af_engine, _reference(species, design),
+                                       species, False, {"load": 1, "assisted": True},
+                                       design=design, reference=True)
+    else:
+        _, bones, points = worker.presets(context.window_manager.af_engine, species)
+    skeleton = [(b.name, b.parent, tuple(point)) for b, point in zip(bones, points)]
+    if refit:
+        for row in data.get("muscles", []):
+            row["restLength"] = _fit(row, skeleton)
+    rows, settings, _ = _decode_take(data, species, skeleton, project=True)
+    _encode(data)
+    _suspend(state, species, design, switching=switching)
+    _set_skeleton(state, species, skeleton, design)
+    _restore(state, rows, skeleton, settings)
+
+
+def _resume(context, state, saved):
+    target = next(i for i, slot in enumerate(state.stored) if slot == saved)
+    data = _document(saved.payload.encode("utf-8"))
+    species = SPECIES[_number(data.get("species"), 0, len(SPECIES) - 1, "rig", integral=True)]
+    design = _design(data, species)
+    if saved.source != _slot_name(species, design["name"] if design else ""):
+        raise ValueError("Stored rig no longer matches its slot")
+    _publish_project(context, state, data, switching=True)
+    # _publish_project can append to the RNA collection and invalidate the
+    # original saved reference. Consume the old slot only on success.
+    state.stored.remove(target)
+    state.stored_index = max(0, len(state.stored) - 1)
+
+
+class AF_OT_resume(_Edit, bpy.types.Operator):
+    bl_idname = "actionfigure.resume_rig"
+    bl_label = "Resume Selected Rig"
+    bl_description = "Restore the selected rig and keep this project in the scene"
+    bl_options = {"UNDO"}
+
+    def apply(self, context, state):
+        if state.stored_index >= len(state.stored):
+            raise ValueError("Select a stored rig")
+        _resume(context, state, state.stored[state.stored_index])
+
+
+class AF_OT_create_rig(_Edit, bpy.types.Operator):
+    bl_idname = "actionfigure.create_rig"
+    bl_label = "Create Rig"
+    bl_description = "Create an independent project from the selected motion base"
+    bl_options = {"UNDO"}
+    rig_name: StringProperty(name="Rig name", default="New rig", options={"SKIP_SAVE"})
+    size: FloatProperty(name="Body scale", min=.5, max=2, default=1, options={"SKIP_SAVE"})
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=340)
+
+    def apply(self, context, state):
+        slot = _slot_name(state.species, self.rig_name)
+        if (not self.rig_name.strip() or slot == _slot_name(state.loaded, state.design_name) or
+                state.stored.get(slot) is not None):
+            raise ValueError("Choose a new rig name or resume a stored rig")
+        data = _document(worker.design_template(context.window_manager.af_engine, state.species))
+        design = _design(data, state.species)
+        if not design or data.get("species") != SPECIES.index(state.species):
+            raise ValueError("Expected a matching rig template from actionfigure-physics")
+        design.update(name=self.rig_name, size=self.size)
+        _publish_project(context, state, {**data, "design": design})
+
+
+class AF_OT_design_bone(_Edit, bpy.types.Operator):
+    bl_idname = "actionfigure.design_bone"
+    bl_label = "Edit Segment"
+    bl_description = "Validate a segment change and rebuild the neutral skeleton before applying it"
+    bl_options = {"UNDO"}
+    add_child: BoolProperty(default=False, options={"HIDDEN", "SKIP_SAVE"})
+    segment: StringProperty(name="Name", default="New bone", options={"SKIP_SAVE"})
+    mass: FloatProperty(name="Mass (kg)", default=.1, min=.001, max=10000, precision=5, options={"SKIP_SAVE"})
+    radius: FloatProperty(name="Radius (m)", default=.02, min=.001, max=2, precision=5, options={"SKIP_SAVE"})
+    scale: FloatProperty(name="Length scale", default=1, min=.25, max=4, options={"SKIP_SAVE"})
+    offset: FloatVectorProperty(name="Offset (m)", default=(.1, 0, .1), min=-5, max=5, options={"SKIP_SAVE"})
+    make_grip: BoolProperty(name="Hold prop at this segment", options={"SKIP_SAVE"})
+    refit: BoolProperty(name="Refit all muscle slack lengths", options={"SKIP_SAVE"},
+                        description="Replace manual slack lengths using the new neutral pose")
+
+    def _target(self, state):
+        if not state.design_json or state.species != state.loaded:
+            raise ValueError("Create or open a custom rig first")
+        index = state.joints.find(state.design_bone)
+        if index < 0:
+            raise ValueError("Select a segment")
+        return index
+
+    def invoke(self, context, event):
+        state = context.scene.actionfigure
+        try:
+            index = self._target(state)
+            design = _stored_design(state)
+            self._source = (state.design_json, index)
+            bone = design["bones"][index]
+            self._free = self.add_child or bone["source"] == -1
+            if not self.add_child:
+                self.segment = bone["name"]
+                self.mass, self.radius = bone["mass"], bone["radius"]
+                self.offset, self.scale = bone["offset"], bone["scale"]
+        except (ValueError, IndexError) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        return context.window_manager.invoke_props_dialog(self, width=375)
+
+    def draw(self, context):
+        layout = self.layout
+        if self.add_child:
+            layout.label(text=f"Child of {context.scene.actionfigure.design_bone}")
+        for field in ("segment", "mass", "radius"):
+            layout.prop(self, field)
+        if getattr(self, "_free", self.add_child):
+            layout.label(text="X forward · Y left · Z up")
+            layout.prop(self, "offset")
+        else:
+            layout.prop(self, "scale")
+            layout.label(text="Required gait segments keep length scale 1.")
+        layout.prop(self, "make_grip")
+        layout.prop(self, "refit")
+
+    def apply(self, context, state):
+        index = self._target(state)
+        if hasattr(self, "_source") and self._source != (state.design_json, index):
+            raise ValueError("Rig changed while editing. Select the segment again.")
+        data = _snapshot(state)
+        design = data["design"]
+        bones = design["bones"]
+        if self.add_child:
+            if len(bones) >= reader.MAX_NODES - 1:
+                raise ValueError("A rig supports at most 80 bones")
+            # The prop particle follows all bones, including the new one.
+            condition = data["physics"].get("condition")
+            if condition and condition["point"] == len(bones):
+                condition["point"] += 1
+            bones.append({"name": self.segment, "source": -1, "parent": index,
+                          "offset": list(self.offset), "mass": self.mass, "radius": self.radius, "scale": 1})
+            index = len(bones) - 1
+        else:
+            bone = bones[index]
+            if self.properties.is_property_set("segment"):
+                bone["name"] = self.segment
+            fields = ("mass", "radius") if bone["source"] < 0 else ("mass", "radius", "scale")
+            for field in fields:
+                value = getattr(self, field)
+                if self.properties.is_property_set(field) and _float32(bone[field]) != value:
+                    bone[field] = value
+            if bone["source"] < 0 and self.properties.is_property_set("offset"):
+                bone["offset"] = [old if _float32(old) == new else new
+                                  for old, new in zip(bone["offset"], self.offset)]
+        if self.make_grip:
+            design["grip"] = index
+        route = state.index
+        key = state.key_index
+        _publish_project(context, state, data, refit=self.refit)
+        state.design_bone = state.joints[index].name
+        state.index, state.key_index = route, key
+
+
 class AF_OT_open_project(_Edit, bpy.types.Operator, ImportHelper):
     bl_idname = "actionfigure.open_project"
     bl_label = "Open Project"
@@ -635,23 +942,8 @@ class AF_OT_open_project(_Edit, bpy.types.Operator, ImportHelper):
     filter_glob: StringProperty(default="*.af.json", options={"HIDDEN"})
 
     def apply(self, context, state):
-        data = _read(self.filepath)
-        if "take" in data or not {"version", "species", *BASE, "acting", "speed", "travel", "keys"} <= data.keys():
-            raise ValueError("Expected a complete Studio project")
-        required = {"movement", "assisted", "load", "friction", "strength", "kick"}
-        if "physics" in data and not required <= _object(data["physics"]).keys():
-            raise ValueError("Incomplete physics settings")
-        _number(data["version"], 1, 1, "version")
-        species = SPECIES[_number(data["species"], 0, len(SPECIES) - 1, "rig", integral=True)]
-        _controls(data, worker.PHYSICS_RIGS[species][0])
-        # Resolve the neutral skeleton through the trusted session executable.
-        # No path or scene object is taken from the project document.
-        _, bones, points = worker.presets(context.window_manager.af_engine, species)
-        skeleton = [(b.name, b.parent, tuple(point)) for b, point in zip(bones, points)]
-        rows, settings, _ = _decode_take(data, species, skeleton, project=True)
-        _set_skeleton(state, species, skeleton)
-        _restore(state, rows, skeleton, settings)
-        self.report({"INFO"}, f"Loaded {species.title()} with {len(state.pose_keys)} pose keys")
+        _publish_project(context, state, _read(self.filepath))
+        self.report({"INFO"}, f"Loaded {state.design_name or state.species.title()} with {len(state.pose_keys)} pose keys")
 
 
 class AF_OT_open(_Edit, bpy.types.Operator, ImportHelper):
@@ -662,7 +954,10 @@ class AF_OT_open(_Edit, bpy.types.Operator, ImportHelper):
 
     def apply(self, context, state):
         skeleton = _skeleton(state)
-        rows, settings, _ = _decode_take(_read(self.filepath), state.species, skeleton)
+        data = _read(self.filepath)
+        if _design(_object(data.get("take", data)), state.species) != _stored_design(state):
+            raise ValueError("This profile uses a different rig design. Open the matching project first.")
+        rows, settings, _ = _decode_take(data, state.species, skeleton)
         _restore(state, rows, skeleton, settings)
         self.report({"INFO"}, "Loaded muscle routes and trial settings")
 
@@ -681,7 +976,7 @@ class AF_OT_save(_Edit, bpy.types.Operator, ExportHelper):
 def _trial(engine, data, trace_point=None, *, glb=False):
     """Run exactly the same inputs for the armature, GLB and drive monitor."""
     return worker.project(engine, _encode(data), SPECIES[data["species"]], data["acting"],
-                          data["physics"], trace_point, glb=glb)
+                          data["physics"], trace_point, glb=glb, design=data.get("design"))
 
 
 def _monitor_point(state):
@@ -743,7 +1038,8 @@ class AF_OT_export_drive(_Edit, bpy.types.Operator, ExportHelper):
 def _validate_glb(payload, state):
     from . import _poses
     motion = "Turning leap" if state.movement == "leap" else state.movement.title()
-    title = f"{state.species.title()} · {motion} · Physics"
+    design = _stored_design(state)
+    title = f"{design['name'] if design else state.species.title()} · {motion} · Physics"
     clip = reader.decode_clip(payload, expected_name=title)
     steps = worker.STEPS * state.cycles
     # Compare float32 sample times against the final float32 duration.
@@ -754,7 +1050,7 @@ def _validate_glb(payload, state):
     expected = [(name, parent) for name, parent, _ in _skeleton(state)]
     if state.acting:
         prop, grip = worker.RIGS[state.species]
-        expected.append(("Prop " + prop.title(), state.joints.find(grip)))
+        expected.append(("Prop " + prop.title(), design["grip"] if design else state.joints.find(grip)))
     if [(t.name, t.parent) for t in clip.tracks] != expected:
         raise ValueError("Unexpected physical GLB hierarchy or prop")
     # Use the importer's complete direction and length checks without
@@ -792,7 +1088,7 @@ class AF_OT_bake(_Edit, bpy.types.Operator):
     def apply(self, context, state):
         from . import _bake
         result = _trial(context.window_manager.af_engine, _snapshot(state))
-        title = f"{state.species.title()} {state.movement} {state.drive.lower()}"
+        title = f"{state.design_name or state.species.title()} {state.movement} {state.drive.lower()}"
         if state.cycles > 1:
             title += f" {state.cycles} cycles"
         rig = _bake(context, title + (" prop" if state.acting else ""), *result)
@@ -814,10 +1110,24 @@ class AF_PT_muscles(bpy.types.Panel):
         save = layout.row()
         save.enabled = state.loaded == state.species
         save.operator("actionfigure.save_profile", icon="FILE_TICK")
-        layout.prop(state, "species")
+        custom = state.design_json and state.species == state.loaded
+        layout.prop(state, "species", text="Motion base" if custom else "Rig")
+        layout.operator("actionfigure.create_rig", icon="ADD")
+        if custom:
+            box = layout.box()
+            box.label(text=f"{state.design_name} · {len(state.joints)} joints", icon="ARMATURE_DATA")
+            box.prop_search(state, "design_bone", state, "joints")
+            row = box.row(align=True)
+            row.operator("actionfigure.design_bone", text="Edit Segment").add_child = False
+            row.operator("actionfigure.design_bone", text="Add Child").add_child = True
+            layout.operator("actionfigure.presets", text="Return to Built-in Rig").original = True
+        if state.stored:
+            layout.template_list("UI_UL_list", "rigs", state, "stored", state, "stored_index", rows=2)
+            layout.operator("actionfigure.resume_rig", icon="LOOP_BACK")
         if state.loaded and state.species != state.loaded and state.pose_keys:
             layout.label(text="Switching rigs clears pose keys", icon="INFO")
-        layout.operator("actionfigure.presets", icon="FILE_REFRESH").anatomy = False
+        layout.operator("actionfigure.presets", text="Load Design Presets" if custom else "Load Rig Presets",
+                        icon="FILE_REFRESH").anatomy = False
         layout.operator("actionfigure.presets", text="Load Anatomy", icon="ARMATURE_DATA").anatomy = True
         if state.loaded != state.species:
             return
@@ -964,7 +1274,8 @@ class AF_PT_drive(bpy.types.Panel):
         layout.operator("actionfigure.export_drive", icon="EXPORT")
 
 
-_CLASSES = (AF_Joint, AF_Key, AF_Route, AF_Editor, AF_OT_presets, AF_OT_estimate, AF_OT_route,
+_CLASSES = (AF_Joint, AF_StoredRig, AF_Key, AF_Route, AF_Editor, AF_OT_presets, AF_OT_estimate, AF_OT_route,
+            AF_OT_create_rig, AF_OT_design_bone, AF_OT_resume,
             AF_OT_pose_key, AF_OT_open_project, AF_OT_open, AF_OT_save, AF_OT_refresh_drive,
             AF_OT_export_drive, AF_OT_export_glb, AF_OT_bake, AF_PT_muscles, AF_PT_keys, AF_PT_physics, AF_PT_drive)
 

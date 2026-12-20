@@ -53,8 +53,15 @@ def _check_cycles(cycles):
         raise ValueError("Invalid walk cycle count")
 
 
-def _physics_limit(species, acting, cycles):
+def _physics_limit(species, acting, cycles, joint_count=None):
     _check_cycles(cycles)
+    if joint_count is not None:
+        if type(joint_count) is not int or not 2 <= joint_count < MAX_NODES:
+            raise ValueError("Invalid custom skeleton size")
+        # Up to 80 bones plus the optional grip. Account for UTF-8 labels
+        # and CRLF while keeping a hard ceiling independent of input sizes.
+        rows = 1 + (joint_count + int(acting)) * (STEPS * cycles + 1)
+        return min(2 * MAX_REPLY * cycles, rows * (MAX_PHYSICS_ROW + 2))
     if cycles == 1:
         return MAX_REPLY
     # Budget one bounded CSV row (including CRLF) for each requested point
@@ -113,12 +120,12 @@ def _request(path, text):
     return _run(path, "actionfigure-worker", (), text)
 
 
-def _check_bone(bones, index, name, parent):
+def _check_bone(bones, index, name, parent, *, custom=False):
     bone = Bone(name, int(parent))
     if len(bones) == index:
         valid_parent = bone.parent == -1 if index == 0 else 0 <= bone.parent < index
         if (not valid_parent or not name.strip() or len(name) > 63 or not name.isprintable() or
-                name.startswith("Prop ") or (index == 0 and name != "Pelvis") or
+                (not custom and (name.startswith("Prop ") or (index == 0 and name != "Pelvis"))) or
                 any(b.name == name for b in bones)):
             raise ValueError("Invalid worker skeleton")
         bones.append(bone)
@@ -178,12 +185,22 @@ def _parse(reply, revision, prop, grip):
     return bones, times, points
 
 
-def _parse_physics(reply, species, acting, load, assisted, cycles=1):
-    limit = _physics_limit(species, acting, cycles)
+def _parse_physics(reply, species, acting, load, assisted, cycles=1, *, design=None):
+    custom = design["bones"] if design is not None else None
+    limit = _physics_limit(species, acting, cycles, len(custom) if custom is not None else None)
     if cycles > 1 and assisted:
         raise ValueError("Continuous walks require muscle-only drive")
     count, mass, prop_mass = PHYSICS_RIGS[species]
     prop, grip = RIGS[species]
+    pads = {"Left foot", "Right foot", "Left paw", "Right paw"}
+    if custom:
+        count = len(custom)
+        mass = math.fsum(b["mass"] for b in custom)
+        grip = custom[design["grip"]]["name"]
+        # Required contact drivers in the native biped / quadruped template.
+        # The artist may rename a pad and prune optional branches before it.
+        sources = (6, 15) if species in ("human", "dinosaur") else (6, 11, 16, 21)
+        pads = {b["name"] for b in custom if b["source"] in sources}
     prop_mass = prop_mass * load if acting else 0
     width = count + int(acting)
     steps = STEPS * cycles
@@ -192,7 +209,7 @@ def _parse_physics(reply, species, acting, load, assisted, cycles=1):
         raise ValueError("Incomplete or excessive physics response")
     # Split on the counted separator so malformed control bytes cannot
     # expand one oversized row into an unbounded list of short lines.
-    lines = reply.decode("ascii").split("\n")
+    lines = reply.decode("utf-8" if custom else "ascii").split("\n")
     if lines[-1] or lines[0].removesuffix("\r") != PHYSICS_HEADER:
         raise ValueError("Unexpected physics output layout")
     bones, times, points = [], [], []
@@ -227,7 +244,7 @@ def _parse_physics(reply, species, acting, load, assisted, cycles=1):
             elif seconds != times[-1] or metrics != summary:
                 raise ValueError("Physics frame contains inconsistent timing or diagnostics")
             if pad == "1":
-                if name not in ("Left foot", "Right foot", "Left paw", "Right paw") or abs(xyz[2]) > 1e-6:
+                if name not in pads or abs(xyz[2]) > 1e-6:
                     raise ValueError("Invalid loaded pad")
                 loaded += 1
             point = Vector(xyz)
@@ -241,7 +258,9 @@ def _parse_physics(reply, species, acting, load, assisted, cycles=1):
                 # bone must extend all the way from the grip to the prop tip.
                 point = 2 * point - positions[anchor]
             else:
-                _check_bone(bones, i, name, parent)
+                if custom and (name != custom[i]["name"] or int(parent) != custom[i]["parent"]):
+                    raise ValueError("Unexpected project bone or parent")
+                _check_bone(bones, i, name, parent, custom=bool(custom))
             positions.append(point)
         if loaded != contacts:
             raise ValueError("Physics pad count differs from the reported contacts")
@@ -292,13 +311,26 @@ def evaluate(path, species, acting, stride, lift, action, travel):
     return bones, times, *_transforms(bones, points)
 
 
-def preset_document(path, species, *, anatomy=False):
+def design_template(path, species):
+    if species not in PHYSICS_RIGS:
+        raise ValueError("Unknown rig")
+    return _run(path, "actionfigure-physics", [species, "--design"])
+
+
+def preset_document(path, species, *, anatomy=False, project_payload=None):
     if species not in PHYSICS_RIGS:
         raise ValueError("Unknown rig")
     arguments = [species, "--presets"]
     if anatomy:
         arguments.append("--anatomy")
-    return _run(path, "actionfigure-physics", arguments)
+    if project_payload is None:
+        return _run(path, "actionfigure-physics", arguments)
+    if not isinstance(project_payload, bytes) or not 0 < len(project_payload) <= MAX_PROFILE:
+        raise ValueError("Invalid preset project")
+    with TemporaryDirectory(prefix="actionfigure-") as directory:
+        snapshot = Path(directory).resolve() / "reference.af.json"
+        snapshot.write_bytes(project_payload)
+        return _run(path, "actionfigure-physics", ["--project", str(snapshot), *arguments[1:]])
 
 
 def presets(path, species, *, anatomy=False):
@@ -336,7 +368,7 @@ class DriveTrace:
     csv: bytes
 
 
-def _parse_trace(reply, species, movement, acting, point, cycles, capacity, condition):
+def _parse_trace(reply, species, movement, acting, point, cycles, capacity, condition, *, design=None):
     _check_cycles(cycles)
     expected = STEPS * cycles
     if len(reply) > MAX_TRACE or reply.count(b"\n") != expected + 1:
@@ -346,7 +378,8 @@ def _parse_trace(reply, species, movement, acting, point, cycles, capacity, cond
         raise ValueError("Invalid drive trace header or terminator")
     identity = [str(tuple(PHYSICS_RIGS).index(species)), str(MOVEMENTS.index(movement)), str(int(acting)), str(point)]
     # Each generated channel has its own installed force. See locomotion.cpp.
-    ceiling = 8 * 9.81 * PHYSICS_RIGS[species][1] * capacity
+    mass = PHYSICS_RIGS[species][1] if design is None else math.fsum(b["mass"] for b in design["bones"])
+    ceiling = 8 * 9.81 * mass * capacity
     limits = [ceiling] * len(TRACE_CHANNELS)
     if condition and condition[0] == point:
         for k in range(len(limits)):
@@ -378,17 +411,18 @@ def _parse_trace(reply, species, movement, acting, point, cycles, capacity, cond
     return DriveTrace(tuple(samples), "\r\n".join(lines).encode("ascii"))
 
 
-def project(path, payload, species, acting, physics, trace_point=None, *, glb=False):
+def project(path, payload, species, acting, physics, trace_point=None, *, glb=False, design=None, reference=False):
     """Send a validated, bounded copy of the editor's complete take to the native preview."""
     if (not isinstance(payload, bytes) or not 0 < len(payload) <= MAX_PROFILE or
             type(acting) is not bool or species not in PHYSICS_RIGS):
         raise ValueError("Invalid physics project")
     cycles = physics.get("cycles", 1)
     _check_cycles(cycles)
+    count = PHYSICS_RIGS[species][0] if design is None else len(design["bones"])
     if glb and trace_point is not None:
         raise ValueError("Choose a GLB or a drive trace")
     if trace_point is not None and (not physics["muscleOnly"] or type(trace_point) is not int or
-                                    not 1 <= trace_point < PHYSICS_RIGS[species][0] + int(acting)):
+                                    not 1 <= trace_point < count + int(acting)):
         raise ValueError("Select an active joint or grip in Muscles only mode")
     with TemporaryDirectory(prefix="actionfigure-") as directory:
         snapshot = Path(directory).resolve() / "project.af.json"
@@ -411,9 +445,13 @@ def project(path, payload, species, acting, physics, trace_point=None, *, glb=Fa
             c = physics.get("condition")
             condition = (c["point"], c["channel"], c["scale"], c["responseMs"]) if c else None
             return _parse_trace(reply, species, MOVEMENTS[physics["movement"]], acting, trace_point,
-                                cycles, physics["capacity"], condition)
-        reply = _run(path, "actionfigure-physics", [*arguments, "--bake"], bake=(species, acting, cycles))
-    bones, times, points = _parse_physics(reply, species, acting, physics["load"], physics["assisted"], cycles)
+                                cycles, physics["capacity"], condition, design=design)
+        budget = (species, acting, cycles, count) if design else (species, acting, cycles)
+        reply = _run(path, "actionfigure-physics", [*arguments, "--bake"], bake=budget)
+    bones, times, points = _parse_physics(reply, species, acting, physics["load"], physics["assisted"], cycles,
+                                          design=design)
+    if reference:
+        return bones, points[0]
     return bones, times, *_transforms(bones, points)
 
 

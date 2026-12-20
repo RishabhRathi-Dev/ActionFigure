@@ -3,10 +3,10 @@
 bl_info = {
     "name": "ActionFigure Studio",
     "author": "ActionFigure",
-    "version": (0, 10, 0),
+    "version": (0, 11, 0),
     "blender": (4, 5, 0),
     "location": "3D View > Sidebar > ActionFigure and File > Import",
-    "description": "Author muscles and bake ActionFigure trials to editable armatures or GLB clips",
+    "description": "Design a rig, author muscles and bake ActionFigure trials to armatures or GLB clips",
     "category": "Import-Export",
 }
 

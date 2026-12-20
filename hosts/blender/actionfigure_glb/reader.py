@@ -134,7 +134,9 @@ def _parse(doc, binary, expected_name=None):
     has_prop = False
     for i, node in enumerate(nodes):
         length = None
-        if node["name"].startswith("Prop "):
+        # A custom branch may use a descriptive name such as “Prop mount”.
+        # Only the actual terminal accessory has a length in node extras.
+        if node["name"] in ("Prop Sword", "Prop Stone", "Prop Fish", "Prop Grass", "Prop Tree"):
             length = node["extras"]["length"]
             _require(type(length) in (int, float) and 0.0001 <= length <= 100 and
                      not has_prop and not node.get("children") and i > 0, "Invalid prop")

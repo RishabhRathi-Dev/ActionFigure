@@ -48,6 +48,16 @@ TOPICS = {
         ("Change the walk", "In Physics Trial choose Walk and Muscles only. Set Walk cycles from 1 to 5. "
          "Turn off Root motion to subtract planned travel. Drift remains. Choose Bake Muscle Trial in Object Mode."),
     )),
+    "RIG": ("Create a rig", (
+        ("Choose a base", "In Muscle Editor select a Rig or Motion base. Click Create Rig, name the "
+         "project and set Body scale. The base supplies the gait and the prop."),
+        ("Shape a branch", "Choose a Segment. Use Edit Segment to rename it or change mass. Use "
+         "Add Child for a branch. Set Offset in metres before body scaling. Enable Hold prop at "
+         "this segment to move the grip."),
+        ("Test and return", "Use Fit Slack to Rig after geometry edits, then Bake Muscle Trial. "
+         "Choose Return to Built-in Rig or Resume Selected Rig to switch projects in this scene. "
+         "Save Project As writes just the active rig."),
+    )),
     "KEYS": ("Walk pose keys", (
         ("Add a pose", "With a rig loaded, choose Walk in Physics Trial. Expand Walk Pose Keys and "
          "click Add. Choose a Joint and a Step from 0 to 119."),
