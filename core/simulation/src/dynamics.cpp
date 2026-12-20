@@ -9,7 +9,7 @@ namespace af {
 namespace {
 using namespace mechanics;
 
-// On a free walk the flat forefoot can oppose yaw by shearing against
+// On a free stance the flat forefoot can oppose yaw by shearing against
 // the rear pad. Each request remains within the individual friction cone.
 void stanceDrive(const BodyModel& model, const BodyState& state, const PointVectors& goals,
                  const PhysicsSettings& settings, double dt, PointVectors& drive) noexcept {
@@ -165,7 +165,7 @@ bool driveBody(const BodyModel& model, const BodyState& state, const PointVector
         drive[i] = accel * (model.points[i].mass * dt);
     }
     if (settings.strength == 0) return true;
-    if (balancing)
+    if (!settings.assisted)
         stanceDrive(model, state, goals, settings, dt, drive);
     else
         planSupport(model, state, goals, settings, dt, drive);
@@ -285,10 +285,12 @@ bool trialBody(const BodyModel& model, const BodyState& state, const PhysicsSett
         // The clip duration includes retiming. Excitation is phase-based
         // while the activation time constant always remains in seconds.
         const double phaseStep = dt / target.duration;
-        const double phase = std::fmod(static_cast<double>(state.tick) * phaseStep, 1.);
+        const double elapsed = static_cast<double>(state.tick) * phaseStep;
+        const bool excite = settings.movement == Movement::walk || elapsed < 1. - 1e-12;
+        const double phase = std::fmod(elapsed, 1.);
         if (!muscles->matches(model) ||
             !stepMuscles(*muscles, state.position, state.velocity, dt, next.muscles,
-                         report.muscles, phase, phaseStep)) return false;
+                         report.muscles, phase, phaseStep, excite)) return false;
         for (std::size_t i = 0; i < model.count; ++i)
             free[i] = free[i] + report.muscles.impulse[i] / model.points[i].mass;
     }

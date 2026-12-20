@@ -208,6 +208,11 @@ void mechanicsLimits() {
           stepMuscles(model, jaw.position, jaw.velocity, dt, state, report), "onset step");
     near(state.activation[0], -std::expm1(-dt / .04), "fresh activation");
     near(report.samples[0].tension, 100 * (1 - decay), "first impulse integration");
+    const double previous = state.activation[0];
+    check(stepMuscles(model, jaw.position, jaw.velocity, dt, state, report, 0, .01, false),
+          "post-clip relaxation step");
+    near(state.activation[0], previous * std::exp(-dt / .04), "pulse restarted after landing");
+    near(report.samples[0].tension, previous * 100 * decay, "post-clip impulse");
 }
 
 void windows() {

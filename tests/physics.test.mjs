@@ -141,10 +141,15 @@ async function checkBake(core, trial) {
   }
 }
 
-for (const { label, take, movement } of matrix) {
+const variants = matrix.flatMap((entry) => [
+  { ...entry, assisted: true },
+  { ...entry, assisted: false, label: entry.label + ' unassisted', args: [...entry.args, '--unassisted'] },
+]);
+
+for (const { label, take, movement, assisted } of variants) {
   test(`${label} physical GLB round-trips every sample`, async () => {
     const core = new Core(wasm);
-    const trial = core.simulate(take, { movement });
+    const trial = core.simulate(take, { movement, assisted });
     checkPhysicalFrames(trial);
     await checkBake(core, trial);
   });
@@ -152,7 +157,11 @@ for (const { label, take, movement } of matrix) {
 
 // CSV is world space, forward-left-up in metres. WASM joint positions are
 // treadmill-relative and Y-up. Its COM statistics remain in native axes.
-function checkNative({ frames, take }, args) {
+function checkNative({ frames, take, movement }, args) {
+  // The nonlinear launch projection is sensitive to roundoff in finite
+  // differences. Compare its output in metres and newtons per kilogram.
+  const freeJump = movement !== 0 && args.includes('--unassisted');
+  const metres = freeJump ? 1e-6 : 1e-8;
   const text = execFileSync(cli, args, { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
   const lines = text.trimEnd().split(/\r?\n/);
   const header = lines.shift();
@@ -194,37 +203,41 @@ function checkNative({ frames, take }, args) {
       if (!joint) expected.addScaledVector(prop.axis, prop.length / 2);
       assert.equal(label, joint?.name ?? 'Prop centre');
       assert.equal(+parent, joint?.parent ?? prop.joint);
-      assert.equal(+pad, Number(joint?.planted ?? false));
+      // The two solvers can disagree on the first touching pad when the
+      // whole ground reaction is below one millionth of body weight.
+      const touching = freeJump && Math.max(+force, frame.stats.force) < 1e-6 * +mass * 9.81;
+      if (!touching) assert.equal(+pad, Number(joint?.planted ?? false));
+      else if (+pad || joint?.planted) assert.ok(joint?.foot && Math.abs(joint.p.y) < metres);
       const actual = new Vector3(+x, +z, -y);
-      near(actual.distanceTo(expected), 0, `${label} at frame ${index}`);
+      near(actual.distanceTo(expected), 0, `${label} at frame ${index}`, metres);
       if (i !== 0) continue;
       const s = frame.stats;
       near(+seconds, (index * frame.duration) / steps, 'time');
       near(+mass, s.mass, 'total mass');
       near(+propMass, s.propMass, 'load');
-      near(+cx, s.x, 'COM forward');
-      near(+cy, s.y, 'COM lateral');
-      near(+cz, s.z, 'COM vertical');
-      near(+force, s.force, 'ground load', 1e-5);
+      near(+cx, s.x, 'COM forward', metres);
+      near(+cy, s.y, 'COM lateral', metres);
+      near(+cz, s.z, 'COM vertical', metres);
+      near(+force, s.force, 'ground load', freeJump ? 1e-4 * s.mass : 1e-5);
       near(+guide, s.guide, 'guide force', 1e-5);
-      near(+error, s.error, 'tracking error');
+      near(+error, s.error, 'tracking error', metres);
       near(+stretch, s.stretch, 'rod stretch');
       near(+slip, s.slip, 'pad slip');
-      assert.equal(+contacts, frame.joints.filter((j) => j.planted).length);
+      if (!touching) assert.equal(+contacts, frame.joints.filter((j) => j.planted).length);
     }
   }
 }
 
 test(
-  'all 36 WASM physics clips agree with native CSV',
+  'all 72 WASM physics clips agree with native CSV',
   {
     skip: !cli && 'Build actionfigure-physics for native parity checks',
   },
   () => {
     const core = new Core(wasm);
-    for (const { label, take, movement, args } of matrix) {
+    for (const { label, take, movement, args, assisted } of variants) {
       try {
-        checkNative(core.simulate(take, { movement }), args);
+        checkNative(core.simulate(take, { movement, assisted }), args);
       } catch (error) {
         throw new Error(`${label} parity failed`, { cause: error });
       }

@@ -274,7 +274,7 @@ bool CompiledMuscles::matches(const BodyModel& model) const noexcept {
 
 bool stepMuscles(const CompiledMuscles& model, const PointVectors& position,
                  const PointVectors& velocity, double dt, MuscleState& state,
-                 MuscleReport& report, double phase, double phaseStep) noexcept {
+                 MuscleReport& report, double phase, double phaseStep, bool excite) noexcept {
     const auto& rig = model.rig_;
     if (!model.points_ || !(dt >= 1e-7 && dt <= .02) ||
         !(phase >= 0 && phase <= 1 && phaseStep > 0 && phaseStep <= 1) ||
@@ -298,7 +298,8 @@ bool stepMuscles(const CompiledMuscles& model, const PointVectors& position,
         auto& sample = candidate.samples[i];
         sample.length = route.length;
         sample.rate = route.rate;
-        const auto activation = activate(m, old, dt, phase, phaseStep);
+        const auto activation = excite ? activate(m, old, dt, phase, phaseStep)
+                                       : hold(old, 0, dt / m.activationTime);
         sample.activation = next.activation[i] = activation.endpoint;
         // A parallel contractile source and passive tension-only spring.
         // A slack passive branch does not transmit damping or compression.

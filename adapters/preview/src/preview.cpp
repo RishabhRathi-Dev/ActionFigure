@@ -74,18 +74,19 @@ bool simulate(const Controls& controls, const PhysicsSettings& settings, Physics
         BodySession session;
         if (dt < 1.0 / 2000) return false;
         std::vector<Pose> cycle;
-        if (walking && !settings.assisted && settings.strength > 0 && settings.gravity > 0) {
+        if (!settings.assisted && settings.strength > 0 && settings.gravity > 0) {
             BodyModel model;
             if (!compileBody(controls.species, first, settings.loadScale, model)) return false;
             cycle.resize(static_cast<std::size_t>(clip.ticks) + 1);
             for (int t = 0; t <= clip.ticks; ++t)
                 if (!sample(static_cast<double>(t) / clip.ticks, cycle[t])) return false;
-            if (!balanceWalk(model, dt, settings.gravity, cycle)) return false;
+            const auto plan = walking ? balanceWalk : balanceJump;
+            if (!plan(model, dt, settings.gravity, cycle)) return false;
         }
         const auto& start = cycle.empty() ? first : cycle[0];
         if (cycle.empty() && !sample(1.0 / clip.ticks, target)) return false;
         if (!session.begin(controls.species, start, cycle.empty() ? target : cycle[1], planned, dt, muscles,
-                           cycle.empty() ? nullptr : &cycle[clip.ticks-1])) return false;
+                           cycle.empty() || !walking ? nullptr : &cycle[clip.ticks-1])) return false;
 
         clip.mass = session.model().totalMass;
         clip.propMass = session.model().propMass;

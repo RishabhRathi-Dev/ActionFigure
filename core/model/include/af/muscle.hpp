@@ -69,7 +69,7 @@ public:
 private:
     friend bool compileMuscles(const BodyModel&, const MuscleRig&, CompiledMuscles&) noexcept;
     friend bool stepMuscles(const CompiledMuscles&, const PointVectors&, const PointVectors&,
-                            double, MuscleState&, MuscleReport&, double, double) noexcept;
+                            double, MuscleState&, MuscleReport&, double, double, bool) noexcept;
     MuscleRig rig_{};
     std::array<int, max_points> parents_{};
     std::array<double, max_points> mass_{};
@@ -85,8 +85,10 @@ private:
 [[nodiscard]] bool compileMuscles(const BodyModel&, const MuscleRig&, CompiledMuscles&) noexcept;
 // dt is in seconds. Phase starts in [0, 1] and advances by phaseStep in (0, 1].
 // A tick may cross the loop seam. Activation history carries across that seam.
+// After a finite clip set excite=false for relaxation with passive forces intact.
 [[nodiscard]] bool stepMuscles(const CompiledMuscles&, const PointVectors& position,
                                const PointVectors& velocity, double dt, MuscleState& state,
-                               MuscleReport& report, double phase = 0, double phaseStep = 1) noexcept;
+                               MuscleReport& report, double phase = 0, double phaseStep = 1,
+                               bool excite = true) noexcept;
 
 } // namespace af

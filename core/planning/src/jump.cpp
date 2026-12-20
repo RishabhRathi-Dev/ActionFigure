@@ -1,4 +1,5 @@
 #include <af/jump.hpp>
+#include "jump_detail.hpp"
 
 #include <af/ik.hpp>
 #include <af/motion.hpp>
@@ -134,7 +135,7 @@ bool prepare(const BodyModel& model, const Style& style, Pose& pose, Stance& sta
         pose.joints[i].position = pad;
         pose.joints[i+1].position = pad + Vec3{std::cos(.05), 0, std::sin(.05)} * model.points[i+1].rest;
         for (std::size_t j = i - 2; j <= i + 1; ++j) stance.distal[j] = true;
-        stance.legs[stance.count++] = {i, {front ? -1.0 : 1.0, (croc ? 1.9 : .072) * side, 0}};
+        stance.legs[stance.count++] = {i, jump_detail::bendDirection(model.species, mount)};
     }
     return stance.bend(model, pose, Yaw{0});
 }
@@ -169,7 +170,7 @@ bool jumpTarget(const Controls& controls, const PhysicsSettings& settings, Pose&
     const bool leap = settings.movement == Movement::leap;
     pose.duration = path.duration;
     pose.travel = leap ? style.travel * controls.stride : 0;
-    const double angle = leap ? pi / 9 : 0;
+    const double angle = leap ? jump_detail::turn : 0;
     const Yaw bodyYaw{angle * path.progress}, padYaw{angle * path.padProgress};
     const Vec3 origin = centre(model, pose);
     const Vec3 goal = origin + Vec3{pose.travel * path.progress, 0, path.height};
