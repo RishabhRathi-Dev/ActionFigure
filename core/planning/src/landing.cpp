@@ -123,6 +123,7 @@ struct Stance {
     std::size_t count{};
     bool compactTurn{};
     double soleCenter{.5};
+    std::span<const Pose> prior{};
 
     // Rotate about the authored COM, keeping the planted feet still.
     // Connecting the knees again also updates the true mass distribution.
@@ -197,8 +198,10 @@ struct Stance {
                     const auto yaw = std::atan2(forward.y, forward.x);
                     const auto turn = yaw / jump_detail::turn;
                     const double offset = compactTurn ? .10 : .20;
-                    const double shift = path.front().origin.x - start.joints[i].position.x -
-                        soleCenter*reach + (leap ? (2*turn-1)*reach*offset : 0);
+                    const double shift = prior.empty()
+                        ? path.front().origin.x - start.joints[i].position.x -
+                          soleCenter*reach + (leap ? (2*turn-1)*reach*offset : 0)
+                        : prior.front().joints[i].position.x - start.joints[i].position.x;
                     for (auto k = i-1; k <= i+1; ++k) x[k] = x[k] + forward*shift;
                 }
             }
@@ -214,6 +217,12 @@ struct Stance {
                     s.share = support.weight;
                 }
             }
+        }
+        for (std::size_t t = 0; t < prior.size(); ++t) {
+            // plan() leaves the first two shifts pinned. Preserve the
+            // previous solve's position and secant, even during flight.
+            if (!bodyTargets(model, prior[t], path[t].reference)) return false;
+            path[t].origin = center(model, path[t].reference);
         }
         // Re-centering biped soles changes COM travel. Compensate with
         // matching torso and foot progress, preserving the stance anchors.
@@ -341,7 +350,8 @@ bool plan(const BodyModel& model, const Stance& stance,
 }
 } // namespace
 
-bool balanceJump(const BodyModel& model, double dt, double gravity, std::span<Pose> world) {
+static bool solveBalance(const BodyModel& model, double dt, double gravity, std::span<Pose> world,
+                         std::span<const Pose> prior) {
     if (world.size() < 121 || world.size() > 6001 || !(dt >= .0005 && dt <= 1./120) ||
         !(gravity > 0 && gravity <= 30) ||
         std::abs(dt*static_cast<double>(world.size()-1)-world.front().duration) > 1e-8) return false;
@@ -357,6 +367,7 @@ bool balanceJump(const BodyModel& model, double dt, double gravity, std::span<Po
     const auto solve = [&](double crouch, bool compact = false, double soleCenter = .5) {
         path.assign(world.size(), Sample{});
         Stance stance;
+        stance.prior = prior;
         stance.compactTurn = compact;
         stance.soleCenter = soleCenter;
         if (!stance.prepare(model, world, path, weight, crouch * model.size) ||
@@ -392,5 +403,14 @@ bool balanceJump(const BodyModel& model, double dt, double gravity, std::span<Po
             pose.prop.axis = normalized(x[pose.count]-x[static_cast<std::size_t>(pose.prop.joint)]);
     }
     return true;
+}
+
+bool balanceJump(const BodyModel& model, double dt, double gravity, std::span<Pose> world) {
+    return solveBalance(model,dt,gravity,world,{});
+}
+
+bool continueBalance(const BodyModel& model, double dt, double gravity, std::span<Pose> world,
+                     std::span<const Pose,2> prior) {
+    return !world.empty() && world.front().travel == 0 && solveBalance(model,dt,gravity,world,prior);
 }
 } // namespace af

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <utility>
 
 namespace af {
 namespace {
@@ -72,6 +73,15 @@ bool preserveFeet(const Pose& base, std::span<const Key> keys, const Take& take,
     return true;
 }
 } // namespace
+
+bool refitSupport(const Pose& base, Pose& edited) noexcept {
+    if (!base.count || base.count > max_joints || base.count != edited.count ||
+        base.design != edited.design) return false;
+    Pose fitted = edited;
+    if (!preserveFeet(base, {}, Take{}, 0, fitted)) return false;
+    edited = std::move(fitted);
+    return true;
+}
 
 bool Take::replace(Controls settings, std::span<const Key> keys) noexcept {
     Pose probe;

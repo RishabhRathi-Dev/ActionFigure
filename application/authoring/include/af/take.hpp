@@ -18,6 +18,10 @@ struct Key {
 // sole path unless the author explicitly keyed the lower limb.
 enum class FootPlacement { authored, preserveGait };
 
+// Restore all ankle and sole targets after a continuous upper-body edit.
+// On an unreachable pose, leave the edit untouched.
+[[nodiscard]] bool refitSupport(const Pose& base, Pose& edited) noexcept;
+
 // A Take owns its keys. It never stores views into editor or adapter memory.
 class Take {
 public:

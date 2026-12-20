@@ -31,6 +31,7 @@ struct PhysicsSettings {
     bool muscleOnly{}; // generated tension actuators, no guide or direct motors
     double capacity{1}; // scale installed locomotor force independently of the planner
     DriveCondition condition{};
+    std::uint64_t excitationStartTick{}; // optional settling period before the authored muscle clock
 };
 
 // Three antagonist pairs per incoming rod. Within each joint the order

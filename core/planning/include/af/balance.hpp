@@ -12,4 +12,8 @@ namespace af {
 // Finite, non-looping launch and landing. Includes both endpoints at rest.
 [[nodiscard]] bool balanceJump(const BodyModel& model, double dt, double gravity,
                                std::span<Pose> world);
+// Continue from the last two planned samples of an in-place recording.
+// Their positions and velocity are boundary conditions, including the soles.
+[[nodiscard]] bool continueBalance(const BodyModel& model, double dt, double gravity,
+                                   std::span<Pose> world, std::span<const Pose,2> prior);
 } // namespace af

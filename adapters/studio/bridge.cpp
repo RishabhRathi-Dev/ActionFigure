@@ -1,4 +1,6 @@
 #include <af/preview.hpp>
+#include <af/recording.hpp>
+#include <af/jump.hpp>
 #include <af/anatomy.hpp>
 #include <af/motion.hpp>
 #include <af/experiments.hpp>
@@ -23,6 +25,9 @@ std::shared_ptr<af::RigDesign> draft;
 std::array<char, 48> label{};
 std::array<double, 6> boneInfo{};
 af::PhysicsClip clip;
+af::Recording recording;
+af::RecordingResult recorded;
+std::array<double, 12 + 7 * af::max_points> recordedFrame{};
 af::MuscleRig stagedRig, activeRig;
 std::array<double, 20> route{};
 std::array<double, 2> estimate{};
@@ -217,6 +222,80 @@ static const double* pack() {
         put(static_cast<double>(j.name.size()));
     }
     return output.data();
+}
+
+AF_EXPORT(recordStance) const double* recordStance(double load) {
+    auto c = controls;
+    c.phase = 0;
+    c.lift = 1;
+    return ready && af::jumpTarget(c,{.loadScale=load,.movement=af::Movement::jump},frame)
+        ? pack() : nullptr;
+}
+
+AF_EXPORT(beginRecording) void beginRecording(double seconds) {
+    recording = {};
+    recorded = {};
+    recording.seconds = seconds;
+}
+
+AF_EXPORT(recordJoint) bool recordJoint(unsigned i) {
+    if (recording.joints.size() >= 16 || i >= af::max_joints) return false;
+    recording.joints.push_back(i);
+    return true;
+}
+
+AF_EXPORT(recordRotation) bool recordRotation(double x, double y, double z, double w) {
+    if (recording.rotations.size() >= 3601*16) return false;
+    recording.rotations.push_back({{x,y,z},w});
+    return true;
+}
+
+AF_EXPORT(recordJump) bool recordJump(double apex, double lift) {
+    if (recording.jumps.size() >= 128) return false;
+    recording.jumps.push_back({apex,lift});
+    return true;
+}
+
+AF_EXPORT(solveRecording) int solveRecording(double mu, double load, double strength,
+        int assist, double kick, int muscleOnly, double capacity, unsigned point, int channel,
+        double scale, double responseMs) {
+    if (!ready || keyCount || !(kick >= -.3 && kick <= .3)) return -1;
+    af::PhysicsSettings s{.friction=mu,.loadScale=load,.strength=strength,
+        .assisted=assist!=0,.movement=af::Movement::jump,.muscleOnly=muscleOnly!=0,
+        .capacity=capacity,.condition={point,channel,scale,responseMs}};
+    af::BodyModel model;
+    if (!recordStance(load) || !af::compileBody(controls.species,frame,load,model)) return -1;
+    s.push = {0,model.totalMass*kick,0};
+    const auto status = af::simulateRecording(controls,s,recording,recorded,activeRig.count ? &activeRig : nullptr);
+    if (status != af::RecordingStatus::ok) return -static_cast<int>(status);
+    stats = {recorded.peakError, recorded.peakSlip, recorded.peakForce,
+             recorded.peakAssist, recorded.peakStretch, recorded.peakTime, model.totalMass};
+    return static_cast<int>(recorded.frames.size());
+}
+
+AF_EXPORT(recordPeaks) const double* recordPeaks() { return stats.data(); }
+
+AF_EXPORT(recordFrame) const double* recordFrame(unsigned i, unsigned points) {
+    if (i >= recorded.frames.size() || points > af::max_points) return nullptr;
+    const auto& f = recorded.frames[i];
+    std::size_t n = 0;
+    const auto vec = [&](af::Vec3 v) {
+        recordedFrame[n++] = v.x;
+        recordedFrame[n++] = v.z;
+        recordedFrame[n++] = -v.y;
+    };
+    vec(f.com);
+    recordedFrame[n++] = f.force;
+    recordedFrame[n++] = f.contacts;
+    recordedFrame[n++] = f.error;
+    recordedFrame[n++] = f.slip;
+    recordedFrame[n++] = f.assist;
+    for (unsigned j = 0; j < points; ++j) {
+        vec(f.solved[j]);
+        vec(f.target[j]);
+        recordedFrame[n++] = j < af::max_joints && f.planted[j];
+    }
+    return recordedFrame.data();
 }
 
 AF_EXPORT(evaluate) const double* evaluate(double phase) {

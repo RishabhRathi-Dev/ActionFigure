@@ -57,6 +57,7 @@ execFileSync(
     'adapters/preview/src/experiments.cpp',
     'application/runtime/src/body_session.cpp',
     'adapters/preview/src/preview.cpp',
+    'adapters/preview/src/recording.cpp',
     'adapters/studio/bridge.cpp',
     '-o',
     'build/studio.wasm',

@@ -371,8 +371,9 @@ bool trialBody(const BodyModel& model, const BodyState& state, const PhysicsSett
         // The clip duration includes retiming. Excitation is phase-based
         // while the activation time constant always remains in seconds.
         const double phaseStep = dt / target.duration;
-        const double elapsed = static_cast<double>(state.tick) * phaseStep;
-        const bool excite = settings.movement == Movement::walk || elapsed < 1. - 1e-12;
+        const bool started = state.tick >= settings.excitationStartTick;
+        const double elapsed = started ? static_cast<double>(state.tick-settings.excitationStartTick)*phaseStep : 0;
+        const bool excite = started && (settings.movement == Movement::walk || elapsed < 1. - 1e-12);
         const double phase = std::fmod(elapsed, 1.);
         if (!muscles->matches(model) ||
             !stepMuscles(*muscles, state.position, state.velocity, dt, next.muscles,
