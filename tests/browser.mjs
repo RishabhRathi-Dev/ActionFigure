@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { checkRigUI } from './designer-ui.mjs';
+import { checkMuscleUI } from './muscle-ui.mjs';
 import { readFile, mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -11,11 +13,21 @@ const browser = await chromium.launch({
   channel: process.env.CHROME_CHANNEL || 'chrome',
   headless: true,
   downloadsPath: resolve('build/downloads'),
-  args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'],
+  // Keep software WebGL, but avoid a second GPU allocation for the browser compositor.
+  args: [
+    '--enable-unsafe-swiftshader',
+    '--use-angle=swiftshader',
+    '--disable-gpu-compositing',
+    '--num-raster-threads=1',
+  ],
 });
 const errors = [];
 try {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 900 },
+    deviceScaleFactor: process.env.AF_LOW_MEMORY ? 0.75 : 1,
+    acceptDownloads: true,
+  });
   page.setDefaultTimeout(7500);
   page.on('pageerror', (e) => {
     errors.push(e.message);
@@ -35,7 +47,8 @@ try {
   for (const entry of ['index.html', 'apps/studio/index.html']) {
     await page.goto(pathToFileURL(resolve(directory, entry)).href, { waitUntil: 'commit' });
     await page.waitForURL(studioURL);
-    await page.locator('#rig5').waitFor();
+    // Cold WebGL initialization can take longer on a loaded software renderer.
+    await page.locator('#rig5').waitFor({ timeout: 30000 });
     assert.equal(await page.locator('#rigs button').count(), 6);
     assert.equal(await page.locator('#fatal').isVisible(), false);
     assert.equal(await page.locator('main').evaluate((main) => getComputedStyle(main).display), 'grid');
@@ -65,7 +78,7 @@ try {
   await click('help');
   const index = page.locator('#guideTopics button');
   const search = page.locator('#guideSearch');
-  assert.equal(await index.count(), 12);
+  assert.equal(await index.count(), 13);
   assert.equal(await text('guideStatus'), 'Get started');
   assert.equal(await page.locator('#guideRigs svg').count(), rigs.length);
   await capture('help');
@@ -81,7 +94,7 @@ try {
   await search.fill('no-such-help-page');
   assert.equal(await page.locator('#guideEmpty').isVisible(), true);
   await click('guideClear');
-  assert.equal(await page.locator('#guideTopics button:visible').count(), 12);
+  assert.equal(await page.locator('#guideTopics button:visible').count(), 13);
   await search.fill('pose keys');
   await click('guideGo');
   assert.equal(await page.locator('#poseTab').getAttribute('aria-pressed'), 'true');
@@ -114,6 +127,8 @@ try {
   await click('guideGo');
   assert.equal(await page.locator('#muscleTab').getAttribute('aria-pressed'), 'true');
   await page.setViewportSize({ width: 1440, height: 900 });
+  await checkMuscleUI(page, studioURL);
+  await checkRigUI(page, studioURL);
   await page.goto(studioURL);
   await click('muscleTab');
   await page.locator('#trialStatus[data-state="ready"]').waitFor();
@@ -218,7 +233,7 @@ try {
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#bench').isVisible(), true);
   assert.equal(await value('moment'), '0');
-  console.log('Studio help passed 12 topics, search, shortcuts, phone, playback, muscles and mechanics');
+  console.log('Studio help passed 13 topics, search, shortcuts, phone, playback, muscles and mechanics');
   const trace = await download('traceExport');
   assert.equal(trace.toString().trim().split('\n').length, 122);
   await click('dismissBench');

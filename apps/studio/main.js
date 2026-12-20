@@ -1,3 +1,6 @@
+import { createDesigner } from './designer.js';
+import { sameSkeleton } from './rig.js';
+import { createComparison } from './comparison.js';
 import { createHelp } from './help.js';
 import { TrialPanel } from './trials.js';
 import { createMuscles } from './muscles.js';
@@ -74,6 +77,7 @@ function start() {
   let selected = 1,
     posing = false,
     frames = [],
+    roles,
     seconds = 1;
   let last = performance.now(),
     serial = 0,
@@ -97,7 +101,31 @@ function start() {
 
   let physics = false;
   let trial = null;
-  const muscles = createMuscles({ el, core, take: () => state.take, commit, redraw: show, notify });
+  const redraw = () => {
+    refreshReview();
+    show();
+  };
+  const muscles = createMuscles({
+    el,
+    core,
+    take: () => state.take,
+    commit,
+    redraw: show,
+    notify,
+    seek,
+    frames: () => frames,
+    pause: () => playback(false),
+    onSelect: redraw,
+  });
+  const comparison = createComparison({
+    el,
+    bytes,
+    take: () => state.take,
+    current: () => trial,
+    slot: () => muscles.selectedIndex(),
+    seek,
+    redraw,
+  });
   const review = createReview({
     el,
     bytes,
@@ -107,10 +135,7 @@ function start() {
     commit,
     seek,
     notify,
-    redraw: () => {
-      refreshReview();
-      show();
-    },
+    redraw,
     motion: () => setPanel(false),
   });
   const panel = new TrialPanel({
@@ -140,6 +165,23 @@ function start() {
         refresh({ fit: true });
       }
     },
+  });
+
+  const designer = createDesigner({
+    el,
+    core,
+    bytes,
+    states: rigsState,
+    active: () => state,
+    choose,
+    commit,
+    notify,
+    redraw: show,
+    exitPanel: () => {
+      playback(false);
+      setPanel(false);
+    },
+    pose: (i) => setPanel(true, i),
   });
 
   function updateHistory() {
@@ -174,9 +216,16 @@ function start() {
     const position = trial ? i / intervals() : phase;
     const pose = trial ? frames[i] : core.sample(phase);
     if (trial) panel.show(pose, trial.movement, i);
-    const route = physics ? muscles.show(pose) : null;
-    view.compare(review.show(pose, phase, selected));
-    view.pose(pose, position, t.travel, posing ? selected : -1, walked, route);
+    const route = physics ? muscles.show(pose, i) : null;
+    view.compare(physics ? comparison.show(i) : review.show(pose, phase, selected));
+    view.pose(
+      pose,
+      position,
+      t.travel,
+      designer.open() ? designer.selected() : posing ? selected : -1,
+      walked,
+      route,
+    );
     showTime(position, seconds, i);
     updateKeys();
   }
@@ -189,7 +238,8 @@ function start() {
   }
   function refreshReview() {
     const reference = review.refresh(physics, frames);
-    view.bounds(frames, state.take.travel, reference);
+    const baseline = comparison.refresh();
+    view.bounds(frames, state.take.travel, physics ? baseline : reference);
   }
   function setPanel(isPose, joint = selected, isPhysics = false, editMuscles = false) {
     el('inspector').scrollTop = 0;
@@ -197,7 +247,7 @@ function start() {
     muscles.toggle(isPhysics && editMuscles);
     // Both inspector tabs share the same trial. Keep its playhead and worker alive.
     if (physics && isPhysics && trial) {
-      show();
+      redraw();
       return;
     }
     const switchMode = physics !== isPhysics;
@@ -220,14 +270,15 @@ function start() {
       parent < 0
         ? 'Rotate the whole rig about the pelvis.'
         : 'Pivot at ' + joints[parent].name + ' · Followers rotate with the bone.';
-    drawTracks(frames, state.take.keys, posing ? selected : -1);
+    drawTracks(frames, state.take.keys, posing ? selected : -1, roles);
     show();
     if (physics) panel.run();
   }
 
   function refresh({ rebuild = false, fit = false, resetCamera = false } = {}) {
     const t = state.take;
-    const [name, prop, action] = rigs[t.species];
+    const [driver, prop, action] = rigs[t.species];
+    const name = t.design?.name ?? driver;
     el('takeName').textContent =
       name + ' / ' + (trial ? movements[trial.movement] + ' · Physics' : t.acting ? action : 'Walk cycle');
     el('trialProp').textContent = prop;
@@ -241,9 +292,10 @@ function start() {
     press('walk', !t.acting);
     press('act', t.acting);
     for (const [key, set] of Object.entries(ranges)) set(t[key]);
-    rigs.forEach((_, i) => press('rig' + i, t.species === i));
+    rigs.forEach((_, i) => press('rig' + i, !t.design && t.species === i));
     frames = trial?.frames ?? Array.from({ length: steps + 1 }, (_, i) => core.sample(i / steps));
     const rig = frames[0];
+    selected = Math.min(selected, rig.joints.length - 1);
     muscles.refresh(rig.joints);
     seconds = trial ? rig.duration : rig.duration / t.speed;
     el('duration').textContent = seconds.toFixed(2) + ' s';
@@ -256,15 +308,18 @@ function start() {
       ' joints' +
       (t.acting ? '  ·  ' + prop : '');
     if (rebuild) {
-      view.rebuild(rig, t.species === 0, thin);
+      const driverBones = t.design && core.rigTemplate(t.species).bones;
+      roles = t.design?.bones.map((b) => driverBones[b.source]?.name ?? 'Custom');
+      view.rebuild(rig, t.species === 0, thin, roles);
       el('joint').replaceChildren(...rig.joints.map((j, i) => new Option(j.name, i)));
       el('joint').value = selected;
     }
     refreshReview();
     if (resetCamera) el('camera').value = 'orbit';
     if (fit) view.fit(el('camera').value);
-    drawTracks(frames, trial ? [] : t.keys, posing ? selected : -1);
+    drawTracks(frames, trial ? [] : t.keys, posing ? selected : -1, roles);
     updateHistory();
+    designer.refresh();
     show();
   }
 
@@ -284,9 +339,17 @@ function start() {
     }
     ++serial;
     state.redo.length = 0;
-    if (physics) panel.cancel(false);
+    // Capturing or accepting an unchanged trial must not reset its playhead.
+    const onlyReview =
+      physics && trial && JSON.stringify({ ...next, review: undefined }) === JSON.stringify(trial.take);
+    if (physics && !onlyReview) panel.cancel(false);
     state.take = next;
-    const rebuild = old.acting !== next.acting;
+    if (onlyReview) {
+      updateHistory();
+      redraw();
+      return true;
+    }
+    const rebuild = old.acting !== next.acting || JSON.stringify(old.design) !== JSON.stringify(next.design);
     refresh({ rebuild, fit: rebuild || old.travel !== next.travel });
     if (physics && run) panel.run();
     return true;
@@ -300,7 +363,10 @@ function start() {
     to.push(state.take);
     from.pop();
     ++serial;
-    const fit = next.acting !== state.take.acting || next.travel !== state.take.travel;
+    const fit =
+      next.acting !== state.take.acting ||
+      next.travel !== state.take.travel ||
+      JSON.stringify(next.design) !== JSON.stringify(state.take.design);
     if (physics) panel.cancel(false);
     state.take = next;
     refresh({ rebuild: fit, fit });
@@ -310,8 +376,12 @@ function start() {
   function choose(species, loaded, preview) {
     ++serial;
     panel.cancel(false);
+    designer.close(false);
     state = rigsState[species];
-    if (loaded) {
+    if (loaded?.design) {
+      state = { take: loaded, undo: [], redo: [], saved: preview === 'new' ? '' : JSON.stringify(loaded) };
+      rigsState.push(state);
+    } else if (loaded) {
       state.undo.push(state.take);
       if (state.undo.length > 64) state.undo.shift();
       state.redo.length = 0;
@@ -420,7 +490,8 @@ function start() {
   };
   el('joint').onchange = (e) => setPanel(true, Number(e.target.value));
   el('reset').onclick = () => {
-    if (!commit({ ...fresh(state.take.species), review: state.take.review })) return;
+    if (!commit({ ...fresh(state.take.species), design: state.take.design, review: state.take.review }))
+      return;
     seek(0);
     view.fit();
     notify('Take reset. Undo restores your edits.');
@@ -462,8 +533,8 @@ function start() {
   el('next').onclick = () => seek(currentStep() + 1);
   createBench(core, el, download, () => playback(false));
   const openHelp = createHelp(el, (target) => {
+    designer.close();
     if (document.body.classList.contains('focus')) focus();
-    if (target === 'reviewTab' && physics) setPanel(false);
     if (target === 'motionTab' && el('library').hidden) el('closeReview').click();
     const button = el(target);
     // Some of the tab actions toggle when selected a second time.
@@ -472,10 +543,11 @@ function start() {
   });
 
   const filename = () =>
-    rigs[state.take.species][0].toLowerCase() + (state.take.acting ? '-action' : '-walk');
+    (state.take.design?.name ?? rigs[state.take.species][0]).toLowerCase().replace(/[^\p{L}\p{N}_-]/gu, '-') +
+    (state.take.acting ? '-action' : '-walk');
   el('muscleExport').onclick = () => {
     const { species, acting, muscles = [] } = state.take;
-    const profile = { ...fresh(species), acting, travel: true, muscles };
+    const profile = { ...fresh(species), design: state.take.design, acting, travel: true, muscles };
     download(
       rigs[species][0].toLowerCase() + '-muscles.af.json',
       new Blob([JSON.stringify(profile, null, 2)], { type: 'application/json' }),
@@ -493,7 +565,7 @@ function start() {
       const parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
       if (revision !== serial) throw new Error('Take changed while importing. Try again.');
       const source = parsed?.take ?? parsed;
-      if (source?.version !== 1 || source.species !== state.take.species || !Array.isArray(source.muscles))
+      if (source?.version !== 1 || !sameSkeleton(state.take, source) || !Array.isArray(source.muscles))
         throw new Error('Choose a muscle profile for this rig.');
       muscles.importProfile(source.muscles);
     } catch (error) {
@@ -531,7 +603,11 @@ function start() {
       const loaded = review.read(data);
       playback(false);
       choose(loaded.species, loaded, data.preview);
-      notify('Take opened. Undo restores the previous take for this rig.');
+      notify(
+        loaded.design
+          ? 'Custom rig opened in the library.'
+          : 'Take opened. Undo restores the previous take for this rig.',
+      );
     } catch (error) {
       notify(error instanceof SyntaxError ? 'Invalid project JSON.' : error.message);
     }
@@ -564,6 +640,7 @@ function start() {
       const index = view.pick(e.clientX, e.clientY);
       if (index === undefined) return;
       e.stopImmediatePropagation();
+      if (designer.pick(index) || muscles.pick(index)) return;
       canvas.setPointerCapture(e.pointerId);
       setPanel(true, index);
       gesture = {
@@ -602,7 +679,7 @@ function start() {
     const index = view.pick(e.clientX, e.clientY);
     const tag = el('hover');
     tag.hidden = index === undefined;
-    canvas.style.cursor = tag.hidden ? 'grab' : 'move';
+    canvas.style.cursor = muscles.picking() ? 'crosshair' : tag.hidden ? 'grab' : 'move';
     if (tag.hidden) return;
     tag.textContent = frames[0].joints[index].name;
     tag.style.left = Math.min(e.offsetX + 12, canvas.clientWidth - 115) + 'px';
@@ -622,9 +699,21 @@ function start() {
       openHelp();
       return;
     }
-    if (el('guide').open || el('bench').open) return;
+    if (el('guide').open || el('bench').open || el('newRig').open) return;
+    if (e.key === 'Escape' && muscles.cancelPick()) {
+      e.preventDefault();
+      return;
+    }
     if (e.target.matches('input[type=text],input[type=number]')) return;
     const k = e.key.toLowerCase();
+    if (designer.open()) {
+      if (k === 'escape') {
+        e.preventDefault();
+        designer.close();
+        return;
+      }
+      if (k === 'k' || k === 'delete') return;
+    }
     if (
       !e.ctrlKey &&
       !e.metaKey &&
@@ -666,6 +755,7 @@ function start() {
   window.addEventListener('pagehide', (e) => {
     if (!e.persisted) {
       panel.cancel(false);
+      comparison.dispose();
       view.dispose();
     }
   });
@@ -678,7 +768,7 @@ function start() {
   function animate(now) {
     // Freeze at the exact subframe. A trial that finishes under the dialog
     // still owns its normal pause and playhead reset.
-    if (playing && !el('guide').open) {
+    if (playing && !el('guide').open && !el('newRig').open) {
       const next = advancePhase(phase, (now - last) / 1000, seconds, looping);
       if (next.wrapped) walked = view.wrapGrid(walked + frames[0].travel);
       if (next.ended) playback(false);

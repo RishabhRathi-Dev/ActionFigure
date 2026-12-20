@@ -1,4 +1,5 @@
 import { Core, rigs, steps } from './core.js';
+import { sameSkeleton } from './rig.js';
 
 const validStep = (value) => Number.isInteger(value) && value >= 0 && value < steps;
 const contains = (lock, step) => !!lock && step >= lock.start && step <= lock.end;
@@ -95,7 +96,7 @@ export function createReview({ el, bytes, core, take, step, commit, redraw, noti
     const review = {};
     if (raw.reference !== undefined) {
       const a = raw.reference;
-      if (!a || a.species !== data.species || a.review !== undefined || a.preview !== undefined) invalid();
+      if (!a || !sameSkeleton(a, data) || a.review !== undefined || a.preview !== undefined) invalid();
       cached = undefined;
       review.reference = checker.load(a);
     }
@@ -116,6 +117,10 @@ export function createReview({ el, bytes, core, take, step, commit, redraw, noti
   function load(data, old) {
     let review = data.review;
     if (old) {
+      if (review?.reference && !sameSkeleton(data, review.reference))
+        throw new Error('Remove reference A before changing the skeleton.');
+      if (old.review?.lock && JSON.stringify(data.design) !== JSON.stringify(old.design))
+        throw new Error('Unlock protected poses before editing the rig.');
       if (old.review?.accepted && review === old.review) {
         review = { ...review };
         delete review.accepted;

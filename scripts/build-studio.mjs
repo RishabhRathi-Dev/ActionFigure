@@ -88,7 +88,11 @@ const bundle = await build({
 });
 const read = (path) => readFileSync(path, 'utf8');
 const html = read('apps/studio/studio.template.html')
-  .replace('/*STYLES*/', () => read('apps/studio/styles.css'))
+  .replace('/*STYLES*/', () =>
+    ['styles', 'comparison', 'muscles', 'designer']
+      .map((name) => read('apps/studio/' + name + '.css'))
+      .join('\n'),
+  )
   .replace('/*STUDIO*/', () => bundle.outputFiles[0].text.replaceAll(/<\/script/gi, '<\\/script'));
 writeFileSync('ActionFigure.html', html + '\n<!--\n' + read('node_modules/three/LICENSE') + '\n-->\n');
 console.log('Built ActionFigure.html with', wasm.length, 'bytes of embedded WebAssembly');

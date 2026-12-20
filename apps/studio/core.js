@@ -1,4 +1,5 @@
 import { Vector3 } from 'three';
+import { template, stageDesign } from './rig.js';
 
 export const rigs = [
   ['Human', 'Sword', 'Sword slash'],
@@ -180,6 +181,19 @@ export class Core {
     this.#api._initialize();
   }
 
+  get activeDesign() {
+    return JSON.stringify(this.#active?.design);
+  }
+
+  sourceRole(species, source) {
+    return this.#api.sourceRole(species, source);
+  }
+
+  rigTemplate(species) {
+    if (!integer(species, rigs.length)) throw new Error('Invalid skeleton.');
+    return template(this.#api, species);
+  }
+
   musclePresets(species) {
     return this.#presetProfile(species, false).muscles;
   }
@@ -248,6 +262,7 @@ export class Core {
     }
     const api = this.#api;
     api.beginEdit();
+    const design = data.design === undefined ? undefined : stageDesign(api, data.design);
     const keys = Array.from(data.keys, (k) => {
       if (
         !k ||
@@ -290,7 +305,10 @@ export class Core {
     }
     if (!api.commitEdit(species, stride, lift, action, Number(acting), physics?.condition?.point ?? 0))
       reject();
+    // A freed design's text addresses can be reused by the next revision.
+    if (design || this.#active?.design) this.#labels.clear();
     const take = { version: 1, species, stride, lift, action, speed, acting, travel, keys };
+    if (design) take.design = design;
     if (physics) take.physics = physics;
     if (muscles) take.muscles = muscles;
     this.#active = structuredClone(take);
@@ -354,7 +372,11 @@ export class Core {
         gravity,
       )
     )
-      throw new Error('Trial rejected. Try a smaller adjustment or reset physics.');
+      throw new Error(
+        take.design && take.acting
+          ? 'Trial rejected. Try a heavier grip branch, a lighter prop or a smaller movement.'
+          : 'Trial rejected. Try a smaller adjustment or reset physics.',
+      );
     let firstLimit;
     const frames = Array.from({ length: steps * cycles + 1 }, (_, i) => {
       const frame = this.#unpack(api.physicalFrame(i));

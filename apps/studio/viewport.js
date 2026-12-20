@@ -72,6 +72,7 @@ function bone(shapes, joint, human, thin, index) {
   const axis = new T.Vector3();
   let shell;
   if (!thin && head && human) {
+    end.scale.setScalar(r / 0.101);
     shell = part(end, 'ball', white, [0.101, 0.123, 0.099]);
     part(end, 'ball', '#24283b', [0.061, 0.063, 0.094], [0.051, 0.008, 0]);
     part(end, 'ball', '#72ebde', [0.022, 0.011, 0.069], [0.094, 0.011, 0], true);
@@ -253,12 +254,15 @@ export class Viewport {
     this.#resize.observe(canvas);
   }
 
-  rebuild(pose, human, thin) {
+  rebuild(pose, human, thin, roles) {
     this.#figure.clear();
     this.#pickable.length = 0;
-    this.#look = pose.joints.findIndex((j) => j.name === 'Face' || j.name === 'Snout');
+    // User labels are never rendering instructions. Only the template role
+    // can select a decoration or hide an internal aim marker.
+    const labels = roles ?? pose.joints.map((j) => j.name);
+    this.#look = labels.findIndex((name) => name === 'Face' || name === 'Snout');
     this.#nodes = pose.joints.map((j, i) => {
-      const node = bone(this.#shapes, j, human, thin, i);
+      const node = bone(this.#shapes, { ...j, name: labels[i] }, human, thin, i);
       this.#figure.add(node.link, node.end);
       if (node.pad) this.#figure.add(node.pad);
       this.#pickable.push(node.link, node.end);
@@ -383,6 +387,26 @@ export class Viewport {
       const tip = project(pose.joints[joint].p.clone().addScaledVector(axis, length));
       if (sites[joint] && tip) links += 'M' + sites[joint] + 'L' + tip;
     }
+    // Preserve both actual poses. Only the direction glyph has a fixed screen length.
+    let arrow = '';
+    const vector = this.#reference.vector;
+    if (vector) {
+      const start = sites[vector.joint],
+        end = project(vector.end);
+      if (start && end) {
+        const [u, v] = start.split(',').map(Number);
+        const [a, b] = end.split(',').map(Number);
+        const norm = Math.hypot(a - u, b - v);
+        if (norm > 1e-5) {
+          const dx = (a - u) / norm,
+            dy = (b - v) / norm;
+          const tip = Math.max(norm, 38);
+          const p = (s, t = 0) => u + s * dx - t * dy + ',' + (v + s * dy + t * dx);
+          arrow = 'M' + p(0) + 'L' + p(tip) + 'M' + p(tip - 9, -5) + 'L' + p(tip) + 'L' + p(tip - 9, 5);
+        }
+      }
+    }
+    this.#ghost.children[1].setAttribute('d', arrow);
     this.#ghost.firstElementChild.setAttribute('d', links);
     this.#ghost.lastElementChild.setAttribute('d', pins);
   }

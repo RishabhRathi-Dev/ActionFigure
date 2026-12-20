@@ -1,0 +1,288 @@
+/* The graph stays on the stage while the artist adjusts the inspector. */
+#muscleTrace,
+#musclePickBanner {
+  position: absolute;
+  color: var(--bright);
+  border: 1px solid #ffffff20;
+  background: #191a22f5;
+  border-radius: 10px;
+  box-shadow: 0 8px 24px #11121b47;
+  font-size: 12px;
+}
+#muscleTrace {
+  bottom: 15px;
+  left: 16px;
+  width: min(296px, max(250px, 33%), 100% - 32px);
+  padding-inline: 12px;
+  font-variant-numeric: tabular-nums;
+}
+#muscleTrace summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  font-weight: 600;
+  min-height: 34px;
+}
+#muscleTrace summary::before {
+  content: '▸';
+  color: var(--muted);
+}
+#muscleTrace[open] summary::before {
+  content: '▾';
+}
+#traceMuscleName {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+#traceMuscleForce {
+  margin-left: auto;
+  color: #ff91a9;
+  white-space: nowrap;
+}
+#traceLegend,
+#traceScale {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+}
+#traceLegend span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+#traceLegend span::before {
+  content: '';
+  width: 9px;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--violet);
+}
+#traceLegend span:nth-child(2)::before {
+  background: var(--mint);
+}
+#traceLegend span:last-child::before {
+  background: #ff7893;
+}
+#tracePlot {
+  position: relative;
+  height: 78px;
+  margin: 5px 0 1px;
+}
+#tracePlot svg,
+#traceSeek {
+  width: 100%;
+  height: 100%;
+}
+#tracePlot svg {
+  background: linear-gradient(#282935, #22232c);
+  overflow: visible;
+}
+#traceSeek {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: ew-resize;
+  margin: 0;
+  touch-action: pan-y;
+}
+#tracePlot:focus-within {
+  outline: 1px solid var(--violet);
+  outline-offset: 1px;
+}
+#tracePlot path,
+#tracePlot line {
+  fill: none;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+#tracePlot #traceCommand {
+  fill: #b39aff30;
+  stroke: var(--violet);
+  stroke-dasharray: 3 2;
+  stroke-width: 1.5;
+}
+#traceResponse {
+  stroke: var(--mint);
+}
+#traceForce {
+  stroke: #ff7893;
+}
+#tracePlot #traceTicks {
+  stroke: #4c4e5d;
+  stroke-width: 1;
+}
+#tracePlot #traceCursor {
+  stroke: #efeff8;
+  stroke-width: 1.25;
+}
+#tracePeak,
+#musclePeakShift,
+#musclePicker button,
+#musclePickBanner button,
+#muscles .routeSite button {
+  min-height: 26px;
+  padding-inline: 8px;
+  color: var(--violet);
+  font-size: 12px;
+}
+#tracePeak {
+  color: #ff9eb4;
+}
+#traceScale {
+  padding-bottom: 4px;
+}
+#musclePath polyline {
+  stroke-width: calc(var(--pull-width, 3) + 3);
+}
+#musclePath polyline + polyline {
+  stroke-width: var(--pull-width, 3);
+}
+#musclePath[data-pulling] polyline + polyline {
+  marker-start: url(#inwardPull);
+  marker-end: url(#inwardPull);
+}
+#musclePickBanner {
+  top: 67px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 32px);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 7px 6px 14px;
+  overflow-wrap: anywhere;
+}
+#musclePickBanner:not([hidden]) ~ #viewfoot span,
+#muscleTrace:not([hidden]) ~ #viewfoot span,
+#viewport:has(#musclePickBanner:not([hidden])) #muscleTrace {
+  display: none;
+}
+#musclePickBanner:not([hidden]) ~ #viewfoot,
+#muscleTrace:not([hidden]) ~ #viewfoot {
+  justify-content: flex-end;
+}
+#muscleDraw,
+#musclePresets,
+#musclePicker select {
+  width: 100%;
+  margin-bottom: 7px;
+}
+#muscles .routeToolbar {
+  margin: 4px 0 6px;
+}
+#muscles .routeSite label {
+  grid-column: auto;
+}
+#muscles .routeSite button {
+  justify-self: end;
+}
+#musclePicker,
+.muscleIntro {
+  background: #272633;
+  padding: 12px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+#musclePrompt {
+  display: block;
+  margin: 0 0 7px;
+}
+#muscleEmpty #muscleNew {
+  margin-bottom: 0;
+  white-space: normal;
+}
+#muscles .switch {
+  margin: 7px 0;
+  font-size: 12px;
+}
+#muscles .switch span:last-child {
+  flex-shrink: 0;
+}
+#muscleDifference {
+  display: none;
+  overflow-wrap: anywhere;
+  margin-bottom: 8px;
+  padding: 10px;
+  border-radius: 8px;
+  background: #212a38;
+  font-variant-numeric: tabular-nums;
+}
+#muscleEditor:has(#muscleCompare:checked) #muscleDifference {
+  display: block;
+}
+#muscleDelta,
+#musclePeakShift {
+  color: #91cfff;
+}
+#muscleShiftCurve {
+  width: 100%;
+  height: 46px;
+  margin: 7px 0;
+  cursor: ew-resize;
+  touch-action: pan-y;
+  background: #19212e;
+  border-radius: 4px;
+}
+#muscleShiftCurve path,
+#muscleShiftCurve line {
+  vector-effect: non-scaling-stroke;
+  fill: none;
+  stroke-width: 1.6;
+  stroke: #91cfff;
+}
+#muscleShiftCurve line {
+  stroke: var(--bright);
+  stroke-width: 1.2;
+}
+#musclePeakShift {
+  padding-inline: 0;
+}
+#muscleRoute,
+#muscleWindow,
+#muscleCompareStatus,
+#muscleInterpretation {
+  font-size: 12px;
+  color: #b6b8c9;
+  overflow-wrap: anywhere;
+}
+#muscleRoute {
+  margin-bottom: 10px;
+}
+#muscleWindow {
+  font-variant-numeric: tabular-nums;
+}
+#muscleEffect {
+  display: block;
+  color: #ffa4b6;
+  margin-bottom: 6px;
+}
+#muscleInterpretation {
+  margin-top: 7px;
+}
+#muscles #muscleTension {
+  color: #ffa4b6;
+}
+#muscleReadout dd {
+  overflow-wrap: anywhere;
+}
+#muscles .row button {
+  flex: 1;
+  padding-inline: 7px;
+}
+@media (max-width: 1000px), (max-height: 620px) {
+  #muscleTrace {
+    left: 9px;
+    bottom: 9px;
+    width: min(251px, 100% - 18px);
+    padding-inline: 9px;
+  }
+  #tracePlot {
+    height: 58px;
+  }
+}

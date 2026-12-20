@@ -9,13 +9,22 @@ export function createEstimator({ el, core, apply }) {
     ['estimatePennation', 'pennationDeg', 1],
     ['estimateStress', 'stressPa', 0.001],
   ];
-  const profiles = new Map();
-  let selected, source, draft;
+  let cached, selected, source, draft;
   let applying = false;
 
   function profile(species) {
-    if (!profiles.has(species)) profiles.set(species, core.anatomy(species));
-    return profiles.get(species);
+    // A rebuild can change the available landmarks without changing species.
+    // Retain only the current design, including a missing example set.
+    if (cached?.species !== species || cached.design !== core.activeDesign) {
+      let data;
+      try {
+        data = core.anatomy(species);
+      } catch (error) {
+        if (!core.activeDesign) throw error;
+      }
+      cached = { species, design: core.activeDesign, data };
+    }
+    return cached.data;
   }
 
   function evaluate() {
@@ -49,7 +58,7 @@ export function createEstimator({ el, core, apply }) {
     selected = muscle;
     el('estimateCurrent').textContent = display(muscle.capacity) + ' N';
     if (applying) return;
-    const { muscles, inputs } = profile(species);
+    const { muscles, inputs } = profile(species) ?? { muscles: [], inputs: [] };
     const region = muscles.findIndex((item) => item.name === muscle.name);
     source = inputs[region] ?? example;
     el('estimateSource').textContent =

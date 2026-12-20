@@ -166,7 +166,10 @@ export class TrialPanel {
     }
     el('bodyMass').textContent = mass.toFixed(1) + ' kg';
     el('bodyMass').title = 'Prop mass ' + propMass.toFixed(2) + ' kg';
-    el('reaction').textContent = (force / (mass * 9.81)).toFixed(2) + ' × weight';
+    el('reaction').textContent =
+      this.#take().physics?.gravity === 0
+        ? force.toFixed(1) + ' N'
+        : (force / (mass * (this.#take().physics?.gravity ?? 9.81))).toFixed(2) + ' × weight';
     el('guideForce').textContent = Math.round(guide).toLocaleString() + ' N';
     el('tracking').textContent = (error * 1000).toFixed(1) + ' mm';
     el('slip').textContent = (slip * 1000).toFixed(1) + ' mm/s';

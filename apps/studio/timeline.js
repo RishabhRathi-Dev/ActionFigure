@@ -52,7 +52,7 @@ export function initializeTimeline(seek, finalStep = () => steps - 1) {
   };
 }
 
-export function drawTracks(frames, keys, selected) {
+export function drawTracks(frames, keys, selected, roles) {
   const intervals = frames.length - 1;
   drawTicks(intervals);
   const tracks = el('tracks');
@@ -70,7 +70,8 @@ export function drawTracks(frames, keys, selected) {
   }
   frames[0].joints.forEach((joint, j) => {
     if (!joint.foot) return;
-    const bar = lane(joint.name, joint.name.startsWith('Left') ? 'var(--mint)' : 'var(--gold)');
+    const role = roles?.[j] ?? joint.name;
+    const bar = lane(joint.name, role.startsWith('Left') ? 'var(--mint)' : 'var(--gold)');
     let start = -1;
     for (let i = 0; i <= intervals; ++i) {
       const contact = i < intervals && frames[i].joints[j].planted;

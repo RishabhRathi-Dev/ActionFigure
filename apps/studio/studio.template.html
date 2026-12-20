@@ -29,7 +29,12 @@
 </header>
 <main>
   <aside id="library">
-    <h2><span data-i="layers">Rig library</span><small>06</small></h2>
+    <h2><span data-i="layers">Rig library</span><small id="rigCount">06</small></h2>
+    <button id="createRig" class="secondary">＋ Create rig</button>
+    <div id="myRigs" hidden>
+      <select id="myRig" aria-label="My rigs"></select>
+      <button id="editRig" class="secondary">Edit structure</button>
+    </div>
     <div id="rigs"></div>
     <section id="performance">
       <h3>Performance</h3>
@@ -39,10 +44,47 @@
     <div class="subtle" id="rigInfo"></div>
     <button class="secondary" id="experiments" data-i="sliders">Mechanics lab</button>
   </aside>
+  <aside id="boneTree" hidden>
+    <h2><span data-i="bone">Structure</span><small id="boneCount"></small></h2>
+    <p id="rigSummary"></p>
+    <div id="boneList"></div>
+  </aside>
   <aside id="reviewPane" hidden>
     <h2><span data-i="layers">Take review</span><button id="closeReview" title="Back to rig library" data-i="close"></button></h2>
     <div id="reviewTrial" hidden>
-      <p>Review compares your authored poses. Physics shows a separate simulated result.</p>
+      <p>Keep one simulation as A. Edit the rig’s settings and run B to see what changed.</p>
+      <div class="row">
+        <button id="captureSim" class="primary">Capture simulation A</button>
+        <button id="clearSim" data-i="trash" title="Remove reference A" hidden></button>
+      </div>
+      <p id="simStatus" role="status"></p>
+      <div id="simResults" hidden>
+        <div id="simA"></div><div id="simB"></div>
+        <label class="switch">Show ghost A<input type="checkbox" id="simGhost" checked><span></span></label>
+        <select id="syncMode" aria-label="Align simulations">
+          <option value="phase">Same progress</option>
+          <option value="time">Same elapsed time</option>
+        </select>
+        <div class="simCard">
+          <h3>Largest joint shift</h3>
+          <div class="row"><span id="simJoint"></span><strong id="simShift"></strong></div>
+          <svg id="simCurve" viewBox="0 0 200 52" preserveAspectRatio="none" aria-hidden="true">
+            <path/><line y1="0" y2="52"/>
+          </svg>
+          <button class="secondary" id="simPeak"></button>
+        </div>
+        <div class="simCard">
+          <div class="simNumbers">
+            <span>Sample</span><b>A</b><b>B</b>
+            <span>Time (s)</span><span id="aTime"></span><span id="bTime"></span>
+            <span title="Vertical ground reaction at this sample. Forces can peak between samples.">Floor (N)</span><span id="aForce"></span><span id="bForce"></span>
+            <span>Pads</span><span id="aPads"></span><span id="bPads"></span>
+            <span title="Highest horizontal speed of a loaded foot pad at this sample.">Slip (mm/s)</span><span id="aSlip"></span><span id="bSlip"></span>
+            <span>Guide (N)</span><span id="aGuide"></span><span id="bGuide"></span>
+          </div>
+        </div>
+        <div class="row"><button id="simRestore" class="secondary">Revert to A</button><button id="simAccept" class="secondary">Accept B</button></div>
+      </div>
       <button id="reviewMotion" class="secondary">Return to Motion</button>
     </div>
     <div id="reviewAuthored">
@@ -84,7 +126,7 @@
   </aside>
   <div id="viewport">
     <canvas id="view" aria-label="3D skeletal preview. Drag to orbit, click a bone to pose."></canvas>
-    <svg id="ghost" hidden aria-hidden="true"><path/><path/></svg>
+    <svg id="ghost" hidden aria-hidden="true"><path/><path id="deltaArrow"/><path/></svg>
     <svg id="musclePath" hidden aria-hidden="true">
       <polyline stroke="#281c34" stroke-width="7"/>
       <polyline stroke="#ff7893" stroke-width="4"/>
@@ -115,6 +157,39 @@
     </div>
     <div id="notice" role="status" hidden></div>
   </div>
+  <aside id="designer" hidden>
+    <h2>Rig designer<button id="finishRig" class="primary">Done</button></h2>
+    <label>Rig name<input id="designName" type="text" maxlength="48"></label>
+    <div class="editPair">
+      <label>Size ×<input type="number" id="designSize" min=".5" max="2" step="any"></label>
+      <label>Total mass<output id="designMass"></output></label>
+    </div>
+    <label>Prop grip<select id="designGrip"></select></label>
+    <section>
+      <h3 id="boneRole">Bone</h3>
+      <label>Bone name<input id="boneName" type="text" maxlength="48"></label>
+      <label>Parent<select id="boneParent"></select></label>
+      <div class="editPair">
+        <label>Mass (kg)<input type="number" id="boneMass" min=".001" max="10000" step="any"></label>
+        <label>Radius (m)<input type="number" id="boneRadius" min=".001" max="2" step="any"></label>
+      </div>
+      <label id="boneLengthRow">Length ×<input id="boneLength" type="number" min=".25" max="4" step="any"></label>
+      <div id="boneOffset">
+        <label>Forward<input id="boneX" type="number" min="-5" max="5" step="any"></label>
+        <label>Left<input id="boneY" type="number" min="-5" max="5" step="any"></label>
+        <label>Up<input id="boneZ" type="number" min="-5" max="5" step="any"></label>
+        <small>Parent offset in metres at 1× size</small>
+      </div>
+      <p id="boneNote"></p>
+      <div class="row">
+        <button id="addBone" class="primary">＋ Child</button>
+        <button id="mirrorBone" class="secondary">Mirror</button>
+        <button id="removeBone" data-i="trash" title="Remove this branch"></button>
+      </div>
+      <p id="designError" role="alert"></p>
+      <button id="poseBone" class="secondary">Pose this bone →</button>
+    </section>
+  </aside>
   <aside id="inspector">
     <h2><span data-i="sliders">Inspector</span><button id="reset" title="Reset this rig's take" data-i="reset"></button></h2>
     <button id="lockNotice" title="Manage protected authored steps in Review" hidden></button>
@@ -168,35 +243,51 @@
       <p id="trialStatus" role="status"></p>
       <div id="muscles" hidden>
         <p id="muscleMode"></p>
-        <div class="row" id="muscleFiles">
-          <button class="secondary" id="muscleImport" title="Replace only the muscle routes from a profile or take for this rig">Import pulls</button>
-          <button class="secondary" id="muscleExport" title="Export these muscle routes as a reusable .af.json profile">Export pulls</button>
-          <input type="file" id="profileFile" accept=".json" hidden>
-        </div>
-        <button class="secondary" id="loadAnatomy" title="Replace all pulls with illustrative regional estimates and a brief left knee pulse. Undo restores your routes.">Load anatomy</button>
         <div id="muscleEmpty">
-          <p>Anatomy adds a brief knee pulse. For relaxed pulls, load presets or connect two bones and raise excitation.</p>
-          <button class="primary" id="musclePresets">Load presets</button>
-          <button class="secondary" id="muscleNew">Add one muscle</button>
+          <div class="muscleIntro">
+            <strong>See a pull in motion</strong>
+            <p id="muscleExample">Try a knee pulse. Scrub its force graph, then compare the movement with that pull switched off.</p>
+            <button class="primary" id="muscleNew">Try a knee pulse</button>
+          </div>
+          <p>To draw your own path, pick the origin and insertion on separate bones. A guide can redirect the pull.</p>
+          <button class="secondary" id="muscleNeutral">Add one relaxed pull</button>
+        </div>
+        <button class="secondary" id="muscleDraw" aria-pressed="false">Pick two bones</button>
+        <div id="musclePicker" hidden>
+          <strong id="musclePrompt" role="status"></strong>
+          <select id="musclePickJoint" aria-label="Choose an attachment bone"></select>
+          <button id="muscleCancel">Cancel</button>
         </div>
         <div id="muscleEditor" hidden>
           <div class="routeToolbar">
             <select id="muscleChoice" aria-label="Selected muscle"></select>
-            <button id="muscleAdd" title="Add muscle from this route" aria-label="Add muscle">+</button>
+            <button id="muscleAdd" title="Duplicate this path with no excitation, spring or damping" aria-label="Add muscle">+</button>
             <button id="muscleRemove" data-i="trash" title="Remove selected muscle"></button>
           </div>
+          <div id="muscleRoute"></div>
           <label class="range"><span class="rangeHead">Excitation<output id="excitationValue"></output></span>
             <input type="range" id="excitation" min="0" max="100" step="1" aria-label="Muscle excitation in percent">
           </label>
+          <div id="muscleWindow"></div>
+          <label class="switch" title="Compare to a second simulation with this muscle’s active and passive forces removed"><span>Compare without this pull</span><input type="checkbox" id="muscleCompare"><span></span></label>
+          <div id="muscleDifference">
+            <strong id="muscleDelta"></strong>
+            <svg id="muscleShiftCurve" viewBox="0 0 200 52" preserveAspectRatio="none" aria-label="Maximum joint shift from zero to the peak over this trial" hidden><path/><line y1="0" y2="52"/></svg>
+            <div id="muscleCompareStatus" role="status"></div>
+            <button id="musclePeakShift" hidden>Go to peak shift</button>
+          </div>
           <div id="muscleReadout">
+            <strong id="muscleEffect"></strong>
             <dl>
-              <dt>Tension</dt><dd id="muscleTension"></dd>
-              <dt>Activation</dt><dd id="muscleActivation"></dd>
-              <dt>Length</dt><dd id="muscleLength"></dd>
-              <dt>Length rate</dt><dd id="muscleRate"></dd>
-              <dt>Moment arm</dt><dd id="muscleLever"></dd>
-              <dt>Tick work</dt><dd id="muscleWork"></dd>
+              <dt title="Mean pull over the last solver tick after limiting">Tension</dt><dd id="muscleTension"></dd>
+              <dt title="Response to excitation at the end of the tick">Activation</dt><dd id="muscleActivation"></dd>
+              <dt title="Total cable length through all attachments">Length</dt><dd id="muscleLength"></dd>
+              <dt title="Positive when the cable lengthens, negative when it shortens">Length rate</dt><dd id="muscleRate"></dd>
+              <dt title="Leverage about the insertion bone’s parent">Moment arm</dt><dd id="muscleLever"></dd>
+              <dt title="Tension times moment arm. Magnitude about the insertion bone’s parent.">Pull torque</dt><dd id="muscleTorque"></dd>
+              <dt title="Positive when the pull adds energy. Negative when it absorbs energy.">Tick work</dt><dd id="muscleWork"></dd>
             </dl>
+            <div id="muscleInterpretation"></div>
             <div id="muscleLimited" hidden></div>
           </div>
           <details id="estimator">
@@ -221,7 +312,7 @@
           <details open>
             <summary>Attachments</summary>
             <div id="anchorControls"></div>
-            <p>Positions run from parent (0%) to joint (100%). Editing an attachment refits the slack length.</p>
+            <p>Pick a bone or choose it by name. Position runs from parent (0%) to joint (100%). Each edit refits the slack length.</p>
           </details>
           <details id="muscleProperties">
             <summary>Muscle settings</summary>
@@ -240,6 +331,33 @@
             <button class="secondary" id="muscleReset" title="Replace all muscles with relaxed presets">Reset all</button>
             <button id="muscleClear" title="Remove all muscles">Clear all</button>
           </div>
+        </div>
+        <button class="secondary" id="musclePresets">Load presets</button>
+        <button class="secondary" id="loadAnatomy" title="Replace all pulls with illustrative regional estimates and a brief left knee pulse. Undo restores your routes.">Load anatomy</button>
+        <div class="row" id="muscleFiles">
+          <button class="secondary" id="muscleImport" title="Replace only the muscle routes from a profile or take for this rig">Import pulls</button>
+          <button class="secondary" id="muscleExport" title="Export these muscle routes as a reusable .af.json profile">Export pulls</button>
+          <input type="file" id="profileFile" accept=".json" hidden>
+        </div>
+        <details id="muscleTrace" hidden>
+          <summary><span id="traceMuscleName"></span><span id="traceMuscleForce"></span></summary>
+          <div id="traceLegend">
+            <span title="Commanded excitation, 0 to 100%">Excitation</span><span title="Measured activation, 0 to 100%">Activation</span><span title="Delivered tension, zero to sampled peak">Tension</span>
+          </div>
+          <div id="tracePlot">
+            <svg viewBox="0 0 240 80" preserveAspectRatio="none" aria-hidden="true">
+              <path id="traceTicks"/>
+              <path id="traceCommand"/>
+              <path id="traceResponse"/>
+              <path id="traceForce"/>
+              <line id="traceCursor" y1="0" y2="80"/>
+            </svg>
+            <input type="range" id="traceSeek" aria-label="Scrub muscle response" min="0" max="120" step="1">
+          </div>
+          <div id="traceScale"><span>0</span><button id="tracePeak" title="Go to the largest sampled tension">Peak</button><span id="traceEnd"></span></div>
+        </details>
+        <div id="musclePickBanner" hidden>
+          <span></span><button id="muscleStopPick" title="Cancel picking (Esc)">Cancel</button>
         </div>
       </div>
       <div id="trialReport">
@@ -325,6 +443,22 @@
   <div class="row"><button id="caseReset" data-i="reset">Reset</button>
     <button id="traceExport" class="primary" data-i="export">Export trace</button></div>
 </dialog>
+<dialog id="newRig" aria-labelledby="newRigTitle">
+  <form id="newRigForm">
+    <h2 id="newRigTitle"><span data-i="bone">Create a rig</span><button id="cancelRig" type="button" data-i="close" title="Cancel"></button></h2>
+    <label>Rig name<input id="newRigName" type="text" maxlength="48" required autofocus></label>
+    <label>Movement template<select id="newRigBase"></select></label>
+    <div id="rigSketch"></div>
+    <label>Starting structure<select id="rigStart">
+      <option value="full">Full skeleton</option>
+      <option value="frame">Torso and legs only</option>
+      <option value="copy">Duplicate current rig and take</option>
+    </select></label>
+    <p id="rigStartHint"></p>
+    <p id="createError" role="alert"></p>
+    <button class="primary" type="submit" id="buildRig">Create rig</button>
+  </form>
+</dialog>
 <dialog id="guide" aria-labelledby="guideTitle">
   <div class="guideHead">
     <h2 id="guideTitle" data-i="help">Studio help</h2>
@@ -349,6 +483,16 @@
         <li>Use <strong>Save</strong> to keep editing later, or <strong>Export GLB</strong> to take the animation into another app.</li>
       </ol>
       <p>Drag empty space to orbit. Right-drag to pan, use the wheel to zoom and press <kbd>F</kbd> to fit the rig.</p>
+    </article>
+    <article data-title="Rig designer" data-icon="bone">
+      <h3>Build a custom rig</h3>
+      <ol>
+        <li>Choose <strong>Create rig</strong> in the library. Start with a full skeleton, just its torso and legs, or a copy of your current take. The template sets the gait and prop.</li>
+        <li>Select a bone in Structure or in the viewport. Change its mass and radius. The torso and leg chains stay connected for foot placement. Resize the whole body with Size.</li>
+        <li>Choose <strong>＋ Child</strong> to add a new branch. Enter its offset from its parent in metres. Use Mirror to add a matching bone on the opposite side of the same parent. Select the Prop grip for actions.</li>
+        <li>Choose <strong>Done</strong>. Add keys in Pose, pick muscle attachments and run Physics. Save your project to keep the rig after you close Studio.</li>
+      </ol>
+      <p>A custom bone starts with a fixed offset in the template. Add pose keys for its own movement. For a bare frame the initial grip is the chest. The library keeps your other rigs in this session.</p>
     </article>
     <article data-title="Choose an editor" data-icon="cube">
       <h3>Where should I work?</h3>
@@ -391,14 +535,15 @@
       <p>In the Windows package, open <strong>Recovery/slow-crocodile-fish.af.json</strong> for a three-stride example at 0.465×. Open it in Godot for a live side-by-side comparison.</p>
     </article>
     <article data-title="Custom muscles" data-icon="bone" data-panel="muscleTab">
-      <h3>Time a muscle pull</h3>
+      <h3>See what a muscle changes</h3>
       <ol>
-        <li>Open <strong>Muscles</strong>. Choose <strong>Load anatomy</strong> for regional examples with a knee pulse. This replaces the current pulls. Undo restores them.</li>
-        <li>Choose a muscle and follow its pink path. Under <strong>Attachments</strong>, place the ends along their segments. A guide redirects the pull. Changing an attachment refits the slack length.</li>
-        <li>Raise <strong>Excitation</strong>. In Muscle settings, set Start to 20% and Release to 50%. Scrub through the cycle to see activation rise, then fade.</li>
-        <li>Use <strong>Capacity estimator</strong> to explore force estimates. Apply force copies the estimate to the selected muscle. Only the applied capacity is saved.</li>
+        <li>Open <strong>Muscles</strong> and try the example or choose <strong>Pick two bones</strong>. Click a start bone and an end bone. Under Attachments, change the positions or add a guide. Each change refits the slack length.</li>
+        <li>Raise <strong>Excitation</strong>. In Muscle settings, set Start to 20% and Release to 50%. The purple command repeats each cycle. The green activation lags as the muscle responds. The pink trace shows actual tension, including any passive pull.</li>
+        <li>Drag across the graph or click <strong>Peak</strong> to inspect the strongest sampled pull. The pink cable thickens as tension approaches capacity. Check the moment arm and torque to see how much leverage the pull has.</li>
+        <li>Enable <strong>Compare without this pull</strong>. The blue ghost omits this muscle’s active and passive forces. Click <strong>Go to peak shift</strong> to find the largest change in joint position. It can occur after peak tension.</li>
+        <li>Choose <strong>Load anatomy</strong> on a compatible rig for regional examples. This replaces the current pulls. Undo restores them. Use Capacity estimator to explore force estimates. Only the applied capacity is saved.</li>
       </ol>
-      <p>Export pulls shares your routes. Import pulls replaces only the routes on the matching species and keeps its motion.</p>
+      <p>Use Export pulls to save the routes for a matching rig. The graph shows timeline samples. A brief peak between samples can be larger.</p>
     </article>
     <article data-title="Drive limits" data-icon="sliders" data-panel="physicsTab">
       <h3>Find a weak joint</h3>
@@ -417,6 +562,7 @@
         <li>Enable <strong>Show ghost A</strong>. Scrub the loop to compare the same step. Look for the largest joint shift and changes in foot contact.</li>
         <li>Choose <strong>Accept B</strong> to keep your edits and reference, or <strong>Revert to A</strong> to restore the earlier take.</li>
         <li>Use <strong>Protect current pose</strong> or enter an inclusive range from 0 to 119. Unlock before changing protected motion or timing.</li>
+        <li>For two simulated runs, open <strong>Physics</strong> or <strong>Muscles</strong> and choose <strong>Capture simulation A</strong> in Review. Change a setting, run B and click the peak shift. The blue ghost uses A’s nearest sample at the same progress or elapsed time. A holds its final pose when its time runs out.</li>
       </ol>
       <p>Review compares authored poses. Physics can still move a protected joint. Save keeps both versions and protection. Export GLB bakes only the current result.</p>
     </article>

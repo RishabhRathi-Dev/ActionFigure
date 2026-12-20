@@ -111,7 +111,7 @@ export function bake(core, take, trial = null) {
     : take.acting
       ? rigs[take.species][2]
       : 'Walk';
-  const name = rigs[take.species][0] + ' · ' + label;
+  const name = (take.design?.name ?? rigs[take.species][0]) + ' · ' + label;
   const json = {
     asset: { version: '2.0', generator: 'ActionFigure Studio' },
     scene: 0,
@@ -122,6 +122,18 @@ export function bake(core, take, trial = null) {
     accessors,
     animations: [{ name, channels, samplers }],
   };
+  if (loaded.design) {
+    const { size, grip, bones } = loaded.design;
+    json.asset.extras = {
+      actionFigureRig: {
+        species: loaded.species,
+        size,
+        grip,
+        radii: bones.map((b) => b.radius),
+        sources: bones.map((b) => b.source),
+      },
+    };
+  }
   const encoded = new TextEncoder().encode(JSON.stringify(json));
   const padded = Math.ceil(encoded.length / 4) * 4;
   const result = new Uint8Array(28 + padded + byteLength);

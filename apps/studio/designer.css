@@ -1,0 +1,195 @@
+#createRig,
+#editRig,
+#myRig,
+#buildRig,
+#poseBone {
+  width: 100%;
+}
+#createRig {
+  color: #d6c6ff;
+  background: #342e46;
+  border: 1px solid #5d5079;
+  margin-bottom: 12px;
+}
+#myRigs {
+  margin-bottom: 12px;
+}
+#myRig,
+#editRig {
+  margin-bottom: 5px;
+}
+#designer,
+#boneTree {
+  border-inline: 1px solid var(--edge);
+  padding-bottom: 24px;
+}
+#boneTree h2,
+#designer h2 {
+  background: var(--surface);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+#designer h2 {
+  margin: 0 -4px 6px;
+}
+#boneList {
+  display: grid;
+  gap: 2px;
+}
+#boneList button {
+  justify-content: start;
+  gap: 6px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  height: auto;
+  min-height: 29px;
+  padding-block: 4px;
+  white-space: normal;
+  text-align: left;
+}
+#boneList button::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border: 1px solid #818596;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+#boneList button.free::before {
+  background: var(--mint);
+  border-color: var(--mint);
+}
+#boneList button[aria-pressed='true'] {
+  background: #393051;
+  color: #dfd1ff;
+}
+#boneList button[aria-pressed='true']::before {
+  background: var(--violet);
+  border-color: var(--violet);
+}
+#rigSummary,
+#boneNote,
+#newRig p {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 0 0 12px;
+}
+#designer label,
+#newRig label {
+  display: block;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 11px;
+}
+#designer :is(input, select, output),
+#newRig :is(input, select),
+#myRig {
+  width: 100%;
+  min-width: 0;
+  display: block;
+  color: var(--bright);
+  background: #252631;
+  border: 1px solid #424454;
+  border-radius: 6px;
+  padding: 7px;
+  margin-top: 4px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+#designer output {
+  background: transparent;
+  border-color: transparent;
+  padding-inline: 0;
+  color: var(--mint);
+}
+#designer :disabled {
+  opacity: 0.55;
+}
+.editPair,
+#boneOffset {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+#boneOffset {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+#boneOffset small {
+  grid-column: 1/-1;
+  color: var(--muted);
+  margin: -13px 0 12px;
+  font-size: 11px;
+}
+#designer section {
+  margin-top: 14px;
+  padding-top: 14px;
+}
+#designer .row {
+  gap: 5px;
+}
+#designer .row button:not(.icon-only) {
+  flex: 1;
+  padding-inline: 4px;
+}
+#designError,
+#newRig #createError {
+  color: #ffaaa6;
+  font-size: 12px;
+}
+#newRig {
+  padding: 0;
+  width: min(385px, 96vw);
+  background: var(--surface);
+}
+#newRig form {
+  padding: 0 22px 22px;
+}
+#newRig h2 {
+  margin-bottom: 10px;
+}
+#rigSketch {
+  height: 114px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, #39314e, #272937);
+  border-radius: 10px;
+  margin: 10px 0 16px;
+  color: #c0a8ff;
+}
+#rigSketch svg {
+  width: 90%;
+  height: 98px;
+}
+#buildRig {
+  min-height: 38px;
+}
+@media (max-height: 810px) {
+  #createRig {
+    margin-bottom: 7px;
+  }
+  #rigs svg {
+    height: clamp(30px, 5.6vh, 54px);
+  }
+}
+@media (max-width: 680px) {
+  #designer .row {
+    flex-wrap: wrap;
+  }
+  #designer .editPair,
+  #boneOffset {
+    grid-template-columns: 1fr;
+  }
+  #boneOffset small {
+    margin-top: 0;
+  }
+  #designer h2 {
+    font-size: 13px;
+    flex-wrap: wrap;
+  }
+  #designer {
+    padding-inline: 10px;
+  }
+}

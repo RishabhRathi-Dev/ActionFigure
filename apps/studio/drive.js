@@ -8,6 +8,17 @@ const force = (n) => (n >= 10000 ? (n / 1000).toFixed(1) + ' kN' : n.toFixed(2) 
 const percent = (n) => (100 * n).toFixed(1) + '%';
 const offset = (point) => (point - 1) * 12;
 
+// A particle index is local to one layout. Source numbers survive pruning,
+// free branches have unique names, and the payload moves after every append.
+export function drivePoints(take, count) {
+  const points = Array.from({ length: count }, (_, i) => {
+    const bone = take.design?.bones[i];
+    return bone?.source === -1 ? 'branch:' + bone.name : (bone?.source ?? i);
+  });
+  if (take.acting) points.push('payload');
+  return points;
+}
+
 export function jointTrace(trial, point) {
   const { frames, take, movement } = trial;
   const start = frames[0];
@@ -95,6 +106,7 @@ export function createDriveMonitor({ el, slider, download, seek, change }) {
   });
 
   let frame, trial, names, species, scale, responseMs;
+  let points = [];
   let condition = healthyDrive;
   const setScale = slider(
     'conditionControls',
@@ -180,14 +192,16 @@ export function createDriveMonitor({ el, slider, download, seek, change }) {
   }
 
   function bind(take, joints) {
-    const previous = species === take.species ? Number(joint.value) : 0;
+    const previous = species === take.species ? points[Number(joint.value)] : undefined;
+    points = drivePoints(take, joints.length);
     species = take.species;
     condition = take.physics?.condition ?? healthyDrive;
     names = joints.map((j) => j.name);
     if (take.acting) names.push(rigs[species][1] + ' grip');
     joint.replaceChildren(...names.slice(1).map((name, i) => new Option(name, i + 1)));
-    const fallback = Math.max(1, names.indexOf('Left ankle'));
-    joint.value = condition.point || (previous && previous < names.length ? previous : fallback);
+    const retained = points.indexOf(previous);
+    // All six movement frames have the left rear ankle at source 5.
+    joint.value = condition.point || (retained > 0 ? retained : Math.max(1, points.indexOf(5)));
     chooseJoint();
     responseMs = condition.responseMs;
     setResponse(responseMs);

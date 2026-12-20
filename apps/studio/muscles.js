@@ -1,8 +1,116 @@
 import { createEstimator } from './estimator.js';
+import { steps } from './core.js';
+
+// Two different scales. Command and activation share 0–100% in the upper
+// strip. Tension uses 0–peak newtons below it. Each point is an actual
+// output sample, not an interpolated estimate of an internal solver tick.
+function createTrace(el, seek) {
+  const trace = el('muscleTrace');
+  const slider = el('traceSeek');
+  const peak = el('tracePeak');
+  el('viewport').insertBefore(trace, el('hover'));
+  const roomy = matchMedia('(min-width: 1000px) and (min-height: 620px)');
+  trace.open = roomy.matches;
+  roomy.onchange = () => {
+    if (!roomy.matches) trace.open = false;
+  };
+  slider.oninput = () => seek(slider.valueAsNumber);
+  let highest = 0;
+  peak.onclick = () => seek(highest);
+  const px = (x) => Number(x.toFixed(3));
+
+  function bind(muscle, frames, index) {
+    trace.hidden = !muscle || !frames.at(-1)?.muscles?.[index];
+    if (trace.hidden) return;
+    const last = frames.length - 1;
+    const cycles = last / steps;
+    const width = 240 / cycles;
+    let ticks = 'M0 38H240M0 78H240';
+    let command = '';
+    for (let i = 0; i < cycles; i++) {
+      if (i) ticks += 'M' + px(i * width) + ' 0V80';
+      const a = px((i + muscle.onset) * width);
+      const b = px((i + muscle.release) * width);
+      command += 'M' + a + ' 38V' + px(38 - 35 * muscle.excitation) + 'H' + b + 'V38Z';
+    }
+    el('traceTicks').setAttribute('d', ticks);
+    el('traceCommand').setAttribute('d', command);
+    let max = 0;
+    highest = 0;
+    for (let i = 1; i <= last; i++) {
+      const value = frames[i].muscles[index].tension;
+      if (value > max) {
+        max = value;
+        highest = i;
+      }
+    }
+    // Sample zero is the initial state. It has no measured tick.
+    let response = 'M0 38';
+    let force = '';
+    for (let i = 1; i <= last; i++) {
+      const sample = frames[i].muscles[index];
+      const x = px((240 * i) / last);
+      response += 'L' + x + ' ' + px(38 - 35 * sample.activation);
+      force += (i === 1 ? 'M' : 'L') + x + ' ' + px(78 - 33 * (sample.tension / (max || 1)));
+    }
+    el('traceResponse').setAttribute('d', response);
+    el('traceForce').setAttribute('d', force);
+    el('traceMuscleName').textContent = muscle.name;
+    el('traceEnd').textContent = last;
+    slider.max = last;
+    peak.disabled = max === 0;
+    peak.textContent = max > 0 ? 'Peak ' + formatForce(max) + ' ↗' : 'No tension';
+  }
+
+  function update(step, sample) {
+    if (trace.hidden) return;
+    const force = sample ? formatForce(sample.tension) : 'Initial';
+    el('traceMuscleForce').textContent = force;
+    slider.value = step;
+    slider.setAttribute('aria-valuetext', 'Sample ' + step + ' · ' + force);
+    const x = px((240 * step) / slider.max);
+    el('traceCursor').setAttribute('x1', x);
+    el('traceCursor').setAttribute('x2', x);
+  }
+  return { bind, update };
+}
+
+function formatForce(value) {
+  return (value > 0 && value < 0.01 ? value.toExponential(1) : value.toFixed(2)) + ' N';
+}
+
+function showEffect(el, muscle, sample) {
+  const effect = el('muscleEffect');
+  const hint = el('muscleInterpretation');
+  if (!sample) {
+    effect.textContent = 'No force sample';
+    hint.textContent = 'Scrub a completed trial past its first frame to see the response.';
+  } else if (!sample.tension) {
+    effect.textContent = 'No pull at this sample';
+    hint.textContent = !muscle.capacity
+      ? 'Set a nonzero capacity to enable active force.'
+      : !muscle.excitation
+        ? 'Raise excitation for an active pull. The spring can still pull above slack length.'
+        : 'Scrub into the excitation window or select Peak on the graph.';
+  } else {
+    effect.textContent =
+      sample.work > 0
+        ? 'Shortening · adds energy'
+        : sample.work < 0
+          ? 'Lengthening · absorbs energy'
+          : 'Holding tension';
+    const passive =
+      sample.length > muscle.restLength &&
+      muscle.stiffness * (sample.length - muscle.restLength) + muscle.damping * sample.rate > 0;
+    hint.textContent = passive
+      ? 'The stretched passive branch contributes to this pull.'
+      : 'A longer moment arm gives more torque for the same pull.';
+  }
+}
 
 // Edit immutable take data through the same commit and history path as pose keys.
 // Only the selected slot and uncommitted form values live in this inspector.
-export function createMuscles({ el, core, take, commit, redraw, notify }) {
+export function createMuscles({ el, core, take, commit, redraw, notify, frames, pause, seek, onSelect }) {
   const fields = [
     ['muscleOnset', 'onset', 100],
     ['muscleRelease', 'release', 100],
@@ -17,17 +125,38 @@ export function createMuscles({ el, core, take, commit, redraw, notify }) {
     ['guide', 'Guide'],
     ['insertion', 'Insertion'],
   ];
-  const library = new Map();
+  const trace = createTrace(el, seek);
+  const cable = el('musclePath');
+  cable.insertAdjacentHTML(
+    'afterbegin',
+    `<defs>
+    <marker id="inwardPull" viewBox="0 0 14 8" refX="14" refY="4" markerWidth="14" markerHeight="8"
+      markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <path d="M7 0L0 4L7 8Z" fill="white"/>
+    </marker>
+  </defs>`,
+  );
   const estimator = createEstimator({ el, core, apply: (capacity) => edit({ capacity }) });
   const routes = () => take().muscles ?? [];
   let index = 0;
   let species = -1;
+  let design;
+  let library;
   let joints = [];
   const visible = () => !el('muscles').hidden;
+  const selectedIndex = () => (visible() && routes()[index] ? index : -1);
 
   function presets() {
-    if (!library.has(species)) library.set(species, core.musclePresets(species));
-    return library.get(species);
+    if (!library) {
+      try {
+        library = core.musclePresets(species);
+      } catch (error) {
+        if (!design) throw error;
+        // A valid hand-built rig can lack one of the anatomical landmarks.
+        library = [];
+      }
+    }
+    return library;
   }
 
   function replace(next, selection) {
@@ -39,7 +168,9 @@ export function createMuscles({ el, core, take, commit, redraw, notify }) {
     if (!commit(data)) {
       index = prior;
       refresh(joints);
+      return false;
     }
+    return true;
   }
 
   function edit(change, fit = false) {
@@ -62,21 +193,123 @@ export function createMuscles({ el, core, take, commit, redraw, notify }) {
       }
     }
     list[index] = muscle;
-    replace(list, index);
+    return replace(list, index);
   }
 
   function add() {
     const list = routes();
     if (list.length >= 32) return;
     const source = list[index] ?? presets()[0];
+    if (!source) return;
     const name = 'Muscle ' + (list.length + 1);
     replace([...list, { ...source, name, excitation: 0, stiffness: 0, damping: 0 }], list.length);
   }
+
+  // Keep a partly drawn route out of the project, history and worker.
+  // The second click fits the cable and submits one atomic edit.
+  const banner = el('musclePickBanner');
+  el('viewport').insertBefore(banner, el('hover'));
+  const picker = el('musclePickJoint');
+  const emptyAnchor = { joint: -1, fraction: 1 };
+  let pending;
+  function displayPicker() {
+    banner.hidden = el('musclePicker').hidden = !pending;
+    el('muscleDraw').setAttribute('aria-pressed', pending?.key === 'draw');
+    for (const [key] of anchors) el(key + 'Pick').setAttribute('aria-pressed', pending?.key === key);
+    if (!pending) return;
+    const instruction =
+      pending.key !== 'draw'
+        ? 'Pick a bone for the ' + pending.key
+        : pending.origin
+          ? '2 / 2 · ' + joints[pending.origin.joint].name + ' → pick end bone'
+          : '1 / 2 · Pick start bone';
+    banner.firstElementChild.textContent = el('musclePrompt').textContent = instruction;
+    picker.value = '';
+  }
+
+  function cancelPick() {
+    if (!pending) return false;
+    pending = undefined;
+    displayPicker();
+    redraw();
+    return true;
+  }
+
+  function startPick(key) {
+    if (pending?.key === key) return cancelPick();
+    pause();
+    pending = { key, take: take(), index };
+    displayPicker();
+    redraw();
+    if (matchMedia('(max-width: 680px)').matches) el('viewport').scrollIntoView({ block: 'nearest' });
+  }
+
+  function attach(key, joint) {
+    const previous = routes()[index]?.[key];
+    if (!previous) return false;
+    const fraction = joint < 0 ? 1 : previous.joint < 0 ? 0.5 : previous.fraction;
+    return edit({ [key]: { joint, fraction } }, true);
+  }
+
+  function pick(joint) {
+    if (!pending || !visible()) return false;
+    if (!Number.isInteger(joint) || joint <= 0 || joint >= joints.length) {
+      notify('Pick a bone with a parent. The root has no segment.');
+      return true;
+    }
+    if (pending.key !== 'draw') {
+      attach(pending.key, joint);
+    } else if (!pending.origin) {
+      pending.origin = { joint, fraction: 0.5 };
+      displayPicker();
+      redraw();
+    } else {
+      const origin = pending.origin;
+      const insertion = { joint, fraction: 0.5 };
+      const muscle = {
+        name: 'Pull ' + (routes().length + 1),
+        origin,
+        insertion,
+        guide: emptyAnchor,
+        capacity: 10,
+        excitation: 0,
+        activationTime: 0.04,
+        onset: 0,
+        release: 1,
+        stiffness: 0,
+        damping: 0,
+      };
+      try {
+        muscle.restLength = core.fitMuscle(species, muscle);
+      } catch (error) {
+        notify(error.message);
+        picker.value = '';
+        return true;
+      }
+      replace([...routes(), muscle], routes().length);
+    }
+    return true;
+  }
+
+  picker.onchange = () => pick(Number(picker.value));
+  el('muscleDraw').onclick = () => startPick('draw');
+  el('muscleCancel').onclick = el('muscleStopPick').onclick = cancelPick;
 
   function percent() {
     const input = el('excitation');
     input.style.setProperty('--value', input.value + '%');
     el('excitationValue').textContent = input.value + '%';
+    const muscle = routes()[index];
+    const pct = (v) => Number((100 * v).toFixed(2)) + '%';
+    el('muscleWindow').textContent =
+      input.valueAsNumber !== Math.round(muscle.excitation * 100)
+        ? 'Release to rerun the simulation'
+        : pct(muscle.onset) +
+          ' – ' +
+          pct(muscle.release) +
+          ' of each cycle · ' +
+          formatForce(muscle.capacity) +
+          ' capacity';
   }
 
   function number(input, update) {
@@ -97,6 +330,13 @@ export function createMuscles({ el, core, take, commit, redraw, notify }) {
     const caption = document.createElement('label');
     caption.htmlFor = key + 'Joint';
     caption.textContent = label;
+    const pick = document.createElement('button');
+    pick.type = 'button';
+    pick.id = key + 'Pick';
+    pick.textContent = 'Pick';
+    pick.title = 'Pick ' + key + ' bone in viewport';
+    pick.setAttribute('aria-label', pick.title);
+    pick.onclick = () => startPick(key);
     const select = document.createElement('select');
     select.id = caption.htmlFor;
     const position = document.createElement('input');
@@ -109,14 +349,9 @@ export function createMuscles({ el, core, take, commit, redraw, notify }) {
       required: true,
     });
     position.setAttribute('aria-label', label + ' position in percent');
-    group.append(caption, select, position);
+    group.append(caption, pick, select, position);
     el('anchorControls').append(group);
-    select.onchange = () => {
-      const joint = Number(select.value);
-      const previous = routes()[index][key];
-      const fraction = joint < 0 ? 1 : previous.joint < 0 ? 0.5 : previous.fraction;
-      edit({ [key]: { joint, fraction } }, true);
-    };
+    select.onchange = () => attach(key, Number(select.value));
     number(position, (n) => edit({ [key]: { ...routes()[index][key], fraction: n / 100 } }, true));
   }
 
@@ -131,18 +366,26 @@ export function createMuscles({ el, core, take, commit, redraw, notify }) {
     index = Number(event.target.value);
     refresh(joints);
     redraw();
+    onSelect?.();
   };
-  el('muscleNew').onclick = el('muscleAdd').onclick = add;
+  el('muscleNew').onclick = () => {
+    const source = presets()[0];
+    if (!source || routes().length) return;
+    replace([{ ...source, name: 'Knee pulse', excitation: 0.35, onset: 0.2, release: 0.5 }], 0);
+  };
+  el('muscleNeutral').onclick = el('muscleAdd').onclick = add;
   el('muscleRemove').onclick = () =>
     replace(
       routes().filter((_, i) => i !== index),
       index,
     );
   el('loadAnatomy').onclick = () => {
-    replace(estimator.profile(species).muscles, 0);
-    el('estimator').open = true;
+    const profile = estimator.profile(species);
+    if (profile && replace(profile.muscles, 0)) el('estimator').open = true;
   };
-  el('musclePresets').onclick = el('muscleReset').onclick = () => replace(presets(), 0);
+  el('musclePresets').onclick = el('muscleReset').onclick = () => {
+    if (presets().length) replace(presets(), 0);
+  };
   el('muscleClear').onclick = () => replace([], 0);
   el('muscleFit').onclick = () => edit({}, true);
   el('muscleName').onchange = (event) => {
@@ -160,15 +403,26 @@ export function createMuscles({ el, core, take, commit, redraw, notify }) {
 
   function refresh(skeleton) {
     joints = skeleton;
-    if (species !== take().species) {
+    if (species !== take().species || design !== core.activeDesign) {
       species = take().species;
+      design = core.activeDesign;
+      library = undefined;
       index = 0;
+      const choices = () => joints.slice(1).map((j, i) => new Option(j.name, i + 1));
+      const placeholder = new Option('Choose a bone…', '');
+      placeholder.disabled = true;
+      picker.replaceChildren(placeholder, ...choices());
       for (const [key] of anchors) {
-        const options = joints.slice(1).map((j, i) => new Option(j.name, i + 1));
+        const options = choices();
         if (key === 'guide') options.unshift(new Option('No guide', -1));
         el(key + 'Joint').replaceChildren(...options);
       }
     }
+    if (pending && (!visible() || pending.take !== take() || pending.index !== index)) pending = undefined;
+    displayPicker();
+    const list = routes();
+    index = Math.min(index, Math.max(list.length - 1, 0));
+    trace.bind(visible() && list[index], frames(), index);
     if (!visible()) return;
     const drive = take().physics;
     const mode = drive?.muscleOnly
@@ -177,20 +431,27 @@ export function createMuscles({ el, core, take, commit, redraw, notify }) {
         ? 'Motors'
         : 'Motors + stance guide';
     el('muscleMode').textContent = 'Active drive · ' + mode;
-    const list = routes();
     el('muscleEmpty').hidden = list.length > 0;
     el('muscleEditor').hidden = !list.length;
-    if (!list.length) {
-      el('musclePresets').textContent = 'Load ' + presets().length + ' presets';
-      return;
-    }
-    index = Math.min(index, list.length - 1);
+    el('muscleDraw').disabled = list.length >= 32;
+    const count = presets().length;
+    el('musclePresets').hidden = !!list.length || !count;
+    el('musclePresets').textContent = 'Load ' + count + ' presets';
+    el('muscleReset').hidden = !count;
+    el('muscleNeutral').hidden = !count;
+    el('loadAnatomy').hidden = !estimator.profile(species)?.muscles.length;
+    el('muscleNew').closest('.muscleIntro').hidden = !count;
+    if (!list.length) return;
     const m = list[index];
     estimator.bind(species, m);
     el('muscleChoice').replaceChildren(...list.map((item, i) => new Option(i + 1 + ' · ' + item.name, i)));
     el('muscleChoice').value = index;
     el('muscleAdd').disabled = list.length >= 32;
     el('muscleName').value = m.name;
+    el('muscleRoute').textContent = anchors
+      .map(([key]) => joints[m[key].joint]?.name)
+      .filter(Boolean)
+      .join(' → ');
     el('excitation').value = m.excitation * 100;
     percent();
     for (const [key] of anchors) {
@@ -203,21 +464,45 @@ export function createMuscles({ el, core, take, commit, redraw, notify }) {
       el(id).value = Number((m[field] * multiplier).toPrecision(8));
   }
 
-  function show(frame) {
+  function show(frame, step) {
+    if (pending?.origin) {
+      cable.removeAttribute('data-pulling');
+      return { origin: pending.origin, guide: emptyAnchor, insertion: emptyAnchor };
+    }
     if (!visible() || !routes()[index]) return null;
+    const muscle = routes()[index];
     const sample = frame.muscles?.[index];
     const valid = sample?.length > 0;
-    el('muscleTension').textContent = valid ? sample.tension.toFixed(2) + ' N' : '—';
+    const force = valid ? sample.tension : 0;
+    const fraction = force ? Math.min(1, force / (muscle.capacity || force)) : 0;
+    cable.style.setProperty('--pull-width', (2.5 + 5 * fraction).toFixed(2));
+    cable.toggleAttribute('data-pulling', force > 0);
+    trace.update(step, valid ? sample : null);
+    showEffect(el, muscle, valid ? sample : null);
+    el('muscleTension').textContent = valid ? formatForce(sample.tension) : '—';
     el('muscleActivation').textContent = valid ? (100 * sample.activation).toFixed(1) + '%' : '—';
     el('muscleLength').textContent = valid ? (1000 * sample.length).toFixed(1) + ' mm' : '—';
     el('muscleRate').textContent = valid ? sample.rate.toFixed(3) + ' m/s' : '—';
     el('muscleLever').textContent = valid ? (1000 * sample.momentArm).toFixed(1) + ' mm' : '—';
+    el('muscleTorque').textContent = valid
+      ? (sample.tension * sample.momentArm).toPrecision(3) + ' N·m'
+      : '—';
     el('muscleWork').textContent = valid ? sample.work.toPrecision(3) + ' J' : '—';
     el('muscleLimited').hidden = !valid || !(frame.muscleScale < 1);
     if (!el('muscleLimited').hidden)
-      el('muscleLimited').textContent = 'Pull limited to ' + (frame.muscleScale * 100).toFixed(1) + '%';
-    return routes()[index];
+      el('muscleLimited').textContent =
+        'All custom pulls limited to ' + (frame.muscleScale * 100).toFixed(1) + '%';
+    return muscle;
   }
 
-  return { refresh, show, toggle, importProfile: (routes) => replace(routes, 0) };
+  return {
+    refresh,
+    show,
+    toggle,
+    selectedIndex,
+    pick,
+    cancelPick,
+    picking: () => !!pending,
+    importProfile: (routes) => replace(routes, 0),
+  };
 }
