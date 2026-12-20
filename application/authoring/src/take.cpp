@@ -1,4 +1,5 @@
 #include <af/take.hpp>
+#include <af/motion_math.hpp>
 #include <af/motion.hpp>
 #include <af/ik.hpp>
 
@@ -26,9 +27,9 @@ Rotation operator*(Rotation a, Rotation b) noexcept {
 Rotation rotation(Vec3 degrees) noexcept {
     constexpr double half = std::numbers::pi / 360;
     const auto a = degrees * half;
-    return Rotation{{0, 0, std::sin(a.z)}, std::cos(a.z)} *
-           Rotation{{0, std::sin(a.y), 0}, std::cos(a.y)} *
-           Rotation{{std::sin(a.x), 0, 0}, std::cos(a.x)};
+    return Rotation{{0, 0, motion_math::sine(a.z)}, motion_math::cosine(a.z)} *
+           Rotation{{0, motion_math::sine(a.y), 0}, motion_math::cosine(a.y)} *
+           Rotation{{motion_math::sine(a.x), 0, 0}, motion_math::cosine(a.x)};
 }
 // All built-in legs are mount -> bend -> ankle -> pad -> toe. Preserve
 // the original swing as well as stance so the two meet without a snap.

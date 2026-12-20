@@ -1,4 +1,5 @@
 #include <af/motion.hpp>
+#include <af/motion_math.hpp>
 #include <af/ik.hpp>
 
 #include <algorithm>
@@ -43,8 +44,8 @@ struct Skeleton {
 
 // Elevation is an angle above horizontal. Positive yaw turns toward +Y.
 Vec3 aim(double elevation, double yaw = 0) noexcept {
-    const double horizontal = std::cos(elevation);
-    return {horizontal * std::cos(yaw), horizontal * std::sin(yaw), std::sin(elevation)};
+    const double horizontal = motion_math::cosine(elevation);
+    return {horizontal * motion_math::cosine(yaw), horizontal * motion_math::sine(yaw), motion_math::sine(elevation)};
 }
 
 double ease(double t) noexcept {
@@ -147,13 +148,13 @@ void placeLeg(Skeleton& rig, const Motion& m, const Side& side, Node mount,
     }
     const bool planted = t <= walk.duty;
     const double swing = planted ? 0 : (t - walk.duty) / (1 - walk.duty);
-    const double lift = std::sin(.5 * turn * swing);
+    const double lift = motion_math::sine(.5 * turn * swing);
     const double height = leg.clearance * m.control.lift * lift * lift;
     const double shift = rig.pose.travel * (.5 * walk.duty - t + ease(swing));
-    const Vec3 pad{center + leg.ankleHeight * std::sin(leg.rake) + shift,
+    const Vec3 pad{center + leg.ankleHeight * motion_math::sine(leg.rake) + shift,
                    side.sign * leg.track, height};
     const double rake = leg.rake + .19 * lift * lift;
-    const Vec3 ankle = pad + Vec3{-std::sin(rake), 0, std::cos(rake)} * leg.ankleHeight;
+    const Vec3 ankle = pad + Vec3{-motion_math::sine(rake), 0, motion_math::cosine(rake)} * leg.ankleHeight;
 
     // Crocodilian limbs splay laterally. In upright animals the elbow
     // folds backward and the knee folds forward, close to the XZ plane.
@@ -181,18 +182,18 @@ Body torso(Skeleton& rig, const Motion& m) noexcept {
     const bool upright = m.control.species == Species::human;
     const bool dino = m.control.species == Species::dinosaur;
     const bool croc = m.control.species == Species::crocodile;
-    const double rearX = upright ? 0 : (dino ? -.19 : -.5 * walk.backLength * std::cos(walk.slope));
-    const double frontX = rearX + walk.backLength * std::cos(walk.slope);
-    const double sway = walk.sway * std::cos(m.angle);
+    const double rearX = upright ? 0 : (dino ? -.19 : -.5 * walk.backLength * motion_math::cosine(walk.slope));
+    const double frontX = rearX + walk.backLength * motion_math::cosine(walk.slope);
+    const double sway = walk.sway * motion_math::cosine(m.angle);
     // Lengthening a human step lowers the pelvis slightly to leave knee
     // extension in reserve as the trailing ankle begins to lift.
     const double crouch = upright ? .018 * ease((m.control.stride - 1) / .2) : 0;
-    const double drop = walk.bounce * (std::cos(2 * m.angle) - .5 * m.accent) - crouch;
+    const double drop = walk.bounce * (motion_math::cosine(2 * m.angle) - .5 * m.accent) - crouch;
     const Node pelvis = rig.add("Pelvis", {}, {rearX, sway, walk.height + drop}, walk.halfWidth * .68);
 
     const double lean = upright ? -.115 * m.accent : (dino ? .089 * m.accent : 0);
-    const double pitch = walk.slope + lean + .012 * std::sin(2 * m.angle);
-    const double twist = (croc ? .072 : .022) * std::sin(m.angle);
+    const double pitch = walk.slope + lean + .012 * motion_math::sine(2 * m.angle);
+    const double twist = (croc ? .072 : .022) * motion_math::sine(m.angle);
     const Node spine = rig.add("Spine", pelvis, aim(pitch, twist) * (.43 * walk.backLength),
                               walk.halfWidth * .76);
     const Node chest = rig.add("Chest", spine, aim(pitch, -twist * .35) * (.57 * walk.backLength),
@@ -205,13 +206,13 @@ void limbs(Skeleton& rig, const Motion& m, const Body& body) noexcept {
     const bool dino = m.control.species == Species::dinosaur;
     for (const auto& side : sides) {
         const double s = side.sign;
-        const double twist = .113 * std::sin(m.angle);
-        const Vec3 hipAxis{-std::sin(twist), std::cos(twist), 0};
+        const double twist = .113 * motion_math::sine(m.angle);
+        const Vec3 hipAxis{-motion_math::sine(twist), motion_math::cosine(twist), 0};
         const Node hip = rig.add(side.hip, body.pelvis, hipAxis * (s * m.walk.halfWidth),
                                  m.walk.rear.radius);
         placeLeg(rig, m, side, hip, body.rearX, false);
         const double turnAngle = upright ? twist - .32 * m.accent : twist;
-        const Vec3 shoulderAxis{std::sin(turnAngle), std::cos(turnAngle), 0};
+        const Vec3 shoulderAxis{motion_math::sine(turnAngle), motion_math::cosine(turnAngle), 0};
         const double width = upright ? .206 : m.walk.halfWidth;
         const Node shoulder = rig.add(side.shoulder, body.chest, shoulderAxis * (s * width),
                                       width * .27);
@@ -223,7 +224,7 @@ void limbs(Skeleton& rig, const Motion& m, const Body& body) noexcept {
         // A carried object fixes the acting arm's base posture; the free
         // arm continues to swing in opposition to its leg.
         const bool holding = s < 0 && m.control.acting;
-        const double pendulum = s * std::sin(m.angle) * m.control.stride;
+        const double pendulum = s * motion_math::sine(m.angle) * m.control.stride;
         double upper = -.25 * turn + .36 * pendulum;
         double lower = upper + .41 + .13 * pendulum;
         if (dino) {
@@ -259,9 +260,9 @@ void tail(Skeleton& rig, const Motion& m, Node pelvis, Tail style) noexcept {
     for (std::size_t i = 0; i < names.size(); ++i) {
         const double u = static_cast<double>(i) / (names.size() - 1);
         const double lag = m.angle - 3.7 * u;
-        const double yaw = .5 * turn + style.wave * std::sin(lag) * (.55 + u);
+        const double yaw = .5 * turn + style.wave * motion_math::sine(lag) * (.55 + u);
         const double elevation = style.base + (style.tip - style.base) * u +
-                                 .055 * std::sin(lag - .4) - .09 * m.accent * (1 - u);
+                                 .055 * motion_math::sine(lag - .4) - .09 * m.accent * (1 - u);
         joint = rig.add(names[i], joint, aim(elevation, yaw) * (style.length / names.size()),
                         style.radius * (1 - .78 * u));
     }
@@ -270,11 +271,11 @@ void tail(Skeleton& rig, const Motion& m, Node pelvis, Tail style) noexcept {
 void humanHead(Skeleton& rig, const Motion& m, Node chest) noexcept {
     const Node neck = rig.add("Neck", chest, aim(1.51 - .13 * m.accent) * .114, .057);
     const Node head = rig.add("Head", neck, aim(1.48) * .143, .101);
-    rig.add("Face", head, aim(-.105 - .13 * m.accent, .055 * std::sin(m.angle)) * .102, .039);
+    rig.add("Face", head, aim(-.105 - .13 * m.accent, .055 * motion_math::sine(m.angle)) * .102, .039);
 }
 
 void dinosaurHead(Skeleton& rig, const Motion& m, Node chest) noexcept {
-    const double tilt = .19 * m.accent + .037 * std::cos(2 * m.angle);
+    const double tilt = .19 * m.accent + .037 * motion_math::cosine(2 * m.angle);
     const Node neck = rig.add("Neck", chest, aim(.97 - tilt) * .322, .146);
     const Node head = rig.add("Head", neck, aim(.42 - tilt) * .281, .183);
     rig.add("Snout", head, aim(-.26 - tilt) * .471, .136);
@@ -284,9 +285,9 @@ void dinosaurHead(Skeleton& rig, const Motion& m, Node chest) noexcept {
 
 void crocodileHead(Skeleton& rig, const Motion& m, Node chest) noexcept {
     // A short, sideways shake travels from the neck to the snout.
-    const double shake = .59 * m.effort * std::sin(2 * turn * m.phase) *
+    const double shake = .59 * m.effort * motion_math::sine(2 * turn * m.phase) *
                          pulse(m.phase, .04, .48, .93);
-    const double yaw = shake - .08 * std::sin(m.angle);
+    const double yaw = shake - .08 * motion_math::sine(m.angle);
     const double lift = .135 * m.accent;
     const Node neck = rig.add("Neck", chest, aim(.148 + lift, yaw * .63) * .189, .121);
     const Node head = rig.add("Head", neck, aim(.106 + lift, yaw) * .178, .134);
@@ -304,7 +305,7 @@ void cheetahHead(Skeleton& rig, const Motion& m, Node chest) noexcept {
     const double lift = .56 * m.accent - .45 * m.effort * dip;
     const Node neck = rig.add("Neck", chest, aim(.55 + lift) * .199, .073);
     const Node head = rig.add("Head", neck, aim(.33 + lift) * .154, .107);
-    const double pitch = -.31 + lift + .045 * std::cos(2 * m.angle);
+    const double pitch = -.31 + lift + .045 * motion_math::cosine(2 * m.angle);
     rig.add("Snout", head, aim(pitch) * .148, .056);
     for (const auto& side : sides) {
         rig.add(side.ear, head, {-.016, side.sign * .075, .103}, .028);
@@ -317,7 +318,7 @@ void cheetahHead(Skeleton& rig, const Motion& m, Node chest) noexcept {
 
 void giraffeHead(Skeleton& rig, const Motion& m, Node chest) noexcept {
     const double pull = m.effort * pulse(m.phase, .39, .64, .99);
-    const double tilt = -.39 * m.accent + .19 * pull + .016 * std::sin(2 * m.angle);
+    const double tilt = -.39 * m.accent + .19 * pull + .016 * motion_math::sine(2 * m.angle);
     const Node base = rig.add("Neck base", chest, aim(1.06 + tilt) * .651, .189);
     const Node neck = rig.add("Neck", base, aim(1.18 + tilt) * .61, .146);
     const Node head = rig.add("Head", neck, aim(1.06 + tilt) * .573, .132);
@@ -336,7 +337,7 @@ void elephantHead(Skeleton& rig, const Motion& m, Node chest) noexcept {
     const Node neck = rig.add("Neck", chest, aim(.39 + .08 * m.accent) * .408, .313);
     const Node head = rig.add("Head", neck, aim(.19 + .18 * m.accent) * .531, .531);
     for (const auto& side : sides) {
-        const double yaw = (1.79 + .19 * std::cos(m.angle)) * side.sign;
+        const double yaw = (1.79 + .19 * motion_math::cosine(m.angle)) * side.sign;
         rig.add(side.ear, head, aim(-.34, yaw) * .734, .243);
         const Node tusk = rig.add(side.tusk, head, {.325, side.sign * .225, -.436}, .083);
         rig.add(side.tuskTip, tusk, aim(.136, .19 * side.sign) * .586, .057);
@@ -349,7 +350,7 @@ void elephantHead(Skeleton& rig, const Motion& m, Node chest) noexcept {
     for (std::size_t i = 0; i < names.size(); ++i) {
         const double u = static_cast<double>(i) / (names.size() - 1);
         const double curl = m.effort * pulse(m.phase, .05 + .13 * u, .39 + .15 * u, 1);
-        const double swing = .108 * std::sin(m.angle - 1.6 * u);
+        const double swing = .108 * motion_math::sine(m.angle - 1.6 * u);
         const Vec3 axis = aim(bend[i] + (.21 + .88 * u) * curl, swing);
         joint = rig.add(names[i], joint, axis * .246, .171 - .081 * u);
     }

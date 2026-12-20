@@ -1,4 +1,5 @@
 #include <af/anatomy.hpp>
+#include <af/motion_math.hpp>
 #include <cmath>
 #include <numbers>
 
@@ -53,7 +54,7 @@ bool estimateMuscle(MuscleArchitecture a, MuscleEstimate& out) noexcept {
         return false;
     constexpr double density = 1060; // kg/m³
     const double area = a.massKg / (density * a.fibreM);
-    const double force = area * a.stressPa * std::cos(a.pennationDeg * std::numbers::pi / 180);
+    const double force = area * a.stressPa * motion_math::cosine(a.pennationDeg * std::numbers::pi / 180);
     if (!(force > 0 && force <= max_muscle_capacity)) return false;
     out = {area, force};
     return true;

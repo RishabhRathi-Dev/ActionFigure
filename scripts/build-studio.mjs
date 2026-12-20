@@ -25,6 +25,7 @@ execFileSync(
     '-Wpedantic',
     '-Werror',
     '-O3',
+    '-ffp-contract=off',
     '-fno-exceptions',
     // A browser reactor has no stderr. A fatal libc++ failure traps in the worker.
     '-D_LIBCPP_VERBOSE_ABORT(...)=__builtin_trap()',

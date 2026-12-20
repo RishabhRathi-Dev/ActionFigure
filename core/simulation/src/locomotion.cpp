@@ -1,4 +1,5 @@
 #include "mechanics.hpp"
+#include <af/motion_math.hpp>
 
 #include <algorithm>
 
@@ -55,7 +56,7 @@ bool recruit(const BodyModel& model, const BodyState& state, PointVectors& reque
     const auto& condition = settings.condition;
     const double tau = condition.responseMs * .001;
     const double limit = settings.capacity * (8 * 9.81) * (model.totalMass - model.propMass);
-    const double response = -std::expm1(-dt / tau);
+    const double response = motion_math::response(dt / tau);
     const double retained = response * tau / dt;
     // Ignore roundoff in the transverse projection when reporting a
     // bound on a disabled channel. Never change applied tension here.

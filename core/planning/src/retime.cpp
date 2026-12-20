@@ -1,4 +1,5 @@
 #include <af/retime.hpp>
+#include <af/motion_math.hpp>
 #include <af/ik.hpp>
 
 #include <algorithm>
@@ -21,7 +22,7 @@ double advance(double u) noexcept {
 
 double lift(double u) noexcept {
     if (u <= 0 || u >= 1) return 0;
-    const double sine = std::sin(std::numbers::pi * u);
+    const double sine = motion_math::sine(std::numbers::pi * u);
     return sine * sine;
 }
 
@@ -47,7 +48,7 @@ bool refit(const BodyModel& model, const Pose& pose, double phase, Edit& edit) n
     edit.planted = height == 0;
     edit.toe = edit.sole + (joints[i+1].position - pad);
     const double rotation = .19 * (height - lift(before));
-    const double c = std::cos(rotation), s = std::sin(rotation);
+    const double c = motion_math::cosine(rotation), s = motion_math::sine(rotation);
     const auto r = joints[i-1].position - pad;
     edit.ankle = edit.sole + Vec3{c*r.x - s*r.z, r.y, s*r.x + c*r.z};
     const auto root = joints[i-3].position;

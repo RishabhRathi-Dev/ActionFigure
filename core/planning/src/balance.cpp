@@ -1,4 +1,5 @@
 #include <af/balance.hpp>
+#include <af/motion_math.hpp>
 #include <af/ik.hpp>
 #include <af/motion.hpp>
 #include <af/retime.hpp>
@@ -59,28 +60,28 @@ struct Stance {
     double stepOffset{}, drop{};
 
     static Vec3 turn(Vec3 r, double angle) noexcept {
-        return {std::cos(angle)*r.x - std::sin(angle)*r.y, std::cos(angle)*r.y + std::sin(angle)*r.x, r.z};
+        return {motion_math::cosine(angle)*r.x - motion_math::sine(angle)*r.y, motion_math::cosine(angle)*r.y + motion_math::sine(angle)*r.x, r.z};
     }
 
     // Level the neutral forefoot without deleting a keyed heading or
     // pitch change. Fade the levelling rotation near the vertical,
     // where even a tiny edit can reverse the horizontal heading.
     static bool toeTarget(Vec3 authored, double rest, Vec3& offset) noexcept {
-        const auto c = std::cos(walkToeElevation);
-        const auto s = std::sin(walkToeElevation);
+        const auto c = motion_math::cosine(walkToeElevation);
+        const auto s = motion_math::sine(walkToeElevation);
         if (length(authored - Vec3{rest*c, 0, rest*s}) < 1e-12) {
             offset = {rest, 0, 0};
             return true;
         }
-        const auto horizontal = std::hypot(authored.x, authored.y);
+        const auto horizontal = length({authored.x, authored.y, 0});
         if (horizontal <= 1e-12 * rest) {
             offset = authored;
             return true;
         }
         const auto u = std::min(1., horizontal / (2 * s * rest));
         const auto correction = walkToeElevation * u*u * (3 - 2*u);
-        const auto cosine = std::cos(correction);
-        const auto sine = std::sin(correction);
+        const auto cosine = motion_math::cosine(correction);
+        const auto sine = motion_math::sine(correction);
         const auto scale = (horizontal*cosine + authored.z*sine) / horizontal;
         const auto height = authored.z*cosine - horizontal*sine;
         offset = {authored.x*scale, authored.y*scale, std::abs(height) < 1e-12 ? 0 : height};
@@ -90,10 +91,10 @@ struct Stance {
     Vec3 ankle(const Pose& original, std::size_t foot) const noexcept {
         const Vec3 pad = original.joints[foot].position;
         auto r = original.joints[foot-1].position - pad;
-        const double angle = std::asin(std::clamp(-stepOffset / length(r), -.95, .95));
+        const double s = std::clamp(-stepOffset / length(r), -.95, .95);
+        const double c = std::sqrt(1 - s*s);
         return pad + Vec3{stepOffset, 0, 0} +
-               Vec3{r.x*std::cos(angle) + r.z*std::sin(angle), r.y,
-                    r.z*std::cos(angle) - r.x*std::sin(angle)};
+               Vec3{r.x*c + r.z*s, r.y, r.z*c - r.x*s};
     }
 
     bool refit(const BodyModel& model, std::span<const Pose> world, std::vector<Sample>& cycle,

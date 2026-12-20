@@ -1,4 +1,5 @@
 #include <af/muscle.hpp>
+#include <af/motion_math.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -77,7 +78,7 @@ struct Activation {
 // to drive the whole tick nearly doubles a first impulse. The series avoids
 // cancellation in the mean for short intervals, including near a window edge.
 Activation hold(double old, double command, double interval) noexcept {
-    const double blend = -std::expm1(-interval);
+    const double blend = motion_math::response(interval);
     const double meanBlend = interval < 1e-4
         ? interval * (.5 - interval * (1.0 / 6 - interval / 24))
         : 1 - blend / interval;
