@@ -1,4 +1,5 @@
 #include <af/motion.hpp>
+#include "support_mass.hpp"
 #include <af/body.hpp>
 #include <af/motion_math.hpp>
 #include <af/ik.hpp>
@@ -397,7 +398,8 @@ bool sample(const Controls& controls, Pose& out) noexcept {
                                                           : pulse(phase, .03, .47, .96);
     const Motion motion{controls, walk, phase, turn * (phase - .5 * walk.duty), effort, effort * beat};
     Skeleton rig;
-    rig.pose.travel = walk.travel * controls.stride;
+    const auto mass = planning_detail::supportMass(controls.species, controls.design);
+    rig.pose.travel = walk.travel * controls.stride * mass.stride;
     rig.pose.duration = walk.seconds;
     const Body body = torso(rig, motion);
     limbs(rig, motion, body);

@@ -1,5 +1,6 @@
 #include <af/jump.hpp>
 #include "jump_detail.hpp"
+#include "support_mass.hpp"
 
 #include <af/ik.hpp>
 #include <af/motion.hpp>
@@ -174,7 +175,13 @@ bool jumpTarget(const Controls& controls, const PhysicsSettings& settings, Pose&
     const Path path = trajectory(controls.phase, style.apex * controls.lift * model.size);
     const bool leap = settings.movement == Movement::leap;
     pose.duration = path.duration;
-    pose.travel = leap ? style.travel * controls.stride * model.size : 0;
+    // Keep the full turn and ballistic height. With heavy legs, leave
+    // fore-aft reserve to brake over two short soles or to keep a four-
+    // foot landing in reach even at the largest stride setting (1.2).
+    // Report the effective distance to launch planning, preview and export.
+    const auto mass = planning_detail::supportMass(controls.species, controls.design);
+    const auto reserve = stance.count == 2 ? mass.stride : 1 / (1 + .2 * mass.blend);
+    pose.travel = leap ? style.travel * controls.stride * model.size * mass.stride * reserve : 0;
     const double angle = leap ? jump_detail::turn : 0;
     const Yaw bodyYaw{angle * path.progress}, padYaw{angle * path.padProgress};
     const Vec3 origin = centre(model, pose);

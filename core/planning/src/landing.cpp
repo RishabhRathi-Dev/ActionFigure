@@ -2,6 +2,7 @@
 #include <af/ik.hpp>
 #include <af/support.hpp>
 #include "jump_detail.hpp"
+#include "support_mass.hpp"
 
 #include <algorithm>
 #include <array>
@@ -121,6 +122,7 @@ struct Stance {
     std::array<std::size_t, 8> site{};
     std::size_t count{};
     bool compactTurn{};
+    double soleCenter{.5};
 
     // Rotate about the authored COM, keeping the planted feet still.
     // Connecting the knees again also updates the true mass distribution.
@@ -187,7 +189,7 @@ struct Stance {
                     const auto turn = yaw / jump_detail::turn;
                     const double offset = compactTurn ? .10 : .20;
                     const double shift = path.front().origin.x - start.joints[i].position.x -
-                        .5*reach + (leap ? (2*turn-1)*reach*offset : 0);
+                        soleCenter*reach + (leap ? (2*turn-1)*reach*offset : 0);
                     for (auto k = i-1; k <= i+1; ++k) x[k] = x[k] + forward*shift;
                 }
             }
@@ -352,10 +354,11 @@ bool balanceJump(const BodyModel& model, double dt, double gravity, std::span<Po
         }
         compactTurn = wrists < 2;
     }
-    const auto solve = [&](double crouch, bool compact = false) {
+    const auto solve = [&](double crouch, bool compact = false, double soleCenter = .5) {
         path.assign(world.size(), Sample{});
         Stance stance;
         stance.compactTurn = compact;
+        stance.soleCenter = soleCenter;
         if (!stance.prepare(model, world, path, weight, crouch * model.size) ||
             !plan(model, stance, path, {0,0,weight}, dt)) return false;
         for (const auto& s : path)
@@ -363,9 +366,21 @@ bool balanceJump(const BodyModel& model, double dt, double gravity, std::span<Po
                 if (!finite(s.x[i]) || s.x[i].z < -1e-8) return false;
         return true;
     };
+    // Recentring a heavy sole shifts the actual COM along with it. Bias
+    // placement toward the toe and leave knee reserve to absorb the
+    // resulting pitch in a human. A low, splayed crocodile needs a much
+    // smaller reserve to make room for its turning landing.
+    const auto mass = planning_detail::supportMass(model.species, world.front().design);
+    bool solved = false;
+    if (model.species == Species::human && (compactTurn || mass.blend > 0)) {
+        const auto base = turningHuman ? .07 : 0.;
+        const auto crouch = compactTurn ? .15 : base + (.15 - base) * mass.blend;
+        solved = solve(crouch, compactTurn, .5 + .5 * mass.blend);
+    } else if (model.species == Species::crocodile && world.front().travel > 0 && mass.blend > 0) {
+        solved = solve(.03 * mass.blend);
+    }
     // A shortened leg or a low attachment can make a deep crouch
     // unreachable. Retain both ordinary fits as fallbacks for custom rigs.
-    bool solved = compactTurn && solve(.15, true);
     if (!solved) solved = solve(turningHuman ? .07 : 0);
     if (!solved && turningHuman && model.custom) solved = solve(.11);
     if (!solved) return false;

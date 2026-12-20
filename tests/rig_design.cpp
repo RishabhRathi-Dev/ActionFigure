@@ -7,6 +7,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 
 namespace {
@@ -104,6 +105,45 @@ void longestLink(Species species) {
     require(!compileBody(species, pose, 1, model), "link over ten metres");
 }
 
+void checkHeavyMotion(const Controls& controls, PhysicsSettings settings, Movement movement) {
+    settings.movement = movement;
+    const bool walking = movement == Movement::walk;
+    const int cycles = walking ? 5 : 1;
+    PhysicsClip clip;
+    require(simulate(controls, settings, clip, {}, 1, nullptr, cycles), "heavy feet simulation");
+    require(clip.frames.size() == static_cast<std::size_t>(120 * cycles + 1), "heavy feet frames");
+    double kg = 0;
+    for (const auto& bone : controls.design->bones) kg += bone.mass;
+    require(std::abs(clip.mass - clip.propMass - kg) < 1e-8 &&
+            (clip.propMass > 0) == controls.acting, "heavy feet mass or payload changed");
+    for (const auto& f : clip.frames) {
+        require(f.pose.design == controls.design && f.pose.travel == clip.travel,
+                "heavy feet lost design or travel");
+        require(f.assistForce == 0 && f.motorWork == 0 && f.maxStretch < 1e-7,
+                "heavy feet guide, motor or stretched link");
+        require(f.trackingError < .05 && f.slip < .05, "heavy feet drift or skid");
+        if (walking && &f != &clip.frames.front()) require(f.contacts > 0, "heavy walk lost support");
+    }
+    const auto& first = clip.frames.front();
+    const auto& last = clip.frames.back();
+    require(last.contacts > 0, "heavy feet finish unsupported");
+    if (!walking) require(clip.frames[60].contacts == 0, "heavy feet never left ground");
+    if (movement == Movement::jump) return;
+    Pose planned;
+    require(walking ? sample(controls, planned) : jumpTarget(controls, settings, planned),
+            "heavy feet travel planning");
+    require(clip.travel == cycles * planned.travel && planned.travel > .05 &&
+            std::abs(last.com.x - first.com.x - clip.travel) < .03, "heavy feet forward travel");
+    if (movement == Movement::leap) {
+        const auto heading = [](const Pose& pose) {
+            const auto hip = pose.joints[3].position - pose.joints[0].position;
+            return std::atan2(-hip.x, hip.y);
+        };
+        const auto degrees = (heading(last.pose) - heading(first.pose)) * 180 / std::numbers::pi;
+        require(std::abs(degrees - 20) < .5, "heavy feet incomplete turn");
+    }
+}
+
 // Uniform joint masses put much more weight on the fixed feet than the
 // default proxies. Check the payload-inclusive COM independently of the
 // planner, including the ballistic arc between takeoff and landing.
@@ -145,8 +185,11 @@ void heavyFeet(Species species) {
             }
         }
         c.phase = 0;
-        PhysicsClip clip;
-        require(simulate(c, settings, clip) && clip.frames.size() == 121, "heavy feet jump and landing");
+        for (auto movement : {Movement::walk, Movement::jump, Movement::leap})
+            checkHeavyMotion(c, settings, movement);
+        auto extended = c;
+        extended.stride = 1.2;
+        checkHeavyMotion(extended, settings, Movement::leap);
     }
 }
 
@@ -241,6 +284,10 @@ void exercise(Species species, bool compact) {
     Pose pose;
     BodyModel model;
     require(sample(c, pose) && compileBody(species, pose, 1, model), "sampling");
+    // A normal mass distribution, even on a bare frame, retains the full stride.
+    Pose standard;
+    require(sample(Controls{species}, standard) && pose.travel == standard.travel * rig.size,
+            "ordinary custom stride changed");
     MuscleRig presets;
     AnatomicalProfile anatomy;
     require(defaultMuscles(model, pose, presets) && presets.count >= 4 &&
