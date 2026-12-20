@@ -41,9 +41,9 @@ constexpr Region tail{"Tail base", "Spine", "Tail 3", "Tail 1", .27, .7, .35, .6
 constexpr Region neck{"Neck base", "Chest", "Neck", "Neck base", .75, .35, .19, .56, 11};
 constexpr Region trunk{"Trunk curl", "Trunk 1", "Trunk 5", "Trunk 2", .55, .62, .4, .72, 8};
 
-int find(const Pose& pose, std::string_view name) noexcept {
+int find(Species species, const Pose& pose, std::string_view name) noexcept {
     for (std::size_t i = 1; i < pose.count; ++i)
-        if (pose.joints[i].name == name) return static_cast<int>(i);
+        if (sourceName(species, pose, i) == name) return static_cast<int>(i);
     return -1;
 }
 } // namespace
@@ -68,14 +68,18 @@ bool anatomicalMuscles(Species species, const Pose& pose, AnatomicalProfile& out
     std::array<double, max_points> shares{};
     auto append = [&](const Region& r) {
         const auto i = p.rig.count;
-        const int budget = find(pose, r.budget);
-        if (i >= max_muscles || budget < 0) return false;
+        const int budget = find(species, pose, r.budget);
+        const int origin = find(species, pose, r.origin);
+        const int insertion = find(species, pose, r.insertion);
+        // Custom rigs may discard either side independently.
+        if (budget < 0 || origin < 0 || insertion < 0) return static_cast<bool>(pose.design);
+        if (i >= max_muscles) return false;
         const auto k = static_cast<std::size_t>(budget);
         shares[k] += r.share;
         if (shares[k] > 1) return false;
         auto& m = p.rig.muscles[i];
-        m.origin = {find(pose, r.origin), r.from};
-        m.insertion = {find(pose, r.insertion), r.to};
+        m.origin = {origin, r.from};
+        m.insertion = {insertion, r.to};
         if (!fitMuscle(model, pose, m)) return false;
         p.names[i] = r.name;
         p.inputs[i] = {model.points[k].mass * r.share, m.restLength * r.fibreRatio, r.angle};
@@ -89,6 +93,7 @@ bool anatomicalMuscles(Species species, const Pose& pose, AnatomicalProfile& out
         for (std::size_t i = 0; i < N; i += 2) {
             const auto first = p.rig.count;
             if (!append(rows[i]) || !append(rows[i + 1])) return false;
+            if (p.rig.count - first < 2) continue;
             auto& left = p.inputs[first];
             auto& right = p.inputs[first + 1];
             const double mean = .5 * (left.fibreM + right.fibreM);

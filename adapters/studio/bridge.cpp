@@ -7,11 +7,21 @@
 // Convert fatal libc++abi diagnostics into a trap handled by its owner.
 extern "C" [[noreturn]] void __wrap___abort_message(const char*, ...) { __builtin_trap(); }
 
+// The prebuilt libc++ string/memory routines also have a weak diagnostic
+// hook. This reactor has no WASI file descriptors, even on fatal errors.
+_LIBCPP_BEGIN_NAMESPACE_STD
+void __libcpp_verbose_abort(const char*, ...) noexcept { __builtin_trap(); }
+_LIBCPP_END_NAMESPACE_STD
+
 // Exactly one writer per WebAssembly instance. Results are copied by the JS
 // adapter before the next call. Each clip owns all its frames. No heap view crosses calls.
 namespace {
 af::Take take;
 af::Controls controls;
+af::RigDesign standard;
+std::shared_ptr<af::RigDesign> draft;
+std::array<char, 48> label{};
+std::array<double, 6> boneInfo{};
 af::PhysicsClip clip;
 af::MuscleRig stagedRig, activeRig;
 std::array<double, 20> route{};
@@ -19,10 +29,12 @@ std::array<double, 2> estimate{};
 std::array<double, 1 + 6 * af::max_muscles> muscleStats{};
 std::array<double, 8 + 12 * (af::max_points - 1)> driveStats{};
 
-bool reference(int species, af::Pose& pose, af::BodyModel& body) {
+bool reference(int species, af::Pose& pose, af::BodyModel& body, const af::RigPtr& design) {
     if (species < 0 || species > static_cast<int>(af::Species::elephant)) return false;
     const auto id = static_cast<af::Species>(species);
-    return af::sample({id}, pose) && af::compileBody(id, pose, 1, body);
+    af::Controls neutral{id};
+    neutral.design = design;
+    return af::sample(neutral, pose) && af::compileBody(id, pose, 1, body);
 }
 std::array<double, 17> stats{};
 std::array<af::Key, af::max_keys> keys{};
@@ -39,22 +51,67 @@ std::array<double, 3> edit{};
 #define AF_EXPORT(name) extern "C" __attribute__((export_name(#name)))
 
 AF_EXPORT(beginEdit) void beginEdit() {
+    draft.reset();
     stagedRig = {};
     count = 0;
     overflow = false;
+}
+
+// The JS boundary copies bounded UTF-8 labels into a dedicated scratch area.
+// No caller supplies raw application pointers. A failed edit never mutates
+// an active design or a pose still holding a view of its names.
+AF_EXPORT(rigTemplate) int rigTemplate(int species) {
+    if (species < 0 || species > static_cast<int>(af::Species::elephant) ||
+        !af::describeRig(static_cast<af::Species>(species), standard)) return -1;
+    return standard.grip;
+}
+
+AF_EXPORT(sourceRole) int sourceRole(int species, int source) {
+    if (source < 0 || species < 0 || species > static_cast<int>(af::Species::elephant)) return 0;
+    const auto s = static_cast<af::Species>(species);
+    return af::refittedSource(s, source) ? 2 : af::requiredSource(s, source) ? 1 : 0;
+}
+
+AF_EXPORT(templateBone) const double* templateBone(unsigned i) {
+    if (i >= standard.bones.size()) return nullptr;
+    const auto& b = standard.bones[i];
+    boneInfo = {static_cast<double>(b.parent), b.radius, b.mass,
+                static_cast<double>(reinterpret_cast<std::uintptr_t>(b.name.data())),
+                static_cast<double>(b.name.size()), static_cast<double>(standard.bones.size())};
+    return boneInfo.data();
+}
+
+AF_EXPORT(rigLabel) char* rigLabel() { return label.data(); }
+
+AF_EXPORT(beginRig) bool beginRig(unsigned bytes, int grip, double size) {
+    if (draft || !bytes || bytes > label.size()) return false;
+    draft = std::make_shared<af::RigDesign>();
+    draft->bones.reserve(af::max_joints);
+    draft->name.assign(label.data(), bytes);
+    draft->grip = grip;
+    draft->size = size;
+    return true;
+}
+
+AF_EXPORT(appendBone) bool appendBone(unsigned bytes, int parent, int source, double x, double y,
+                                     double z, double radius, double mass, double scale) {
+    if (!draft || draft->bones.size() >= af::max_joints || !bytes || bytes > label.size())
+        return false;
+    draft->bones.push_back({std::string(label.data(), bytes), parent, source, {x, y, z}, radius, mass, scale});
+    return true;
 }
 
 AF_EXPORT(presetMuscle) const double* presetMuscle(int species, unsigned slot, int anatomy) {
     af::Pose pose;
     af::BodyModel body;
     af::AnatomicalProfile profile;
-    if (!reference(species, pose, body) || (anatomy != 0 && anatomy != 1)) return nullptr;
+    if (!reference(species, pose, body, static_cast<int>(controls.species) == species ? controls.design : nullptr) || (anatomy != 0 && anatomy != 1)) return nullptr;
     if (anatomy) {
         if (!af::anatomicalMuscles(static_cast<af::Species>(species), pose, profile)) return nullptr;
     } else if (!af::defaultMuscles(body, pose, profile.rig)) return nullptr;
     if (slot >= profile.rig.count) return nullptr;
     const auto& m = profile.rig.muscles[slot];
-    const auto name = anatomy ? profile.names[slot] : af::muscleName(slot);
+    const auto name = anatomy ? profile.names[slot] : af::muscleName(m, pose, body.species);
     const auto& a = profile.inputs[slot];
     route = {static_cast<double>(m.origin.joint), m.origin.fraction,
              static_cast<double>(m.insertion.joint), m.insertion.fraction,
@@ -78,7 +135,7 @@ AF_EXPORT(fitRoute) double fitRoute(int species, int a, double u, int b, double 
     af::BodyModel body;
     af::Muscle m{{a, u}, {b, v}};
     m.guide = {g, w};
-    return reference(species, pose, body) && af::fitMuscle(body, pose, m) ? m.restLength : 0;
+    return reference(species, pose, body, static_cast<int>(controls.species) == species ? controls.design : nullptr) && af::fitMuscle(body, pose, m) ? m.restLength : 0;
 }
 
 AF_EXPORT(appendMuscle) bool appendMuscle(int a, double u, int b, double v, int g, double w,
@@ -107,6 +164,7 @@ AF_EXPORT(commitEdit) bool commitEdit(int species, double stride, double lift, d
     if (overflow || species < 0 || species > static_cast<int>(af::Species::elephant) ||
         (acting != 0 && acting != 1)) return false;
     af::Controls next{static_cast<af::Species>(species), 0, stride, lift, action, acting != 0};
+    next.design = std::move(draft);
     if (drivePoint) {
         af::Pose pose;
         if (!af::sample(next, pose) || drivePoint >= pose.count + acting) return false;
@@ -115,7 +173,7 @@ AF_EXPORT(commitEdit) bool commitEdit(int species, double stride, double lift, d
     if (stagedRig.count) {
         af::Pose pose;
         af::BodyModel body;
-        if (!reference(species, pose, body) || !af::validMuscleProfile(body, pose, stagedRig)) return false;
+        if (!reference(species, pose, body, next.design) || !af::validMuscleProfile(body, pose, stagedRig)) return false;
     }
     if (!take.replace(next, std::span(staged).first(count))) return false;
     activeRig = stagedRig;

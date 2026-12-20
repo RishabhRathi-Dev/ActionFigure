@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace af {
 namespace {
@@ -30,12 +31,15 @@ struct Binding {
     int parent;
     double mass;
     bool foot;
+    bool required{};
+    bool refitted{};
 };
 
 struct Layout {
     std::array<Binding, max_joints> entries{};
     int count{};
     int grip{-1};
+    int rightHip{-1};
 
     constexpr int add(std::string_view name, int parent, double mass, bool foot = false) {
         entries.at(count) = {name, parent, mass, foot};
@@ -70,6 +74,7 @@ constexpr Layout makeLayout(Species species) {
     for (const bool left : {true, false}) {
         const double rear = unit * p.hind / 2;
         const int hip = rig.add(left ? "Left hip" : "Right hip", pelvis, rear * .25);
+        if (!left) rig.rightHip = hip;
         leg(hip, left, false, rear);
         const double front = unit * p.fore / 2;
         const int shoulder = rig.add(left ? "Left shoulder" : "Right shoulder", chest, front * .25);
@@ -135,6 +140,16 @@ constexpr Layout makeLayout(Species species) {
         }
     }
     if (p.tail > 0) chain(pelvis, false, p.tail * unit);
+    // The contact planners address each leg as five contiguous drivers.
+    // Only the distal four are moved separately during foot refitting.
+    for (int i = 0; i < 3; ++i) rig.entries.at(i).required = true;
+    for (int i = 3; i < rig.count; ++i) {
+        if (!rig.entries.at(i).foot) continue;
+        for (int j = i-3; j <= i+1; ++j) {
+            rig.entries.at(j).required = true;
+            rig.entries.at(j).refitted = j > i-3;
+        }
+    }
     return rig;
 }
 
@@ -142,6 +157,97 @@ constexpr std::array layouts{
     makeLayout(Species::human), makeLayout(Species::dinosaur), makeLayout(Species::crocodile),
     makeLayout(Species::cheetah), makeLayout(Species::giraffe), makeLayout(Species::elephant)
 };
+
+const Binding* driver(Species species, int source) noexcept {
+    const auto s = static_cast<std::size_t>(species);
+    if (s >= layouts.size() || source < 0 || source >= layouts[s].count) return nullptr;
+    return &layouts[s].entries[static_cast<std::size_t>(source)];
+}
+
+bool validLabel(std::string_view name) noexcept {
+    // The same labels are emitted as UTF-8, CSV cells and GLB node names.
+    if (name.empty() || name.size() > 48 || name.back() == ' ' ||
+        name.find_first_of("=+-@ ") == 0 || name.find_first_of(",\"") != name.npos) return false;
+    for (std::size_t i = 0; i < name.size();) {
+        const auto first = static_cast<unsigned char>(name[i++]);
+        if (first < 0x20 || first == 0x7f) return false;
+        if (first < 0x80) continue;
+        if (first < 0xc2 || first > 0xf4) return false;
+        const std::size_t extra = first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3;
+        if (extra > name.size() - i) return false;
+        const auto next = static_cast<unsigned char>(name[i]);
+        // Exclude overlong encodings, surrogates and values above U+10FFFF.
+        if ((first == 0xe0 && next < 0xa0) || (first == 0xed && next >= 0xa0) ||
+            (first == 0xf0 && next < 0x90) || (first == 0xf4 && next >= 0x90)) return false;
+        for (std::size_t n = 0; n < extra; ++n)
+            if ((static_cast<unsigned char>(name[i++]) & 0xc0) != 0x80) return false;
+    }
+    return true;
+}
+
+bool reserved(std::string_view name) noexcept {
+    return name == "Prop centre" || name == "Prop Sword" || name == "Prop Stone" ||
+           name == "Prop Fish" || name == "Prop Grass" || name == "Prop Tree";
+}
+
+// Validate before indexing any of the fixed-size arrays. Gaps in the
+// template are allowed, but drivers retain their order and ancestry.
+bool resolve(const Layout& base, const RigDesign& design, Layout& rig, double& mass) noexcept {
+    const auto& bones = design.bones;
+    if (bones.empty() || bones.size() > max_joints || !validLabel(design.name) ||
+        !(design.size >= .5 && design.size <= 2) || design.grip < 0 ||
+        static_cast<std::size_t>(design.grip) >= bones.size()) return false;
+    std::array<int, max_joints> mapped{};
+    mapped.fill(-1);
+    int next = 0;
+    double kg = 0;
+    for (std::size_t i = 0; i < bones.size(); ++i) {
+        const auto& bone = bones[i];
+        if (!validLabel(bone.name) || reserved(bone.name) ||
+            !(bone.radius >= .001 && bone.radius <= 2 && bone.mass >= .001 && bone.mass <= 1e4) ||
+            (i == 0 ? bone.parent != -1 || bone.source != 0 :
+                      bone.parent < 0 || static_cast<std::size_t>(bone.parent) >= i)) return false;
+        for (std::size_t j = 0; j < i; ++j)
+            if (bone.name == bones[j].name) return false;
+        const auto index = static_cast<int>(i);
+        if (bone.source == -1) {
+            next = base.count; // no more drivers after a free segment
+            const auto distance = length(bone.offset);
+            if (!(distance >= .005 && distance <= 5) || bone.scale != 1 ||
+                rig.entries[static_cast<std::size_t>(bone.parent)].refitted) return false;
+            rig.add(bone.name, bone.parent, bone.mass);
+        } else {
+            if (bone.source < next || bone.source >= base.count ||
+                bone.offset.x != 0 || bone.offset.y != 0 || bone.offset.z != 0 ||
+                !(bone.scale >= .25 && bone.scale <= 4)) return false;
+            const auto k = static_cast<std::size_t>(bone.source);
+            const auto& original = base.entries[k];
+            if ((original.required && bone.scale != 1) ||
+                (i && bone.parent != mapped[static_cast<std::size_t>(original.parent)])) return false;
+            rig.add(bone.name, bone.parent, bone.mass, original.foot);
+            rig.entries[i].refitted = original.refitted;
+            mapped[k] = index;
+            next = bone.source + 1;
+        }
+        kg += bone.mass;
+    }
+    for (std::size_t i = 0; i < static_cast<std::size_t>(base.count); ++i)
+        if (base.entries[i].required && mapped[i] < 0) return false;
+    rig.rightHip = mapped[static_cast<std::size_t>(base.rightHip)];
+    rig.grip = design.grip;
+    mass = kg;
+    return !rig.entries[static_cast<std::size_t>(rig.grip)].refitted;
+}
+
+template<class F>
+bool withDesign(const Pose& pose, const Profile& p, const Layout& base, F operation) noexcept {
+    if (!pose.design) return operation(p, base);
+    Layout rig;
+    Profile custom = p;
+    if (!resolve(base, *pose.design, rig, custom.kg)) return false;
+    custom.height *= pose.design->size;
+    return operation(custom, rig);
+}
 
 // Bound distances before subsequent squared-distance and inertia products.
 // These limits describe supported animation scenes in SI units.
@@ -178,22 +284,22 @@ bool jointGeometry(const Pose& pose, std::size_t i, const Binding& b, double& di
         return true;
     }
     distance = length(j.position - pose.joints[static_cast<std::size_t>(b.parent)].position);
-    return distance >= 1e-4 && distance <= 10;
+    // Subtracting translated endpoints can round a legal 5 m offset at
+    // size 2 slightly above 10 m. Keep the input limits exact in resolve().
+    return distance >= 1e-4 && distance <= 10 + 1e-9;
 }
 
-} // namespace
-
-bool compileBody(Species species, const Pose& pose, double loadScale, BodyModel& out) noexcept {
-    const auto s = static_cast<std::size_t>(species);
-    if (s >= layouts.size() || !(loadScale >= .1 && loadScale <= 5)) return false;
-    const auto& p = profiles[s];
-    const auto& rig = layouts[s];
+bool compileResolved(Species species, const Pose& pose, const Profile& p, const Layout& rig,
+                     double loadScale, BodyModel& out) noexcept {
     if (!compatible(pose, p, rig)) return false;
 
     BodyModel candidate;
     candidate.species = species;
     candidate.prop = pose.prop.kind;
     candidate.height = p.height;
+    candidate.rightHip = static_cast<std::size_t>(rig.rightHip);
+    candidate.custom = static_cast<bool>(pose.design);
+    if (pose.design) candidate.size = pose.design->size;
     candidate.count = pose.count;
     for (std::size_t i = 0; i < pose.count; ++i) {
         const Binding& b = rig.entries[i];
@@ -210,13 +316,12 @@ bool compileBody(Species species, const Pose& pose, double loadScale, BodyModel&
     return true;
 }
 
-bool bodyTargets(const BodyModel& model, const Pose& pose, std::array<Vec3, max_points>& out) noexcept {
-    const auto s = static_cast<std::size_t>(model.species);
-    if (s >= layouts.size()) return false;
-    const auto& p = profiles[s];
-    const auto& rig = layouts[s];
+bool resolvedTargets(const BodyModel& model, const Pose& pose, const Profile& p, const Layout& rig,
+                     PointVectors& out) noexcept {
     const bool loaded = model.prop != Prop::none;
     if (!compatible(pose, p, rig) || pose.prop.kind != model.prop ||
+        model.rightHip != static_cast<std::size_t>(rig.rightHip) ||
+        model.size != (pose.design ? pose.design->size : 1) ||
         model.count != pose.count + (loaded ? 1 : 0) || model.height != p.height ||
         !std::isfinite(model.propMass) || !std::isfinite(model.totalMass) ||
         !matches(model.totalMass, p.kg + model.propMass)) return false;
@@ -244,6 +349,93 @@ bool bodyTargets(const BodyModel& model, const Pose& pose, std::array<Vec3, max_
     }
     out = candidate;
     return true;
+}
+
+} // namespace
+
+bool requiredSource(Species species, int source) noexcept {
+    const auto* original = driver(species, source);
+    return original && original->required;
+}
+
+bool refittedSource(Species species, int source) noexcept {
+    const auto* original = driver(species, source);
+    return original && original->refitted;
+}
+
+bool validRig(Species species, const RigDesign& design) noexcept {
+    const auto s = static_cast<std::size_t>(species);
+    double kg{};
+    Layout rig;
+    return s < layouts.size() && resolve(layouts[s], design, rig, kg);
+}
+
+std::string_view sourceName(Species species, const Pose& pose, std::size_t index) noexcept {
+    if (index >= pose.count || index >= max_joints) return {};
+    if (!pose.design) return pose.joints[index].name;
+    if (index >= pose.design->bones.size()) return {};
+    const auto* original = driver(species, pose.design->bones[index].source);
+    return original ? original->name : std::string_view{};
+}
+
+// A bare scaffold, a customized template and a published take all use
+// the same driver motion. The compact indices also become solver indices.
+bool bindDesign(Species species, const RigPtr& design, const Pose& driverPose, Pose& out) noexcept {
+    BodyModel checked;
+    if (!design || driverPose.design || !validRig(species, *design) ||
+        !compileBody(species, driverPose, 1, checked)) return false;
+    Pose result;
+    result.design = design;
+    const double size = design->size;
+    result.count = design->bones.size();
+    result.travel = driverPose.travel * size;
+    // Dynamic similarity at fixed gravity: lengths scale as time squared.
+    result.duration = driverPose.duration * std::sqrt(size);
+    result.prop = driverPose.prop;
+    if (result.prop.kind != Prop::none) result.prop.joint = design->grip;
+    for (std::size_t i = 0; i < result.count; ++i) {
+        const auto& bone = design->bones[i];
+        auto& joint = result.joints[i];
+        joint.name = bone.name;
+        joint.parent = bone.parent;
+        joint.radius = bone.radius * size;
+        if (bone.source < 0) {
+            const auto parent = static_cast<std::size_t>(bone.parent);
+            joint.position = result.joints[parent].position + bone.offset * size;
+            continue;
+        }
+        const auto source = static_cast<std::size_t>(bone.source);
+        if (source >= driverPose.count) return false;
+        const auto& original = driverPose.joints[source];
+        joint.foot = original.foot;
+        joint.planted = original.planted;
+        joint.position = original.position * size;
+        if (i > 0) {
+            const auto parent = static_cast<std::size_t>(bone.parent);
+            const auto root = driverPose.joints[static_cast<std::size_t>(original.parent)].position;
+            const auto shift = result.joints[parent].position - root * size;
+            joint.position = joint.position + shift + (original.position - root) * (size * (bone.scale - 1));
+        }
+    }
+    if (!compileBody(species, result, 1, checked)) return false;
+    out = std::move(result);
+    return true;
+}
+
+bool compileBody(Species species, const Pose& pose, double loadScale, BodyModel& out) noexcept {
+    const auto s = static_cast<std::size_t>(species);
+    if (s >= layouts.size() || !(loadScale >= .1 && loadScale <= 5)) return false;
+    return withDesign(pose, profiles[s], layouts[s], [&](const Profile& p, const Layout& rig) {
+        return compileResolved(species, pose, p, rig, loadScale, out);
+    });
+}
+
+bool bodyTargets(const BodyModel& model, const Pose& pose, PointVectors& out) noexcept {
+    const auto s = static_cast<std::size_t>(model.species);
+    if (s >= layouts.size() || model.custom != static_cast<bool>(pose.design)) return false;
+    return withDesign(pose, profiles[s], layouts[s], [&](const Profile& p, const Layout& rig) {
+        return resolvedTargets(model, pose, p, rig, out);
+    });
 }
 
 } // namespace af

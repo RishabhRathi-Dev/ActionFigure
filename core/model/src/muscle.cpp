@@ -31,9 +31,9 @@ constexpr Preset presets[]{
 };
 static_assert(std::size(presets) <= max_muscles);
 
-int findJoint(const Pose& pose, std::string_view name) noexcept {
+int findJoint(Species species, const Pose& pose, std::string_view name) noexcept {
     for (std::size_t i = 1; i < pose.count; ++i)
-        if (pose.joints[i].name == name) return static_cast<int>(i);
+        if (sourceName(species, pose, i) == name) return static_cast<int>(i);
     return -1;
 }
 
@@ -193,6 +193,14 @@ std::string_view muscleName(std::size_t index) noexcept {
     return index < std::size(presets) ? presets[index].name : "Custom";
 }
 
+std::string_view muscleName(const Muscle& muscle, const Pose& pose, Species species) noexcept {
+    const auto from = sourceName(species, pose, static_cast<std::size_t>(muscle.origin.joint));
+    const auto to = sourceName(species, pose, static_cast<std::size_t>(muscle.insertion.joint));
+    for (const auto& preset : presets)
+        if (preset.from == from && preset.to == to) return preset.name;
+    return "Custom";
+}
+
 bool fitMuscle(const BodyModel& model, const Pose& pose, Muscle& muscle) noexcept {
     PointVectors x{};
     if (!bodyTargets(model, pose, x)) return false;
@@ -208,11 +216,13 @@ bool defaultMuscles(const BodyModel& model, const Pose& pose, MuscleRig& out) no
     for (std::size_t i = 0; i < pose.count; ++i) parents[i] = model.points[i].parent;
     MuscleRig rig;
     rig.species = model.species;
-    rig.count = model.species == Species::human ? 9 : model.species == Species::elephant ? 11 : 10;
-    for (std::size_t i = 0; i < rig.count; ++i) {
-        auto& muscle = rig.muscles[i];
-        muscle.origin = {findJoint(pose, presets[i].from), .35};
-        muscle.insertion = {findJoint(pose, presets[i].to), .6};
+    for (const auto& preset : presets) {
+        const int from = findJoint(model.species, pose, preset.from);
+        const int to = findJoint(model.species, pose, preset.to);
+        if (from < 0 || to < 0) continue;
+        auto& muscle = rig.muscles[rig.count++];
+        muscle.origin = {from, .35};
+        muscle.insertion = {to, .6};
         if (!fit(model, x, parents, muscle)) return false;
         // Set a full isolated pull below the shared safety limit. Passive
         // terms and excitation start at zero so presets alone exert no force.

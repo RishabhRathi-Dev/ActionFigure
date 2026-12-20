@@ -96,7 +96,7 @@ int main(int argc, char** argv) {
     metadata.imbue(std::locale::classic());
     metadata << std::setprecision(std::numeric_limits<double>::max_digits10)
              << "#pragma once\n#include \"motion_format.hpp\"\nnamespace motion {\n"
-                "inline constexpr af::Pose bind[]{\n";
+                "inline const af::Pose bind[]{\n";
     for (unsigned id = 0; id < motion::rigs; ++id) {
         af::Controls c{.species = static_cast<af::Species>(id / 2), .acting = id % 2 != 0};
         af::Pose pose;

@@ -18,9 +18,9 @@ namespace af {
 namespace files {
 constexpr std::size_t maxBytes = 1048576;
 
-bool reference(Species species, Pose& pose, BodyModel& body) {
+bool reference(Species species, const RigPtr& design, Pose& pose, BodyModel& body) {
     Take take;
-    return take.replace({species}, {}) && take.evaluate(0, pose) &&
+    return take.replace({.species = species, .design = design}, {}) && take.evaluate(0, pose) &&
            compileBody(species, pose, 1, body);
 }
 
@@ -37,10 +37,10 @@ bool validName(const std::string& name) {
     return visible && units <= 64;
 }
 
-bool validProfile(const MuscleProfile& p) {
+bool validProfile(const MuscleProfile& p, const RigPtr& design) {
     Pose pose;
     BodyModel body;
-    if (!reference(p.rig.species, pose, body) || !validMuscleProfile(body, pose, p.rig)) return false;
+    if (!reference(p.rig.species, design, pose, body) || !validMuscleProfile(body, pose, p.rig)) return false;
     return std::all_of(p.names.begin(), p.names.begin() + p.rig.count, validName);
 }
 
@@ -78,27 +78,28 @@ Json encode(MuscleAnchor site) {
 
 namespace {
 using namespace files;
-bool makePreset(Species species, MuscleProfile& out, AnatomicalProfile* preset) {
+bool makePreset(Species species, MuscleProfile& out, AnatomicalProfile* preset, const RigPtr& design) {
     Pose pose;
     BodyModel body;
     MuscleProfile p;
-    if (!reference(species, pose, body)) return false;
+    if (!reference(species, design, pose, body)) return false;
     if (preset) {
         if (!anatomicalMuscles(species, pose, *preset)) return false;
         p.rig = preset->rig;
         for (std::size_t i = 0; i < p.rig.count; ++i) p.names[i] = preset->names[i];
     } else {
         if (!defaultMuscles(body, pose, p.rig)) return false;
-        for (std::size_t i = 0; i < p.rig.count; ++i) p.names[i] = muscleName(i);
+        for (std::size_t i = 0; i < p.rig.count; ++i)
+            p.names[i] = design ? muscleName(p.rig.muscles[i], pose, species) : muscleName(i);
     }
     out = std::move(p);
     return true;
 }
 } // namespace
 
-bool presetProfile(Species species, MuscleProfile& out, bool anatomical) noexcept try {
+bool presetProfile(Species species, MuscleProfile& out, bool anatomical, const RigPtr& design) noexcept try {
     AnatomicalProfile preset;
-    return makePreset(species, out, anatomical ? &preset : nullptr);
+    return makePreset(species, out, anatomical ? &preset : nullptr, design);
 } catch (...) { return false; }
 
 files::Json files::read(const std::filesystem::path& path) {
@@ -111,12 +112,26 @@ files::Json files::read(const std::filesystem::path& path) {
     return decode(text);
 }
 
-bool loadProfile(const std::filesystem::path& path, Species species, MuscleProfile& out) noexcept try {
+bool loadProfile(const std::filesystem::path& path, Species species, MuscleProfile& out,
+                 const RigPtr& design) noexcept try {
     const auto root = files::read(path);
-    return files::readProfile(root.contains("take") ? root.at("take") : root, species, out);
+    const auto& take = root.contains("take") ? root.at("take") : root;
+    const auto source = files::readDesign(take, species);
+    // Attachments use dense indices. Matching species alone cannot guarantee
+    // that a custom bone still exists or has the intended parent.
+    if (bool(source) != bool(design)) return false;
+    if (source) {
+        if (source->bones.size() != design->bones.size()) return false;
+        for (std::size_t i = 0; i < source->bones.size(); ++i) {
+            const auto& a = source->bones[i];
+            const auto& b = design->bones[i];
+            if (a.name != b.name || a.parent != b.parent || a.source != b.source) return false;
+        }
+    }
+    return files::readProfile(take, species, out, design);
 } catch (...) { return false; }
 
-bool files::readProfile(const Json& take, Species species, MuscleProfile& out) {
+bool files::readProfile(const Json& take, Species species, MuscleProfile& out, const RigPtr& design) {
     const auto& rows = take.at("muscles");
     if (number(take.at("version")) != 1 || number(take.at("species")) != static_cast<int>(species) ||
         !rows.is_array() || rows.size() > max_muscles) return false;
@@ -138,7 +153,7 @@ bool files::readProfile(const Json& take, Species species, MuscleProfile& out) {
         if (row.contains("onset")) m.onset = number(row.at("onset"));
         if (row.contains("release")) m.release = number(row.at("release"));
     }
-    if (!validProfile(p)) return false;
+    if (!validProfile(p, design)) return false;
     out = std::move(p);
     return true;
 }
@@ -158,12 +173,14 @@ files::Json files::routes(const MuscleProfile& p) {
 }
 
 namespace {
-bool write(std::ostream& output, const MuscleProfile& p, const AnatomicalProfile* estimates) {
-    if (!validProfile(p)) return false;
+bool write(std::ostream& output, const MuscleProfile& p, const AnatomicalProfile* estimates,
+           const RigPtr& design) {
+    if (!validProfile(p, design)) return false;
     Json take{{"version", 1}, {"species", static_cast<int>(p.rig.species)},
                     {"stride", 1}, {"lift", 1}, {"action", 1}, {"speed", 1},
                     {"acting", false}, {"travel", true}, {"keys", Json::array()},
                     {"muscles", routes(p)}};
+    if (design) take["design"] = encodeDesign(*design);
     if (estimates) {
         auto parameters = Json::array();
         for (std::size_t i = 0; i < p.rig.count; ++i) {
@@ -177,20 +194,20 @@ bool write(std::ostream& output, const MuscleProfile& p, const AnatomicalProfile
 }
 } // namespace
 
-bool writeProfile(std::ostream& output, const MuscleProfile& p) noexcept try {
-    return write(output, p, nullptr);
+bool writeProfile(std::ostream& output, const MuscleProfile& p, const RigPtr& design) noexcept try {
+    return write(output, p, nullptr, design);
 } catch (...) { return false; }
 
-bool writePresets(std::ostream& output, Species species, bool anatomical) noexcept try {
+bool writePresets(std::ostream& output, Species species, bool anatomical, const RigPtr& design) noexcept try {
     MuscleProfile p;
     AnatomicalProfile preset;
     auto* inputs = anatomical ? &preset : nullptr;
-    return makePreset(species, p, inputs) && write(output, p, inputs);
+    return makePreset(species, p, inputs, design) && write(output, p, inputs, design);
 } catch (...) { return false; }
 
-bool saveProfile(const std::filesystem::path& path, const MuscleProfile& p) noexcept try {
+bool saveProfile(const std::filesystem::path& path, const MuscleProfile& p, const RigPtr& design) noexcept try {
     std::ostringstream buffer;
-    return writeProfile(buffer, p) && files::publish(path, buffer.view());
+    return writeProfile(buffer, p, design) && files::publish(path, buffer.view());
 } catch (...) { return false; }
 
 bool files::publish(const std::filesystem::path& path, std::string_view bytes) {

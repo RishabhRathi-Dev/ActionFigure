@@ -84,6 +84,7 @@ private:
 
 // Names identify preset slots. The actual editable attachments are joint IDs.
 [[nodiscard]] std::string_view muscleName(std::size_t index) noexcept;
+[[nodiscard]] std::string_view muscleName(const Muscle&, const Pose&, Species) noexcept;
 [[nodiscard]] bool defaultMuscles(const BodyModel&, const Pose&, MuscleRig&) noexcept;
 [[nodiscard]] bool fitMuscle(const BodyModel&, const Pose&, Muscle&) noexcept;
 // Editor boundary. Reject collapsed spans in the bind pose without changing

@@ -1,6 +1,20 @@
 # ActionFigure Physics Lab
 
-Physics Lab is an offline Windows editor for walk poses, muscles and physical trials on the six built-in rigs. It runs the C++ simulation locally and draws an orbitable skeleton with Win32 and GDI+. Lab opens and saves Studio physical projects. Use Studio to manage review history.
+Physics Lab is an offline Windows editor for custom rigs, walk poses, muscles and physical trials. It runs the C++ simulation locally and draws an orbitable skeleton with Win32 and GDI+. Lab opens and saves Studio physical projects. Use Studio to manage review history.
+
+## Build a custom rig
+
+1. Choose the closest of the six movement templates. Click **Create rig** and either copy the current motion and muscles or choose **Start with torso and legs**. Give it a name. The torso and support legs keep the selected template's gait. A bare scaffold starts with a chest grip and no authored pulls or pose keys.
+2. Choose **Chest** in the joint list or click it in the view. Click **Add child** and name it **Crest**. Edit its parent and rest offset using X forward, Y left and Z up. Use **Pose keys** to animate the new joint in a walk. Repeat to build chains. Free branches attach to the body or an earlier branch outside the leg segments that the gait solver refits.
+3. Change a point's mass in kg independently of its display radius. **Size** scales the skeleton and stride. Free offsets and radii are entered before scaling. Optional driven segments have individual length controls. Choose the **Prop grip**, press **P** and compare the loaded trial. The prop and underlying gesture come from the movement template.
+4. Press **M** to attach a muscle to the new segment. After changing dimensions, use **Refit** to reset the selected route's slack length if needed. To remove a free branch, work backwards from the last bone and first clear its grip, key, drive and route references.
+5. Use **Save project** to preserve the entire rig. Lab retains one custom rig alongside all six templates. From a template, choose **Custom → Return to my custom rig**. Save a separate file before starting another custom rig. A saved custom muscle profile requires matching bone names, parents and driver order.
+
+## See the effect of a change
+
+Wait for **Trial ready** and click **Capture A**. Change one setting and scrub the timeline. **Ghost A** toggles a teal skeleton from the captured simulation. **Overlay** toggles the planned pose. **Max** shows the greatest joint displacement and **COM** shows the centre-of-mass displacement, including the prop, in millimetres at the current sample. Both use world coordinates and the same normalized motion phase. A change of speed can change elapsed time at that phase. The comparison is held in memory until you replace or clear it. A rejected trial leaves A intact. Use matching bones, motion and cycle count.
+
+For example, capture the relaxed trial, then raise a single route's excitation in **Pull**. The gold cable and inward arrows show the direction of a loaded span. A guide receives a pull from each neighbouring span. The arrows show direction only. Read tension in newtons below. Positive power means shortening under load, negative means lengthening. The displayed torque magnitude uses tension times the moment arm about the parent of the insertion segment. Compare a second run with only the selected route changed to observe the net response, including the balance controller.
 
 ## Get help in Lab
 

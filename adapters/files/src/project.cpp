@@ -48,7 +48,7 @@ bool prepare(const Project& p, PhysicsSettings& settings) {
         p.cycles < 1 || p.cycles > max_walk_cycles || (p.cycles > 1 && !(walk && s.muscleOnly)) ||
         !(p.speed >= .25 && p.speed <= 2 && p.kick >= -.3 && p.kick <= .3) ||
         (!walk && (!p.keys.empty() || p.speed != 1 || s.gravity != 9.81)) ||
-        p.controls.species != p.profile.rig.species || !files::validProfile(p.profile)) return false;
+        p.controls.species != p.profile.rig.species || !files::validProfile(p.profile, p.controls.design)) return false;
     Take authored;
     Pose first;
     if (!authored.replace(p.controls, p.keys) || !authored.evaluate(0, first) ||
@@ -67,6 +67,7 @@ bool readProject(const Json& data, Project& out) {
     Project candidate;
     auto& c = candidate.controls;
     c.species = static_cast<Species>(index(data.at("species"), 0, static_cast<int>(Species::elephant)));
+    c.design = files::readDesign(data, c.species);
     c.acting = data.at("acting").get<bool>();
     c.stride = number(data.at("stride"));
     c.lift = number(data.at("lift"));
@@ -86,13 +87,54 @@ bool readProject(const Json& data, Project& out) {
     }
     if (data.contains("physics") && !readPhysics(data.at("physics"), candidate)) return false;
     candidate.profile.rig.species = c.species;
-    if (data.contains("muscles") && !files::readProfile(data, c.species, candidate.profile)) return false;
+    if (data.contains("muscles") && !files::readProfile(data, c.species, candidate.profile, c.design)) return false;
     PhysicsSettings settings;
     if (!prepare(candidate, settings)) return false;
     out = std::move(candidate);
     return true;
 }
 } // namespace
+
+// Read the entire graph before publishing the shared, immutable design.
+// Reject explicit null and incomplete designs instead of reverting to a template.
+RigPtr files::readDesign(const Json& data, Species species) {
+    if (!data.contains("design")) return {};
+    const auto& obj = data.at("design");
+    const auto& rows = obj.at("bones");
+    if (!rows.is_array() || rows.empty() || rows.size() > max_joints)
+        throw std::invalid_argument("Invalid bone count");
+    const auto last = static_cast<int>(rows.size()) - 1;
+    RigDesign design;
+    design.name = obj.at("name").get<std::string>();
+    design.size = number(obj.at("size"));
+    design.grip = index(obj.at("grip"), 0, last);
+    design.bones.reserve(rows.size());
+    for (const auto& row : rows) {
+        const auto& v = row.at("offset");
+        if (!v.is_array() || v.size() != 3) throw std::invalid_argument("Invalid offset");
+        RigBone b;
+        b.name = row.at("name").get<std::string>();
+        b.parent = index(row.at("parent"), -1, last);
+        b.source = index(row.at("source"), -1, static_cast<int>(max_joints) - 1);
+        b.offset = {number(v[0]), number(v[1]), number(v[2])};
+        b.radius = number(row.at("radius"));
+        b.mass = number(row.at("mass"));
+        b.scale = number(row.at("scale"));
+        design.bones.push_back(std::move(b));
+    }
+    if (!validRig(species, design)) throw std::invalid_argument("Incompatible rig");
+    return std::make_shared<const RigDesign>(std::move(design));
+}
+
+files::Json files::encodeDesign(const RigDesign& design) {
+    auto rows = Json::array();
+    for (const auto& b : design.bones) {
+        rows.push_back({{"name", b.name}, {"parent", b.parent}, {"source", b.source},
+                        {"offset", {b.offset.x, b.offset.y, b.offset.z}},
+                        {"radius", b.radius}, {"mass", b.mass}, {"scale", b.scale}});
+    }
+    return {{"name", design.name}, {"size", design.size}, {"grip", design.grip}, {"bones", std::move(rows)}};
+}
 
 bool decodeProject(std::string_view text, Project& out) noexcept try {
     return readProject(files::decode(text), out);
@@ -121,10 +163,11 @@ bool writeProject(std::ostream& output, const Project& p) noexcept try {
         const auto& a = key.degrees;
         keys.push_back({{"joint", key.joint}, {"step", key.step}, {"degrees", {a.x, a.y, a.z}}});
     }
-    const Json data{{"version", 1}, {"species", static_cast<int>(c.species)}, {"acting", c.acting},
+    Json data{{"version", 1}, {"species", static_cast<int>(c.species)}, {"acting", c.acting},
                     {"stride", c.stride}, {"lift", c.lift}, {"action", c.action}, {"speed", p.speed},
                     {"travel", p.travel}, {"keys", std::move(keys)}, {"muscles", files::routes(p.profile)},
                     {"preview", "physics"}, {"physics", std::move(physics)}};
+    if (c.design) data["design"] = files::encodeDesign(*c.design);
     return static_cast<bool>(output << data.dump(2) << '\n');
 } catch (...) { return false; }
 

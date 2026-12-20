@@ -1,13 +1,14 @@
 #pragma once
 
 #include "help.hpp"
+#include "comparison.hpp"
 #include "scene.hpp"
 
 #include <format>
 #include <vector>
 
 namespace lab {
-enum class Page { trial, routes, pull, estimate, drive, pose };
+enum class Page { trial, routes, pull, estimate, drive, pose, design };
 constexpr std::array channelNames{L"+X", L"−X", L"+Y", L"−Y", L"+Z", L"−Z"};
 
 enum class Action {
@@ -15,6 +16,23 @@ enum class Action {
     help,
     helpTopic,
     rig,
+    design,
+    designName,
+    designSize,
+    designJoint,
+    designPick,
+    boneName,
+    boneLength,
+    boneMass,
+    boneRadius,
+    boneParent,
+    boneOffset,
+    appendBone,
+    trimBone,
+    grip,
+    captureA,
+    ghostA,
+    clearA,
     movement,
     cycles,
     prop,
@@ -354,7 +372,8 @@ class Dashboard {
         g.block({0, top, left, height_ - top - footer}, panel);
         g.line({left, top}, {left, height_ - footer}, rule);
         const float h = std::clamp((height_ - footer - top - 265) / 3, 83.f, 112.f);
-        g.label(L"Rig library", {16, top + 6, 96, 37}, 16, ink, true);
+        const auto label = t.controls.design ? L"Edit rig" : session.hasCustom() ? L"Custom  ▾" : L"+ Create rig";
+        button(g, Action::design, {16, top + 9, 94, 30}, label, bool(t.controls.design), 0, !session.busy());
         button(g, Action::page, {115, top + 9, 85, 30}, L"Pose keys", page == Page::pose,
                static_cast<int>(page == Page::pose ? Page::trial : Page::pose), session.walking());
         for (std::size_t i = 0; i < presets.size(); ++i) {
@@ -570,11 +589,66 @@ class Dashboard {
         g.label(L"Keys repeat each walk cycle.", {x, 544, w, 22}, 12, soft);
     }
 
+    void designEditor(Paint& g, float x, float w) {
+        const auto& control = session.trial.controls;
+        const auto& rig = *control.design;
+        const auto selected = boneIndex();
+        const auto& b = rig.bones.at(selected);
+        const bool custom = b.source < 0, ready = !session.busy();
+        const bool anchored = af::refittedSource(control.species, b.source);
+        const auto& bones = rig.bones;
+        const auto field = [&](Action action, float y, std::wstring_view title, std::wstring_view value,
+                               bool editable = true, int index = 0) {
+            g.label(title, {x, y, 78, 30}, 13, soft);
+            button(g, action, {x + 78, y, w - 78, 30}, value, false, index, ready && editable);
+        };
+        g.label(L"Rig designer", {x, top + 6, w, 37}, 16, ink, true);
+        button(g, Action::page, {x + w - 72, 69, 72, 28}, L"‹ Trial", false, static_cast<int>(Page::trial));
+        field(Action::designName, 107, L"Name", wide(rig.name));
+        field(Action::designSize, 143, L"Size", std::format(L"{:.4g}×", rig.size));
+        g.line({x, 184}, {x + w, 184}, rule);
+        button(g, Action::designJoint, {x, 195, w - 70, 30},
+               std::format(L"{} · {}  ▾", selected, wide(b.name)), true, 0, ready);
+        button(g, Action::boneName, {x + w - 64, 195, 64, 30}, L"Rename", false, 0, ready);
+        field(Action::boneParent, 231, L"Parent", b.parent == -1 ? L"Root" :
+              wide(bones.at(b.parent).name) + (custom ? L"  ▾" : L""), custom);
+        field(Action::boneMass, 267, L"Mass", std::format(L"{:.5g} kg", b.mass));
+        field(Action::boneRadius, 303, L"Radius", std::format(L"{:.5g} mm", b.radius * 1000));
+        if (custom) {
+            field(Action::boneOffset, 339, L"X · Forward", std::format(L"{:.5g} m", b.offset.x));
+            field(Action::boneOffset, 375, L"Y · Left", std::format(L"{:.5g} m", b.offset.y), true, 1);
+            field(Action::boneOffset, 411, L"Z · Up", std::format(L"{:.5g} m", b.offset.z), true, 2);
+        } else {
+            const bool fixed = af::requiredSource(control.species, b.source);
+            field(Action::boneLength, 339, L"Length", fixed ? L"From gait" :
+                  std::format(L"{:.4g}×", b.scale), !fixed);
+            g.paragraph(anchored ? L"The gait solves this chain. Choose the torso or a free bone to add a branch."
+                       : L"Select a joint in the view or list. Add a child here, then pose it using Pose keys.",
+                       {x, 381, w, 60}, 12, soft);
+        }
+        const bool last = selected + 1 == bones.size();
+        button(g, Action::appendBone, {x, 455, 104, 32}, L"+ Add child", true, 0,
+               ready && !anchored && bones.size() < af::max_joints);
+        button(g, Action::trimBone, {x + 110, 455, w - 110, 32}, L"Remove", false, 0,
+               ready && last && session.canTrimDesign());
+        field(Action::grip, 497, L"Prop grip", wide(bones.at(rig.grip).name) + L"  ▾");
+        g.label(std::format(L"{} bones  ·  {} gait", bones.size(), session.trial.preset().name),
+                {x, 535, w, 23}, 13, mint, true);
+        g.paragraph(custom && (!last || !session.canTrimDesign())
+                        ? L"Remove the last free bone after clearing its grip, keys and pulls."
+                        : L"Dimensions are before scaling. Use Save project to keep this rig.",
+                    {x, 562, w, 43}, 12, soft);
+    }
+
     void controls(Paint& g) {
         const auto& t = session.trial;
         const float x = width_ - sidebar + 20, w = sidebar - 40;
         g.block({width_ - sidebar, top, sidebar, height_ - footer - top}, panel);
         g.line({x - 20, top}, {x - 20, height_ - footer}, rule);
+        if (page == Page::design && t.controls.design) {
+            designEditor(g, x, w);
+            return;
+        }
         if (page == Page::pose && session.walking()) {
             poseEditor(g, x, w);
             return;
@@ -670,7 +744,7 @@ class Dashboard {
 
     void viewport(Paint& g) {
         const Box view{left, top, width_ - left - sidebar, height_ - top - footer};
-        const Box stage{left + 12, top + 70, view.Width - 24, view.Height - 193};
+        const Box stage{left + 12, top + 91, view.Width - 24, view.Height - 214};
         hits_.push_back({Action::orbit, view});
         g.clip(view);
         g.gradient(view, 0xff242735, 0xff1d202e);
@@ -683,6 +757,9 @@ class Dashboard {
         const bool editing = page == Page::pose && session.walking();
         af::Pose proposed;
         const bool preview = editing && session.previewPose(proposed);
+        const auto difference = comparison.compare(session.clip(), session.frame);
+        if (comparison.visible && difference && !preview && !session.authored)
+            stickFigure(g, comparison.pose(session.frame), projection, 0xc060ded6, 2.5f, true, dx);
         if (preview) {
             stickFigure(g, ref, projection, 0xb4c4a4ff, 2.2f, false, target);
             drawSkeleton(g, projection, proposed, target, session.trial.controls.species);
@@ -700,9 +777,23 @@ class Dashboard {
             const auto at = projection.project(joint.position - Vec3{physical ? dx : target, 0, 0});
             g.ring(circle(at, std::max(9.f, 5 + projection.size(joint.radius))), gold, 2);
         }
+        if (page == Page::design && session.trial.controls.design) {
+            const bool physical = f && !session.authored;
+            const auto& pose = physical ? f->pose : ref;
+            for (std::size_t i = 0; i < pose.count; ++i) {
+                const auto& joint = pose.joints[i];
+                const auto p = projection.project(joint.position - Vec3{physical ? dx : target, 0, 0});
+                if (!session.busy() && view.Contains(p) && p.Y > top + 88 && p.Y < view.GetBottom() - 111)
+                    hits_.push_back({Action::designPick, circle(p, 9), static_cast<int>(i)});
+                if (boneIndex() == i)
+                    g.ring(circle(p, std::max(9.f, 5 + projection.size(joint.radius))), gold, 2);
+            }
+        }
         if (showingRoute()) {
             const bool simulated = f && !session.authored;
-            drawRoute(g, projection, simulated ? f->pose : ref, simulated ? dx : target, session.edits.route());
+            const auto tension = simulated ? f->muscles.at(session.edits.selected).tension : 0;
+            drawRoute(g, projection, simulated ? f->pose : ref, simulated ? dx : target,
+                      session.edits.route(), tension);
         }
         const float start = left + 16, end = view.GetRight() - 16;
         button(g, Action::target, {start, top + 15, 73, 31}, L"Target", session.authored);
@@ -717,6 +808,28 @@ class Dashboard {
         button(g, Action::forces, {end - 143, top + 15, 76, 31}, L"Forces", session.forces, 0,
                !session.authored);
         button(g, Action::fit, {end - 61, top + 15, 61, 31}, L"Fit");
+        const bool saved = comparison.captured();
+        button(g, Action::captureA, {start, top + 52, 84, 29}, saved ? L"Replace A" : L"Capture A",
+               false, 0, f && !preview && !session.authored && !session.busy());
+        if (saved) {
+            button(g, Action::ghostA, {start + 90, top + 52, 78, 29}, L"Ghost A", comparison.visible,
+                   0, difference.has_value() && !preview && !session.authored);
+            button(g, Action::clearA, {start + 174, top + 52, 65, 29}, L"Clear A");
+            const Box label{start + 250, top + 52, end - start - 250, 29};
+            if (!difference || session.authored || preview) {
+                g.label(session.busy() ? L"A retained during simulation" : session.authored || preview ?
+                        L"Choose a drive to compare" : L"Match A’s bones, motion and cycles", label, 13, muted);
+            } else {
+                const auto& d = *difference;
+                g.label(std::format(L"Max {:.3g} mm   ·   COM {:.3g} mm   ·   {}",
+                                    d.distance * 1000, d.center * 1000,
+                                    d.distance > 0 ? wide(f->pose.joints.at(d.joint).name) : L"Aligned"),
+                        label, 13, mint, true);
+            }
+        } else {
+            g.label(L"Save a trial here to compare your next change.", {start + 96, top + 52, 338, 29},
+                    12, muted);
+        }
         const float status = view.GetBottom() - 111;
         if (preview) {
             g.label(L"Pose preview  ·  Trial measurements unchanged.",
@@ -728,11 +841,21 @@ class Dashboard {
             if (f && f->muscleScale < 1)
                 g.label(std::format(L"Pull limited to {:.1f}%", 100 * f->muscleScale),
                         {start, status, 238, 23}, 13, gold);
+            else if (f && f->muscles.at(session.edits.selected).tension > 0) {
+                const auto& m = f->muscles.at(session.edits.selected);
+                const auto power = -m.tension * m.rate;
+                const auto torque = m.tension * af::length(m.momentArm);
+                g.label(std::format(L"{}  ·  {:+.3g} W  ·  {:.3g} N·m", power > 0 ? L"Shortening" :
+                                    power < 0 ? L"Lengthening" : L"Holding", power, torque),
+                        {start, status, 328, 23}, 13, power < 0 ? apricot : mint, true);
+            } else if (!session.frame)
+                g.label(L"Step forward to measure this pull.", {start, status, 318, 23}, 12, soft);
             else if (page == Page::routes && session.edits.route().excitation == 0)
                 g.label(L"Open Pull and raise excitation to apply force.", {start, status, 318, 23}, 12,
                         soft);
             else
-                g.label(L"Click a value to enter a precise number.", {start, status, 318, 23}, 12, soft);
+                g.label(f ? L"No tension at this step." : L"Computing muscle response…",
+                        {start, status, 318, 23}, 12, soft);
         } else if (session.forces && f) {
             g.oval(circle({start + 6, status + 12}, 4), gold);
             g.label(L"Center of mass", {start + 18, status, 110, 23}, 12, soft);
@@ -830,7 +953,7 @@ class Dashboard {
                 for (std::size_t j = 0; j < pose.count; ++j) {
                     const auto& pad = pose.joints[j];
                     if (!pad.foot) continue;
-                    const float h = session.trial.index() < 2 ? 12.f : 6.f;
+                    const float h = session.trial.controls.species <= af::Species::dinosaur ? 12.f : 6.f;
                     if (pad.planted) {
                         const float start = std::round(tx(i));
                         g.block({start, y + 105 + h * k, std::round(tx(i + 1)) - start, h - 1},
@@ -864,8 +987,14 @@ class Dashboard {
 
   public:
     Session session;
+    Comparison comparison;
     Page page{Page::trial};
     Orbit orbit;
+    std::size_t selectedBone{2};
+    std::size_t boneIndex() const {
+        const auto& design = session.trial.controls.design;
+        return design && selectedBone < design->bones.size() ? selectedBone : 2;
+    }
     Hit hover;
     bool loop{true};
 
@@ -907,7 +1036,7 @@ class Dashboard {
         return true; // Consume all other editor shortcuts while modal.
     }
 
-    bool musclePage() const { return page != Page::trial && page != Page::pose; }
+    bool musclePage() const { return page >= Page::routes && page <= Page::drive; }
 
     void resetView() {
         orbit = {};
@@ -926,7 +1055,13 @@ class Dashboard {
         }
     }
 
-    void fit() { bounds_.fit(session); }
+    void fit() {
+        bounds_.fit(session);
+        if (comparison.visible && comparison.matches(session.clip())) {
+            for (int i = 0; i <= session.lastFrame(); ++i)
+                bounds_.include(comparison.pose(i), session.trialOffset(i));
+        }
+    }
     Hit hit(Point p) const {
         for (auto it = hits_.rbegin(); it != hits_.rend(); ++it)
             if (it->area.Contains(p)) return *it;

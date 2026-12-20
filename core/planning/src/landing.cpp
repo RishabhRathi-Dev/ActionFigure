@@ -143,7 +143,7 @@ struct Stance {
     }
 
     bool prepare(const BodyModel& model, std::span<Pose> world, std::span<Sample> path,
-                 double weight) noexcept {
+                 double weight, double crouch) noexcept {
         const auto& start = world.front();
         for (std::size_t t = 0; t < world.size(); ++t) {
             if (world[t].duration != start.duration || world[t].travel != start.travel ||
@@ -162,14 +162,14 @@ struct Stance {
             auto& x = s.reference;
             const bool leap = start.travel > 0;
             // Give the human knees room to reach the turning landing.
-            if (leap && model.species == Species::human)
-                for (std::size_t i = 0; i < model.count; ++i) x[i].z -= .07;
+            if (crouch > 0)
+                for (std::size_t i = 0; i < model.count; ++i) x[i].z -= crouch;
             const double angle = leap ? (s.origin.x-path.front().origin.x)*jump_detail::turn/start.travel : 0;
             const auto c = std::cos(angle), sn = std::sin(angle);
             bool grounded = t > 0 && t+1 < path.size();
             for (std::size_t j = 0; j < count; j += 2) {
                 const auto i = site[j];
-                const auto p = jump_detail::bendDirection(model.species, start.joints[i-3]);
+                const auto p = jump_detail::bendDirection(model.species, sourceName(model.species, start, i-3));
                 s.pole[j/2] = {p.x*c-p.y*sn, p.x*sn+p.y*c, 0};
                 for (auto k = i-1; k <= i+1; ++k) x[k] = world[t].joints[k].position;
                 grounded = grounded && x[i].z < 1e-10 && world[t+1].joints[i].position.z < 1e-10;
@@ -280,7 +280,10 @@ void loads(const Stance& stance, Sample& s, std::size_t row, Projection& system,
 bool plan(const BodyModel& model, const Stance& stance,
           std::span<Sample> path, Vec3 weight, double dt) {
     const auto n = path.size()-1;
-    for (int iteration = 0; iteration < 12; ++iteration) {
+    // Removing upper-body mass can slow convergence of the coupled
+    // contact and torso solve. Keep the same residual requirement.
+    const int limit = model.custom ? 32 : 12;
+    for (int iteration = 0; iteration < limit; ++iteration) {
         for (std::size_t t = 0; t <= n; ++t) {
             auto& s = path[t];
             if (!stance.fit(model, s, s.shift, s.x)) return false;
@@ -331,8 +334,19 @@ bool balanceJump(const BodyModel& model, double dt, double gravity, std::span<Po
     std::vector<Sample> path(world.size());
     Stance stance;
     const double weight = gravity*dt*dt;
-    if (!stance.prepare(model, world, path, weight) ||
-        !plan(model, stance, path, {0,0,weight}, dt)) return false;
+    const bool turningHuman = world.front().travel > 0 && model.species == Species::human;
+    const auto solve = [&](double crouch) {
+        return stance.prepare(model, world, path, weight, crouch * model.size) &&
+               plan(model, stance, path, {0,0,weight}, dt);
+    };
+    if (!solve(turningHuman ? .07 : 0)) {
+        // A light torso can demand more rotation than a fully extended leg
+        // permits. Retry from the unmodified targets with more knee reserve.
+        if (!turningHuman || !model.custom) return false;
+        stance = {};
+        std::fill(path.begin(), path.end(), Sample{});
+        if (!solve(.11)) return false;
+    }
     for (const auto& s : path)
         for (std::size_t i = 0; i < model.count; ++i)
             if (!finite(s.x[i]) || s.x[i].z < -1e-8) return false;

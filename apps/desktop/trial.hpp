@@ -35,6 +35,38 @@ inline constexpr std::array<Preset, 6> presets{{
     {L"Giraffe", L"Grass pluck", L"giraffe"},
     {L"Elephant", L"Tree lift", L"elephant"},
 }};
+// A custom skeleton never borrows a template's pose keys, trial or muscle slot.
+inline constexpr std::size_t customSlot = presets.size();
+
+// Preserve the required driver order on a bare scaffold. The compact
+// skeleton starts with a chest grip and no keys or muscle attachments.
+inline bool createRig(af::Project& p, std::string name, bool scaffold) {
+    if (p.controls.design) return false;
+    const auto species = p.controls.species;
+    af::RigDesign design;
+    if (!af::describeRig(species, design)) return false;
+    design.name = std::move(name);
+    if (scaffold) {
+        std::array<int, af::max_joints> indices{};
+        indices.fill(-1);
+        std::vector<af::RigBone> bones;
+        for (auto& b : design.bones) {
+            if (!af::requiredSource(species, b.source)) continue;
+            if (b.parent >= 0) b.parent = indices.at(b.parent);
+            indices.at(b.source) = static_cast<int>(bones.size());
+            bones.push_back(std::move(b));
+        }
+        design.bones = std::move(bones);
+        design.grip = indices[2];
+    }
+    if (!af::validRig(species, design)) return false;
+    if (scaffold) {
+        p = {};
+        p.controls.species = p.profile.rig.species = species;
+    }
+    p.controls.design = std::make_shared<const af::RigDesign>(std::move(design));
+    return true;
+}
 
 struct Trial {
     af::Controls controls;
@@ -48,8 +80,8 @@ struct Trial {
     std::vector<af::Key> keys;
     bool canRepeat() const noexcept { return physics.movement == af::Movement::walk && physics.muscleOnly; }
     int cycles() const noexcept { return canRepeat() ? walkCycles : 1; }
-    std::size_t index() const { return static_cast<std::size_t>(controls.species); }
-    const Preset& preset() const { return presets.at(index()); }
+    std::size_t index() const { return controls.design ? customSlot : static_cast<std::size_t>(controls.species); }
+    const Preset& preset() const { return presets.at(static_cast<std::size_t>(controls.species)); }
 
     af::Project project(const af::MuscleProfile& profile, af::DriveCondition condition) const {
         auto settings = physics;
@@ -85,17 +117,18 @@ struct MuscleEdits {
 
     af::Muscle& route() { return profile.rig.muscles.at(selected); }
 
-    bool presetsFor(af::Species species, bool anatomical = false) {
-        if (!af::presetProfile(species, profile, anatomical)) return false;
+    bool presetsFor(af::Species species, bool anatomical = false, const af::RigPtr& design = {}) {
+        if (!af::presetProfile(species, profile, anatomical, design)) return false;
         selected = 0;
         changed = false;
         return true;
     }
-    bool add() {
+    bool add(const af::RigPtr& design = {}) {
         auto& rig = profile.rig;
         if (rig.count >= af::max_muscles) return false;
         af::MuscleProfile defaults;
-        if (!rig.count && !af::presetProfile(rig.species, defaults)) return false;
+        if (!rig.count && (!af::presetProfile(rig.species, defaults, false, design) || !defaults.rig.count))
+            return false;
         auto next = rig.count ? route() : defaults.rig.muscles[0];
         next.excitation = next.stiffness = next.damping = 0;
         selected = rig.count++;
@@ -128,14 +161,15 @@ struct CapacityEstimate {
     af::MuscleArchitecture input{.106, .1, 0, 300000};
     bool matched{};
 
-    void reset(const MuscleEdits& edits) {
+    void reset(const MuscleEdits& edits, const af::RigPtr& design = {}) {
         *this = {};
         const auto& profile = edits.profile;
         if (edits.selected >= profile.rig.count) return;
         af::Pose pose;
         af::AnatomicalProfile anatomy;
         const auto species = profile.rig.species;
-        if (!af::sample({species}, pose) || !af::anatomicalMuscles(species, pose, anatomy)) return;
+        if (!af::sample({.species = species, .design = design}, pose) ||
+            !af::anatomicalMuscles(species, pose, anatomy)) return;
         for (std::size_t i = 0; i < anatomy.rig.count; ++i) {
             if (anatomy.names[i] == profile.names.at(edits.selected)) {
                 input = anatomy.inputs[i];
@@ -267,14 +301,14 @@ class Worker final {
 class Session final {
     std::uint64_t revision_{};
     Trial accepted_;
-    std::array<MuscleEdits, presets.size()> profiles_{};
+    std::array<MuscleEdits, customSlot + 1> profiles_{};
     struct Draft {
         Trial settings;
         af::DriveCondition condition;
     };
     using Motions = std::array<std::optional<Draft>, 3>;
-    std::array<Motions, presets.size()> drafts_{};
-    std::array<af::Movement, presets.size()> latest_{};
+    std::array<Motions, customSlot + 1> drafts_{};
+    std::array<af::Movement, customSlot + 1> latest_{};
     // An import owns an independent candidate while the worker runs.
     // A failed import cannot alter an accepted preview or another rig's edits.
     struct Opening {
@@ -367,7 +401,8 @@ class Session final {
         af::Pose neutral;
         // Keep fitted slack lengths independent of the current animation,
         // prop or frame, using the same neutral reference as Studio.
-        if (!af::sample({rig.species}, neutral) || !af::compileBody(rig.species, neutral, 1, body) ||
+        if (!af::sample({.species = rig.species, .design = trial.controls.design}, neutral) ||
+            !af::compileBody(rig.species, neutral, 1, body) ||
             (fit && (!rig.count || !af::fitMuscle(body, neutral, edits.route()))) ||
             !af::validMuscleProfile(body, neutral, rig))
             return false;
@@ -404,8 +439,8 @@ class Session final {
         return true;
     }
 
-    std::optional<Draft>& slot(af::Species rig, af::Movement motion) {
-        return drafts_.at(static_cast<std::size_t>(rig)).at(static_cast<std::size_t>(motion));
+    std::optional<Draft>& slot(std::size_t rig, af::Movement motion) {
+        return drafts_.at(rig).at(static_cast<std::size_t>(motion));
     }
 
     // Each motion keeps its own keys, retiming and control values. The
@@ -415,8 +450,11 @@ class Session final {
         const auto& prior = profiles_.at(accepted_.index());
         const bool switched = rigChanged || trial.physics.movement != accepted_.physics.movement;
         if (switched && (retained_ || !reference_.empty()))
-            slot(accepted_.controls.species, accepted_.physics.movement) = Draft{accepted_, prior.condition};
-        slot(trial.controls.species, trial.physics.movement).reset();
+            slot(accepted_.index(), accepted_.physics.movement) = Draft{accepted_, prior.condition};
+        // Replacing the custom design invalidates every prior motion slot.
+        // Never pass keys or a prop condition to a different topology.
+        if (opened && trial.controls.design) drafts_[customSlot] = {};
+        slot(trial.index(), trial.physics.movement).reset();
         latest_.at(trial.index()) = trial.physics.movement;
         staged_.swap(reference_);
         if (opened || rigChanged || !validMonitor(monitored_)) {
@@ -433,7 +471,7 @@ class Session final {
             edits.profile.rig.count != prior.profile.rig.count ||
             (edits.profile.rig.count &&
              edits.profile.names.at(edits.selected) != prior.profile.names.at(prior.selected)))
-            estimate.reset(edits);
+            estimate.reset(edits, trial.controls.design);
         accepted_ = trial;
         if (frame > lastFrame()) {
             frame = localFrame(frame);
@@ -456,7 +494,7 @@ class Session final {
     bool playing{};
 
     Session() {
-        for (std::size_t i = 0; i < profiles_.size(); ++i)
+        for (std::size_t i = 0; i < presets.size(); ++i)
             if (!profiles_[i].presetsFor(static_cast<af::Species>(i)))
                 throw std::runtime_error("Muscle presets unavailable");
         edits = profiles_.front();
@@ -490,21 +528,29 @@ class Session final {
     af::Project project() const { return trial.project(edits.profile, edits.condition); }
 
     bool wouldReplaceEdits(const af::Project& candidate) {
+        if (candidate.controls.design) {
+            if (profiles_[customSlot].changed || (trial.index() == customSlot && trial.changed)) return true;
+            for (const auto& draft : drafts_[customSlot])
+                if (draft && draft->settings.changed) return true;
+            return false;
+        }
         const auto species = candidate.controls.species;
         const auto movement = candidate.physics.movement;
         if (profiles_.at(static_cast<std::size_t>(species)).changed) return true;
-        if (species == trial.controls.species && movement == trial.physics.movement) return trial.changed;
-        const auto& draft = slot(species, movement);
+        const auto index = static_cast<std::size_t>(species);
+        if (index == trial.index() && movement == trial.physics.movement) return trial.changed;
+        const auto& draft = slot(index, movement);
         return draft && draft->settings.changed;
     }
 
     bool opening() const noexcept { return opening_.has_value(); }
 
-    std::optional<Request> open(af::Project candidate) {
+    std::optional<Request> open(af::Project candidate, bool changed = false) {
         if (busy_ || candidate.keys.size() > af::max_keys || candidate.controls.species > af::Species::elephant ||
             candidate.physics.movement > af::Movement::leap || candidate.cycles < 1 ||
             candidate.cycles > af::max_walk_cycles) return std::nullopt;
         auto next = Trial::from(candidate);
+        next.changed = changed;
         if (!buildReference(next)) return std::nullopt;
         opening_.emplace(Opening{std::move(next), {candidate.profile, candidate.physics.condition}});
         busy_ = true;
@@ -512,8 +558,67 @@ class Session final {
     }
 
     std::optional<Request> switchTrial(af::Species rig, std::optional<af::Movement> motion = {}) {
-        const bool sameRig = rig == trial.controls.species;
-        const auto next = motion.value_or(latest_.at(static_cast<std::size_t>(rig)));
+        if (rig > af::Species::elephant) return std::nullopt;
+        return switchSlot(static_cast<std::size_t>(rig), motion);
+    }
+
+    bool hasCustom() const noexcept {
+        return trial.controls.design ||
+               drafts_[customSlot][static_cast<std::size_t>(latest_[customSlot])].has_value();
+    }
+
+    // Only append or trim the last free bone. The other dense indices are
+    // stable, including keys stored in the inactive walk while editing a jump.
+    bool canTrimDesign() const {
+        const auto& design = trial.controls.design;
+        if (!design || design->bones.back().source != -1) return false;
+        const auto last = static_cast<int>(design->bones.size()) - 1;
+        if (design->grip == last) return false;
+        for (std::size_t i = 0; i < edits.profile.rig.count; ++i) {
+            const auto& m = edits.profile.rig.muscles[i];
+            if (m.origin.joint == last || m.insertion.joint == last || m.guide.joint == last) return false;
+        }
+        const auto uses = [last](const Trial& t, af::DriveCondition c) {
+            return c.point == static_cast<std::size_t>(last) ||
+                   std::any_of(t.keys.begin(), t.keys.end(), [last](auto k) { return k.joint == last; });
+        };
+        if (uses(trial, edits.condition)) return false;
+        for (const auto& draft : drafts_[customSlot])
+            if (draft && uses(draft->settings, draft->condition)) return false;
+        return true;
+    }
+
+    std::optional<Request> editDesign(af::RigDesign next) {
+        const auto& current = trial.controls.design;
+        if (busy_ || !current || !af::validRig(trial.controls.species, next)) return std::nullopt;
+        const auto count = next.bones.size(), before = current->bones.size();
+        if (count + 1 < before || (count < before && !canTrimDesign()) ||
+            (count > before && (count != before + 1 || next.bones.back().source != -1))) return std::nullopt;
+        for (std::size_t i = 0; i < std::min(count, before); ++i)
+            if (next.bones[i].source != current->bones[i].source) return std::nullopt;
+
+        // The prop centre is the only point appended after the skeleton.
+        // Move its condition and monitor with it as the bone count changes.
+        trial.controls.design = std::make_shared<const af::RigDesign>(std::move(next));
+        if (edits.condition.point == before) edits.condition.point = count;
+        const auto monitored = monitored_;
+        auto request = revise(false, true);
+        if (!request) return std::nullopt;
+        if (monitored == before) monitored_ = count;
+        else if (monitored == count && count < before) monitored_ = 1;
+        for (auto& draft : drafts_[customSlot]) {
+            if (!draft) continue;
+            draft->settings.controls.design = trial.controls.design;
+            if (draft->condition.point == before) draft->condition.point = count;
+        }
+        estimate.reset(edits, trial.controls.design);
+        return request;
+    }
+
+    std::optional<Request> switchSlot(std::size_t rig, std::optional<af::Movement> motion = {}) {
+        if (rig > customSlot || (motion && *motion > af::Movement::leap)) return std::nullopt;
+        const bool sameRig = rig == trial.index();
+        const auto next = motion.value_or(latest_.at(rig));
         if (opening_ || (sameRig && next == trial.physics.movement)) return std::nullopt;
         const auto& draft = slot(rig, next);
         if (draft) {
@@ -521,8 +626,9 @@ class Session final {
             return revise(false, false, draft->condition);
         }
         if (!sameRig) {
+            if (rig == customSlot) return std::nullopt;
             trial = {};
-            trial.controls.species = rig;
+            trial.controls.species = static_cast<af::Species>(rig);
         }
         trial.physics.movement = next;
         trial.keys.clear();
@@ -543,7 +649,7 @@ class Session final {
     void select(std::size_t index) {
         if (index >= edits.profile.rig.count || index == edits.selected) return;
         profiles_.at(trial.index()).selected = edits.selected = index;
-        estimate.reset(edits);
+        estimate.reset(edits, trial.controls.design);
     }
     bool unsavedProjects() const {
         if (trial.changed || unsavedProfiles()) return true;

@@ -107,15 +107,19 @@ struct Stance {
 };
 
 bool prepare(const BodyModel& model, const Style& style, Pose& pose, Stance& stance) noexcept {
-    const Vec3 shift{0, -pose.joints[0].position.y, -style.reserve};
+    const Vec3 shift{0, -pose.joints[0].position.y, -style.reserve * model.size};
     const bool croc = model.species == Species::crocodile;
     const Vec3 pelvis = pose.joints[0].position + shift;
     const double c = std::cos(style.tailRaise), s = std::sin(style.tailRaise);
+    std::array<bool, max_joints> raised{};
     for (std::size_t i = 0; i < pose.count; ++i) {
         auto& joint = pose.joints[i];
         joint.position = joint.position + shift;
         // Keep long low tails clear of the floor at maximum crouch.
-        if (style.tailRaise != 0 && joint.name.starts_with("Tail ")) {
+        // A custom child attached to a tail must follow its parent's rotation.
+        if (style.tailRaise != 0 && (sourceName(model.species, pose, i).starts_with("Tail ") ||
+            (i > 0 && raised[static_cast<std::size_t>(joint.parent)]))) {
+            raised[i] = true;
             const Vec3 p = joint.position - pelvis;
             joint.position = pelvis + Vec3{c * p.x + s * p.z, p.y, c * p.z - s * p.x};
         }
@@ -125,17 +129,18 @@ bool prepare(const BodyModel& model, const Style& style, Pose& pose, Stance& sta
         // compileBody has checked each canonical mount/knee/ankle/pad/toe chain.
         if (i < 3 || i + 1 >= pose.count || stance.count == stance.legs.size()) return false;
         const auto& mount = pose.joints[i-3];
-        const bool front = mount.name.ends_with("shoulder");
-        const double side = mount.name.starts_with("Left") ? 1 : -1;
+        const auto role = sourceName(model.species, pose, i-3);
+        const bool front = role.ends_with("shoulder");
+        const double side = role.starts_with("Left") ? 1 : -1;
         const double rake = front ? style.frontRake : style.rearRake;
         const double ankle = model.points[i].rest;
-        const double track = mount.position.y + (croc ? .15 * side : 0);
+        const double track = mount.position.y + (croc ? .15 * model.size * side : 0);
         const Vec3 pad{mount.position.x + ankle * std::sin(rake), track, 0};
         pose.joints[i-1].position = {mount.position.x, track, ankle * std::cos(rake)};
         pose.joints[i].position = pad;
         pose.joints[i+1].position = pad + Vec3{std::cos(.05), 0, std::sin(.05)} * model.points[i+1].rest;
         for (std::size_t j = i - 2; j <= i + 1; ++j) stance.distal[j] = true;
-        stance.legs[stance.count++] = {i, jump_detail::bendDirection(model.species, mount)};
+        stance.legs[stance.count++] = {i, jump_detail::bendDirection(model.species, role)};
     }
     return stance.bend(model, pose, Yaw{0});
 }
@@ -166,10 +171,10 @@ bool jumpTarget(const Controls& controls, const PhysicsSettings& settings, Pose&
     if (!sample(stand, pose) || !compileBody(stand.species, pose, settings.loadScale, model) ||
         !prepare(model, style, pose, stance)) return false;
 
-    const Path path = trajectory(controls.phase, style.apex * controls.lift);
+    const Path path = trajectory(controls.phase, style.apex * controls.lift * model.size);
     const bool leap = settings.movement == Movement::leap;
     pose.duration = path.duration;
-    pose.travel = leap ? style.travel * controls.stride : 0;
+    pose.travel = leap ? style.travel * controls.stride * model.size : 0;
     const double angle = leap ? jump_detail::turn : 0;
     const Yaw bodyYaw{angle * path.progress}, padYaw{angle * path.padProgress};
     const Vec3 origin = centre(model, pose);

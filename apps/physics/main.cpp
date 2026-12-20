@@ -3,6 +3,7 @@
 #include <af/project.hpp>
 #include <af/anatomy.hpp>
 #include <af/muscle_profile.hpp>
+#include <af/motion.hpp>
 #include <af/preview.hpp>
 
 #include <algorithm>
@@ -15,6 +16,7 @@
 #include <iostream>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <string_view>
 #include <system_error>
 #include <vector>
@@ -26,6 +28,8 @@ using Text = std::string_view;
 constexpr Text help =
     "Usage: actionfigure-physics --matrix [--muscles]\n"
     "       actionfigure-physics --project take.af.json [--trace point | --bake | --glb output.glb]\n"
+    "       actionfigure-physics --project take.af.json --presets [--anatomy]\n"
+    "       actionfigure-physics <species> --design\n"
     "       actionfigure-physics <species> --presets [--anatomy]\n"
     "       actionfigure-physics --estimate mass_kg fibre_m pennation_deg stress_Pa\n"
     "       actionfigure-physics <species> walk|jump|leap [--prop] [--unassisted | --muscles [--capacity 0..2]]\n"
@@ -34,6 +38,7 @@ constexpr Text help =
     "         [--strength 0..2] [--friction 0..2] [--push x y z]\n"
     "Species: human, dinosaur, crocodile, cheetah, giraffe, elephant\n"
     "Project CSV is in world coordinates. --glb and --bake follow the project root motion setting.\n"
+    "--design writes an editable project. Use --project with --presets to fit pulls to its bones.\n"
     "Use --prop with --action and --load. A push applies an impulse in N s at 25%.\n"
     "Use --cycles only with walk --muscles. Each cycle has 120 output intervals.\n"
     "Use --muscles --trace point to write a joint or grip drive CSV (1-based, root excluded).\n"
@@ -42,6 +47,8 @@ constexpr Text help =
     "Writes world-space particle CSV to stdout. --matrix instead writes measured\n"
     "metrics and simulation wall times for 36 default clips with and without props.\n"
     "Examples from the executable directory\n"
+    "  ./actionfigure-physics human --design > rig.af.json\n"
+    "  ./actionfigure-physics --project rig.af.json --presets --anatomy > profile.af.json\n"
     "  ./actionfigure-physics human leap --prop > sword.csv\n"
     "  ./actionfigure-physics crocodile walk --muscles --prop --cycles 3 --trace 5 > drive.csv\n"
     "  ./actionfigure-physics --matrix --muscles > matrix.csv\n";
@@ -206,6 +213,15 @@ int main(int argc, char** argv) try {
         std::cout << help;
         return std::cout.flush() ? 0 : 1;
     }
+    if (argc == 3 && Text{argv[2]} == "--design") {
+        const auto subject = std::ranges::find(subjects, Text{argv[1]}, &Subject::name);
+        RigDesign design;
+        if (subject == std::end(subjects) || !describeRig(subject->id, design)) return 2;
+        Project p;
+        p.controls.species = p.profile.rig.species = subject->id;
+        p.controls.design = std::make_shared<const RigDesign>(std::move(design));
+        return writeProject(std::cout, p) && std::cout.flush() ? 0 : 1;
+    }
     if (argc >= 2 && Text{argv[1]} == "--project") {
         Project p;
         std::size_t trace{};
@@ -213,6 +229,8 @@ int main(int argc, char** argv) try {
         const bool monitor = argc == 5 && Text{argv[3]} == "--trace" && integer(argv[4], trace) &&
                              trace > 0 && trace < max_points;
         const bool glb = argc == 5 && Text{argv[3]} == "--glb";
+        const bool presets = (argc == 4 || (argc == 5 && Text{argv[4]} == "--anatomy")) &&
+                             Text{argv[3]} == "--presets";
         if (glb) {
             const std::filesystem::path output{native[4]};
             const auto ext = output.extension();
@@ -222,11 +240,14 @@ int main(int argc, char** argv) try {
                 return 2;
             }
         }
-        if ((!bake && !monitor && !glb && argc != 3) || !loadProject(native[2], p) ||
+        if ((!bake && !monitor && !glb && !presets && argc != 3) || !loadProject(native[2], p) ||
             (monitor && !p.physics.muscleOnly)) {
             std::cerr << "Invalid physical project or unsupported project options.\n";
             return 2;
         }
+        if (presets)
+            return writePresets(std::cout, p.controls.species, argc == 5, p.controls.design) &&
+                   std::cout.flush() ? 0 : 1;
         PhysicsClip clip;
         if (!simulateProject(p, clip)) {
             std::cerr << "Project simulation rejected.\n";

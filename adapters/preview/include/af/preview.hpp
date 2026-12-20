@@ -41,8 +41,8 @@ struct PhysicsClip {
     int ticks{}; // successful fixed-rate integration intervals, dt = duration / ticks
 };
 
-// Offline only. Failure leaves out unchanged. Frames own their data and use
-// the built-in rig's static joint labels. Includes the last physical sample.
+// Offline only. Failure leaves out unchanged. Each frame retains its design
+// for the lifetime of custom joint labels. Includes the last physical sample.
 [[nodiscard]] bool simulate(const Controls& controls, const PhysicsSettings& settings,
                             PhysicsClip& out, std::span<const Key> keys = {}, double speed = 1,
                             const MuscleRig* muscles = nullptr, int walkCycles = 1);

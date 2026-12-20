@@ -24,9 +24,20 @@ struct BodyModel {
     double height{};    // nominal standing height in metres
     Species species{};
     Prop prop{};
+    std::size_t rightHip{}; // compacted index of the driver used for muscle reactions
+    double size{1};
+    bool custom{};
 };
 
-// Compile one of the six built-in rigs. The payload scale is in [0.1, 5].
+// Retrieve the original semantic role even if a driver has been renamed.
+// Free segments have no role. No display label controls physical behavior.
+[[nodiscard]] std::string_view sourceName(Species, const Pose&, std::size_t index) noexcept;
+
+// Map a validated stock driver to an owned design. This operation also
+// reconstructs neutral geometry in runtimes that have no motion planner.
+[[nodiscard]] bool bindDesign(Species, const RigPtr&, const Pose& driver, Pose& out) noexcept;
+
+// Compile a template or a custom rig. The payload scale is in [0.1, 5].
 // Both operations leave their destination unchanged on failure.
 [[nodiscard]] bool compileBody(Species species, const Pose& pose, double loadScale,
                                BodyModel& out) noexcept;

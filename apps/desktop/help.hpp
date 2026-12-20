@@ -16,15 +16,15 @@ struct HelpTopic {
 
 inline constexpr HelpTopic helpTopics[] = {
     {L"First walk", L"Play a walk with a prop",
-     L"Start with the human. Try the same steps on any of the six rigs.",
+     L"Try a template or choose Create rig for a custom skeleton.",
      {{{L"Choose a rig and movement",
-        L"Select Human in the Rig library, then Walk. Press Space to play or pause. Drag the timeline to scrub through the trial."},
+        L"Select Human on the left, then Walk. Press Space to play or pause. Drag the timeline to scrub through the trial."},
        {L"Add the sword",
         L"Click Sword slash or press P. Adjust Intensity to change the gesture and Prop mass to change the load. Wait for Trial ready."},
        {L"Watch the feet",
         L"Drag the view to orbit, scroll to zoom and press F to reset the view. Use the arrow keys to pause and step one sample at a time."},
-       {L"Try another body",
-        L"Press 3 for Crocodile, then try Fish shake. The prop button changes with the rig. Choose Jump or Leap to see how the load affects landing."}}}},
+       {L"Build a new body",
+        L"Choose Create rig, then copy the rig or start with torso and legs. Name it, select Chest and use Add child. Set its mass and position. Save project."}}}},
 
     {L"Choose an editor", L"Choose where to work",
      L"Use a physical .af.json project to move an editable trial between editors.",
@@ -67,8 +67,8 @@ inline constexpr HelpTopic helpTopics[] = {
         L"Assisted uses motors and a stance guide. Motors removes that guide. Muscles walks using tension alone. Drive strength adjusts correction in all three."},
        {L"Inspect the ground reaction",
         L"Turn on Forces. Gold marks the centre of mass and the green arrow shows the ground reaction. Loaded pads mark the feet bearing weight."},
-       {L"Look for slipping",
-        L"Pause and step with the arrows. Foot slip shows the fastest loaded pad. Max drift shows the largest point error at this sample. Try more Floor friction."}}}},
+       {L"Compare two simulations",
+        L"Click Capture A before editing. Ghost A shows the saved run in teal. Max gives the largest joint shift at this step. COM compares centres of mass."}}}},
 
     {L"Muscle pulls", L"Time a muscle pull",
      L"Press M to open the Muscle editor. Changes to routes follow the rig across movements.",
@@ -79,7 +79,7 @@ inline constexpr HelpTopic helpTopics[] = {
        {L"Add a pulse",
         L"In Pull, set Excitation to 10%, Start to 12% and Release to 72%. The shaded graph region marks the command window on each stride."},
        {L"Inspect the result",
-        L"Play past sample zero. Compare Activation with Tension in newtons. Response changes the delay. Save profile keeps these routes for the same rig."}}}},
+        L"Step forward. White arrows show the pull directions. Shortening delivers power in watts. Lengthening absorbs it. N·m shows torque at the insertion."}}}},
 
     {L"Capacity & limits", L"Find a force limit",
      L"Authored muscle routes and the generated balance drive have separate capacities.",

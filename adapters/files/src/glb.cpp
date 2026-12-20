@@ -41,7 +41,7 @@ bool validClip(const PhysicsClip& clip) {
         const auto& pose = frame.pose;
         BodyModel current;
         if (pose.duration != clip.duration || pose.travel != clip.travel ||
-            pose.prop.kind != start.prop.kind || pose.prop.length != start.prop.length ||
+            pose.design != start.design || pose.prop.kind != start.prop.kind || pose.prop.length != start.prop.length ||
             !compileBody(clip.species, pose, 1, current)) return false;
         for (std::size_t i = 1; i < initial.count; ++i)
             if (std::abs(current.points[i].rest - initial.points[i].rest) > 1e-6) return false;
@@ -222,13 +222,24 @@ bool encode(const PhysicsClip& clip, bool travel, std::string& bytes) {
     Animation a;
     if (!animate(clip, travel, a)) return false;
 
-    const auto name = std::string(speciesNames.at(static_cast<std::size_t>(clip.species))) + " · " +
+    const auto& design = clip.frames.front().pose.design;
+    const auto name = (design ? design->name : std::string(speciesNames.at(static_cast<std::size_t>(clip.species)))) + " · " +
                       motionNames.at(static_cast<std::size_t>(clip.movement)) + " · Physics";
     Json animation{{"name", name}, {"channels", std::move(a.channels)}, {"samplers", std::move(a.samplers)}};
     Json doc{{"asset", {{"version", "2.0"}, {"generator", "ActionFigure Studio"}}},
              {"scene", 0}, {"scenes", Json::array({{{"nodes", {0}}}})}, {"nodes", std::move(a.nodes)},
              {"buffers", Json::array({{{"byteLength", a.binary.size()}}})},
              {"bufferViews", std::move(a.views)}, {"accessors", std::move(a.accessors)}};
+    if (design) {
+        auto radii = Json::array(), sources = Json::array();
+        for (const auto& bone : design->bones) {
+            radii.push_back(bone.radius);
+            sources.push_back(bone.source);
+        }
+        doc["asset"]["extras"]["actionFigureRig"] = {
+            {"species", static_cast<int>(clip.species)}, {"grip", design->grip}, {"size", design->size},
+            {"radii", std::move(radii)}, {"sources", std::move(sources)}};
+    }
     doc["animations"] = Json::array();
     doc["animations"].push_back(std::move(animation));
     auto text = doc.dump();

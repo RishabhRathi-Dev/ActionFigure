@@ -146,9 +146,10 @@ bool Take::evaluate(double phase, Pose& out, FootPlacement feet) const noexcept 
         if (edited.planted && length(edited.position - joint.position) > 1e-6) {
             edited.planted = false;
         }
-        if (base.prop.joint == static_cast<int>(i)) {
-            result.prop.axis = orientation[i].apply(base.prop.axis);
-        }
+    }
+    // A custom grip may be attached directly to the root.
+    if (base.prop.joint >= 0) {
+        result.prop.axis = orientation[static_cast<std::size_t>(base.prop.joint)].apply(base.prop.axis);
     }
     if (feet == FootPlacement::preserveGait &&
         !preserveFeet(base, std::span(keys_).first(count_), *this, phase, result)) return false;

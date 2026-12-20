@@ -233,16 +233,30 @@ inline void drawSkeleton(Paint& g, const Projection& project, const af::Pose& po
 }
 
 inline void drawRoute(Paint& g, const Projection& projection, const af::Pose& pose, double travel,
-                      const af::Muscle& muscle) {
+                      const af::Muscle& muscle, double tension) {
     const auto site = [&](af::MuscleAnchor anchor) {
         const auto& child = pose.joints.at(anchor.joint);
         const auto parent = pose.joints.at(child.parent).position;
         return projection.project(parent + (child.position - parent) * anchor.fraction - Vec3{travel, 0, 0});
     };
     const auto origin = site(muscle.origin), insertion = site(muscle.insertion);
+    // Show the two directions of pull for each cable span. Each end
+    // pulls toward its neighbour, including both forces on a guide.
+    // Screen-space arrow size encodes visibility only, never Newtons.
+    const auto arrow = [&](Point start, Point end) {
+        const auto distance = norm(end - start);
+        if (tension <= 0 || distance < 20) return;
+        const auto axis = times(end - start, 1.f / distance);
+        const auto tip = start + times(axis, std::min(22.f, distance * .44f));
+        const auto tail = tip - times(axis, std::min(8.f, distance * .22f));
+        const auto side = times(Point{-axis.Y, axis.X}, 4.f);
+        g.polygon({tip, tail + side, tail - side}, ink);
+    };
     const auto span = [&](Point a, Point b) {
         g.line(a, b, base, 6);
-        g.line(a, b, gold, 3);
+        g.line(a, b, tension > 0 ? gold : soft, 3);
+        arrow(a, b);
+        arrow(b, a);
     };
     const auto marker = [&](Point p, RGB32 color) {
         g.oval(circle(p, 5), color);

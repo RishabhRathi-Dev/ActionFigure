@@ -110,6 +110,7 @@ class Window final {
     Point previous_{};
     float scale_{1};
     Clock::time_point last_{Clock::now()};
+    bool designing_{};
 
     void revise(bool fit = false, bool changed = true) {
         if (auto request = ui_.session.revise(fit, changed)) {
@@ -187,9 +188,11 @@ class Window final {
                     MessageBoxW(hwnd, L"Simulation failed. The previous project is unchanged.", title,
                                 MB_ICONWARNING);
                 } else {
-                    ui_.page = Page::trial;
+                    ui_.page = designing_ ? Page::design : Page::trial;
+                    ui_.selectedBone = 2;
                     ui_.resetView();
                 }
+                designing_ = false;
             }
             ui_.fit();
             if (s.rejected() && GetCapture() == hwnd) ReleaseCapture();
@@ -280,7 +283,131 @@ class Window final {
         }
     }
 
+    void selectDesign(HWND hwnd) {
+        auto& s = ui_.session;
+        if (s.busy() || !s.clip()) return;
+        s.playing = false;
+        if (s.trial.controls.design) {
+            ui_.page = ui_.page == Page::design ? Page::trial : Page::design;
+            return;
+        }
+        std::vector<std::wstring> choices{
+            L"Copy " + std::wstring(s.trial.preset().name) + L" with motion and muscles",
+            L"Start with torso and legs"
+        };
+        if (s.hasCustom()) choices.push_back(L"Return to my custom rig");
+        const auto selected = choose(hwnd, choices, s.hasCustom() ? 2 : 0);
+        if (!selected) return;
+        if (*selected == 2) {
+            if (auto request = s.switchSlot(customSlot)) {
+                worker_.submit(std::move(*request));
+                ui_.page = Page::design;
+                ui_.resetView();
+                ui_.fit();
+            }
+            return;
+        }
+        auto p = s.project();
+        const auto name = TextPrompt::ask(hwnd, L"Name your rig", L"My " + std::wstring(s.trial.preset().name));
+        if (!name) return;
+        if (!createRig(p, *name, *selected == 1)) {
+            MessageBoxW(hwnd, L"Choose a short rig name without commas or quotes.", title, MB_ICONWARNING);
+            return;
+        }
+        if (s.wouldReplaceEdits(p) &&
+            MessageBoxW(hwnd, L"Replace the unsaved custom rig and its motion drafts?", title,
+                        MB_YESNO | MB_DEFBUTTON2) != IDYES) return;
+        if (auto request = s.open(std::move(p), true)) {
+            designing_ = true;
+            worker_.submit(std::move(*request));
+        } else {
+            MessageBoxW(hwnd, L"This design cannot produce the selected motion.", title, MB_ICONWARNING);
+        }
+    }
+
+    void editDesign(HWND hwnd, Action id, int index) {
+        auto& s = ui_.session;
+        if (s.busy() || !s.trial.controls.design || ui_.page != Page::design) return;
+        s.playing = false;
+        const auto species = s.trial.controls.species;
+        auto design = *s.trial.controls.design;
+        auto& bones = design.bones;
+        auto selected = ui_.boneIndex();
+        auto& b = bones.at(selected);
+        if (id == Action::designPick) {
+            if (index >= 0 && static_cast<std::size_t>(index) < bones.size()) ui_.selectedBone = index;
+            return;
+        }
+        if (id == Action::designJoint || id == Action::boneParent || id == Action::grip) {
+            std::vector<std::wstring> names;
+            std::vector<std::size_t> indices;
+            const auto current = id == Action::grip ? static_cast<std::size_t>(design.grip)
+                               : id == Action::boneParent ? static_cast<std::size_t>(b.parent) : selected;
+            std::size_t checked = 0;
+            const auto limit = id == Action::boneParent ? selected : bones.size();
+            for (std::size_t i = 0; i < limit; ++i) {
+                if (id != Action::designJoint && af::refittedSource(species, bones[i].source)) continue;
+                if (i == current) checked = indices.size();
+                indices.push_back(i);
+                names.push_back(std::format(L"{}  ·  {}", i, wide(bones[i].name)));
+            }
+            const auto choice = choose(hwnd, names, checked);
+            if (!choice || checked == *choice) return;
+            const auto joint = indices.at(*choice);
+            if (id == Action::designJoint) {
+                ui_.selectedBone = joint;
+                return;
+            }
+            if (id == Action::boneParent) b.parent = static_cast<int>(joint);
+            else design.grip = static_cast<int>(joint);
+        } else if (id == Action::appendBone) {
+            const auto name = TextPrompt::ask(hwnd, L"New child of " + wide(b.name),
+                                              std::format(L"Bone {}", bones.size()));
+            if (!name || bones.size() >= af::max_joints) return;
+            bones.push_back({*name, static_cast<int>(selected), -1, {.10, 0, .10}, .02, .1});
+            selected = bones.size() - 1;
+        } else if (id == Action::trimBone) {
+            if (selected + 1 != bones.size() || !s.canTrimDesign()) return;
+            selected = static_cast<std::size_t>(b.parent);
+            bones.pop_back();
+        } else if (id == Action::designName || id == Action::boneName) {
+            auto& label = id == Action::designName ? design.name : b.name;
+            const auto value = TextPrompt::ask(hwnd, L"Name  ·  up to 48 UTF-8 bytes", wide(label));
+            if (!value || *value == label) return;
+            label = *value;
+        } else {
+            const auto adjust = [&](double& value, double lo, double hi, double units = 1) {
+                const auto result = numberInput(hwnd, Hit{id, {}, 0, lo, hi, 0, units}, value);
+                if (!result || value == *result) return false;
+                value = *result;
+                return true;
+            };
+            switch (id) {
+            case Action::designSize: if (!adjust(design.size, .5, 2)) return; break;
+            case Action::boneMass: if (!adjust(b.mass, .001, 10000)) return; break;
+            case Action::boneRadius: if (!adjust(b.radius, .001, 2, 1000)) return; break;
+            case Action::boneLength: if (!adjust(b.scale, .25, 4)) return; break;
+            case Action::boneOffset:
+                if (!adjust(index == 0 ? b.offset.x : index == 1 ? b.offset.y : b.offset.z, -5, 5)) return;
+                break;
+            default: return;
+            }
+        }
+        if (!af::validRig(species, design)) {
+            MessageBoxW(hwnd, L"Use unique names up to 48 UTF-8 bytes and a branch length of 0.005 to 5 m.",
+                        title, MB_ICONWARNING);
+        } else if (auto request = s.editDesign(std::move(design))) {
+            ui_.selectedBone = selected;
+            worker_.submit(std::move(*request));
+            ui_.fit();
+        } else {
+            MessageBoxW(hwnd, L"Check bone references, muscle attachments and reach. Previous rig retained.",
+                        title, MB_ICONWARNING);
+        }
+    }
+
     void edit(HWND hwnd, Action id, int index) {
+        if (id >= Action::designName && id <= Action::grip) return editDesign(hwnd, id, index);
         auto& s = ui_.session;
         auto& edits = s.edits;
         auto& profile = edits.profile;
@@ -305,7 +432,7 @@ class Window final {
             break;
         case Action::openProfile:
             if (auto path = documentPath(hwnd, false, s.trial.preset(), Document::profile)) {
-                if (!af::loadProfile(*path, s.trial.controls.species, profile)) {
+                if (!af::loadProfile(*path, s.trial.controls.species, profile, s.trial.controls.design)) {
                     MessageBoxW(hwnd, L"Check that the profile contains muscles for the selected rig.", title,
                                 MB_ICONERROR);
                     return;
@@ -314,27 +441,27 @@ class Window final {
                 edits.changed = false;
                 ui_.page = Page::routes;
                 revise();
-                s.estimate.reset(edits);
+                s.estimate.reset(edits, s.trial.controls.design);
             }
             break;
         case Action::saveProfile:
             if (auto path = documentPath(hwnd, true, s.trial.preset(), Document::profile)) {
-                if (af::saveProfile(*path, profile))
+                if (af::saveProfile(*path, profile, s.trial.controls.design))
                     s.markSaved();
                 else
                     MessageBoxW(hwnd, L"Could not write this muscle profile.", title, MB_ICONERROR);
             }
             break;
         case Action::presets:
-            if (edits.presetsFor(s.trial.controls.species, index == 1)) {
+            if (edits.presetsFor(s.trial.controls.species, index == 1, s.trial.controls.design)) {
                 revise();
-                s.estimate.reset(edits);
+                s.estimate.reset(edits, s.trial.controls.design);
             } else {
                 MessageBoxW(hwnd, L"Could not prepare these muscle routes.", title, MB_ICONERROR);
             }
             break;
         case Action::resetEstimate:
-            s.estimate.reset(edits);
+            s.estimate.reset(edits, s.trial.controls.design);
             break;
         case Action::applyEstimate:
             if (s.estimate.apply(edits)) revise();
@@ -361,7 +488,7 @@ class Window final {
             break;
         }
         case Action::add:
-            if (edits.add()) reviseProfile();
+            if (edits.add(s.trial.controls.design)) reviseProfile();
             break;
         case Action::remove:
             edits.remove();
@@ -412,6 +539,24 @@ class Window final {
             ui_.toggleHelp();
             last_ = Clock::now();
             break;
+        case Action::design:
+            selectDesign(hwnd);
+            break;
+        case Action::captureA:
+            if (s.busy() || !s.clip() || s.authored) return;
+            if (!ui_.comparison.capture(s.clip()))
+                MessageBoxW(hwnd, L"Could not capture this trial. The prior comparison is unchanged.",
+                            title, MB_ICONWARNING);
+            ui_.fit();
+            break;
+        case Action::ghostA:
+            ui_.comparison.visible = !ui_.comparison.visible;
+            ui_.fit();
+            break;
+        case Action::clearA:
+            ui_.comparison.clear();
+            ui_.fit();
+            break;
         case Action::helpTopic:
             ui_.selectTopic(index);
             break;
@@ -427,10 +572,11 @@ class Window final {
         case Action::movement: {
             auto request = id == Action::rig
                                ? s.switchTrial(static_cast<af::Species>(index))
-                               : s.switchTrial(t.controls.species, static_cast<af::Movement>(index));
+                               : s.switchSlot(t.index(), static_cast<af::Movement>(index));
             if (request) {
                 worker_.submit(std::move(*request));
                 if (!s.walking() && ui_.page == Page::pose) ui_.page = Page::trial;
+                if (!t.controls.design && ui_.page == Page::design) ui_.page = Page::trial;
                 if (id == Action::rig) ui_.resetView();
                 ui_.fit();
             }
@@ -476,9 +622,11 @@ class Window final {
                 MessageBoxW(hwnd, L"Reset the trial and clear its pose keys?", title,
                             MB_YESNO | MB_DEFBUTTON2) != IDYES) return;
             const auto species = t.controls.species;
+            const auto design = t.controls.design;
             const auto motion = t.physics.movement;
             t = {};
             t.controls.species = species;
+            t.controls.design = design;
             t.physics.movement = motion;
             s.edits.condition = {};
             s.authored = false;
@@ -1351,6 +1499,92 @@ bool checkEditor(Dashboard& ui, gd::Bitmap& bitmap, const CLSID& png, const fs::
     return !e.changed && s.unsavedProfiles() && checkCalibration(ui, render) && checkWalkRuns(ui, render);
 }
 
+bool checkRigDesigner(const fs::path& folder, const CLSID& png) {
+    Dashboard ui;
+    auto& s = ui.session;
+    const auto run = [&](const std::optional<Request>& request) {
+        return request && s.accept(runTrial(*request)) && !s.rejected() && s.clip();
+    };
+    if (!run(s.revise())) return false;
+    for (std::size_t i = 0; i < presets.size(); ++i) {
+        const auto species = static_cast<af::Species>(i);
+        if (i && !run(s.switchTrial(species))) return false;
+        const auto original = projectText(s.project());
+        for (bool scaffold : {false, true}) {
+            auto p = s.project();
+            if (!createRig(p, "Rig lab", scaffold)) return false;
+            p.controls.acting = true;
+            p.physics.assisted = false;
+            p.physics.muscleOnly = true;
+            const auto n = p.controls.design->bones.size();
+            if (scaffold && n != (i < 2 ? 13u : 23u)) return false;
+            p.physics.condition = {n, -1, .99, 2};
+            if (!run(s.open(p, true)) || !s.monitor(n) || !s.hasCustom() || !s.unsavedProjects()) return false;
+            auto design = *s.trial.controls.design;
+            design.bones.push_back({"Crest", 2, -1, {-.1, 0, .18}, .03, .1});
+            if (!run(s.editDesign(design)) || s.monitorPoint() != n + 1 || s.edits.condition.point != n + 1 ||
+                s.sample()->pose.joints[n].name != "Crest" || !s.canTrimDesign() || !checkGlb(s, p.travel))
+                return false;
+            if (i == 0 && !scaffold) {
+                auto& a = ui.comparison;
+                if (!a.capture(s.clip()) || !a.visible || a.capture(nullptr) || !a.captured()) return false;
+                const auto same = a.compare(s.clip(), 40);
+                if (!same || same->distance != 0 || same->center != 0 ||
+                    a.compare(s.clip(), af::steps + 1)) return false;
+                if (!run(s.switchSlot(customSlot, af::Movement::jump))) return false;
+                if (a.matches(s.clip())) return false;
+                design.bones.back().mass = .2;
+                if (!run(s.editDesign(design)) || !run(s.switchSlot(customSlot, af::Movement::walk)) ||
+                    s.trial.controls.design->bones.back().mass != .2) return false;
+                s.seek(40);
+                const auto delta = a.compare(s.clip(), s.frame);
+                if (!delta || delta->distance <= 0 || delta->center <= 0 ||
+                    a.pose(40).design->bones.back().mass != .1) return false;
+                const auto shift = af::length(a.pose(40).joints.at(delta->joint).position -
+                                              s.sample()->pose.joints.at(delta->joint).position);
+                if (shift != delta->distance) return false;
+                ui.selectedBone = n;
+                ui.page = Page::design;
+                ui.fit();
+                gd::Bitmap bitmap(1280, 800, PixelFormat32bppPARGB);
+                {
+                    gd::Graphics surface(&bitmap);
+                    Paint paint(surface, 1);
+                    ui.paint(paint, 1280, 800);
+                    if (!paint.paragraphsFit() || ui.hit({49, 83}).action != Action::design ||
+                        ui.hit({260, 126}).action != Action::captureA ||
+                        ui.hit({333, 126}).action != Action::ghostA ||
+                        ui.hit({412, 126}).action != Action::clearA ||
+                        ui.hit({1080, 465}).action != Action::appendBone ||
+                        ui.hit({1210, 465}).action != Action::trimBone ||
+                        ui.hit({1200, 511}).action != Action::grip) return false;
+                }
+                if (!folder.empty() &&
+                    bitmap.Save((folder / "editor" / "rig-designer.png").c_str(), &png, nullptr) != gd::Ok)
+                    return false;
+                ui.page = Page::trial;
+                const auto accepted = projectText(s.project());
+                design.size = 1.03;
+                const auto rejected = s.editDesign(design);
+                if (!rejected || !s.accept({rejected->revision, nullptr}) || !s.rejected() ||
+                    projectText(s.project()) != accepted) return false;
+                const auto retained = a.compare(s.clip(), s.frame);
+                if (!retained || retained->distance != delta->distance) return false;
+                a.clear();
+                if (a.captured() || a.visible || a.compare(s.clip(), s.frame)) return false;
+                design.size = 1;
+            }
+            design.bones.pop_back();
+            if (!run(s.editDesign(design)) || s.edits.condition.point != n || s.canTrimDesign()) return false;
+            const auto saved = projectText(s.project());
+            if (!run(s.switchTrial(species)) || projectText(s.project()) != original ||
+                !run(s.switchSlot(customSlot)) || projectText(s.project()) != saved ||
+                !run(s.switchTrial(species))) return false;
+        }
+    }
+    return true;
+}
+
 bool checkHelp(const fs::path& folder, const CLSID& png) {
     Dashboard ui;
     auto& s = ui.session;
@@ -1434,6 +1668,7 @@ int smoke(std::wstring_view args) {
     gd::Bitmap bitmap(1280, 800, PixelFormat32bppPARGB);
     const CLSID png{0x557cf406, 0x1a04, 0x11d3, {0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e}};
     if (!checkHelp(folder, png)) return 14;
+    if (!checkRigDesigner(folder, png)) return 15;
     if (!checkProjects(folder, png)) return 12;
     if (!checkPoseEditor(folder, png)) return 13;
     auto& s = ui.session;

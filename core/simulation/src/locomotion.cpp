@@ -16,8 +16,9 @@ struct Frame {
     std::array<Vec3, 3> axis{};
 
     bool bind(const BodyModel& model, const PointVectors& p) noexcept {
-        // Built-in joint order has been checked by bodyTargets.
-        right = model.species == Species::human || model.species == Species::dinosaur ? 12 : 13;
+        // Optional arms may be absent before the right hip.
+        right = model.rightHip;
+        if (right <= 3 || right >= model.count || right >= p.size()) return false;
         a = p[3] - p[right];
         b = p[2] - p[0];
         width = norm(a);

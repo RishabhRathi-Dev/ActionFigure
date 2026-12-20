@@ -204,10 +204,10 @@ bool balanceWalk(const BodyModel& model, double dt, double gravity, std::span<Po
     // moves the center of support forward. A slight crouch also keeps the
     // human knee away from full extension during torso rotation.
     if (model.species == Species::human) {
-        stance.stepOffset = -.045;
-        stance.drop = .022;
+        stance.stepOffset = -.045 * model.size;
+        stance.drop = .022 * model.size;
     }
-    if (model.species == Species::dinosaur) stance.stepOffset = -.24;
+    if (model.species == Species::dinosaur) stance.stepOffset = -.24 * model.size;
     if (!stance.refit(model, world, cycle, yaw)) return false;
     if (stance.count == 2 && reduceBob(model, cycle, dt, gravity) &&
         !stance.refit(model, world, cycle, yaw)) return false;

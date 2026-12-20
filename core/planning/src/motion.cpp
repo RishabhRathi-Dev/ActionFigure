@@ -1,4 +1,5 @@
 #include <af/motion.hpp>
+#include <af/body.hpp>
 #include <af/motion_math.hpp>
 #include <af/ik.hpp>
 
@@ -6,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <string_view>
+#include <utility>
 
 namespace af {
 namespace {
@@ -361,6 +363,27 @@ void elephantHead(Skeleton& rig, const Motion& m, Node chest) noexcept {
 
 } // namespace
 
+bool describeRig(Species species, RigDesign& out) {
+    constexpr const char* names[]{"Human", "Dinosaur", "Crocodile", "Cheetah", "Giraffe", "Elephant"};
+    Pose pose;
+    BodyModel body;
+    Controls request{species};
+    request.acting = true;
+    if (!sample(request, pose) || !compileBody(species, pose, 1, body)) return false;
+    RigDesign result;
+    result.name = names[static_cast<std::size_t>(species)];
+    result.grip = pose.prop.joint;
+    result.bones.reserve(pose.count);
+    for (std::size_t i = 0; i < pose.count; ++i) {
+        const auto& joint = pose.joints[i];
+        result.bones.push_back({std::string(joint.name), joint.parent, static_cast<int>(i),
+                                {}, joint.radius, body.points[i].mass});
+    }
+    if (!validRig(species, result)) return false;
+    out = std::move(result);
+    return true;
+}
+
 bool sample(const Controls& controls, Pose& out) noexcept {
     if (!valid(controls)) {
         return false;
@@ -409,6 +432,7 @@ bool sample(const Controls& controls, Pose& out) noexcept {
     if (!rig.ok) {
         return false;
     }
+    if (controls.design) return bindDesign(controls.species, controls.design, rig.pose, out);
     out = rig.pose;
     return true;
 }
