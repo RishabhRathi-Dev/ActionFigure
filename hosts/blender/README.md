@@ -105,7 +105,7 @@ The file contains baked motion. Meshes, skinning, control rigs, physical state, 
 
 The reader accepts one rooted skeleton with up to 81 nodes and one shared timeline of 2–601 samples, up to 120 seconds. Files are limited to 8 MiB including at most 1 MiB of JSON. It rejects external buffers, malformed hierarchies, varying bone lengths, nonfinite samples and unsupported channels.
 
-For a non-looping recording use **Video to rig → Full video → Test physics → Play recording → Export GLB** in Studio. Only clips carrying the version 1 `asset.extras.actionFigureCapture` marker with `loop` set to false can use the extended limits of 120 seconds, 7,201 samples and 16 MiB. The last pose holds at the end.
+For a non-looping recording use **Video to rig → Full video → Test physics → Play recording → Export GLB** in Studio. Only clips carrying the version 1 `asset.extras.actionFigureCapture` marker with `loop` set to false can use the extended limits of 24 hours, 108,001 samples and 256 MiB. Playback follows the individual key times and holds the last pose. Blender limits the available scene frame range. For a 24-hour clip, start on frame 1 and set 12 fps or less before import. Subframe keys preserve the original timing. Blender uses linear quaternion channels, so orientations between keys can differ slightly from Godot’s spherical interpolation.
 
 ## Package and verify from source
 

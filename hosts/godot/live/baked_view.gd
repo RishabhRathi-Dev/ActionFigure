@@ -36,8 +36,9 @@ func _ready() -> void:
     play = button("Play", 168, 798, 104, 40, toggle_play)
     accent(play, true)
     button("›", 282, 798, 46, 40, step.bind(1))
-    scrub = slider(350, 800, 790, 0, clip.times[-1], 0, seek)
-    clock = label("", 1148, 803, 262, 16, LILAC, HORIZONTAL_ALIGNMENT_RIGHT)
+    var extra := 120 if clip.times[-1] >= 600 else 0
+    scrub = slider(350, 800, 790 - extra, 0, clip.times[-1], 0, seek)
+    clock = label("", 1148 - extra, 803, 262 + extra, 16, LILAC, HORIZONTAL_ALIGNMENT_RIGHT)
     label("Space to play   ·   Arrows to step   ·   Drag to orbit   ·   Wheel to zoom   ·   Esc to return", 28, 855, 1200, 15, MUTED)
     seek(0)
     toggle_play()
@@ -74,8 +75,8 @@ func orbit(event: InputEvent) -> void:
 func reframe() -> void:
     if points.is_empty():
         return
-    var x: float = points[0].x - clip.offsets[0][0].x + stage.MID_X[clip.species] * clip.size_scale
-    var z := points[0].z - clip.offsets[0][0].z
+    var x: float = points[0].x - clip.origin.x + stage.MID_X[clip.species] * clip.size_scale
+    var z := points[0].z - clip.origin.z
     stage.focus = Vector3(x, stage.height_m * 0.46, z)
     stage.update_camera()
     stage.frame_points(points)
@@ -88,20 +89,28 @@ func seek(seconds: float) -> void:
     render_at(clampf(seconds, 0, clip.times[-1]))
 
 
+static func _time(seconds: float) -> String:
+    var t := roundi(seconds * 100)
+    return "%02d:%02d:%02d.%02d" % [floori(t / 360000.0), floori(t / 6000.0) % 60, floori(t / 100.0) % 60, t % 100]
+
+
 func render_at(seconds: float) -> void:
     position_s = seconds
     points = clip.sample(seconds)
-    stage.pose(points, points[0].x - clip.offsets[0][0].x, PackedFloat64Array())
+    stage.pose(points, points[0].x - clip.origin.x, PackedFloat64Array())
     reframe()
     scrub.set_value_no_signal(seconds)
-    var frame := maxi(1, clip.times.bsearch(seconds, false))
-    var format := "%d / %d  ·  %.2f / %.2f s" if clip.capture else "%d / %d    ·    %.3f / %.3f s"
-    clock.text = format % [frame, clip.times.size(), seconds, clip.times[-1]]
+    var frame := maxi(1, clip.key_index(seconds, false))
+    if clip.times[-1] >= 600:
+        clock.text = "%d/%d  ·  %s / %s" % [frame, clip.times.size(), _time(seconds), _time(clip.times[-1])]
+    else:
+        var format := "%d / %d  ·  %.2f / %.2f s" if clip.capture else "%d / %d    ·    %.3f / %.3f s"
+        clock.text = format % [frame, clip.times.size(), seconds, clip.times[-1]]
     play.text = "Pause" if playing else ("Replay" if seconds == clip.times[-1] else "Play")
 
 
 func step(direction: int) -> void:
-    var index := clip.times.bsearch(position_s, direction < 0)
+    var index := clip.key_index(position_s, direction < 0)
     if direction < 0:
         index -= 1
     seek(clip.times[clampi(index, 0, clip.times.size() - 1)])

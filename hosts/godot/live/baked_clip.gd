@@ -8,10 +8,11 @@ const RIGS := ["Human", "Dinosaur", "Crocodile", "Cheetah", "Giraffe", "Elephant
 const PROPS := ["Sword", "Stone", "Fish", "Fish", "Grass", "Tree"]
 const MAX_BYTES := 2097152
 const MAX_FRAMES := 601
-# A capture holds up to two minutes at 60 Hz, including its last sample.
-# 81 nodes × 7 floats plus time per frame and 256 KiB of JSON fit in 16 MiB.
-const MAX_CAPTURE_BYTES := 16 * 1024 * 1024
-const MAX_CAPTURE_FRAMES := 7201
+# A half hour at 60 Hz fills the sample budget. Longer captures can
+# keep closely spaced keys at takeoff and landing on an irregular clock.
+const MAX_CAPTURE_BYTES := 256 * 1024 * 1024
+const MAX_CAPTURE_FRAMES := 108001
+const MAX_CAPTURE_SECONDS := 86400
 
 var rig: AFBody
 var species := -1
@@ -24,8 +25,9 @@ var labels := PackedStringArray()
 var roles := PackedStringArray()
 var parents := PackedInt32Array()
 var times := PackedFloat32Array()
-var offsets: Array[PackedVector3Array] = []
-var rotations: Array[Array] = []
+var origin := Vector3.ZERO
+var offsets: Array[PackedFloat32Array] = []
+var rotations: Array[PackedFloat32Array] = []
 var prop_length := 0.0
 var title := ""
 
@@ -40,7 +42,7 @@ static func _has_number(data: Dictionary, key: String, expected: int) -> bool:
 
 # Return one dense float accessor. Both byte ranges must fit the current
 # chunk regardless of the counts or offsets supplied by the document.
-func _array(doc: Dictionary, binary: PackedByteArray, index: int, width: int) -> PackedFloat32Array:
+func _array(doc: Dictionary, bytes: PackedByteArray, base: int, index: int, width: int) -> PackedFloat32Array:
     var empty := PackedFloat32Array()
     var a: Variant = doc.accessors[index]
     var view: Variant = doc.bufferViews[index]
@@ -54,15 +56,16 @@ func _array(doc: Dictionary, binary: PackedByteArray, index: int, width: int) ->
     if a.has("sparse") or a.has("normalized") or a.has("byteOffset") or view.has("byteStride"):
         return empty
     var limit := MAX_CAPTURE_FRAMES if capture else MAX_FRAMES
-    if not Projects._index(a.get("count"), 2, limit) or not Projects._index(view.get("byteOffset"), 0, binary.size()):
+    if not Projects._index(a.get("count"), 2, limit) or not Projects._index(view.get("byteOffset"), 0, bytes.size() - base):
         return empty
     var size := int(a.count) * width * 4
-    var start := int(view.byteOffset)
-    if start % 4 or not _has_number(view, "byteLength", size) or start + size > binary.size():
+    var start := base + int(view.byteOffset)
+    if start % 4 or not _has_number(view, "byteLength", size) or start + size > bytes.size():
         return empty
-    var values := binary.slice(start, start + size).to_float32_array()
+    var values := bytes.slice(start, start + size).to_float32_array()
+    var bound := MAX_CAPTURE_SECONDS if capture and width == 1 else 1000
     for value in values:
-        if not is_finite(value) or absf(value) > 1000:
+        if not is_finite(value) or absf(value) > bound:
             return empty
     return values
 
@@ -167,7 +170,19 @@ func _bind(nodes: Array, name: String, extra: Dictionary) -> bool:
     return labels == roles and parents == expected
 
 
-func _tracks(doc: Dictionary, binary: PackedByteArray) -> bool:
+# Materialize only the two keys needed for interpolation. The validated
+# arrays stay packed even for a full day of playback.
+static func _position(data: PackedFloat32Array, frame: int) -> Vector3:
+    var i := 3 * frame
+    return Vector3(data[i], data[i + 1], data[i + 2])
+
+
+static func _rotation(data: PackedFloat32Array, frame: int) -> Quaternion:
+    var i := 4 * frame
+    return Quaternion(data[i], data[i + 1], data[i + 2], data[i + 3])
+
+
+func _tracks(doc: Dictionary, bytes: PackedByteArray, base: int) -> bool:
     var n := parents.size()
     var animation: Dictionary = doc.animations[0]
     for key in ["samplers", "channels"]:
@@ -176,10 +191,10 @@ func _tracks(doc: Dictionary, binary: PackedByteArray) -> bool:
     for key in ["accessors", "bufferViews"]:
         if not doc.get(key) is Array or doc[key].size() != 2 * n + 1:
             return false
-    times = _array(doc, binary, 0, 1)
-    if times.size() < 2 or times[0] != 0 or times[-1] > 120:
+    times = _array(doc, bytes, base, 0, 1)
+    if times.size() < 2 or times[0] != 0 or times[-1] > (MAX_CAPTURE_SECONDS if capture else 120):
         return false
-    if binary.size() != 4 * (1 + 7 * n) * times.size():
+    if bytes.size() - base != 4 * (1 + 7 * n) * times.size():
         return false
     for i in range(1, times.size()):
         if times[i] - times[i - 1] < 0.0001:
@@ -200,42 +215,38 @@ func _tracks(doc: Dictionary, binary: PackedByteArray) -> bool:
         if not sampler.get("interpolation") is String or sampler.interpolation != "LINEAR":
             return false
         var width := 3 + i % 2
-        var data := _array(doc, binary, i + 1, width)
+        var data := _array(doc, bytes, base, i + 1, width)
         if data.size() != width * times.size():
             return false
         if not _has_number(doc.bufferViews[i + 1], "byteOffset", cursor):
             return false
         cursor += 4 * data.size()
         if width == 3:
-            var track := PackedVector3Array()
-            for j in range(0, data.size(), 3):
-                var v := Vector3(data[j], data[j + 1], data[j + 2])
-                if loaded and i == 2 * (n - 1) and v.length_squared() > 1e-12:
+            offsets.append(data)
+            continue
+        var joint := i >> 1
+        var prop := loaded and joint == n - 1
+        var track := offsets[joint]
+        var rest := _position(track, 0).length()
+        if joint > 0 and not prop and rest < 0.0001:
+            return false
+        for frame in range(times.size()):
+            var q := _rotation(data, frame)
+            if absf(q.length() - 1) > 0.0001:
+                return false
+            var vector := _position(track, frame)
+            if prop:
+                if vector.length_squared() > 1e-12:
                     return false
-                track.append(v)
-            offsets.append(track)
-        else:
-            var spin: Array[Quaternion] = []
-            for j in range(0, data.size(), 4):
-                var q := Quaternion(data[j], data[j + 1], data[j + 2], data[j + 3])
-                if absf(q.length() - 1) > 0.0001:
+            elif joint > 0:
+                # Each rigid incoming link points down its local +Y axis.
+                var size := vector.length()
+                var axis := q.normalized() * Vector3.UP
+                if absf(size - rest) > 0.0001 or vector.distance_to(axis * size) > 0.0001:
                     return false
-                spin.append(q.normalized())
-            # An incoming bone is rigid and its local +Y points down the
-            # link. As in Blender, check both at keys before publishing.
-            var joint := i >> 1
-            if joint > 0 and not (loaded and joint == n - 1):
-                var rest := offsets[joint][0].length()
-                if rest < 0.0001:
-                    return false
-                for frame in range(times.size()):
-                    var vector := offsets[joint][frame]
-                    var size := vector.length()
-                    var axis: Vector3 = spin[frame] * Vector3.UP
-                    if absf(size - rest) > 0.0001 or vector.distance_to(axis * size) > 0.0001:
-                        return false
-            rotations.append(spin)
-    return cursor == binary.size()
+        rotations.append(data)
+    origin = _position(offsets[0], 0)
+    return cursor == bytes.size() - base
 
 
 # Decode into a fresh owner. Failure cannot partially replace an open clip.
@@ -286,7 +297,7 @@ func decode(bytes: PackedByteArray) -> bool:
     if not doc.animations[0].get("name") is String or doc.animations[0].name.length() > 128:
         return false
     title = doc.animations[0].name
-    return _bind(doc.nodes, title, extra) and _tracks(doc, bytes.slice(split + 8))
+    return _bind(doc.nodes, title, extra) and _tracks(doc, bytes, split + 8)
 
 
 func read(path: String) -> bool:
@@ -300,6 +311,20 @@ func read(path: String) -> bool:
     return bytes.size() == size and file.get_length() == size and decode(bytes)
 
 
+# Keep the playhead in double precision. Near 24 hours, converting the
+# query to a float32 key before searching can shift it by almost 4 ms.
+func key_index(seconds: float, before := true) -> int:
+    var low := 0
+    var high := times.size()
+    while low < high:
+        var mid := (low + high) >> 1
+        if times[mid] < seconds or (not before and times[mid] == seconds):
+            low = mid + 1
+        else:
+            high = mid
+    return low
+
+
 # Evaluate local transforms before composing the hierarchy. Use the prop
 # node's rotated +Y and socket length to recover the physical midpoint.
 func sample(seconds: float) -> PackedVector3Array:
@@ -307,15 +332,19 @@ func sample(seconds: float) -> PackedVector3Array:
     if not is_finite(seconds) or times.size() < 2 or rotations.size() != parents.size():
         return points
     var t := clampf(seconds, 0, times[-1])
-    var b := clampi(times.bsearch(t), 1, times.size() - 1)
+    var b := clampi(key_index(t), 1, times.size() - 1)
     var a := b - 1
     var fraction := clampf((t - times[a]) / (times[b] - times[a]), 0, 1)
     var world: Array[Quaternion] = []
     for i in range(parents.size()):
-        var v := offsets[i][a].lerp(offsets[i][b], fraction)
-        var q: Quaternion = rotations[i][a].slerp(rotations[i][b], fraction)
+        var v := _position(offsets[i], a).lerp(_position(offsets[i], b), fraction)
+        var q := _rotation(rotations[i], a).normalized().slerp(_rotation(rotations[i], b).normalized(), fraction)
         var parent := parents[i]
         if parent >= 0:
+            # Sparse recording keys can span a wide rotation. Follow the
+            # link's arc between keys so a chord cannot shorten the bone.
+            if capture and fraction > 0 and fraction < 1 and not (loaded and i == parents.size() - 1):
+                v = q.normalized() * Vector3.UP * _position(offsets[i], 0).length()
             v = points[parent] + world[parent] * v
             q = (world[parent] * q).normalized()
         world.append(q)

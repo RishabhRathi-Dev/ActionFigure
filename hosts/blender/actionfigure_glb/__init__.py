@@ -17,19 +17,19 @@ from struct import pack, unpack
 import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, StringProperty
 from bpy_extras.io_utils import ImportHelper
-from mathutils import Matrix, Quaternion
+from mathutils import Matrix, Quaternion, Vector
 
 from . import help as help_panel
 from . import muscles, worker
 from .reader import read_clip
 
 
-def _poses(clip):
+def _poses(clip, *, rest_only=False):
     """Convert node origins to incoming bones. Root and prop use their own origins."""
     basis = Matrix.Rotation(pi / 2, 4, "X")  # glTF (x,y,z) to Blender (x,-z,y)
     lengths = []
     poses = []
-    for key in range(len(clip.times)):
+    for key in range(1 if rest_only else len(clip.times)):
         worlds = []
         bones = []
         for i, track in enumerate(clip.tracks):
@@ -78,7 +78,46 @@ def _build_rest(armature, tracks, lengths, rest):
         bpy.ops.object.mode_set(mode="OBJECT")
 
 
-def _animate(rig, action, tracks, frames, poses):
+def _deltas(poses, index, parent, inverse_rest):
+    for pose in poses:
+        # Remove the parent pose, then undo the bone's rest transform.
+        local = pose[parent].inverted() @ pose[index] if index else pose[index]
+        delta = inverse_rest @ local
+        yield delta.to_quaternion(), delta.translation
+
+
+def _quaternion(x, y, z, w):
+    return Quaternion((w, x, y, z)).normalized()
+
+
+def _capture_deltas(tracks, index, length, inverse_rest):
+    """Stream one bone at a time without building a frames × bones matrix grid."""
+    track = tracks[index]
+    parent = track.parent
+    if not index:
+        inverse_rest = inverse_rest @ Matrix.Rotation(pi / 2, 4, "X")
+    undo_rotation = inverse_rest.to_quaternion()
+    for key, (position, rotation) in enumerate(zip(track.translations, track.rotations)):
+        q = _quaternion(*rotation)
+        v = Vector(position)
+        if index and track.prop_length is None:
+            size = v.length
+            if size < 0.0001 or abs(size - length) > 1e-4:
+                raise ValueError(f"Changing bone length at {track.name}")
+            if (v - q @ Vector((0, size, 0))).length > 1e-4:
+                raise ValueError(f"Invalid bone direction at {track.name}")
+        if index:
+            # GLB nodes sit at the incoming bone tip. The Blender bone
+            # starts at its parent's tip, expressed in the parent's axes.
+            # Children of the synthetic root start at the root origin.
+            v.zero()
+            if parent:
+                p = tracks[parent]
+                v = _quaternion(*p.rotations[key]).conjugated() @ Vector(p.translations[key])
+        yield undo_rotation @ q, inverse_rest @ v
+
+
+def _animate(rig, action, tracks, frames, poses, capture_lengths=None):
     slot = action.slots.new(id_type="OBJECT", name=rig.name)
     layer = action.layers.new("ActionFigure")
     bag = layer.strips.new(type="KEYFRAME").channelbags.new(slot)
@@ -91,16 +130,18 @@ def _animate(rig, action, tracks, frames, poses):
         if i:
             inverse_rest = inverse_rest @ rests[p]
         rotations, positions = [], []
-        for pose in poses:
-            # Remove the parent pose, then undo the bone's rest transform.
-            local = pose[p].inverted() @ pose[i] if i else pose[i]
-            delta = inverse_rest @ local
-            rotation = delta.to_quaternion()
+        values = (_capture_deltas(tracks, i, capture_lengths[i], inverse_rest)
+                  if capture_lengths else _deltas(poses, i, p, inverse_rest))
+        for rotation, position in values:
             if rotations and rotation.dot(rotations[-1]) < 0:
                 rotation.negate()
             rotations.append(rotation)
-            positions.append(delta.translation)
+            positions.append(position)
         for prop, values in (("location", positions), ("rotation_quaternion", rotations)):
+            # Rigid children stay at their rest attachment. Avoid millions
+            # of zero location keys when only float32 roundoff remains.
+            if capture_lengths and i and prop == "location" and all(v.length_squared < 1e-12 for v in values):
+                continue
             for component in range(len(values[0])):
                 curve = bag.fcurves.new(bone.path_from_id(prop), index=component)
                 points = curve.keyframe_points
@@ -116,7 +157,7 @@ def _animate(rig, action, tracks, frames, poses):
     animation.action_slot = slot
 
 
-def _bake(context, title, tracks, times, lengths, poses):
+def _bake(context, title, tracks, times, lengths, poses, *, capture=False):
     if context.mode != "OBJECT":
         raise ValueError("Switch to Object Mode before importing")
     scene = context.scene
@@ -125,6 +166,9 @@ def _bake(context, title, tracks, times, lengths, poses):
     # Blender stores frame coordinates as floats. Avoid merging adjacent samples
     # when importing a short, densely keyed clip far from the timeline origin.
     rounded = [unpack("f", pack("f", frame))[0] for frame in frames]
+    if capture and frames[-1] > 1048574:
+        limit = (1048574 - scene.frame_current) / times[-1]
+        raise ValueError(f"Capture exceeds Blender's frame range. Start earlier or use at most {int(limit)} fps")
     if frames[-1] > 1048574 or any(b - a < 0.001 for a, b in zip(rounded, rounded[1:])):
         raise ValueError("Keys exceed the supported frame range or precision")
 
@@ -142,7 +186,7 @@ def _bake(context, title, tracks, times, lengths, poses):
         context.view_layer.objects.active = rig
         _build_rest(data, tracks, lengths, poses[0])
         action = bpy.data.actions.new(name)
-        _animate(rig, action, tracks, frames, poses)
+        _animate(rig, action, tracks, frames, poses, lengths if capture else None)
         rig.show_in_front = True
         context.view_layer.update()
         return rig
@@ -161,7 +205,8 @@ def _bake(context, title, tracks, times, lengths, poses):
 
 def import_take(context, path):
     clip = read_clip(path)
-    return _bake(context, Path(path).stem, clip.tracks, clip.times, *_poses(clip))
+    return _bake(context, Path(path).stem, clip.tracks, clip.times,
+                 *_poses(clip, rest_only=clip.capture), capture=clip.capture)
 
 
 class IMPORT_OT_actionfigure_worker(bpy.types.Operator, ImportHelper):

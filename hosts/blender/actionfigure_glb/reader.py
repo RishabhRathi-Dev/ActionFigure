@@ -9,10 +9,30 @@ import struct
 MAX_BYTES = 8 * 1024 * 1024
 MAX_KEYS = 601
 MAX_NODES = 81
-# 120 seconds at 60 Hz, including the last pose. Allow the larger payload
-# only for Studio video exports, leaving worker replies on the original cap.
-MAX_CAPTURE_BYTES = 16 * 1024 * 1024
-MAX_CAPTURE_KEYS = 7201
+# Longer recordings share a sample budget and can use an irregular clock.
+# Worker replies and ordinary GLBs keep their original limits.
+MAX_CAPTURE_BYTES = 256 * 1024 * 1024
+MAX_CAPTURE_KEYS = 108001
+MAX_CAPTURE_SECONDS = 86400
+
+
+@dataclass(frozen=True)
+class _Samples:
+    """A validated packed track. Unpack only the requested sample."""
+
+    data: memoryview
+    layout: struct.Struct
+
+    def __len__(self):
+        return len(self.data) // self.layout.size
+
+    def __iter__(self):
+        return self.layout.iter_unpack(self.data)
+
+    def __getitem__(self, key):
+        if not -len(self) <= key < len(self):
+            raise IndexError("Sample out of range")
+        return self.layout.unpack_from(self.data, key * self.layout.size)
 
 
 @dataclass(frozen=True)
@@ -23,8 +43,8 @@ class Bone:
 
 @dataclass(frozen=True)
 class Track(Bone):
-    translations: tuple
-    rotations: tuple
+    translations: _Samples
+    rotations: _Samples
     prop_length: float | None
 
 
@@ -59,7 +79,7 @@ def _unique(entries):
 def _chunks(data):
     magic, version, size, length, kind = struct.unpack_from("<4sIII4s", data)
     _require(magic == b"glTF" and version == 2 and size == len(data) <= MAX_CAPTURE_BYTES,
-             "Expected a GLB 2.0 file no larger than 16 MiB")
+             "Expected a GLB 2.0 file no larger than 256 MiB")
     _require(kind == b"JSON" and length % 4 == 0 and length <= 1024 * 1024, "Invalid JSON chunk")
     offset = 20 + length
     byte_count, kind = struct.unpack_from("<I4s", data, offset)
@@ -93,8 +113,9 @@ def _accessor(doc, binary, index, kind, limit):
     stop = offset + count * unpacker.size
     _require(count >= 2 and offset % 4 == 0 and stop <= end <= len(binary),
              "Sample data outside the buffer view")
-    values = tuple(unpacker.iter_unpack(binary[offset:stop]))
-    _require(all(math.isfinite(n) and abs(n) <= 1000 for row in values for n in row),
+    values = _Samples(binary[offset:stop], unpacker)
+    bound = MAX_CAPTURE_SECONDS if kind == "SCALAR" else 1000
+    _require(all(math.isfinite(n) and abs(n) <= bound for row in values for n in row),
              "Nonfinite or out-of-range samples")
     if kind == "VEC4":
         _require(all(abs(math.hypot(*q) - 1) < 1e-4 for q in values), "Non-unit rotation")
@@ -137,7 +158,7 @@ def _parse(doc, binary, capture, expected_name=None):
     times_index = animation["samplers"][0]["input"]
     limit = MAX_CAPTURE_KEYS if capture else MAX_KEYS
     times = tuple(v for v, in _accessor(doc, binary, times_index, "SCALAR", limit))
-    _require(times[0] == 0 and times[-1] <= 120 and
+    _require(times[0] == 0 and times[-1] <= (MAX_CAPTURE_SECONDS if capture else 120) and
              all(b - a >= 0.0001 for a, b in zip(times, times[1:])), "Invalid sample times")
     if capture:
         _require(size == 4 * (1 + 7 * len(nodes)) * len(times), "Invalid capture payload size")
@@ -175,13 +196,19 @@ def _parse(doc, binary, capture, expected_name=None):
 
 def read_clip(path):
     with open(path, "rb") as source:
-        data = source.read(MAX_CAPTURE_BYTES + 1)
+        size = source.seek(0, 2)
+        _require(28 <= size <= MAX_CAPTURE_BYTES, "Invalid ActionFigure GLB size")
+        source.seek(0)
+        data = source.read(size + 1)
+        _require(len(data) == size, "The GLB changed during import")
     return decode_clip(data)
 
 
 def decode_clip(data, *, expected_name=None):
     """Validate the exact bytes that will be imported or published."""
     try:
-        return _parse(*_chunks(data), expected_name=expected_name)
+        _require(len(data) <= MAX_CAPTURE_BYTES, "ActionFigure GLB exceeds 256 MiB")
+        # Packed tracks outlive this call. Own a snapshot of mutable inputs.
+        return _parse(*_chunks(bytes(data)), expected_name=expected_name)
     except (AttributeError, IndexError, KeyError, TypeError, RecursionError, struct.error) as exc:
         raise ValueError("Malformed ActionFigure clip") from exc

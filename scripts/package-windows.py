@@ -83,7 +83,7 @@ def main():
                 "Open Custom/human-prop.af.json for an editable example with two crest bones.\n"
                 "Use Project > Create rig in Godot, or Create rig in ActionFigure.html.\n"
                 "In ActionFigure.html open fixtures/video/Jump.afmotion.json to play a recording.\n"
-                "Video to rig > Full video uses the original timing. Try fixtures/video/Jump.webm.\n"
+                "Video to rig defaults to Full video and keeps up to 24 hours at the displayed sample rate. Try fixtures/video/Jump.webm.\n"
                 "Track movement, Test physics and Play recording. Export GLB for Godot or Blender.\n"
                 "For a repeating motion, switch to Walk cycle and trim to one stride.\n"
                 "Try fixtures/video/ArmRaise.webm on Human, upper body, 16 samples, 100% influence.\n"

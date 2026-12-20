@@ -281,7 +281,29 @@ static func exports(s, root: String) -> bool:
     return ok and s.select_rig(1, {}, s.Drive.MUSCLES)
 
 
+static func _late_capture() -> bool:
+    var clip := Clip.new()
+    clip.capture = true
+    clip.parents = PackedInt32Array([-1, 0])
+    clip.times = PackedFloat32Array([0, 86399.984375, 86400])
+    clip.offsets.append(PackedFloat32Array([0,0,0, 0,0,0, 1,0,0]))
+    clip.offsets.append(PackedFloat32Array([0,1,0, 0,1,0, -1,0,0]))
+    clip.rotations.append(PackedFloat32Array([0,0,0,1, 0,0,0,1, 0,0,0,1]))
+    clip.rotations.append(PackedFloat32Array([0,0,0,1, 0,0,0,1, 0,0,sqrt(0.5),sqrt(0.5)]))
+    for fraction in [0.125, 0.5, 0.875, 1.0]:
+        var t := lerpf(clip.times[1], clip.times[2], fraction)
+        var pose := clip.sample(t)
+        var axis := Vector3.UP.rotated(Vector3.BACK, PI * 0.5 * fraction)
+        if pose.size() != 2 or pose[0].distance_to(Vector3.RIGHT * fraction) > 0.000001:
+            return false
+        if (pose[1] - pose[0]).distance_to(axis) > 0.000001 or clip.key_index(t) != 2:
+            return false
+    return clip.key_index(86400, false) == 3 and clip.sample(86401) == clip.sample(86400)
+
+
 static func _guards(path: String) -> bool:
+    if not _late_capture():
+        return false
     var source := FileAccess.get_file_as_bytes(path)
     if source.size() < 28 or Clip.new().decode(source.slice(0, -1)):
         return false
@@ -292,6 +314,10 @@ static func _guards(path: String) -> bool:
         corrupt.encode_u32(index, 0x7fc00000)
         if Clip.new().decode(corrupt):
             return false
+    var duplicate_time := source.duplicate()
+    duplicate_time.encode_float(start + 4, 0)
+    if Clip.new().decode(duplicate_time):
+        return false
     var disconnected := source.duplicate()
     var link := start + int(doc.bufferViews[3].byteOffset)
     disconnected.encode_float(link, 2.0)
@@ -323,7 +349,7 @@ static func _controls(studio, path: String) -> bool:
     view.key(KEY_SPACE)
     if not view.playing or view.position_s != 0:
         return false
-    view._process(200)
+    view._process(view.clip.times[-1] + 1)
     if view.playing or view.position_s != view.clip.times[-1]:
         return false
     # A capture can end on a different pose from its first frame. Hold
@@ -338,6 +364,16 @@ static func _controls(studio, path: String) -> bool:
     view.key(KEY_END)
     view.key(KEY_LEFT)
     if view.position_s != view.clip.times[-2]:
+        return false
+    # The last two samples may be much closer than the average interval.
+    # Check actual playback as well as stepping on that irregular clock.
+    var middle: float = (view.clip.times[-1] + view.clip.times[-2]) * 0.5
+    view.key(KEY_SPACE)
+    view._process(middle - view.position_s)
+    if not view.playing or view.position_s != middle or view.points != view.clip.sample(middle):
+        return false
+    view._process(view.clip.times[-1] - middle)
+    if view.playing or view.points != view.clip.sample(view.clip.times[-1]):
         return false
     view.scrub.value = 0
     if view.position_s != 0:

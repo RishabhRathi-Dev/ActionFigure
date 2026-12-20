@@ -25,10 +25,24 @@ def blender_point(point):
     return Vector((point.x, -point.z, point.y))
 
 
-def test_pose(path, worker_path=None, physics_path=None):
+def test_pose(path, worker_path=None, physics_path=None, *, long_capture=False):
     clip = addon.read_clip(path)
     scene = bpy.context.scene
     scene.frame_set(7)
+    if long_capture:
+        require(clip.capture and clip.times[-1] > 120, "Expected a long video GLB")
+        scene.render.fps = 24
+        if 7 + clip.times[-1] * scene.render.fps / scene.render.fps_base > 1048574:
+            original = (len(bpy.data.armatures), len(bpy.data.actions), bpy.context.active_object)
+            try:
+                addon.import_take(bpy.context, path)
+            except ValueError as exc:
+                require("frame range" in str(exc), "Unexpected oversized timeline failure")
+            else:
+                raise AssertionError("Accepted a capture beyond the scene frame range")
+            require(original == (len(bpy.data.armatures), len(bpy.data.actions), bpy.context.active_object),
+                    "Frame range rejection changed the scene")
+            scene.render.fps = math.floor((1048574 - 7) / clip.times[-1])
     if physics_path:
         continuous = path.parent.name == "Walks"
         stem = path.stem.removesuffix("-prop")
@@ -86,9 +100,19 @@ def test_pose(path, worker_path=None, physics_path=None):
         for curve in layer.strips[0].channelbags[0].fcurves:
             keys = curve.keyframe_points
             require(len(keys) == len(clip.times), "Capture keys lost")
+            for i in (1, len(keys) // 2, len(keys) - 2):
+                t = 7 + clip.times[i] * (scene.render.fps / scene.render.fps_base)
+                require(keys[i].co.x == struct.unpack("f", struct.pack("f", t))[0],
+                        "Capture timestamp changed")
             require(curve.evaluate(last + 10) == keys[-1].co.y, "Capture did not hold its final pose")
     maximum = 0.0
-    for key, time in enumerate(clip.times):
+    # Inspect every channel's key count and hold above. In the long-clip
+    # stress test, spread dependency graph evaluations across the timeline.
+    keys = range(len(clip.times))
+    if long_capture:
+        keys = sorted({0, 1, keys[-2], keys[-1], *keys[::max(1, len(keys) // 128)]})
+    for key in keys:
+        time = clip.times[key]
         frame = 7 + time * scene.render.fps / scene.render.fps_base
         scene.frame_set(math.floor(frame), subframe=frame % 1)
         evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
@@ -127,6 +151,7 @@ def malformed(data):
     json_bytes = data[20:20 + size]
     chunk = data[20 + size:]
     yield data[:28 + size] + struct.pack("<f", math.nan) + data[32 + size:]
+    yield data[:32 + size] + struct.pack("<f", 0) + data[36 + size:]
     for change in (
         lambda doc: doc["nodes"][-1].update(children=[0]),
         lambda doc: doc["nodes"][1].update(name=doc["nodes"][0]["name"]),
@@ -277,6 +302,9 @@ def test_physics(path):
 
 def main():
     args = sys.argv[sys.argv.index("--") + 1:]
+    long_capture = args[0:1] == ["--long-capture"]
+    if long_capture:
+        args = args[1:]
     worker_path = physics_path = None
     if "--physics" in args:
         physics_path = str(Path(args[args.index("--physics") + 1]).resolve())
@@ -293,6 +321,15 @@ def main():
     original = source.animation_data.action
     addon.register()
     try:
+        if long_capture:
+            for path in paths:
+                rig = test_pose(path, long_capture=True)
+                action = rig.animation_data.action
+                data = rig.data
+                bpy.data.objects.remove(rig, do_unlink=True)
+                bpy.data.actions.remove(action)
+                bpy.data.armatures.remove(data)
+            return
         with patch.object(addon.worker, "_run", side_effect=AssertionError("GLB launched an executable")):
             test_rollback(paths[0])
             rigs = [test_pose(path) for path in paths]
