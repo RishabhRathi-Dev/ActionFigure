@@ -30,11 +30,13 @@ def test_pose(path, worker_path=None, physics_path=None):
     scene = bpy.context.scene
     scene.frame_set(7)
     if physics_path:
-        species, motion, *suffix = path.stem.split("-")
-        require(suffix in ([], ["prop"]), "Unexpected physical trial name")
+        species, trial = path.stem.removesuffix("-prop").split("-", 1)
+        assisted = not trial.startswith("free")
+        motion = "walk" if trial == "free" else trial.removeprefix("free-")
+        require(motion in addon.worker.MOVEMENTS, "Unexpected physical trial name")
         result = bpy.ops.import_scene.actionfigure_physics(
-            filepath=physics_path, species=species, movement="walk" if motion == "free" else motion,
-            assisted=motion != "free", acting=bool(suffix))
+            filepath=physics_path, species=species, movement=motion,
+            assisted=assisted, acting=path.stem.endswith("-prop"))
     elif worker_path:
         result = bpy.ops.import_scene.actionfigure_worker(
             filepath=worker_path, species=path.stem.split("-")[0], acting=not path.stem.endswith("-walk"))
@@ -42,6 +44,8 @@ def test_pose(path, worker_path=None, physics_path=None):
         result = bpy.ops.import_scene.actionfigure(filepath=str(path))
     require("FINISHED" in result, "Operator failed")
     obj = bpy.context.active_object
+    if physics_path:
+        require((" free" in obj.name) == (not assisted), "Wrong assistance label on armature")
     require(obj.type == "ARMATURE" and len(obj.data.bones) == len(clip.tracks), "Missing bones")
     require(obj.animation_data and obj.animation_data.action, "Missing Action")
     first, last = obj.animation_data.action.frame_range
@@ -204,10 +208,17 @@ def test_physics(path):
     corrupt.extend([reply[:-12], reply.replace(b"Prop centre", b"Prop other", 1)])
     for invalid in corrupt:
         try:
-            worker._parse_physics(invalid, "human", True, 1)
+            worker._parse_physics(invalid, "human", True, 1, True)
         except ValueError:
             continue
         raise AssertionError("Accepted malformed physics data")
+    with patch.object(worker, "_run", return_value=reply):
+        try:
+            worker.simulate(path, "human", "jump", acting=True, assisted=False)
+        except ValueError as exc:
+            require("Unexpected stance assistance" in str(exc), "Wrong guide mismatch rejection")
+        else:
+            raise AssertionError("Accepted a guided jump for an unassisted request")
     with patch.object(worker, "_run", return_value=corrupt[0]):
         try:
             bpy.ops.import_scene.actionfigure_physics(filepath=path, species="human",

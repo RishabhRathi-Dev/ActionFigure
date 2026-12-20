@@ -137,7 +137,7 @@ def _parse(reply, revision, prop, grip):
     return bones, times, points
 
 
-def _parse_physics(reply, species, acting, load):
+def _parse_physics(reply, species, acting, load, assisted):
     count, mass, prop_mass = PHYSICS_RIGS[species]
     prop, grip = RIGS[species]
     prop_mass = prop_mass * load if acting else 0
@@ -174,6 +174,9 @@ def _parse_physics(reply, species, acting, load):
                         not math.isclose(values[1], prop_mass) or min(values[7:]) < 0 or
                         not 0 <= contacts <= 4):
                     raise ValueError("Invalid physics mass or diagnostics")
+                # Column 16 is the force supplied by the optional stance guide.
+                if not assisted and values[8] != 0:
+                    raise ValueError("Unexpected stance assistance in an unassisted trial")
             elif seconds != times[-1] or metrics != summary:
                 raise ValueError("Physics frame contains inconsistent timing or diagnostics")
             if pad == "1":
@@ -259,5 +262,5 @@ def simulate(path, species, movement, acting=False, stride=1, lift=1, action=1, 
     if any(push):
         arguments.extend(["--push", *map(str, push)])
     reply = _run(path, "actionfigure-physics", arguments)
-    bones, times, points = _parse_physics(reply, species, acting, load)
+    bones, times, points = _parse_physics(reply, species, acting, load, assisted)
     return bones, times, *_transforms(bones, points)

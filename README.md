@@ -41,7 +41,7 @@ In **Review**, capture A before editing B in Motion or Pose. Enable the ghost to
 
 In **Physics → Muscles**, load presets or add a route. Origin, optional guide and insertion are located along bone segments. Change excitation and set Start and Release in percent in Muscle settings. Response sets the time constant in milliseconds. The preview shows the selected path, interval tension, activation, length, rate, moment arm and work. A routing guide redirects a cable internally. The separate balance guide applies an external torque.
 
-The authored walk uses two-link inverse kinematics. The simulator advances a point mass at every joint with fixed-length links, a payload at the prop midpoint and frictional contact against a level floor. Free walking replans stance, body shift and biped yaw before simulation. Each preview attempt keeps a fixed rate of at least 240 Hz. A failed numerical trial may restart at a finer rate up to 2,000 Hz. Rejected results are never exported. The exported 121 samples can miss force peaks between frames. Disable looping to inspect the end of a nonperiodic action.
+The authored walk uses two-link inverse kinematics. The simulator advances a point mass at every joint with fixed-length links, a payload at the prop midpoint and frictional contact against a level floor. Free walking replans stance, body shift and biped yaw before simulation. Free jumps and turning leaps plan the torso and foot loads together, then use actual floor contact for takeoff and braking. Godot continues the final stance for half a second and shows center of mass drift and speed. Each preview attempt keeps a fixed rate of at least 240 Hz. A failed numerical trial may restart at a finer rate up to 2,000 Hz. Rejected results are never exported. The exported 121 samples can miss force peaks between frames. Disable looping to inspect the end of a nonperiodic action.
 
 These are animation fixtures. Masses and jump heights are illustrative. The model has no anatomical muscle calibration, volumetric self-collision, terrain or arbitrary mesh import. Unassisted rigs can fall. Setting motor strength to zero can cause a rejected collapse. A guide force is visible in the readout and separate from the floor reaction. An assisted trajectory does not establish an animal's real jumping ability.
 
@@ -74,7 +74,7 @@ With a Visual Studio generator the executables are in `build/native/Release`. Wi
 - [Two-hand catch](apps/catch/README.md) reports impulse events and subsequent support separately. [Sustained audit](apps/audit/README.md) measures time per tick and energy accounting for six walking characters, alone and together.
 - [CLI and AF1 worker](adapters/worker/README.md) sample the six procedural performances. The worker uses standard input and output. No background service is installed.
 - [Blender 4.5](hosts/blender/README.md) supports GLB import, native physical trials, local authored takes and a 12-scene sample. Each import creates an independent armature and Action.
-- [Godot 4.4.1](hosts/godot/README.md) is the primary engine target. It includes Muscle Studio, the native arm probe and a 48-clip offline playback regression. The live jumps use assistance on the ground with ballistic flight.
+- [Godot 4.4.1](hosts/godot/README.md) is the primary engine target. It includes Muscle Studio, the native arm probe and a 72-clip offline playback regression. Walks, jumps and leaps each offer both balance modes.
 - [C runtime boundary](adapters/runtime/include/af/host.h) exposes exclusive session handles, a fixed tick and copied results. Configure separate build trees with `-DAF_BUILD_AUTHORING=OFF` or `-DAF_BUILD_RUNTIME=OFF` to isolate the two branches.
 
 ## Rebuild Studio
@@ -107,6 +107,6 @@ python scripts/package-windows.py --godot build/godot-ninja/live-release
 ./scripts/verify-package.ps1
 ```
 
-Generated archives, checksums and examples go under `out/` and stay out of source control. The package includes the Godot editor, six editable profiles, native Physics Lab, offline Studio, seven command-line tools, Blender files, 12 authored GLBs and 48 physical GLBs.
+Generated archives, checksums and examples go under `out/` and stay out of source control. The package includes the Godot editor, six editable profiles, native Physics Lab, offline Studio, seven command-line tools, Blender files, 12 authored GLBs and 72 physical GLBs.
 
 See [PROGRESS.md](PROGRESS.md) for review findings and measured results. The [original design](docs/physics-animation/README.md) remains separate from the implementation record.

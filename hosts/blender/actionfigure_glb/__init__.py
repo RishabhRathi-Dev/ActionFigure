@@ -3,7 +3,7 @@
 bl_info = {
     "name": "ActionFigure Studio",
     "author": "ActionFigure",
-    "version": (0, 3, 0),
+    "version": (0, 3, 1),
     "blender": (4, 5, 0),
     "location": "File > Import > ActionFigure Studio (.glb)",
     "description": "Bake a standalone ActionFigure clip onto a new editable armature",
@@ -250,7 +250,11 @@ class IMPORT_OT_actionfigure_physics(bpy.types.Operator, ImportHelper):
             self.layout.label(text="Unguided trials can lose balance", icon="INFO")
 
     def execute(self, context):
-        title = f"{self.species.title()} {self.movement} physics" + (" prop" if self.acting else "")
+        title = f"{self.species.title()} {self.movement} physics"
+        if not self.assisted:
+            title += " free"
+        if self.acting:
+            title += " prop"
         try:
             # Round Blender's single-precision controls back to visible values.
             result = worker.simulate(

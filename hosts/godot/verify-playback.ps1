@@ -22,7 +22,7 @@ function Invoke-PlaybackCheck {
     $output = & $Executable --headless --quit-after 8 --log-file $log @Options | Out-String -Stream
     $code = $LASTEXITCODE
     $output | Write-Host
-    $summary = @($output | Select-String '^AF_PLAYBACK_MATRIX_OK clips=48 samples=5808 point_samples=213928 ')
+    $summary = @($output | Select-String '^AF_PLAYBACK_MATRIX_OK clips=72 samples=8712 point_samples=320892 ')
     $raw = @($output | Select-String '^AF_PLAYBACK_RAW_OK samples=121 points=25 clip=human-leap-prop ')
     if ($code -ne 0 -or $summary.Count -ne 1 -or $raw.Count -ne 1) { throw "$Label failed. See $log" }
     $remaining = $cases.Clone()
@@ -44,14 +44,15 @@ foreach ($scene in 'project.godot', 'playback.tscn', 'playback.gd', 'quaternion_
     Copy-Item -LiteralPath "$PSScriptRoot/playback/$scene" -Destination $project -Force
 }
 foreach ($rig in 'human', 'dinosaur', 'crocodile', 'cheetah', 'giraffe', 'elephant') {
-    foreach ($motion in 'walk', 'jump', 'leap', 'free') {
+    foreach ($motion in 'walk', 'jump', 'leap', 'free', 'free-jump', 'free-leap') {
         foreach ($suffix in '', '-prop') {
             $key = "$rig-$motion$suffix"
             $file = Join-Path $source "$key.glb"
             if ($Clip -and $key -eq 'human-leap-prop') { $file = $Clip }
             Copy-Item -LiteralPath $file -Destination "$project/$key.afclip" -Force
-            $options = @($rig, $motion)
-            if ($motion -eq 'free') { $options = @($rig, 'walk', '--unassisted') }
+            $movement = if ($motion -eq 'free') { 'walk' } else { $motion -replace '^free-', '' }
+            $options = @($rig, $movement)
+            if ($motion.StartsWith('free')) { $options += '--unassisted' }
             if ($suffix) { $options += '--prop' }
             [string[]] $samples = & $solver @options
             if ($LASTEXITCODE -ne 0 -or $samples.Count -le 1 -or ($samples.Count - 1) % 121 -ne 0) {

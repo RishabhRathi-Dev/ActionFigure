@@ -22,6 +22,7 @@ const RIGS := {
 class Trial:
     var id: String
     var mode: String
+    var assisted: bool
     var point_count: int
     var foot_count: int
     var load_name: String
@@ -33,6 +34,8 @@ class Trial:
     var labels := PackedStringArray()
     var parents := PackedInt32Array()
     var feet := PackedInt32Array()
+    var normal_force := PackedFloat64Array()
+    var guide_force := PackedFloat64Array()
     var reference := PackedVector3Array()
     var nodes: Array[Node3D] = []
     var motion: Node
@@ -40,9 +43,11 @@ class Trial:
     var peak := 0.0
     var sum_squared := 0.0
 
-    func _init(rig: String, movement: String, loaded: bool) -> void:
+    func _init(rig: String, movement: String, loaded: bool, guided: bool) -> void:
         mode = movement
-        id = rig + "-" + movement + ("-prop" if loaded else "")
+        assisted = guided
+        var name := movement if guided else ("free" if movement == "walk" else "free-" + movement)
+        id = rig + "-" + name + ("-prop" if loaded else "")
         var spec: Array = RIGS[rig]
         point_count = spec[0]
         load_name = spec[1]
@@ -77,12 +82,15 @@ class Trial:
         if not file:
             return false
         var header := file.get_csv_line()
-        if header.size() <= 16 or header[16] != "guide_N":
+        if header.size() <= 16 or header[15] != "floor_z_N" or header[16] != "guide_N":
             return false
         if ",".join(header.slice(0, 7)) != "frame,time_s,point,parent,x_m,y_m,z_m":
             return false
         var times := PackedFloat64Array()
+        if header[7] != "loaded_pad":
+            return false
         var guided := false
+        var landed := false
         for frame in range(INTERVALS + 1):
             for i in range(point_count):
                 var row := file.get_csv_line()
@@ -93,21 +101,34 @@ class Trial:
                         return false
                 if row[2] != labels[i] or row[3] != str(parents[i]):
                     return false
-                for column in [1, 4, 5, 6, 16]:
+                for column in [1, 4, 5, 6, 15, 16]:
                     if not row[column].is_valid_float() or not is_finite(row[column].to_float()):
                         return false
+                if row[7] not in ["0", "1"]:
+                    return false
+                if row[7] == "1":
+                    if i not in feet or absf(row[6].to_float()) > 1e-6:
+                        return false
+                    landed = landed or frame == INTERVALS
+                var normal := row[15].to_float()
+                var guide := row[16].to_float()
+                if normal < 0 or guide < 0 or (normal == 0 and guide != 0):
+                    return false
+                if mode != "walk" and frame == INTERVALS and normal == 0:
+                    return false
                 if i == ROOT:
                     times.append(row[1].to_float())
-                elif row[1].to_float() != times[frame]:
+                    normal_force.append(normal)
+                    guide_force.append(guide)
+                elif row[1].to_float() != times[frame] or normal != normal_force[frame] or guide != guide_force[frame]:
                     return false
-                guided = guided or row[16].to_float() != 0.0
+                guided = guided or guide > 0
                 # Native coordinates are Z up. GLB and Godot are Y up.
                 var position := Vector3(row[4].to_float(), row[6].to_float(), -row[5].to_float())
                 if not position.is_finite():
                     return false
                 reference.append(position)
-        var expects_guide := mode != "free"
-        if file.get_position() != file.get_length() or guided != expects_guide:
+        if file.get_position() != file.get_length() or guided != assisted or not landed:
             return false
         if feet.size() != foot_count or "Left hip" not in labels or "Right hip" not in labels:
             return false
@@ -186,6 +207,8 @@ class Trial:
         var start_x := 0.0
         var start_axis := Vector3.ZERO
         var clearance := 0.0
+        var airborne := 0
+        var longest := 0
         for frame in range(INTERVALS + 1):
             # Read composed scene transforms after the real animation mixer
             # has advanced. Do not interpolate the glTF channels independently.
@@ -196,7 +219,12 @@ class Trial:
             var lowest := INF
             for foot in feet:
                 lowest = minf(lowest, nodes[foot].global_position.y)
-            clearance = maxf(clearance, lowest)
+            if frame > 0 and normal_force[frame] == 0:
+                airborne += 1
+                longest = maxi(longest, airborne)
+                clearance = maxf(clearance, lowest)
+            else:
+                airborne = 0
             for i in range(point_count):
                 var transform_world := nodes[i].global_transform
                 var actual := transform_world.origin
@@ -225,14 +253,16 @@ class Trial:
                 return "expected a standing jump"
         elif travel <= 0.1:
             return "missing forward travel"
-        if mode in ["jump", "leap"] and clearance <= 0.03:
-            return "expected all feet airborne"
+        var flight := maxi(0, longest - 1) * duration / INTERVALS
+        if mode in ["jump", "leap"] and (clearance <= 0.03 or flight < 0.08):
+            return "expected all feet airborne without ground force"
         var turn := rad_to_deg(start_axis.signed_angle_to(hip_axis(), Vector3.UP))
         if mode == "leap" and (not is_finite(turn) or absf(turn - 20.0) > 1.0):
             return "expected a 20 degree turning leap"
         var report := "AF_PLAYBACK_OK" if use_quaternions else "AF_PLAYBACK_RAW_OK"
         report += " samples=%d points=%d clip=%s" % [INTERVALS + 1, point_count, id]
-        report += " travel_m=%.6f clearance_m=%.6f turn_deg=%.5f" % [travel, clearance, turn]
+        report += " pelvis_travel_m=%.6f clearance_m=%.6f turn_deg=%.5f" % [travel, clearance, turn]
+        report += " flight_s=%.6f" % flight
         report += " root_m=%.9f grip_m=%.9f prop_m=%.9f" % [root_error, grip_error, load_error]
         report += " max_m=%.9f rms_m=%.9f" % [peak, sqrt(sum_squared / reference.size())]
         print(report)
@@ -249,7 +279,7 @@ func _ready() -> void:
         if OS.has_feature("editor") or not OS.has_feature("release"):
             return fail("standalone release feature check")
     # Keep the original sword fixture as a separate, unmodified import test.
-    var raw := Trial.new("human", "leap", true)
+    var raw := Trial.new("human", "leap", true, true)
     var raw_error := raw.run(self, false)
     if not raw_error.is_empty():
         return fail("unmodified sword leap, " + raw_error)
@@ -258,16 +288,17 @@ func _ready() -> void:
     var peak := 0.0
     var squared := 0.0
     for rig in RIGS:
-        for mode in ["walk", "jump", "leap", "free"]:
-            for loaded in [false, true]:
-                var trial := Trial.new(rig, mode, loaded)
-                var error := trial.run(self)
-                if not error.is_empty():
-                    return fail(trial.id + ", " + error)
-                clips += 1
-                points += trial.reference.size()
-                peak = maxf(peak, trial.peak)
-                squared += trial.sum_squared
+        for mode in ["walk", "jump", "leap"]:
+            for assisted in [true, false]:
+                for loaded in [false, true]:
+                    var trial := Trial.new(rig, mode, loaded, assisted)
+                    var error := trial.run(self)
+                    if not error.is_empty():
+                        return fail(trial.id + ", " + error)
+                    clips += 1
+                    points += trial.reference.size()
+                    peak = maxf(peak, trial.peak)
+                    squared += trial.sum_squared
     var summary := "AF_PLAYBACK_MATRIX_OK clips=%d samples=%d point_samples=%d" % [
         clips, clips * (INTERVALS + 1), points]
     print(summary + " max_m=%.9f rms_m=%.9f" % [peak, sqrt(squared / points)])
