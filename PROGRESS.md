@@ -205,3 +205,9 @@ The design references in `docs/physics-animation` are preserved as supplied.
 | Chapter 31, extensions | Independent six-body timing, yielding strap, momentum-preserving separation and a hinged panel | General cloth, coupled crowds, network synchronization, unrestricted rig authoring and cross-engine determinism remain outside the verified build |
 
 The supplied design files were left unchanged. Generated packages and engine exports stay local. The editor HTML, source, command scripts and tests are tracked.
+
+## 32. Studio entry points and Godot priority
+
+- The screenshot showed the unbuilt HTML template at apps/studio/index.html. Moved the build input to studio.template.html. Both index.html and apps/studio/index.html now open the checked-in standalone editor, including in file mode with no server.
+- Chrome opened both entry points, verified the styled grid, all six rig controls and live playback, then ran the full editor regression. All checks passed offline.
+- Godot is the primary engine target. Unreal is parked for future consideration and excluded from this phase and subsequent acceptance checks.

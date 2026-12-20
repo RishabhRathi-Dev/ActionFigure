@@ -80,7 +80,7 @@ const bundle = await build({
   },
 });
 const read = (path) => readFileSync(path, 'utf8');
-const html = read('apps/studio/index.html')
+const html = read('apps/studio/studio.template.html')
   .replace('/*STYLES*/', () => read('apps/studio/styles.css'))
   .replace('/*STUDIO*/', () => bundle.outputFiles[0].text.replaceAll(/<\/script/gi, '<\\/script'));
 writeFileSync('ActionFigure.html', html + '\n<!--\n' + read('node_modules/three/LICENSE') + '\n-->\n');

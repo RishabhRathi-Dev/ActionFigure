@@ -30,7 +30,18 @@ try {
   page.on('request', (req) => {
     assert.ok(!req.url().startsWith('http'), 'Studio made a network request');
   });
-  await page.goto(pathToFileURL(resolve('ActionFigure.html')).href);
+  const studioURL = pathToFileURL(resolve('ActionFigure.html')).href;
+  for (const entry of ['index.html', 'apps/studio/index.html']) {
+    await page.goto(pathToFileURL(resolve(entry)).href, { waitUntil: 'commit' });
+    await page.waitForURL(studioURL);
+    await page.locator('#rig5').waitFor();
+    assert.equal(await page.locator('#rigs button').count(), 6);
+    assert.equal(await page.locator('#fatal').isVisible(), false);
+    assert.equal(await page.locator('main').evaluate((main) => getComputedStyle(main).display), 'grid');
+    await page.locator('#play').click();
+    assert.equal(await page.locator('#play').getAttribute('aria-pressed'), 'true');
+  }
+  await page.goto(studioURL);
   const click = (id) => page.locator('#' + id).click();
   const value = (id) => page.locator('#' + id).inputValue();
   const text = (id) => page.locator('#' + id).textContent();
