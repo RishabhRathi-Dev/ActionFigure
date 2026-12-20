@@ -31,8 +31,11 @@ def contents(godot):
         yield ROOT / "build/native/Release" / (name + ".exe"), "Tools/" + name + ".exe"
     for name in ("human-ankle.aftake.json", "human-ankle.csv"):
         yield OUT / "Takes" / name, "Takes/" + name
+    yield OUT / "Recovery/slow-crocodile-fish.af.json", "Recovery/slow-crocodile-fish.af.json"
     for rig in RIGS:
         for suffix in ("", "-prop"):
+            recovery = f"Recovery/{rig}{suffix}.af.json"
+            yield OUT / recovery, recovery
             for action in ("walk", "jump", "leap"):
                 project = f"Projects/{rig}-{action}{suffix}.af.json"
                 yield OUT / project, project
@@ -77,6 +80,8 @@ def main():
                 "For baked playback use Project > Open baked GLB. Press Esc to return to live.\n"
                 "KeyedWalks pairs 12 editable projects for live use in all four editors with baked GLBs.\n"
                 "Choose Muscles only to try up to five continuous walk cycles in any editor.\n"
+                "In Open project, choose Recovery/slow-crocodile-fish.af.json. Turn on Compare and press Space.\n"
+                "The other 12 Recovery projects include one chest kick a quarter of the way through five strides.\n"
                 "Walks contains 12 five-stride GLBs and editable projects. Open a project in Studio or Blender.\n"
                 "In Drive monitor, choose a joint. Export CSV saves the trace of all six channels.\n"
                 "Try Jump or Turning leap in Muscles only. Adjust Tension scale and scrub the timeline.\n"

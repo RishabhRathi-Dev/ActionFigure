@@ -2,6 +2,8 @@
 
 **Start with [Godot Muscle Studio](hosts/godot/README.md#muscle-studio).** In this checkout run `build/godot-player/live-release/LiveBody.exe`. For the Windows package, extract the entire archive and run `Godot/LiveBody.exe`. Keep the PCK and both DLLs beside it. The human starts walking with a sword, using **Muscles only**. Change **Tension scale** to compare the edited rig against a full-strength reference. Open **Drive monitor** to inspect individual pulls, weaken a joint or slow activation, then click the first limiting tick to inspect it. **Export CSV** saves the selected joint’s activation and tension at every physics tick. **Motors** and **Motors + guide** remain available in the Drive menu. Drag to orbit, scroll to zoom and press **F** to fit. **Space** pauses playback, **1–6** select a rig and **P** toggles the prop. Choose up to five continuous walk cycles under the prop control. Use the motion menu to jump or perform a turning leap.
 
+**Try kick recovery.** Choose **Open project** and select `Recovery/slow-crocodile-fish.af.json` in the package or `out/Recovery/slow-crocodile-fish.af.json` in this checkout. Enable **Compare** and press **Space**. The crocodile walks three strides at 0.465×. The other 12 projects in that folder walk five strides and take a single lateral chest kick a quarter of the way through playback. Empty rigs receive +0.10 m/s and loaded rigs receive −0.10 m/s. Press **K** to change the kick under **Timing & physics**.
+
 **Edit and export a walk.** Press **K** to add a pose key or adjust timing. Apply the edit and choose **Project → Export baked GLB…**. Use **Export root motion** to include forward travel. The bake solves the editable project on the offline clock. **Open baked GLB…** plays the saved animation. Use **Save take** to keep live-only events such as a manual push or release.
 
 **Inspect a weak ankle.** Open `Takes/human-ankle.aftake.json` to compare a sword walk at 12% left ankle capacity with the full-strength reference. Click **Tick 28** to find the first limit. `Takes/human-ankle.csv` includes the six channels for all 270 ticks.
@@ -10,7 +12,7 @@
 
 **Try a release.** Keep the sword, select **Turning leap**, set **Drive** to **Muscles only** or **Motors** and click **Drop at apex**. The reference keeps the sword. On the edited side, a gold sphere tracks its released mass. Pause and scrub through takeoff, separation and landing.
 
-**Try a timed pull.** With Human selected, open `Profiles/human.af.json`. Compare the original and edited sides. The right elbow muscle activates at 18% and releases at 55% of the clip. Adjust excitation, switch a segment attachment or add a guide point. Save the profile under a new name. Each character has a matching example. Godot imports only the muscle array for the selected skeleton, so keep any full Studio project separately.
+**Try a timed pull.** With Human selected, open `Profiles/human.af.json`. Compare the original and edited sides. The right elbow muscle activates at 18% and releases at 55% of the clip. Adjust excitation, switch a segment attachment or add a guide point. Save the profile under a new name. Each character has a matching example. **Open profile** imports only the muscle array for the selected skeleton, so keep any full Studio project separately.
 
 **Open [ActionFigure.html](ActionFigure.html) in Chrome or Edge** for the offline WebAssembly editor, pose keys, comparison, physics playback and GLB export. Both `index.html` and `apps/studio/index.html` open this editor from the checkout. On GitHub download the HTML first. It needs WebGL 2. The browser runs the C++20 solver in a worker. Godot uses the same body sessions with bundled or edited targets.
 
@@ -29,7 +31,7 @@ Start with `Projects/human-leap-prop.af.json` in the extracted Windows package o
 
 All four support the six bundled skeletons, prop selection, walks, jumps, turning leaps, the three drive modes, local drive conditions, muscle routes and one to five continuous muscle-driven strides. Godot can compile keyed and retimed walks in the editor and at import, including edited stride, lift, gesture, gravity, friction, load, drive strength and a scheduled lateral kick. Default actions use bundled targets. In **Jump** or **Turning leap**, press **K** to adjust apex height, landing friction, drive strength, the prop and the scheduled kick. Leaps also have a distance control. Unassisted jumps and leaps include a live landing hold. Use an offline bake for exact sampled playback.
 
-Use the same release on each host for consistent playback. The native and WebAssembly solvers are tested against 120 identical walk projects with lateral kicks, covering all six rigs with and without props. A hard push can still cause a fall. A saved Godot take checks its compiled motion digest, so keep the matching player for older takes. Keep an editable `.af.json` or a baked GLB when moving between releases.
+Use the same release on each host for consistent playback. Godot, native and WebAssembly playback are compared by `npm run test:walk-parity` using 120 identical walk projects with lateral kicks, covering all six rigs with and without props. A hard push can still cause a fall. A saved Godot take checks its compiled motion digest, so keep the matching player for older takes. Keep an editable `.af.json` or a baked GLB when moving between releases.
 
 For baked playback, choose **Export GLB** in Studio or Lab (**Ctrl+E** in Lab), or **Export Physical GLB** in Blender. In Godot, use **Project → Open baked GLB…**. Press **Space** to pause, use **←** and **→** for individual samples and **Esc** to return to the live take. Try `PhysicsExamples/human-anatomy-leap-prop.glb` in the Windows package. The baked player reads the skeletal tracks and prop socket. Keep the project file to edit the physics again.
 
@@ -164,7 +166,7 @@ The UI regression uses locally installed Chrome. Set `CHROME_CHANNEL=msedge` to 
 
 ## Package for Windows
 
-Build the native tools, Studio and examples above. Run the [Blender packaging commands](hosts/blender/README.md), then build [Godot Muscle Studio](hosts/godot/README.md#muscle-studio), generate its six example takes and verify them. With the default SDK paths and the Godot build in `build/godot-player`, run these commands.
+Build the native tools, Studio and examples above. Run the [Blender packaging commands](hosts/blender/README.md), then build [Godot Muscle Studio](hosts/godot/README.md#muscle-studio), generate its seven example takes and verify them. With the default SDK paths and the Godot build in `build/godot-player`, run these commands.
 
 ```powershell
 $cppLicense = (Get-Item build/godot-tools/godot-cpp-*/LICENSE.md).FullName
@@ -175,6 +177,6 @@ python scripts/package-windows.py --godot build/godot-player/live-release
 ./scripts/verify-package.ps1
 ```
 
-Generated archives, checksums and examples go under `out/` and stay out of source control. The package includes the Godot editor, six editable profiles, seven Godot takes and a drive trace, native Physics Lab, offline Studio, seven command-line tools, Blender files, 12 authored GLBs and 156 physical GLBs. The `Walks/` folder includes 12 five-stride clips with matching projects, six empty and six with props. The six files under `Anatomy/` reproduce the calibrated pulls used for the 36 anatomy clips. Open a matching file in Studio, Godot, Lab or Blender. In Godot and Lab, select the desired drive, action and load separately.
+Generated archives, checksums and examples go under `out/` and stay out of source control. The package includes the Godot editor, six editable profiles, seven Godot takes and a drive trace, native Physics Lab, offline Studio, seven command-line tools, Blender files, 12 authored GLBs and 168 physical GLBs, including 12 keyed walks. The `Walks/` folder includes 12 five-stride clips with matching projects, six empty and six with props. The six files under `Anatomy/` reproduce the calibrated pulls used for the 36 anatomy clips. Open a matching file in Studio, Godot, Lab or Blender. In Godot and Lab, select the desired drive, action and load separately.
 
 See [PROGRESS.md](PROGRESS.md) for review findings and measured results. The [original design](docs/physics-animation/README.md) remains separate from the implementation record.

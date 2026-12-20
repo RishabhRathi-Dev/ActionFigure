@@ -89,6 +89,14 @@ foreach ($rig in 'human', 'dinosaur', 'crocodile', 'cheetah', 'giraffe', 'elepha
                 throw "Project replay failed for $rig-$motion$suffix"
             }
         }
+        $recovery = Join-Path $folder "Recovery/$rig$suffix.af.json"
+        $push = Get-Content -LiteralPath $recovery -Raw | ConvertFrom-Json
+        $expected = if ($suffix) { -0.1 } else { 0.1 }
+        $rows = & "$folder/Tools/actionfigure-physics.exe" --project $recovery --trace 5
+        if ($LASTEXITCODE -ne 0 -or $rows.Count -ne 601 -or $push.acting -ne [bool]$suffix -or
+            $push.physics.kick -ne $expected -or $push.physics.assisted -or -not $push.physics.muscleOnly) {
+            throw "Invalid recovery example for $rig$suffix"
+        }
         $keys = Join-Path $folder "KeyedWalks/$rig$suffix.af.json"
         $rows = & "$folder/Tools/actionfigure-physics.exe" --project $keys --trace 7
         if ($LASTEXITCODE -ne 0 -or $rows.Count -ne 121) {
@@ -133,6 +141,13 @@ foreach ($rig in 'human', 'dinosaur', 'crocodile', 'cheetah', 'giraffe', 'elepha
         $trace[0].Split(',').Length -ne 19 -or $trace[-1] -notlike "$($saved.species),0,1,5,600,*") {
         throw "Incomplete five-stride joint trace for $rig"
     }
+}
+$slow = Join-Path $folder 'Recovery/slow-crocodile-fish.af.json'
+$fixture = Join-Path $root 'fixtures/walk/crocodile-fish.af.json'
+$rows = & "$folder/Tools/actionfigure-physics.exe" --project $slow --trace 5
+if ($LASTEXITCODE -ne 0 -or $rows.Count -ne 361 -or
+    (Get-FileHash -LiteralPath $slow).Hash -ne (Get-FileHash -LiteralPath $fixture).Hash) {
+    throw 'The original three-stride crocodile comparison failed'
 }
 & "$folder/ActionFigure Lab.exe" --smoke "$folder/native-views" | Out-String | Write-Host
 if ($LASTEXITCODE -ne 0 -or @(Get-ChildItem -LiteralPath "$folder/native-views" -File -Filter '*.png').Count -ne 36) {
