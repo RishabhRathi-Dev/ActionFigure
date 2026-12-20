@@ -41,9 +41,9 @@ function Invoke-LiveTrial {
     $code = $LASTEXITCODE
     $lines | Write-Output
     if ($Options -contains '--exercise-extensions') {
-        if ($code -ne 0 -or -not ($lines -match '^AF_ENSEMBLE_OK bodies=72 frames=600 ') -or
+        if ($code -ne 0 -or -not ($lines -match '^AF_ENSEMBLE_OK bodies=72 frames=600 steps=46176 [^\r\n]* tasks=[1-8] serial_checks=36 rollback=1 ') -or
             -not ($lines -match '^AF_CORRECTION_OK variants=36 delay=12 ') -or
-            -not ($lines -match '^AF_MUSCLE_ENSEMBLE_OK bodies=72 frames=600 steps=46176 ') -or
+            -not ($lines -match '^AF_MUSCLE_ENSEMBLE_OK bodies=72 frames=600 steps=46176 [^\r\n]* tasks=[1-8] serial_checks=36 rollback=1 ') -or
             -not ($lines -match '^AF_MUSCLE_CORRECTION_OK variants=36 delay=12 replayed=612 compared=16052 duplicates=36 releases=12 ') -or
             -not ($lines -match '^AF_MUSCLE_ELASTIC_OK pairs=18 ticks=8242 ') -or
             -not ($lines -match '^AF_LOCOMOTION_OK variants=36 cycles=5 ') -or
@@ -59,6 +59,9 @@ function Invoke-LiveTrial {
         return
     }
     $ui = $Options -contains '--exercise-ui'
+    if ($ui -and -not ($lines -match '^AF_STAGE_OK binds=36 meshes=2 peak_nodes=\d+$')) {
+        throw "$Label failed repeated rig switching. See $log"
+    }
     $pattern = if ($ui) { '^AF_STUDIO_OK variants=72$' } else { '^AF_LIVE_OK ticks=270 replayed=246 rejected=1080 ' }
     $summary = @($lines | Select-String $pattern)
     $walks = @($lines | Select-String '^AF_WALKS_OK variants=24 steps=9040$')

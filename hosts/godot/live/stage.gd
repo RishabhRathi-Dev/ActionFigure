@@ -12,6 +12,11 @@ const LILAC := Color("b29bff")
 var viewport := SubViewport.new()
 var camera := Camera3D.new()
 var rig := Node3D.new()
+# Keep at most the largest rig seen by this stage. A rapid series of
+# changes can happen within one frame, before deferred frees run.
+var sphere := SphereMesh.new()
+var cylinder := CylinderMesh.new()
+var shape_count := 0
 var parents := PackedInt32Array()
 var radii := PackedFloat64Array()
 var labels := PackedStringArray()
@@ -68,6 +73,14 @@ func _ready() -> void:
         grid.surface_add_vertex(Vector3(-24, 0, i * 0.4))
         grid.surface_add_vertex(Vector3(24, 0, i * 0.4))
     grid.surface_end()
+    sphere.radius = 1
+    sphere.height = 2
+    sphere.radial_segments = 16
+    sphere.rings = 8
+    cylinder.height = 1
+    cylinder.top_radius = 0.65
+    cylinder.bottom_radius = 1
+    cylinder.radial_segments = 10
     viewport.add_child(rig)
     resized.connect(update_camera)
 
@@ -92,30 +105,23 @@ func update_camera() -> void:
 
 
 func shape(color: Color, ball := false, overlay := false) -> MeshInstance3D:
-    var item := MeshInstance3D.new()
-    if ball:
-        var orb := SphereMesh.new()
-        orb.radius = 1
-        orb.height = 2
-        orb.radial_segments = 16
-        orb.rings = 8
-        item.mesh = orb
+    var item: MeshInstance3D
+    if shape_count == rig.get_child_count():
+        item = MeshInstance3D.new()
+        item.material_override = StandardMaterial3D.new()
+        rig.add_child(item)
     else:
-        var rod := CylinderMesh.new()
-        rod.height = 1
-        rod.top_radius = 0.65
-        rod.bottom_radius = 1
-        rod.radial_segments = 10
-        item.mesh = rod
-    var material := StandardMaterial3D.new()
+        item = rig.get_child(shape_count) as MeshInstance3D
+        item.transform = Transform3D.IDENTITY
+        item.visible = true
+    shape_count += 1
+    item.mesh = sphere if ball else cylinder
+    var material := item.material_override as StandardMaterial3D
     material.albedo_color = color
     material.roughness = 0.4
-    if overlay:
-        material.no_depth_test = true
-        material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-        material.render_priority = 2 if ball else 1
-    item.material_override = material
-    rig.add_child(item)
+    material.no_depth_test = overlay
+    material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED if overlay else BaseMaterial3D.SHADING_MODE_PER_PIXEL
+    material.render_priority = (2 if ball else 1) if overlay else 0
     return item
 
 
@@ -125,8 +131,8 @@ func bind_rig(body: AFBody, index: int, load_prop: bool) -> void:
     labels = body.get_labels()
     species = index
     show_load = load_prop
-    for child in rig.get_children():
-        child.queue_free()
+    released = null
+    shape_count = 0
     nodes.clear()
     links.clear()
     pads.clear()
@@ -170,6 +176,9 @@ func bind_rig(body: AFBody, index: int, load_prop: bool) -> void:
                 prop = [shape(Color("aff07b")), shape(Color("8bdd73")), shape(Color("8bdd73"))]
             5:
                 prop = [shape(Color("bc8055")), shape(Color("83d889"), true)]
+
+    for i in range(shape_count, rig.get_child_count()):
+        (rig.get_child(i) as MeshInstance3D).visible = false
 
 
 func span(item: MeshInstance3D, a: Vector3, b: Vector3, radius: float) -> void:

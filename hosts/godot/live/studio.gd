@@ -1566,10 +1566,40 @@ func refresh() -> void:
     clock.text = "%.3f / %.3f s" % [current * seconds_per_tick, test.get_steps() * seconds_per_tick]
 
 
+# Rapid binding must stay bounded even without an intervening draw frame.
+func check_stage() -> bool:
+    var view := trial_view
+    var peak := view.rig.get_child_count()
+    var source := AFBody.new()
+    for i in range(36):
+        var id := i % 12
+        if not source.load_motion(id + 12, FileAccess.get_file_as_bytes("res://%d.afmotion" % (id + 12)), false, true):
+            return false
+        view.bind_rig(source, id >> 1, id % 2 == 1)
+        view.pose(source.get_positions(), 0, PackedFloat64Array())
+        var active := view.nodes.size() + view.links.size() + view.pads.size() + view.prop.size()
+        active += view.anchors.size() + view.cables.size() + (id % 2)
+        peak = maxi(peak, active)
+        if view.shape_count != active or view.rig.get_child_count() != peak:
+            return false
+        for j in range(peak):
+            var item := view.rig.get_child(j) as MeshInstance3D
+            if not item or item.is_queued_for_deletion() or (j >= active and item.visible):
+                return false
+            if item.mesh != view.sphere and item.mesh != view.cylinder:
+                return false
+    view.bind_rig(test, variant >> 1, variant % 2 == 1)
+    refresh()
+    print("AF_STAGE_OK binds=36 meshes=2 peak_nodes=%d" % peak)
+    return true
+
+
 func run_ui_checks() -> void:
     # Exercise the same rig picker, authoring commands and rendering callbacks
     # as the windowed project in a headless process.
     playing = false
+    if not check_stage():
+        return fatal("Rapid rig changes")
     var bakes := ""
     var references := ""
     for arg in OS.get_cmdline_user_args():
@@ -1579,26 +1609,37 @@ func run_ui_checks() -> void:
             references = arg.trim_prefix("--samples-dir=")
     if not bakes.is_empty() and not preload("res://baked_checks.gd").verify(self, bakes, references):
         return fatal("Baked playback")
+    await get_tree().process_frame
     if not bakes.is_empty() and not preload("res://baked_checks.gd").exports(self, bakes):
         return fatal("Project GLB export")
+    await get_tree().process_frame
     if not bakes.is_empty() and not preload("res://walk_checks.gd").verify(self, bakes):
         return fatal("Live keyed walks")
+    await get_tree().process_frame
     if not preload("res://walk_editor_checks.gd").verify(self):
         return fatal("Live walk editor")
+    await get_tree().process_frame
     if not preload("res://air_checks.gd").verify(self):
         return fatal("Flight editor")
+    await get_tree().process_frame
     if not preload("res://project_checks.gd").verify(self):
         return fatal("Studio project exchange")
+    await get_tree().process_frame
     if not check_anatomy():
         return fatal("Anatomical calibration on variant %d, motion %d, tick %d" % [variant, movement, current])
+    await get_tree().process_frame
     if not check_transactions():
         return fatal("A rejected edit changed the live take on variant %d at tick %d" % [variant, current])
+    await get_tree().process_frame
     if not check_drive_controls():
         return fatal("Muscle drive controls")
+    await get_tree().process_frame
     if not check_conditions():
         return fatal("Drive monitor and condition replay")
+    await get_tree().process_frame
     if not check_continuous():
         return fatal("Continuous walk replay")
+    await get_tree().process_frame
     for id in range(72):
         var mode := Drive.GUIDED if id / 12 in ASSISTED_GROUPS else Drive.MOTORS
         if drive != mode:
@@ -1684,8 +1725,10 @@ func run_ui_checks() -> void:
         compare()
         refresh()
         await get_tree().process_frame
-    if not check_takes(false) or not check_takes(true):
-        return fatal("Live take round trip")
+    for muscles in [false, true]:
+        if not check_takes(muscles):
+            return fatal("Live take round trip")
+        await get_tree().process_frame
     for argument in OS.get_cmdline_user_args():
         if argument.begins_with("--profiles-dir="):
             if not check_examples(argument.trim_prefix("--profiles-dir=")):

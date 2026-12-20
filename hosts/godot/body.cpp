@@ -31,7 +31,7 @@ struct LiveState {
     int limitPads{};
 };
 
-// The main physics thread owns one live state per instance. Checkpoints are
+// Each instance has one exclusive owner at a time. Checkpoints are
 // deep copies, and all host-facing arrays contain values, never borrowed views.
 class AFBody : public RefCounted {
     GDCLASS(AFBody, RefCounted)
@@ -58,12 +58,12 @@ class AFBody : public RefCounted {
         return af::validMuscleProfile(state.body.model(), asset.start(), rig);
     }
 
-    bool apply(const af::MuscleRig& rig) {
+    bool apply(const af::MuscleRig& rig, bool keepCheckpoint = false) {
         LiveState initial;
         if (!motion_ || !begin(initial, *motion_, settings_, rig)) return false;
         live_ = initial;
         muscles_ = rig;
-        saved_.reset();
+        if (!keepCheckpoint) saved_.reset();
         return true;
     }
 
@@ -84,6 +84,7 @@ protected:
         ClassDB::bind_method(D_METHOD("get_walk_kick"), &AFBody::get_walk_kick);
         ClassDB::bind_method(D_METHOD("fork_start", "capacity"), &AFBody::fork_start);
         ClassDB::bind_method(D_METHOD("restart"), &AFBody::restart);
+        ClassDB::bind_method(D_METHOD("restart_loop"), &AFBody::restart_loop);
         ClassDB::bind_method(D_METHOD("drop_prop"), &AFBody::drop_prop);
         ClassDB::bind_method(D_METHOD("get_muscle_names"), &AFBody::get_muscle_names);
         ClassDB::bind_method(D_METHOD("get_anatomy"), &AFBody::get_anatomy);
@@ -170,6 +171,12 @@ public:
     }
 
     bool restart() { return apply(muscles_); }
+
+    // A batch frame may cross a take boundary and then fail on a different
+    // body. Only restart the same completed take, preserving its rollback.
+    bool restart_loop() {
+        return ready_ && get_tick() == get_steps() && apply(muscles_, true);
+    }
 
     // Rebuild from the same owned motion without consuming a checkpoint or
     // copying a partially released state. Used to stage edits and seeks.
