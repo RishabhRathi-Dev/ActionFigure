@@ -193,7 +193,7 @@ struct Stance {
                 const double force = path[t-1].origin.z + path[t+1].origin.z - 2*s.origin.z + weight;
                 if (force > 1e-6 * weight) {
                     s.normal = force;
-                    Support support;
+                    SupportPolygon support;
                     for (std::size_t j = 0; j < count; ++j) support.point[support.count++] = x[site[j]];
                     // Share biped loads equally. On four feet leave reserve
                     // for yaw while loading the fore and hind legs by reach.

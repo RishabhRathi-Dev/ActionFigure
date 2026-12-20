@@ -113,6 +113,8 @@ cmake --build --preset asan
 ctest --preset asan
 ```
 
+Run `python scripts/verify-architecture.py` from the repository root with Python 3.9+, CMake and Ninja on the path. On Windows use the x64 developer shell. This checks the CMake dependency graph and include rules, compiles every public header alone and together and tests separate runtime-only and authoring-only builds and link maps. CMake 4.3 or newer supplies the extra direct dependency information. The foot-support polygon in `af/support.hpp` is now `af::SupportPolygon`. The loaded arm contact state remains `af::Support`.
+
 The native `memory` test runs direct and routed muscle paths through the 36 rig, prop and motion combinations. Run `ctest --preset native -R "^memory$" -V` to see the timing distribution, session size and observed C++ heap activity. Counters run on the stepping thread during `BodySession::advance` after warm-up. They exclude direct `malloc`, stack use, setup and rendering. Sanitizer builds omit the allocation hooks so diagnostics use the normal allocator.
 
 With a Visual Studio generator the executables are in `build/native/Release`. With a single-configuration generator the default location is `build/native`.

@@ -9,7 +9,7 @@ namespace af {
 // A stance can have at most four feet with two contact sites each.
 // Project onto their convex hull by transferring weight between pairs.
 // A small per-site reserve leaves room for later feedback and yaw traction.
-struct Support {
+struct SupportPolygon {
     std::array<Vec3, 8> point{};
     std::array<double, 8> weight{};
     std::size_t count{};

@@ -13,7 +13,7 @@ using namespace mechanics;
 // the rear pad. Each request remains within the individual friction cone.
 void stanceDrive(const BodyModel& model, const BodyState& state, const PointVectors& goals,
                  const PhysicsSettings& settings, double dt, PointVectors& drive) noexcept {
-    Support pads;
+    SupportPolygon pads;
     std::array<std::size_t, 8> index{};
     Vec3 moment{}, required{};
     // Use a slower correction for the body than for individual limb motors.

@@ -186,7 +186,7 @@ bool balanceWalk(const BodyModel& model, double dt, double gravity, std::span<Po
             auto& s = cycle[t];
             Vec3 moment{}, force{}, com{};
             double height = 0;
-            Support pads;
+            SupportPolygon pads;
             for (std::size_t i = 0; i < model.count; ++i) {
                 const double mass = model.points[i].mass;
                 const auto x = s.x[i];
