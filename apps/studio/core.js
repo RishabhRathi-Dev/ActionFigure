@@ -150,6 +150,16 @@ export class Core {
     return { frames, movement, take };
   }
 
+  experiment(kind, value) {
+    if (!integer(kind, 5) || !Number.isFinite(value)) throw new Error('Invalid experiment.');
+    const api = this.#api;
+    const ptr = api.experimentTrace(kind, value);
+    if (!ptr) throw new Error('Sample outside experiment bounds.');
+    const output = new Float64Array(api.memory.buffer, ptr, 1 + 3 * (steps + 1));
+    const columns = [0, 1, 2].map((j) => Array.from({ length: steps + 1 }, (_, i) => output[1 + 3 * i + j]));
+    return { seconds: output[0], columns };
+  }
+
   #unpack(ptr) {
     const api = this.#api;
     if (!ptr) throw new Error('The requested pose is outside the rig limits.');

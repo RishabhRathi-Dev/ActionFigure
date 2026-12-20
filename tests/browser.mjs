@@ -87,6 +87,19 @@ try {
     await page.locator('#trialStatus[data-state="ready"]').waitFor();
     assert.equal(await page.locator('#export').isEnabled(), true);
   };
+  await click('experiments');
+  assert.match(await text('parameterName'), /palm gap/);
+  await capture('mechanics');
+  for (const name of ['Door', 'Reach', 'Strap', 'Cape', 'Catch']) {
+    await page.getByRole('button', { name, exact: true }).click();
+    assert.equal(await page.locator('#graphs .trace').count(), 3);
+  }
+  await page.locator('#parameter').fill('0');
+  await page.locator('#moment').fill('0');
+  assert.match(await page.locator('.trace strong').first().textContent(), /3.600/);
+  const trace = await download('traceExport');
+  assert.equal(trace.toString().trim().split('\n').length, 122);
+  await click('dismissBench');
   await click('physicsTab');
   await ready();
   assert.match(await text('takeName'), /Walk · Physics/);

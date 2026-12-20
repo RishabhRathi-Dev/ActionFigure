@@ -176,3 +176,8 @@ The design references in `docs/physics-animation` are preserved as supplied.
 - Added frame composition and inverse transforms with separate treatment for axial and polar vectors. The chapter 29 calibration checks a moving parent, reflected basis and lateral grip marker.
 - Tested the chapter 10 tool with an unwrapped rotation, grip velocity, panel sweep and capture. The sweep located contact between 0.453953132092 and 0.453953132150 s, before the 24 fps corner sample. No-turn and longer-flight controls cleared. A pin left 18.035 J of kinetic energy. A weld required an extra 1.68094 N m s couple.
 - Release and AddressSanitizer passed. A bounded search can return unresolved. Such a result cannot certify clearance.
+
+## 29. Interactive Mechanics lab
+
+- Studio now plots two-hand catch, latched door, loaded reach, yielding strap and hinged cape experiments. The time cursor shows three channels at each sample. The parameter slider recalculates the trace in the C++ core. The native actionfigure-scenarios command reads the same parameter and emits CSV.
+- All five native experiment tests in the scenarios suite passed in Release and AddressSanitizer. Across 28 traces and 10,164 values the maximum native-to-WebAssembly difference was 1.43e-14. All 65 Node tests passed without skips. The offline browser test covered each plot, the simultaneous catch result and 121-row CSV export.

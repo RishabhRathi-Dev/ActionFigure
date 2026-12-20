@@ -36,6 +36,7 @@
       <button id="act" class="preset" data-i="spark"><span id="actName"></span></button>
     </section>
     <div class="subtle" id="rigInfo"></div>
+    <button class="secondary" id="experiments" data-i="sliders">Mechanics lab</button>
   </aside>
   <div id="viewport">
     <canvas id="view" aria-label="3D skeletal preview. Drag to orbit, click a bone to pose."></canvas>
@@ -135,6 +136,20 @@
     <div id="scrub" tabindex="0" role="slider" aria-label="Cycle step" aria-valuemin="0" aria-valuemax="119"><div id="cursor"></div></div>
   </div>
 </footer>
+<dialog id="bench" aria-labelledby="benchTitle">
+  <h2 id="benchTitle">Mechanics lab<button id="dismissBench" data-i="close" title="Close experiments"></button></h2>
+  <div id="cases" class="tabs"></div>
+  <p id="caseNote"></p>
+  <label class="range"><span class="rangeHead"><span id="parameterName"></span><output id="parameterValue"></output></span>
+    <input id="parameter" type="range" aria-labelledby="parameterName">
+  </label>
+  <div id="graphs"></div>
+  <label class="range"><span class="rangeHead">Sample time<output id="instant"></output></span>
+    <input type="range" id="moment" min="0" max="120" value="60" aria-label="Experiment sample">
+  </label>
+  <div class="row"><button id="caseReset" data-i="reset">Reset</button>
+    <button id="traceExport" class="primary" data-i="export">Export trace</button></div>
+</dialog>
 <dialog id="guide">
   <h2>Studio shortcuts<button id="close" title="Close" data-i="close"></button></h2>
   <p>Drag a bone to set a pose key, or click it to edit precise angles. Drag empty space to orbit, pan with the right mouse button, and zoom with the wheel.</p>

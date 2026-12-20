@@ -1,4 +1,5 @@
 import { TrialPanel } from './trials.js';
+import { createBench } from './bench.js';
 import { Core, fresh, rigs, steps, movements } from './core.js';
 import { bake } from './glb.js';
 import { Viewport } from './viewport.js';
@@ -387,6 +388,7 @@ function start() {
   el('home').onclick = () => seek(0);
   el('prev').onclick = () => seek(currentStep() - 1);
   el('next').onclick = () => seek(currentStep() + 1);
+  createBench(core, el, download, () => playback(false));
   el('help').onclick = () => {
     playback(false);
     el('guide').showModal();
@@ -495,7 +497,7 @@ function start() {
     el('hover').hidden = true;
   });
   window.addEventListener('keydown', (e) => {
-    if (el('guide').open || e.altKey) return;
+    if (el('guide').open || el('bench').open || e.altKey) return;
     const k = e.key.toLowerCase();
     if (
       !e.ctrlKey &&

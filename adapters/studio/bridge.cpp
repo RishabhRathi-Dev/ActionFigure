@@ -1,4 +1,5 @@
 #include <af/preview.hpp>
+#include <af/experiments.hpp>
 
 // No operating system streams are installed in the isolated reactor.
 // Convert fatal libc++abi diagnostics into a trap handled by its owner.
@@ -117,4 +118,19 @@ AF_EXPORT(physicalFrame) const double* physicalFrame(unsigned i) {
 
 AF_EXPORT(physicalStats) const double* physicalStats() {
     return stats.data();
+}
+
+AF_EXPORT(experimentTrace) const double* experimentTrace(int kind, double value) {
+    af::ExperimentTrace samples;
+    static std::array<double, 1 + 3 * (af::steps + 1)> trace{};
+    static_assert(samples.size() == af::steps + 1);
+    if (!af::experiment(kind, value, samples)) return nullptr;
+    trace[0] = af::experimentInfo[static_cast<std::size_t>(kind)].seconds;
+    std::size_t n = 1;
+    for (const auto& s : samples) {
+        trace[n++] = s.a;
+        trace[n++] = s.b;
+        trace[n++] = s.c;
+    }
+    return trace.data();
 }
