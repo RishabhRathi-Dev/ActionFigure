@@ -192,15 +192,31 @@ bool jumpTarget(const Controls& controls, const PhysicsSettings& settings, Pose&
     // Solve translation and knee positions together. Reaching with the legs
     // shifts the COM, so a ballistic pelvis alone would imply an external
     // force during flight. Keep every ankle fixed during these corrections.
-    for (int iteration = 0; iteration < 24; ++iteration) {
+    constexpr int standardPasses = 24;
+    const int limit = model.custom ? 3 * standardPasses : standardPasses;
+    double gain = 1;
+    for (int iteration = 0; iteration < limit; ++iteration) {
         if (!stance.bend(model, pose, bodyYaw)) return false;
         const Vec3 error = goal - centre(model, pose);
         if (length(error) < 1e-11) {
             world = pose;
             return true;
         }
+        // A custom rig can carry most of its mass on the fixed ankle, pad
+        // and toe. A translation of the mobile group then moves the whole
+        // COM by only its mass fraction. Precondition slow solves by that
+        // fraction and continue refitting the knees at each iteration.
+        if (iteration + 1 == standardPasses && model.custom) {
+            double fixed = 0;
+            for (std::size_t j = 0; j < stance.count; ++j) {
+                const auto i = stance.legs[j].pad;
+                fixed += model.points[i-1].mass + model.points[i].mass + model.points[i+1].mass;
+            }
+            if (!(model.totalMass > fixed)) return false;
+            gain = model.totalMass / (model.totalMass - fixed);
+        }
         for (std::size_t i = 0; i < pose.count; ++i) {
-            if (!stance.distal[i]) pose.joints[i].position = pose.joints[i].position + error;
+            if (!stance.distal[i]) pose.joints[i].position = pose.joints[i].position + gain * error;
         }
     }
     return false;

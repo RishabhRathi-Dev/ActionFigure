@@ -1,4 +1,5 @@
 #include <af/anatomy.hpp>
+#include <af/jump.hpp>
 #include <af/motion.hpp>
 #include <af/preview.hpp>
 
@@ -101,6 +102,52 @@ void longestLink(Species species) {
     pose.joints[pose.count-1].position = pose.joints[2].position + Vec3{10.0001,0,0};
     BodyModel model;
     require(!compileBody(species, pose, 1, model), "link over ten metres");
+}
+
+// Uniform joint masses put much more weight on the fixed feet than the
+// default proxies. Check the payload-inclusive COM independently of the
+// planner, including the ballistic arc between takeoff and landing.
+void heavyFeet(Species species) {
+    constexpr std::array mass{3., 10., 4., 1., 21., 65.};
+    constexpr std::array apex{.18, .18, .045, .18, .20, .12};
+    const auto index = static_cast<std::size_t>(species);
+    auto rig = scaffold(species);
+    for (auto& b : rig.bones) b.mass = mass.at(index);
+    rig.size = 1.05;
+    rig.grip = static_cast<int>(rig.bones.size());
+    rig.bones.push_back({"Crest", 2, -1, {.15, 0, .18}, .018, .5});
+    Controls c{species};
+    c.design = std::make_shared<const RigDesign>(rig);
+    PhysicsSettings settings;
+    settings.movement = Movement::jump;
+    settings.assisted = false;
+    settings.muscleOnly = true;
+    for (const bool loaded : {false, true}) {
+        c.acting = loaded;
+        BodyModel model;
+        Vec3 origin{};
+        for (int step = 0; step <= 120; ++step) {
+            c.phase = step / 120.;
+            Pose pose;
+            require(jumpTarget(c, settings, pose), "heavy feet jump planning");
+            if (!step) require(compileBody(species, pose, 1, model), "heavy feet binding");
+            PointVectors positions{};
+            require(bodyTargets(model, pose, positions), "heavy feet geometry");
+            Vec3 com{};
+            for (std::size_t i = 0; i < model.count; ++i)
+                com = com + positions[i] * model.points[i].mass;
+            com = com / model.totalMass;
+            if (!step) origin = com;
+            if (c.phase > launchPhase && c.phase < 1 - launchPhase) {
+                const double dt = (c.phase - .5) * pose.duration;
+                const double z = rig.size * apex.at(index) - .5 * settings.gravity * dt * dt;
+                require(length(com - origin - Vec3{0, 0, z}) < 1e-10, "heavy feet ballistic COM");
+            }
+        }
+        c.phase = 0;
+        PhysicsClip clip;
+        require(simulate(c, settings, clip) && clip.frames.size() == 121, "heavy feet jump and landing");
+    }
 }
 
 void rootGrip() {
@@ -210,7 +257,10 @@ void exercise(Species species, bool compact) {
 int main() try {
     boundaries();
     rootGrip();
-    for (int s = 0; s < 6; ++s) longestLink(static_cast<Species>(s));
+    for (int s = 0; s < 6; ++s) {
+        longestLink(static_cast<Species>(s));
+        heavyFeet(static_cast<Species>(s));
+    }
     editAndFit();
     for (int s = 0; s < 6; ++s)
         for (bool compact : {false, true}) exercise(static_cast<Species>(s), compact);
