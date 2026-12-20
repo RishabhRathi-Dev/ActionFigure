@@ -6,7 +6,7 @@
 #include <vector>
 
 namespace lab {
-enum class Page { trial, routes, pull, drive };
+enum class Page { trial, routes, pull, estimate, drive };
 constexpr std::array channelNames{L"+X", L"−X", L"+Y", L"−Y", L"+Z", L"−Z"};
 
 enum class Action {
@@ -63,6 +63,12 @@ enum class Action {
     slack,
     stiffness,
     damping,
+    muscleMass,
+    fibreLength,
+    pennation,
+    stress,
+    resetEstimate,
+    applyEstimate,
     point,
     channel,
     localScale,
@@ -79,14 +85,21 @@ struct Hit {
     bool number{};
     bool slider() const { return increment > 0; }
     bool editsProfile() const { return action >= Action::originFraction && action <= Action::damping; }
+    bool estimates() const { return action >= Action::muscleMass && action <= Action::stress; }
     bool refits() const {
         return action == Action::originFraction || action == Action::guideFraction ||
                action == Action::insertionFraction;
     }
     // Large physical ranges need considerably more resolution near zero.
     bool curved() const { return high >= 100; }
+    double position(double value) const {
+        if (estimates() && low > 0) return std::log(value / low) / std::log(high / low);
+        const double fraction = (value - low) / (high - low);
+        return curved() ? std::cbrt(fraction) : fraction;
+    }
     double valueAt(double fraction) const {
         const double u = std::clamp(fraction, 0., 1.);
+        if (estimates() && low > 0) return std::clamp(low * std::pow(high / low, u), low, high);
         const double ticks = std::round((high - low) * (curved() ? u * u * u : u) / increment);
         return std::clamp(low + ticks * increment, low, high);
     }
@@ -135,6 +148,14 @@ inline double& parameter(Session& s, Action control) {
         return s.edits.route().stiffness;
     case Action::damping:
         return s.edits.route().damping;
+    case Action::muscleMass:
+        return s.estimate.input.massKg;
+    case Action::fibreLength:
+        return s.estimate.input.fibreM;
+    case Action::pennation:
+        return s.estimate.input.pennationDeg;
+    case Action::stress:
+        return s.estimate.input.stressPa;
     case Action::localScale:
         return s.edits.condition.scale;
     case Action::responseMs:
@@ -174,11 +195,10 @@ class Dashboard {
         const auto tint = enabled ? lilac : muted;
         g.label(title, {x, y, w - number.Width, 20}, 13, enabled ? ink : muted);
         if (enabled && hover.action == id && hover.number) g.card(number, tile);
-        g.right(!enabled && id == Action::guideFraction ? L"–"
-                                                        : std::format(L"{:.2f}{}", value * units, suffix),
-                number, 13, tint);
-        const double fraction = (value - low) / (high - low);
-        const float pos = x + w * static_cast<float>(hit.curved() ? std::cbrt(fraction) : fraction);
+        const auto reading = hit.estimates() ? std::format(L"{:.6g}{}", value * units, suffix)
+                                             : std::format(L"{:.2f}{}", value * units, suffix);
+        g.right(!enabled && id == Action::guideFraction ? L"–" : reading, number, 13, tint);
+        const float pos = x + w * static_cast<float>(hit.position(value));
         const float middle = low < 0 ? x + w * .5f : x;
         g.line({x, y + 32}, {x + w, y + 32}, rule, 4);
         if (enabled) {
@@ -287,15 +307,48 @@ class Dashboard {
         button(g, Action::resetDrive, {x, 510, w, 30}, L"Restore drive settings");
     }
 
+    void estimateEditor(Paint& g, float x, float w) {
+        const auto& estimate = session.estimate;
+        g.label(estimate.matched ? L"Illustrative anatomy values" : L"Generic example for custom route",
+                {x, 184, w, 22}, 13, soft);
+        slider(g, Action::muscleMass, x, 212, w, L"Muscle mass", .000001, 1e4, .000001, L" kg");
+        slider(g, Action::fibreLength, x, 257, w, L"Fibre length", .0001, 100, .0001, L" mm", true, 1000);
+        slider(g, Action::pennation, x, 302, w, L"Pennation", 0, 89.99, .01, L"°");
+        slider(g, Action::stress, x, 347, w, L"Fibre stress", 1, 1e7, 1, L" kPa", true, .001);
+        af::MuscleEstimate output;
+        const bool valid = af::estimateMuscle(estimate.input, output);
+        g.card({x, 396, w, 82}, tile, 7);
+        const auto row = [&](float y, std::wstring_view label, std::wstring_view text, RGB32 color) {
+            g.label(label, {x + 10, y, 92, 22}, 13, soft);
+            g.right(text, {x + 99, y, w - 109, 22}, 13, color, true);
+        };
+        if (valid) {
+            row(402, L"Fibre area", std::format(L"{:.5g} cm²", output.areaM2 * 1e4), ink);
+            row(426, L"Axial force", std::format(L"{:.6g} N", output.forceN), mint);
+        } else {
+            g.centered(std::format(L"Force exceeds {:.0f} N", af::max_muscle_capacity), {x, 401, w, 46}, 13,
+                       gold);
+        }
+        row(450, L"Current limit", std::format(L"{:.6g} N", session.edits.route().capacity), lilac);
+        g.label(L"Only the applied force is saved.", {x, 482, w, 22}, 12, soft);
+        button(g, Action::resetEstimate, {x, 510, 86, 30}, L"Reset");
+        button(g, Action::applyEstimate, {x + 92, 510, w - 92, 30}, L"Apply force", valid, 0, valid);
+    }
+
     void editor(Paint& g, float x, float w) {
         const auto& profile = session.edits.profile;
         const auto& rig = profile.rig;
         g.label(L"Muscles", {x, top + 6, w, 37}, 16, ink, true);
         button(g, Action::page, {x + w - 72, 69, 72, 28}, L"‹ Trial", false, static_cast<int>(Page::trial));
-        constexpr std::array names{L"Route", L"Pull", L"Drive"};
-        for (int i = 0; i < 3; ++i)
-            button(g, Action::page, {x + 72.f * i, 108, 68, 30}, names[i], static_cast<int>(page) == i + 1,
-                   i + 1);
+        constexpr std::array names{L"Route", L"Pull", L"Estimate", L"Drive"};
+        constexpr std::array widths{50.f, 38.f, 66.f, 46.f};
+        float offset = x;
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            const int tab = static_cast<int>(i) + 1;
+            button(g, Action::page, {offset, 108, widths[i], 30}, names[i], static_cast<int>(page) == tab,
+                   tab);
+            offset += widths[i] + 4;
+        }
         const float bottom = height_ - footer - 48;
         button(g, Action::openProfile, {x, bottom, 103, 32}, L"Load profile");
         button(g, Action::saveProfile, {x + 109, bottom, 103, 32}, L"Save profile", session.edits.changed);
@@ -308,13 +361,18 @@ class Dashboard {
             g.label(L"Connect two bones, then set", {x, 194, w, 22}, 13, soft);
             g.label(L"excitation in Pull to apply force.", {x, 216, w, 22}, 13, soft);
             button(g, Action::presets, {x, 258, w, 34}, L"Load presets", true);
-            button(g, Action::add, {x, 300, w, 34}, L"Add one route");
+            button(g, Action::presets, {x, 300, w, 34}, L"Load anatomy", false, 1);
+            button(g, Action::add, {x, 342, w, 34}, L"Add one route");
             return;
         }
         const auto i = session.edits.selected;
         button(g, Action::route, {x, 147, w - 69, 30},
                std::format(L"{} · {}  ▾", i + 1, wide(profile.names[i])));
         button(g, Action::rename, {x + w - 64, 147, 64, 30}, L"Rename");
+        if (page == Page::estimate) {
+            estimateEditor(g, x, w);
+            return;
+        }
         if (page == Page::pull) {
             slider(g, Action::excitation, x, 187, w, L"Excitation", 0, 1, .01, L"%", true, 100);
             slider(g, Action::onset, x, 232, w, L"Start", 0, 1, .01, L"%", true, 100);
@@ -343,8 +401,9 @@ class Dashboard {
         site(230, L"Origin", mint, Action::origin, Action::originFraction, m.origin);
         site(320, L"Guide", gold, Action::via, Action::guideFraction, m.guide);
         site(410, L"Insertion", apricot, Action::insertion, Action::insertionFraction, m.insertion);
-        button(g, Action::fitRest, {x, 510, 103, 30}, L"Refit slack");
-        button(g, Action::presets, {x + 109, 510, 103, 30}, L"Load presets");
+        button(g, Action::fitRest, {x, 510, 45, 30}, L"Refit");
+        button(g, Action::presets, {x + 50, 510, 59, 30}, L"Presets");
+        button(g, Action::presets, {x + 114, 510, 98, 30}, L"Load anatomy", false, 1);
     }
 
     void controls(Paint& g) {
@@ -382,7 +441,8 @@ class Dashboard {
     }
 
     bool showingRoute() const {
-        return (page == Page::routes || page == Page::pull) && session.edits.profile.rig.count;
+        return (page == Page::routes || page == Page::pull || page == Page::estimate) &&
+               session.edits.profile.rig.count;
     }
 
     void diagnostics(Paint& g, Box b) {

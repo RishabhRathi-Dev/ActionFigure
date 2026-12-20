@@ -91,6 +91,7 @@ class Window final {
         auto& setting = parameter(ui_.session, hit.action);
         if (setting == value) return;
         setting = value;
+        if (hit.estimates()) return; // scratch inputs have no effect on the active trial
         if (hit.editsProfile())
             reviseProfile(hit.refits());
         else
@@ -181,6 +182,7 @@ class Window final {
                 edits.changed = false;
                 ui_.page = Page::routes;
                 revise();
+                s.estimate.reset(edits);
             }
             break;
         case Action::saveProfile:
@@ -192,7 +194,18 @@ class Window final {
             }
             break;
         case Action::presets:
-            if (edits.presetsFor(s.trial.controls.species)) revise();
+            if (edits.presetsFor(s.trial.controls.species, index == 1)) {
+                revise();
+                s.estimate.reset(edits);
+            } else {
+                MessageBoxW(hwnd, L"Could not prepare these muscle routes.", title, MB_ICONERROR);
+            }
+            break;
+        case Action::resetEstimate:
+            s.estimate.reset(edits);
+            break;
+        case Action::applyEstimate:
+            if (s.estimate.apply(edits)) revise();
             break;
         case Action::route: {
             std::vector<std::wstring> names;
@@ -566,6 +579,64 @@ bool checkWorker() {
     return false;
 }
 
+bool checkCalibration(Dashboard& ui, const auto& render) {
+    auto& s = ui.session;
+    auto& e = s.edits;
+    s.trial = {};
+    s.trial.physics.assisted = false;
+    s.trial.physics.muscleOnly = true;
+    if (!s.revise() || !e.add() || !s.revise() || s.estimate.matched || !s.estimate.apply(e) ||
+        std::abs(e.route().capacity - 300) > 1e-9)
+        return false;
+    for (std::size_t i = 0; i < presets.size(); ++i) {
+        s.trial.controls.species = static_cast<af::Species>(i);
+        if (!s.revise() || !e.presetsFor(s.trial.controls.species, true)) return false;
+        e.condition = {};
+        if (!s.revise() || !s.estimate.matched) return false;
+        // Name lookup must also work for routes beyond the relaxed preset count.
+        s.select(e.profile.rig.count - 1);
+        af::MuscleEstimate estimate;
+        if (!s.estimate.matched || !af::estimateMuscle(s.estimate.input, estimate) ||
+            std::abs(estimate.forceN - e.route().capacity) > 1e-9)
+            return false;
+        s.select(0);
+        const auto original = e.route().capacity;
+        s.estimate.input = {100, .001, 0};
+        if (s.estimate.apply(e) || e.route().capacity != original) return false;
+        s.estimate.reset(e);
+        auto& stress = parameter(s, Action::stress);
+        stress *= .9;
+        if (e.route().capacity != original || !s.estimate.apply(e) ||
+            std::abs(e.route().capacity - .9 * original) > 1e-9)
+            return false;
+        for (auto movement : {af::Movement::walk, af::Movement::jump, af::Movement::leap}) {
+            s.trial.physics.movement = movement;
+            for (bool acting : {false, true}) {
+                s.trial.controls.acting = acting;
+                const auto request = s.revise();
+                if (!request || request->rig.muscles[0].capacity != e.route().capacity ||
+                    !s.accept(runTrial(*request)) || !s.clip() || (s.clip()->propMass > 0) != acting)
+                    return false;
+                s.frame = af::steps / 3;
+                const auto& f = *s.sample();
+                if (!(f.muscles[0].tension > 0) || f.assistForce || f.motorWork || f.saturated ||
+                    f.muscleScale != 1 || !s.clip()->frames.back().contacts)
+                    return false;
+                if (i == 0 && acting && movement == af::Movement::walk) {
+                    if (!render(Page::estimate, L"estimate.png", Action::route) ||
+                        ui.hit({1190, 525}).action != Action::applyEstimate)
+                        return false;
+                    const auto fibre = ui.hit({1140, 288});
+                    if (!fibre.estimates() || fibre.action != Action::fibreLength || fibre.units != 1000 ||
+                        std::abs(fibre.valueAt(fibre.position(.1)) - .1) > 1e-10)
+                        return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
 bool checkEditor(Dashboard& ui, gd::Bitmap& bitmap, const CLSID& png, const fs::path& folder) {
     auto& s = ui.session;
     auto& e = s.edits;
@@ -646,6 +717,7 @@ bool checkEditor(Dashboard& ui, gd::Bitmap& bitmap, const CLSID& png, const fs::
                     return false;
                 if (!i && acting && movement == af::Movement::walk) {
                     if (!render(Page::routes, L"route.png", Action::route) ||
+                        ui.hit({1200, 525}).action != Action::presets || ui.hit({1200, 525}).index != 1 ||
                         !render(Page::pull, L"pull.png", Action::route))
                         return false;
                     const auto bar = ui.hit({1090, 218});
@@ -663,7 +735,7 @@ bool checkEditor(Dashboard& ui, gd::Bitmap& bitmap, const CLSID& png, const fs::
         e.route().excitation != .1 || !e.changed)
         return false;
     s.markSaved();
-    return !e.changed && s.unsavedProfiles();
+    return !e.changed && s.unsavedProfiles() && checkCalibration(ui, render);
 }
 
 // The smoke path uses exactly the same trial transaction and GDI+ drawing

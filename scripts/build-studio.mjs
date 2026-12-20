@@ -41,6 +41,7 @@ execFileSync(
     'core/model/src/body.cpp',
     'core/model/src/physics.cpp',
     'core/model/src/muscle.cpp',
+    'core/model/src/anatomy.cpp',
     'core/planning/src/jump.cpp',
     'core/planning/src/balance.cpp',
     'core/planning/src/landing.cpp',

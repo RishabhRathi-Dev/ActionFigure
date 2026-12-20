@@ -1,4 +1,5 @@
 #include <af/csv.hpp>
+#include <af/anatomy.hpp>
 #include <af/muscle_profile.hpp>
 #include <af/preview.hpp>
 
@@ -21,7 +22,8 @@ using Text = std::string_view;
 
 constexpr Text help =
     "Usage: actionfigure-physics --matrix [--muscles]\n"
-    "       actionfigure-physics <species> --presets\n"
+    "       actionfigure-physics <species> --presets [--anatomy]\n"
+    "       actionfigure-physics --estimate mass_kg fibre_m pennation_deg stress_Pa\n"
     "       actionfigure-physics <species> walk|jump|leap [--prop] [--unassisted | --muscles [--capacity 0..2]]\n"
     "         [--profile take.af.json] [--condition point channel scale response_ms]\n"
     "         [--stride 0.5..1.2] [--lift 0.5..1.5] [--action 0..1] [--load 0.1..5]\n"
@@ -184,11 +186,20 @@ int main(int argc, char** argv) try {
         std::cout << help;
         return std::cout.flush() ? 0 : 1;
     }
-    if (argc == 3 && Text{argv[2]} == "--presets") {
+    if (argc == 6 && Text{argv[1]} == "--estimate") {
+        MuscleArchitecture a;
+        MuscleEstimate result;
+        if (!number(argv[2], a.massKg) || !number(argv[3], a.fibreM) ||
+            !number(argv[4], a.pennationDeg) || !number(argv[5], a.stressPa) ||
+            !estimateMuscle(a, result)) return 2;
+        std::cout << std::setprecision(17) << "{\"areaM2\":" << result.areaM2
+                  << ",\"forceN\":" << result.forceN << "}\n";
+        return std::cout.flush() ? 0 : 1;
+    }
+    if ((argc == 3 || (argc == 4 && Text{argv[3]} == "--anatomy")) && Text{argv[2]} == "--presets") {
         const auto subject = std::ranges::find(subjects, Text{argv[1]}, &Subject::name);
-        MuscleProfile preset;
-        return subject != std::end(subjects) && presetProfile(subject->id, preset) &&
-               writeProfile(std::cout, preset) && std::cout.flush() ? 0 : 2;
+        return subject != std::end(subjects) && writePresets(std::cout, subject->id, argc == 4) &&
+               std::cout.flush() ? 0 : 2;
     }
     if ((argc == 2 || (argc == 3 && Text{argv[2]} == "--muscles")) && Text{argv[1]} == "--matrix") {
         if (matrix(argc == 3) && std::cout.flush()) return 0;

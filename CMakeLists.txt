@@ -35,7 +35,7 @@ target_include_directories(af_math INTERFACE core/math/include)
 target_compile_features(af_math INTERFACE cxx_std_20)
 
 af_library(model core/model core/model/src/model.cpp core/model/src/body.cpp core/model/src/physics.cpp
-    core/model/src/muscle.cpp)
+    core/model/src/muscle.cpp core/model/src/anatomy.cpp)
 target_link_libraries(af_model PUBLIC af_math)
 
 function(af_app name dir dependency)
@@ -119,6 +119,7 @@ if(AF_BUILD_AUTHORING AND AF_BUILD_RUNTIME)
     target_include_directories(af_csv SYSTEM PRIVATE third_party)
     target_link_libraries(af_csv PUBLIC af_preview)
     af_test(muscle_profile af_csv)
+    af_test(anatomy af_csv af_planning)
     af_test(flight af_preview)
     af_test(preview af_csv af_runtime af_planning)
     af_test(recruitment af_runtime af_simulation af_authoring)

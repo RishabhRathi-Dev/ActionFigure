@@ -151,18 +151,36 @@ export class Core {
   }
 
   musclePresets(species) {
+    return this.#presetProfile(species, false).muscles;
+  }
+
+  anatomy(species) {
+    return this.#presetProfile(species, true);
+  }
+
+  #presetProfile(species, anatomical) {
     if (!integer(species, rigs.length)) throw new Error('Invalid skeleton.');
     const api = this.#api;
-    const presets = [];
+    const muscles = [],
+      inputs = [];
     for (let slot = 0; slot < 32; slot++) {
-      const ptr = api.presetMuscle(species, slot);
+      const ptr = api.presetMuscle(species, slot, Number(anatomical));
       if (!ptr) break;
       const buffer = api.memory.buffer;
-      const d = new Float64Array(buffer, ptr, 16);
-      presets.push(decodeMuscle(this.#decoder.decode(new Uint8Array(buffer, d[14], d[15])), d));
+      const d = new Float64Array(buffer, ptr, 20);
+      muscles.push(decodeMuscle(this.#decoder.decode(new Uint8Array(buffer, d[14], d[15])), d));
+      if (anatomical) inputs.push({ massKg: d[16], fibreM: d[17], pennationDeg: d[18], stressPa: d[19] });
     }
-    if (!presets.length) throw new Error('Muscle presets unavailable.');
-    return presets;
+    if (!muscles.length) throw new Error('Muscle presets unavailable.');
+    return { muscles, inputs };
+  }
+
+  estimateMuscle({ massKg, fibreM, pennationDeg, stressPa }) {
+    if (![massKg, fibreM, pennationDeg, stressPa].every(Number.isFinite)) return null;
+    const ptr = this.#api.estimateMuscle(massKg, fibreM, pennationDeg, stressPa);
+    if (!ptr) return null;
+    const [areaM2, forceN] = new Float64Array(this.#api.memory.buffer, ptr, 2);
+    return { areaM2, forceN };
   }
 
   fitMuscle(species, muscle) {

@@ -20,6 +20,7 @@ if ($LASTEXITCODE -ne 0 -or $live -notmatch 'AF_WALKS_OK variants=24 steps=9040'
 }
 $ui = & $game --headless --quit-after 600 --fixed-fps 250 --log-file "$folder/ui.log" -- --expect-release --exercise-ui "--profiles-dir=$profiles" "--takes-dir=$takes" | Out-String
 if ($LASTEXITCODE -ne 0 -or $ui -notmatch 'AF_PROFILES_OK variants=6 steps=2260' -or
+    $ui -notmatch 'AF_ANATOMY_OK variants=36 regions=89 steps=16484 ' -or
     $ui -notmatch 'AF_CONTINUOUS_OK variants=12 cycles=5 ticks=22600' -or
     $ui -notmatch 'AF_TRACE_OK variants=36' -or
     $ui -notmatch 'AF_CONDITION_OK variants=36' -or

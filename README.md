@@ -33,6 +33,14 @@
 
 Use **←** and **→** to step, **Home** for the beginning, **K** to key a selected bone, **Delete** to remove its current key, **Ctrl+Z** and **Ctrl+Y** for history, and **V** to focus the viewport. Use **?** for help.
 
+## Calibrate a muscle
+
+Open **Custom muscles** in Godot or **Muscles** in Studio, then choose **Load anatomy**. Lab and Blender offer the same presets. This replaces the custom routes on the selected rig. Save existing edits first. Scrub through the middle of the cycle to see the left knee pull at 1% excitation. It starts at 18% and releases at 55%. Try **Estimate**, halve the fibre stress, apply the result and compare the live tension. The custom drive can reduce tension to keep acceleration within its limit.
+
+**What the estimate means.** Each rig has 13–16 editable groups. The source mass is a share of an existing point mass. For each pair we average the fibre length inferred from the two unloaded paths. Each side keeps its own fitted slack. The force estimate multiplies fibre area by stress and the cosine of the pennation angle. The model uses 1,060 kg/m³ and starts at 300 kPa following the [line-of-action model in How to Build a Dinosaur](https://www.cambridge.org/core/journals/paleobiology/article/how-to-build-a-dinosaur-musculoskeletal-modeling-and-simulation-of-locomotor-biomechanics-in-extinct-animals/CE84BB804E697DF47C0A3A367CC16B22). The mass fractions, angles and fibre ratios are illustrative inputs in [anatomy.cpp](core/model/src/anatomy.cpp). These estimates are independent of the chosen motion, prop and live pose.
+
+The profile saves the applied force in newtons. Reopening the estimator starts from the region's assumptions or a generic example for an unfamiliar name. The calculated force belongs to an editable route. The separate balance controller still uses generated tension pairs. The animal rigs, including the fictional dinosaur, have no specimen-specific calibration.
+
 ## Move a muscle rig between editors
 
 Choose the same skeleton in each editor. Open **Muscles** in the web inspector, press **M** in Windows Lab, select **Custom muscles** in Godot, or open **ActionFigure** in Blender’s 3D View sidebar. In Blender select the local `actionfigure-physics.exe` and load the rig presets first.
@@ -57,7 +65,7 @@ Open the **Muscles** tab in the Studio inspector to load presets or add a route.
 
 The authored walk uses two-link inverse kinematics. The simulator advances a point mass at every joint with fixed-length links, a payload at the prop midpoint and frictional contact against a level floor. Free walking replans stance, body shift and biped yaw before simulation. Free jumps and turning leaps plan the torso and foot loads together, then use actual floor contact for takeoff and braking. Godot continues the final stance for half a second and shows center of mass drift and speed. Each preview attempt keeps a fixed rate of at least 240 Hz. A failed numerical trial may restart at a finer rate up to 2,000 Hz. Rejected results are never exported. The exported 121 samples can miss force peaks between frames. Disable looping to inspect the end of a nonperiodic action.
 
-These are animation fixtures. Masses and jump heights are illustrative. The model has no anatomical muscle calibration, volumetric self-collision, terrain or arbitrary mesh import. Unassisted rigs can fall. Very weak or disabled routes can cause different fall paths or rejected trials across native and WebAssembly builds. Use the same build and assets for replay. Setting motor strength to zero can cause a rejected collapse. A guide force is visible in the readout and separate from the floor reaction. An assisted trajectory does not establish an animal's real jumping ability.
+These are animation fixtures. Masses and jump heights are illustrative. The model lacks measured muscle data, volumetric self-collision, terrain and arbitrary mesh import. Unassisted rigs can fall. Very weak or disabled routes can cause different fall paths or rejected trials across native and WebAssembly builds. Use the same build and assets for replay. Setting motor strength to zero can cause a rejected collapse. A guide force is visible in the readout and separate from the floor reaction. An assisted trajectory does not establish an animal's real jumping ability.
 
 ## Native tools
 
@@ -77,7 +85,8 @@ With a Visual Studio generator the executables are in `build/native/Release`. Wi
 ```powershell
 ./build/native/Release/actionfigure.exe human act --frames 120 --travel > sword.csv
 ./build/native/Release/actionfigure-arm.exe --friction 0.08 --substeps 2
-./build/native/Release/actionfigure-physics.exe human --presets > human.af.json
+./build/native/Release/actionfigure-physics.exe human --presets --anatomy > human.af.json
+./build/native/Release/actionfigure-physics.exe --estimate 0.106 0.1 60 300000
 ./build/native/Release/actionfigure-physics.exe human walk --muscles --profile human.af.json --condition 5 -1 0.8 2 > pull.csv
 ./build/native/Release/actionfigure-physics.exe human leap --prop > leap.csv
 ./build/native/Release/actionfigure-physics.exe elephant walk --prop --load 2 > tree.csv

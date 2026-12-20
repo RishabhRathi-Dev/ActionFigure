@@ -247,14 +247,35 @@ def evaluate(path, species, acting, stride, lift, action, travel):
     return bones, times, *_transforms(bones, points)
 
 
-def presets(path, species):
+def preset_document(path, species, *, anatomy=False):
     if species not in PHYSICS_RIGS:
         raise ValueError("Unknown rig")
-    document = _run(path, "actionfigure-physics", [species, "--presets"])
+    arguments = [species, "--presets"]
+    if anatomy:
+        arguments.append("--anatomy")
+    return _run(path, "actionfigure-physics", arguments)
+
+
+def presets(path, species, *, anatomy=False):
+    document = preset_document(path, species, anatomy=anatomy)
     # The first frame of the unloaded default walk is Studio's reference pose.
     csv = _run(path, "actionfigure-physics", [species, "walk"])
     bones, _, samples = _parse_physics(csv, species, False, 1, True)
     return document, bones, samples[0]
+
+
+def architecture(mass_kg, fibre_m, pennation_deg, stress_pa):
+    values = (mass_kg, fibre_m, pennation_deg, stress_pa)
+    if (any(type(v) not in (float, int) for v in values) or
+            not 0 < mass_kg <= 10000 or not .0001 <= fibre_m <= 100 or
+            not 0 <= pennation_deg < 90 or not 0 < stress_pa <= 1e7):
+        raise ValueError("Invalid muscle architecture")
+    return values
+
+
+def estimate(path, mass_kg, fibre_m, pennation_deg, stress_pa):
+    values = architecture(mass_kg, fibre_m, pennation_deg, stress_pa)
+    return _run(path, "actionfigure-physics", ["--estimate", *map(str, values)])
 
 
 def simulate(path, species, movement, acting=False, stride=1, lift=1, action=1, load=1,

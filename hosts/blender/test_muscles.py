@@ -1,6 +1,7 @@
 """Background Blender integration checks for the ActionFigure muscle editor."""
 
 import json
+from math import isclose
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -111,7 +112,58 @@ def edit(state, species, profile):
         check_rejections(state, profile)
 
 
-def trial(state, movement, prop):
+def anatomy(state, species, profile):
+    ops = bpy.ops.actionfigure
+    state.species = species
+    require("FINISHED" in ops.presets(anatomy=True), "Anatomical presets failed")
+    expected = {"human": 13, "giraffe": 16}.get(species, 15)
+    require(len(state.routes) == expected, "Missing anatomical routes")
+    state.drive, state.response = "MUSCLES", 2
+    route = state.routes[0]
+    require(route.name == "Left knee" and isclose(route.excitation, .01, abs_tol=1e-8),
+            "Missing demonstration pull")
+    for i, current in enumerate(state.routes):
+        state.index = i
+        length = current.restLength
+        ops.route(operation="FIT")
+        require(abs(length - current.restLength) < 1e-5, "Anatomical slack differs from native fit")
+    state.index = 0
+    reference = route.capacity
+    require(muscles._estimate_inputs(str(exe), state)[2:] == (15, 300), "Wrong prior or specific tension units")
+    ops.estimate()
+    require(isclose(reference, route.capacity, rel_tol=2e-7), "Estimate failed to recover native capacity")
+
+    # A custom name should use the generic reference. At 60 degrees the axial
+    # force is half the 300 N parallel-fibre result for 10 cm² of area.
+    ops.route(operation="ADD")
+    new = state.routes[state.index]
+    require(muscles._estimate_inputs(str(exe), state) == (.106, 100, 0, 300), "Wrong custom fallback")
+    ops.estimate(pennation_deg=60)
+    require(abs(new.capacity - 150) < 1e-4, "Estimator units or pennation incorrect")
+    if species == "human":
+        for bad in (b'{"areaM2":0,"forceN":1}', b'{"areaM2":0.001,"forceN":100001}'):
+            with patch.object(worker, "_run", return_value=bad):
+                rejected(lambda: ops.estimate(mass_kg=.106, fibre_mm=100, pennation_deg=0, stress_kpa=300),
+                         "force")
+        rejected(lambda: ops.estimate(mass_kg=10000, fibre_mm=1, pennation_deg=0, stress_kpa=300),
+                 "rejected")
+        require(abs(new.capacity - 150) < 1e-4, "Bad estimate changed force")
+        initial = muscles._snapshot(state)
+        invalid = {**initial, "architecture": []}
+        with patch.object(worker, "preset_document", return_value=json.dumps(invalid).encode()):
+            rejected(lambda: ops.presets(anatomy=True), "one architecture")
+        require(muscles._snapshot(state) == initial, "Invalid architecture replaced current routes")
+    ops.save_profile(filepath=str(profile))
+    saved = json.loads(profile.read_bytes())
+    require("architecture" not in saved and "massKg" not in saved["muscles"][-1], "Estimator inputs leaked")
+    ops.open_profile(filepath=str(profile))
+    require(abs(state.routes[-1].capacity - 150) < 1e-4, "Applied force was lost")
+    state.index = len(state.routes) - 1
+    ops.route(operation="REMOVE")
+    require(len(state.routes) == expected, "Incorrect calibrated route count")
+
+
+def trial(state, movement, prop, *, calibrated=False):
     state.movement, state.acting = movement, prop
     original = worker._run
     snapshots = []
@@ -120,8 +172,12 @@ def trial(state, movement, prop):
         snapshot = Path(arguments[arguments.index("--profile") + 1])
         require(json.loads(snapshot.read_bytes()) == muscles._snapshot(state), "Wrong native profile")
         snapshots.append(snapshot)
-        i = arguments.index("--condition")
-        require("--muscles" in arguments and arguments[i+1:i+3] == ["4", "2"], "Missing local conditioning")
+        require("--muscles" in arguments, "Muscle-only drive missing")
+        if calibrated:
+            require("--condition" not in arguments, "Unexpected local condition in anatomy trial")
+        else:
+            i = arguments.index("--condition")
+            require(arguments[i+1:i+3] == ["4", "2"], "Missing local conditioning")
         return original(path, program, arguments)
 
     with patch.object(worker, "_run", side_effect=inspect):
@@ -154,12 +210,13 @@ def main():
         state = bpy.context.scene.actionfigure
         with TemporaryDirectory() as folder:
             for species in muscles.SPECIES:
-                edit(state, species, Path(folder) / f"{species}.af.json")
-                for movement in worker.MOVEMENTS:
-                    for prop in (False, True):
-                        trial(state, movement, prop)
+                for setup in (edit, anatomy):
+                    setup(state, species, Path(folder) / f"{species}.af.json")
+                    for movement in worker.MOVEMENTS:
+                        for prop in (False, True):
+                            trial(state, movement, prop, calibrated=setup is anatomy)
             other_drives(state)
-        print("Passed 36 edited muscle trials for all six rigs with and without props")
+        print("Passed 36 edited and 36 anatomical trials for all six rigs with and without props")
     finally:
         addon.unregister()
     require(not hasattr(bpy.types.Scene, "actionfigure"), "Leaked editor registration")

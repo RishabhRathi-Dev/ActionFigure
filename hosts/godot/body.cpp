@@ -1,5 +1,7 @@
 #include "motion_asset.hpp"
 #include <af/body_session.hpp>
+#include <af/anatomy.hpp>
+#include <godot_cpp/variant/dictionary.hpp>
 
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/core/class_db.hpp>
@@ -74,6 +76,9 @@ protected:
         ClassDB::bind_method(D_METHOD("restart"), &AFBody::restart);
         ClassDB::bind_method(D_METHOD("drop_prop"), &AFBody::drop_prop);
         ClassDB::bind_method(D_METHOD("get_muscle_names"), &AFBody::get_muscle_names);
+        ClassDB::bind_method(D_METHOD("get_anatomy"), &AFBody::get_anatomy);
+        ClassDB::bind_method(D_METHOD("estimate_muscle", "mass_kg", "fibre_m", "pennation_deg", "stress_pa"),
+                             &AFBody::estimate_muscle);
         ClassDB::bind_method(D_METHOD("get_profile"), &AFBody::get_profile);
         ClassDB::bind_method(D_METHOD("set_profile", "values"), &AFBody::set_profile);
         ClassDB::bind_method(D_METHOD("muscle_sample", "index"), &AFBody::muscle_sample);
@@ -196,10 +201,10 @@ public:
 
     // Three (child, fraction) anchors, six force-law parameters, then
     // normalized onset and release. A guide of -1 means direct routing.
-    PackedFloat64Array get_profile() const {
+    static PackedFloat64Array profile_values(const af::MuscleRig& rig) {
         PackedFloat64Array values;
-        for (std::size_t i = 0; i < muscles_.count; ++i) {
-            const auto& muscle = muscles_.muscles[i];
+        for (std::size_t i = 0; i < rig.count; ++i) {
+            const auto& muscle = rig.muscles[i];
             for (const auto& a : {muscle.origin, muscle.insertion, muscle.guide}) {
                 values.push_back(a.joint);
                 values.push_back(a.fraction);
@@ -214,6 +219,38 @@ public:
             values.push_back(muscle.release);
         }
         return values;
+    }
+
+    PackedFloat64Array get_profile() const { return profile_values(muscles_); }
+
+    Dictionary get_anatomy() const {
+        if (!motion_) return {};
+        // The unloaded neutral walk is embedded with the rig, independent of
+        // the selected action, current posture, payload and contact history.
+        const auto species = motion_->species();
+        const auto index = 2 * static_cast<std::size_t>(species);
+        af::AnatomicalProfile profile;
+        if (index >= std::size(motion::bind) ||
+            !af::anatomicalMuscles(species, motion::bind[index], profile)) return {};
+        PackedStringArray names;
+        PackedFloat64Array inputs;
+        for (std::size_t i = 0; i < profile.rig.count; ++i) {
+            const auto name = profile.names[i];
+            names.push_back(String::utf8(name.data(), static_cast<std::int64_t>(name.size())));
+            const auto& a = profile.inputs[i];
+            for (double v : {a.massKg, a.fibreM, a.pennationDeg, a.stressPa}) inputs.push_back(v);
+        }
+        Dictionary result;
+        result["names"] = names;
+        result["inputs"] = inputs;
+        result["values"] = profile_values(profile.rig);
+        return result;
+    }
+
+    PackedFloat64Array estimate_muscle(double mass, double fibre, double angle, double stress) const {
+        af::MuscleEstimate result;
+        if (!af::estimateMuscle({mass, fibre, angle, stress}, result)) return {};
+        return {result.areaM2, result.forceN};
     }
 
     bool set_profile(const PackedFloat64Array& values) {

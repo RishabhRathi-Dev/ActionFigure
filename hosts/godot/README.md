@@ -55,6 +55,10 @@ The p50 and p95 times cover the accepted GDScript-to-native call only. The micro
 
 ## Muscle Studio
 
+In **Custom muscles**, press **Load anatomy** to install estimated muscle groups for the current rig. This replaces the custom layer. **Estimate** opens mass (kg), fibre length (mm), pennation (degrees) and fibre stress (kPa) for a named region. **Apply force** writes the calculated capacity in N. A custom label starts with a 300 N example. The estimator inputs are temporary. See [calibration assumptions](../../README.md#calibrate-a-muscle).
+
+The included left knee pulse lets you compare the reference and edited runs immediately. At high excitation, check **Drive scale** for force limiting. These custom pulls share a 20 m/s² acceleration limit. **Drive monitor** traces the separate tension pairs that control balance and locomotion. Exercise mode checks all 36 motion and payload combinations and reopens the resulting takes.
+
 The native Godot application opens on a human walking with a sword. It runs two independent full-body simulations. The reference has the default muscles. The edited body accepts muscle changes and chest impulses. Both use the selected motion and drive. **Muscles only** is the default. It uses the free motion targets, foot placement feedback and finite tension actuators. The reference has full tension capacity. Drag **Tension scale** to weaken or strengthen the edited body, then release to replay. The readout shows the largest interval-mean tension, peak endpoint activation, channels at their limit and separate step work in joules. Low capacity can cause a fall or a rejected step.
 
 Use the same Windows toolchain as the arm. The build helper `af_godot_reference` generates 72 world-space motion target files for the six species with and without props. Walks, standing jumps and turning leaps each have separate assisted and unassisted targets. Targets assume Earth gravity, level ground and the standard payload. The DLL links the runtime, solver, model and Godot bindings. It computes particle states and contact forces at runtime.

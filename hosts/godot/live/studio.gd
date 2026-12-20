@@ -49,6 +49,9 @@ var remove_button: Button
 var parameters: Button
 var revert: Button
 var editor := ConfirmationDialog.new()
+var estimate_button: Button
+var estimator := preload("res://anatomy.gd").new()
+var anatomy_prompt := ConfirmationDialog.new()
 var name_input := LineEdit.new()
 var parameter_inputs := {}
 var values := PackedFloat64Array()
@@ -186,6 +189,12 @@ func draw_shell() -> void:
     monitor.inspect_tick.connect(request_seek)
     show_monitor(false)
     parameter_dialog()
+    add_child(estimator)
+    estimator.applied.connect(apply_estimate)
+    anatomy_prompt.title = "Load anatomy"
+    anatomy_prompt.get_ok_button().text = "Replace routes"
+    anatomy_prompt.confirmed.connect(load_anatomy)
+    add_child(anatomy_prompt)
 
 
 func draw_library() -> void:
@@ -259,7 +268,10 @@ func draw_inspector() -> void:
     remove_button.tooltip_text = "Remove this muscle"
     add_control(7, "Excitation", 190, 0, 1, 0.01)
     add_control(6, "Capacity", 252, 0, 1000, 0.1)
-    label("Attachment points", 1121, 329, 296, 17)
+    var install := button("Load anatomy", 1121, 321, 154, 36, confirm_anatomy)
+    install.tooltip_text = "Fit illustrative muscle groups to this skeleton’s unloaded reference pose."
+    estimate_button = button("Estimate", 1285, 321, 132, 36, open_estimate)
+    estimate_button.tooltip_text = "Estimate the selected route’s force from muscle mass and fibre geometry."
     for i in range(3):
         var y := 369 + i * 86
         label(["Origin", "Insertion", "Guide"][i], 1121, y + 4, 88, 14, MUTED)
@@ -531,6 +543,7 @@ func update_names() -> void:
     add_button.disabled = names.size() >= 32
     remove_button.disabled = names.is_empty()
     parameters.disabled = names.is_empty()
+    estimate_button.disabled = names.is_empty()
     revert.disabled = names.is_empty()
     routes.disabled = names.is_empty()
     if names.is_empty():
@@ -560,7 +573,7 @@ func choose_muscle(index: int) -> void:
     var offset := selected * STRIDE
     var base := defaults[offset + 6] if offset + 6 < defaults.size() else values[offset + 6]
     controls[6].set_block_signals(true)
-    controls[6].max_value = minf(100000, maxf(10, maxf(values[offset + 6], 3 * base)))
+    controls[6].max_value = minf(100000, maxf(10, maxf(1.5 * values[offset + 6], 3 * base)))
     controls[6].set_block_signals(false)
     for i in range(3):
         var joint := int(values[offset + 2 * i])
@@ -598,9 +611,9 @@ func anchor_changed(option: int, anchor: int) -> void:
 
 func commit_profile(profile: PackedFloat64Array, titles: PackedStringArray = names) -> bool:
     pending_edit = false
-    if profile.size() != titles.size() * STRIDE or not test.set_profile(profile):
+    if profile.size() != titles.size() * STRIDE or not stage_profile(profile):
         choose_muscle(selected)
-        notice("Invalid muscle route. Check the two attachments and guide.", true)
+        notice("Profile rejected. Check the route and force. The last trial is unchanged.", true)
         return false
     values = test.get_profile()
     names = titles.duplicate()
@@ -611,7 +624,29 @@ func commit_profile(profile: PackedFloat64Array, titles: PackedStringArray = nam
         for i in range(names.size()):
             routes.set_item_text(i, names[i])
     choose_muscle(selected)
-    return replay(current)
+    return true
+
+
+# Stage an edit on an independent body, including any scheduled release.
+# The reference run is unchanged, and a rejected tick keeps the old take.
+func stage_profile(profile: PackedFloat64Array) -> bool:
+    if not test.save_checkpoint():
+        return false
+    var candidate := test.branch_checkpoint()
+    if not candidate or not candidate.set_profile(profile):
+        return false
+    var packet := PackedFloat64Array()
+    for tick in range(1, current + 1):
+        if not candidate.advance(tick, impulses.get(tick, Vector3.ZERO)):
+            return false
+        if drop_at_apex and tick == candidate.get_action_steps() >> 1:
+            packet = candidate.drop_prop()
+            if packet.size() != 8:
+                return false
+    test = candidate
+    released = packet
+    remaining = 0
+    return true
 
 
 func reset_muscle() -> void:
@@ -660,6 +695,42 @@ func remove_route() -> void:
     var titles := names.duplicate()
     titles.remove_at(selected)
     commit_profile(values.slice(0, row) + values.slice(row + STRIDE), titles)
+
+
+func confirm_anatomy() -> void:
+    playing = false
+    play.text = "Play"
+    var profile := test.get_anatomy()
+    if profile.is_empty():
+        return notice("The rig has no reference anatomy.", true)
+    anatomy_prompt.dialog_text = ("Replace the current routes with %d estimated groups for %s?\n" +
+        "The left knee starts with a 1%% pull at 18–55%% of the motion.\n" +
+        "These example capacities apply to custom muscles. The balance drive stays unchanged.") % [
+        profile.names.size(), RIGS[variant >> 1]]
+    anatomy_prompt.popup_centered()
+
+
+func load_anatomy() -> void:
+    var profile := test.get_anatomy()
+    if profile.is_empty() or not commit_profile(profile["values"], profile.names):
+        return notice("Unable to apply this anatomy.", true)
+    choose_muscle(0)
+    notice("Estimated muscle groups loaded. Choose Estimate to adjust a capacity.")
+
+
+func open_estimate() -> void:
+    if names.is_empty() or not estimator.prepare(test, names[selected]):
+        return notice("No estimate available for this route.", true)
+    playing = false
+    play.text = "Play"
+    estimator.popup_centered(Vector2i(560, 408))
+
+
+func apply_estimate(force: float) -> void:
+    var edited := values.duplicate()
+    edited[selected * STRIDE + 6] = force
+    if commit_profile(edited):
+        notice("Capacity updated to %.3f N." % force)
 
 
 func parameter_dialog() -> void:
@@ -753,7 +824,7 @@ func open_file(save: bool, take := false) -> void:
     play.text = "Play"
     dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE if save else FileDialog.FILE_MODE_OPEN_FILE
     dialog.title = "Save muscles" if save else "Open muscles or Studio take"
-    dialog.current_file = RIGS[variant >> 1].to_lower() + "-muscles.json" if save else ""
+    dialog.current_file = RIGS[variant >> 1].to_lower() + "-muscles.af.json" if save else ""
     if take:
         dialog.title = "Save live take" if save else "Open live take"
         dialog.current_file = RIGS[variant >> 1].to_lower() + ".aftake.json" if save else ""
@@ -845,7 +916,9 @@ func operate_camera(event: InputEvent) -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
-    if dialog.visible or trace_dialog.visible or editor.visible or not event is InputEventKey or not event.pressed or event.echo:
+    if dialog.visible or trace_dialog.visible or editor.visible or estimator.visible or anatomy_prompt.visible:
+        return
+    if not event is InputEventKey or not event.pressed or event.echo:
         return
     match event.keycode:
         KEY_SPACE: toggle_play()
@@ -1079,6 +1152,8 @@ func run_ui_checks() -> void:
     # Exercise the same rig picker, authoring commands and rendering callbacks
     # as the windowed project in a headless process.
     playing = false
+    if not check_anatomy():
+        return fatal("Anatomical calibration on variant %d, motion %d, tick %d" % [variant, movement, current])
     if not check_drive_controls():
         return fatal("Muscle drive controls")
     if not check_conditions():
@@ -1262,6 +1337,80 @@ func check_trace(point: int) -> bool:
                     return false
             elif not field.is_valid_float() or absf(field.to_float() - sample[12 * (point - 1) + k]) > 1e-8:
                 return false
+    return true
+
+
+func check_anatomy() -> bool:
+    var ticks := 0
+    var total := 0
+    var smallest := INF
+    var canonical := {}
+    for move in [Movement.WALK, Movement.JUMP, Movement.LEAP]:
+        movement = move
+        for id in range(12):
+            if not select_rig(id, {}, Drive.MUSCLES):
+                return false
+            var subject := id >> 1
+            var preset := test.get_anatomy()
+            if preset.is_empty() or preset.names.size() < 13:
+                return false
+            load_anatomy()
+            if names != preset.names or values != preset["values"] or selected != 0:
+                return false
+            if not canonical.has(subject):
+                canonical[subject] = values.duplicate()
+                total += names.size()
+                for i in range(names.size()):
+                    if not estimator.prepare(test, names[i]):
+                        return false
+                    var expected := values[STRIDE * i + 6]
+                    if absf(estimator.estimate[1] - expected) > 0.000001 * expected:
+                        return false
+                if not estimator.prepare(test, "Custom"):
+                    return false
+                estimator.inputs[2].value = 60
+                estimator.apply_force()
+                if absf(values[6] - 150) > 0.000001:
+                    return false
+                estimator.inputs[1].value = 0
+                if not estimator.estimate.is_empty() or not estimator.get_ok_button().disabled:
+                    return false
+                load_anatomy()
+            if values != canonical[subject] or not test.estimate_muscle(NAN, .1, 0, 300000).is_empty():
+                return false
+            var peak := 0.0
+            var change := 0.0
+            var air := 0
+            for t in range(1, test.get_steps() + 1):
+                if not advance():
+                    return false
+                ticks += 1
+                var m := test.get_measurements()
+                var d := test.get_drive()
+                var pull := test.muscle_sample(0)
+                var error := test.get_positions()[5].distance_to(baseline.get_positions()[5])
+                change = maxf(change, error)
+                peak = maxf(peak, pull[2])
+                if m[2] != 0 or m[4] > 0.000001 or absf(m[7]) > 1e-8 or m[10] != 0 or m[11] != 0:
+                    return false
+                if d[4] != 0 or d[7] != 0 or pull[5] != 1 or pull[2] > .010001 * values[6]:
+                    return false
+                if m[0] == 0:
+                    air += 1
+            if change <= 0 or peak < .009 * values[6] or not test.is_standing():
+                return false
+            if (move == Movement.WALK and air > 0) or (move != Movement.WALK and air * test.get_dt() < .08):
+                return false
+            smallest = minf(smallest, change)
+            var state := test.get_history()
+            var record := Takes.decode(Takes.encode(test.get_motion_id(), current, test, names, {}, false))
+            if record.is_empty() or not select_rig(id, record, Drive.MUSCLES) or state != test.get_history():
+                return false
+    profiles.clear()
+    movement = Movement.WALK
+    if not select_rig(1, {}, Drive.MUSCLES):
+        return false
+    print("AF_ANATOMY_OK variants=36 regions=%d steps=%d min_change_mm=%.6f" % [total, ticks, 1000 * smallest])
     return true
 
 

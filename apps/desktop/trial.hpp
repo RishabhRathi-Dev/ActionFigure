@@ -1,5 +1,6 @@
 #pragma once
 
+#include <af/anatomy.hpp>
 #include <af/csv.hpp>
 #include <af/jump.hpp>
 #include <af/motion.hpp>
@@ -88,6 +89,38 @@ struct MuscleEdits {
         profile = {};
         profile.rig.species = species;
         selected = 0;
+    }
+};
+
+// Estimator inputs are temporary. Only the resulting force can enter the
+// profile or reach the worker, and only after an explicit Apply operation.
+struct CapacityEstimate {
+    af::MuscleArchitecture input{.106, .1, 0, 300000};
+    bool matched{};
+
+    void reset(const MuscleEdits& edits) {
+        *this = {};
+        const auto& profile = edits.profile;
+        if (edits.selected >= profile.rig.count) return;
+        af::Pose pose;
+        af::AnatomicalProfile anatomy;
+        const auto species = profile.rig.species;
+        if (!af::sample({species}, pose) || !af::anatomicalMuscles(species, pose, anatomy)) return;
+        for (std::size_t i = 0; i < anatomy.rig.count; ++i) {
+            if (anatomy.names[i] == profile.names.at(edits.selected)) {
+                input = anatomy.inputs[i];
+                matched = true;
+                return;
+            }
+        }
+    }
+    bool apply(MuscleEdits& edits) const {
+        af::MuscleEstimate value;
+        if (edits.selected >= edits.profile.rig.count || !af::estimateMuscle(input, value)) return false;
+        if (edits.route().capacity == value.forceN) return false;
+        edits.route().capacity = value.forceN;
+        edits.changed = true;
+        return true;
     }
 };
 
@@ -244,6 +277,7 @@ class Session final {
   public:
     Trial trial;
     MuscleEdits edits;
+    CapacityEstimate estimate;
     int frame{6};
     bool authored{};
     bool ghost{true};
@@ -255,6 +289,7 @@ class Session final {
             if (!profiles_[i].presetsFor(static_cast<af::Species>(i)))
                 throw std::runtime_error("Muscle presets unavailable");
         edits = profiles_.front();
+        estimate.reset(edits);
     }
 
     std::optional<Request> revise(bool fit = false) {
@@ -269,6 +304,12 @@ class Session final {
             return std::nullopt;
         }
         staged_.swap(reference_);
+        const auto& prior = profiles_.at(accepted_.index());
+        if (trial.index() != accepted_.index() || edits.selected != prior.selected ||
+            edits.profile.rig.count != prior.profile.rig.count ||
+            (edits.profile.rig.count &&
+             edits.profile.names.at(edits.selected) != prior.profile.names.at(prior.selected)))
+            estimate.reset(edits);
         accepted_ = trial;
         edits.profile.rig.revision = ++revision_;
         profiles_.at(trial.index()) = edits;
@@ -280,7 +321,9 @@ class Session final {
     }
 
     void select(std::size_t slot) {
-        if (slot < edits.profile.rig.count) profiles_.at(trial.index()).selected = edits.selected = slot;
+        if (slot >= edits.profile.rig.count || slot == edits.selected) return;
+        profiles_.at(trial.index()).selected = edits.selected = slot;
+        estimate.reset(edits);
     }
     bool unsavedProfiles() const {
         return std::any_of(profiles_.begin(), profiles_.end(), [](const auto& e) { return e.changed; });

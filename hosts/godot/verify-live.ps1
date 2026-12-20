@@ -52,6 +52,9 @@ function Invoke-LiveTrial {
     $walks = @($lines | Select-String '^AF_WALKS_OK variants=24 steps=9040$')
     $flight = @($lines | Select-String '^AF_FLIGHT_OK variants=48 steps=17280 ')
     $landing = @($lines | Select-String '^AF_LANDING_OK variants=24 steps=[1-9][0-9]* ')
+    if ($ui -and -not ($lines -match '^AF_ANATOMY_OK variants=36 regions=89 steps=16484 ')) {
+        throw "Calibration matrix failed"
+    }
     if ($ui -and -not ($lines -match '^AF_CONTINUOUS_OK variants=12 cycles=5 ticks=22600$')) {
         throw "$Label failed continuous gait replay. See $log"
     }

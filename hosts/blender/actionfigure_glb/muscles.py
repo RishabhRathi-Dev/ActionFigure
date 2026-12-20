@@ -39,6 +39,7 @@ TRIAL = {
 BASE = ("stride", "lift", "action")
 DEFAULT_CONDITION = {"point": 0, "channel": -1, "scale": 1, "responseMs": 2}
 MAX_ROUTES = 32
+GENERIC_ARCHITECTURE = (.106, .1, 0, 300000)  # kg, m, degrees, Pa
 _engine = ""
 
 
@@ -138,10 +139,14 @@ def _controls(data, count):
             "response": _number(c.get("responseMs"), 1, 50, "response time")}
 
 
-def _decode(payload, species, skeleton):
+def _document(payload):
     if len(payload) > worker.MAX_PROFILE:
         raise ValueError("Profile exceeds 1 MiB")
-    data = _object(json.loads(payload.decode("utf-8-sig"), object_pairs_hook=_unique))
+    return _object(json.loads(payload.decode("utf-8-sig"), object_pairs_hook=_unique))
+
+
+def _decode(payload, species, skeleton, *, anatomy=False):
+    data = _document(payload)
     data = _object(data.get("take", data))
     index = SPECIES.index(species)
     _number(data.get("version"), 1, 1, "version")
@@ -151,7 +156,18 @@ def _decode(payload, species, skeleton):
         raise ValueError("Expected at most 32 muscle routes")
     for row in rows:
         _validate(row, skeleton)
-    return rows, _controls(data, len(skeleton))
+    priors = {}
+    if anatomy:
+        inputs = data.get("architecture")
+        if not isinstance(inputs, list) or not rows or len(inputs) != len(rows):
+            raise ValueError("Expected one architecture per anatomical route")
+        for row, source in zip(rows, inputs):
+            a = _object(source)
+            if row["name"] in priors:
+                raise ValueError("Duplicate anatomical route name")
+            priors[row["name"]] = worker.architecture(
+                a.get("massKg"), a.get("fibreM"), a.get("pennationDeg"), a.get("stressPa"))
+    return rows, _controls(data, len(skeleton)), priors
 
 
 def _skeleton(state):
@@ -294,11 +310,13 @@ class AF_OT_presets(_Edit, bpy.types.Operator):
     bl_label = "Load Rig Presets"
     bl_description = "Replace routes with presets and reference joints from the selected local executable"
     bl_options = {"UNDO"}
+    anatomy: BoolProperty(name="Anatomical calibration", default=False, options={"SKIP_SAVE"})
 
     def apply(self, context, state):
-        document, bones, points = worker.presets(context.window_manager.af_engine, state.species)
+        document, bones, points = worker.presets(
+            context.window_manager.af_engine, state.species, anatomy=self.anatomy)
         skeleton = [(b.name, b.parent, tuple(point)) for b, point in zip(bones, points)]
-        rows, _ = _decode(document, state.species, skeleton)
+        rows, _, _ = _decode(document, state.species, skeleton, anatomy=self.anatomy)
         if not rows:
             raise ValueError("No presets for this rig")
         state.joints.clear()
@@ -308,6 +326,72 @@ class AF_OT_presets(_Edit, bpy.types.Operator):
         _replace(state, rows, skeleton)
         state.loaded = state.species
         state.point = 0
+
+
+def _selected(state):
+    if state.loaded != state.species or state.index >= len(state.routes):
+        raise ValueError("Select a muscle route for this rig")
+    return state.routes[state.index]
+
+
+def _estimate_inputs(path, state):
+    name = _selected(state).name
+    document = worker.preset_document(path, state.species, anatomy=True)
+    _, _, priors = _decode(document, state.species, _skeleton(state), anatomy=True)
+    mass, fibre, angle, stress = priors.get(name, GENERIC_ARCHITECTURE)
+    return mass, fibre * 1000, angle, stress / 1000
+
+
+class AF_OT_estimate(_Edit, bpy.types.Operator):
+    bl_idname = "actionfigure.estimate"
+    bl_label = "Estimate Route Force"
+    bl_description = "Use illustrative architecture to set the selected route's force capacity"
+    bl_options = {"UNDO"}
+    fields = ("mass_kg", "fibre_mm", "pennation_deg", "stress_kpa")
+    mass_kg: FloatProperty(name="Muscle mass (kg)", min=0, max=10000, precision=6, options={"SKIP_SAVE"})
+    fibre_mm: FloatProperty(name="Fibre length (mm)", min=.1, max=100000, default=100,
+                            precision=4, options={"SKIP_SAVE"})
+    pennation_deg: FloatProperty(name="Pennation (°)", min=0, max=89.99999, precision=4, options={"SKIP_SAVE"})
+    stress_kpa: FloatProperty(name="Specific tension (kPa)", min=0, max=10000, default=300, options={"SKIP_SAVE"})
+
+    def _defaults(self, context):
+        if not all(self.properties.is_property_set(key) for key in self.fields):
+            inputs = _estimate_inputs(context.window_manager.af_engine, context.scene.actionfigure)
+            for key, value in zip(self.fields, inputs):
+                if not self.properties.is_property_set(key):
+                    setattr(self, key, value)
+
+    def invoke(self, context, event):
+        state = context.scene.actionfigure
+        try:
+            self._defaults(context)
+            self._target = (state.species, state.index, _selected(state).name)
+        except (OSError, ValueError, RuntimeError, OverflowError) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        return context.window_manager.invoke_props_dialog(self, width=340, confirm_text="Apply Force")
+
+    def draw(self, context):
+        self.layout.label(text=self._target[2])
+        self.layout.label(text="Illustrative estimates for animation", icon="INFO")
+        for key in self.fields:
+            self.layout.prop(self, key)
+        self.layout.label(text="Only the resulting force is saved.")
+
+    def apply(self, context, state):
+        route = _selected(state)
+        target = (state.species, state.index, route.name)
+        if getattr(self, "_target", target) != target:
+            raise ValueError("Selection changed. Reopen the force estimator.")
+        self._defaults(context)
+        result = _document(worker.estimate(context.window_manager.af_engine, self.mass_kg,
+                                           self.fibre_mm / 1000, self.pennation_deg, self.stress_kpa * 1000))
+        area = _number(result.get("areaM2"), 0, 100000, "cross-sectional area")
+        force = _number(result.get("forceN"), 0, LIMITS["capacity"][2], "force")
+        if area <= 0 or force <= 0:
+            raise ValueError("Expected positive area and force")
+        route.capacity = force
+        self.report({"INFO"}, f"Estimated {force:.5g} N from {area * 10000:.5g} cm²")
 
 
 class AF_OT_route(_Edit, bpy.types.Operator):
@@ -356,7 +440,7 @@ class AF_OT_open(_Edit, bpy.types.Operator, ImportHelper):
     def apply(self, context, state):
         skeleton = _skeleton(state)
         with Path(bpy.path.abspath(self.filepath)).open("rb") as source:
-            rows, settings = _decode(source.read(worker.MAX_PROFILE + 1), state.species, skeleton)
+            rows, settings, _ = _decode(source.read(worker.MAX_PROFILE + 1), state.species, skeleton)
         _replace(state, rows, skeleton)
         for key, value in settings.items():
             setattr(state, key, value)
@@ -411,7 +495,8 @@ class AF_PT_muscles(bpy.types.Panel):
         layout.label(text="Trusted actionfigure-physics", icon="INFO")
         layout.prop(context.window_manager, "af_engine", text="")
         layout.prop(state, "species")
-        layout.operator("actionfigure.presets", icon="FILE_REFRESH")
+        layout.operator("actionfigure.presets", icon="FILE_REFRESH").anatomy = False
+        layout.operator("actionfigure.presets", text="Load Anatomy", icon="ARMATURE_DATA").anatomy = True
         if state.loaded != state.species:
             return
         row = layout.row(align=True)
@@ -436,6 +521,8 @@ class AF_PT_muscles(bpy.types.Panel):
         box.operator("actionfigure.route", text="Fit Slack to Rig").operation = "FIT"
         for key in LIMITS:
             box.prop(route, key, slider=key in ("excitation", "onset", "release"))
+            if key == "capacity":
+                box.operator("actionfigure.estimate")
 
 
 class AF_PT_physics(bpy.types.Panel):
@@ -479,7 +566,7 @@ class AF_PT_physics(bpy.types.Panel):
         layout.operator("actionfigure.bake", icon="ACTION")
 
 
-_CLASSES = (AF_Joint, AF_Route, AF_Editor, AF_OT_presets, AF_OT_route, AF_OT_open,
+_CLASSES = (AF_Joint, AF_Route, AF_Editor, AF_OT_presets, AF_OT_estimate, AF_OT_route, AF_OT_open,
             AF_OT_save, AF_OT_bake, AF_PT_muscles, AF_PT_physics)
 
 

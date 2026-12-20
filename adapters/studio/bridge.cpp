@@ -1,4 +1,5 @@
 #include <af/preview.hpp>
+#include <af/anatomy.hpp>
 #include <af/motion.hpp>
 #include <af/experiments.hpp>
 
@@ -13,7 +14,8 @@ af::Take take;
 af::Controls controls;
 af::PhysicsClip clip;
 af::MuscleRig stagedRig, activeRig;
-std::array<double, 16> route{};
+std::array<double, 20> route{};
+std::array<double, 2> estimate{};
 std::array<double, 1 + 6 * af::max_muscles> muscleStats{};
 std::array<double, 8 + 12 * (af::max_points - 1)> driveStats{};
 
@@ -42,20 +44,33 @@ AF_EXPORT(beginEdit) void beginEdit() {
     overflow = false;
 }
 
-AF_EXPORT(presetMuscle) const double* presetMuscle(int species, unsigned slot) {
+AF_EXPORT(presetMuscle) const double* presetMuscle(int species, unsigned slot, int anatomy) {
     af::Pose pose;
     af::BodyModel body;
-    af::MuscleRig rig;
-    if (!reference(species, pose, body) || !af::defaultMuscles(body, pose, rig) || slot >= rig.count)
-        return nullptr;
-    const auto& m = rig.muscles[slot];
-    const auto name = af::muscleName(slot);
+    af::AnatomicalProfile profile;
+    if (!reference(species, pose, body) || (anatomy != 0 && anatomy != 1)) return nullptr;
+    if (anatomy) {
+        if (!af::anatomicalMuscles(static_cast<af::Species>(species), pose, profile)) return nullptr;
+    } else if (!af::defaultMuscles(body, pose, profile.rig)) return nullptr;
+    if (slot >= profile.rig.count) return nullptr;
+    const auto& m = profile.rig.muscles[slot];
+    const auto name = anatomy ? profile.names[slot] : af::muscleName(slot);
+    const auto& a = profile.inputs[slot];
     route = {static_cast<double>(m.origin.joint), m.origin.fraction,
              static_cast<double>(m.insertion.joint), m.insertion.fraction,
              static_cast<double>(m.guide.joint), m.guide.fraction,
              m.capacity, m.excitation, m.restLength, m.stiffness, m.damping, m.activationTime, m.onset, m.release,
-             static_cast<double>(reinterpret_cast<std::uintptr_t>(name.data())), static_cast<double>(name.size())};
+             static_cast<double>(reinterpret_cast<std::uintptr_t>(name.data())), static_cast<double>(name.size()),
+             a.massKg, a.fibreM, a.pennationDeg, a.stressPa};
     return route.data();
+}
+
+AF_EXPORT(estimateMuscle) const double* estimateMuscle(double massKg, double fibreM,
+                                                      double pennationDeg, double stressPa) {
+    af::MuscleEstimate result;
+    if (!af::estimateMuscle({massKg, fibreM, pennationDeg, stressPa}, result)) return nullptr;
+    estimate = {result.areaM2, result.forceN};
+    return estimate.data();
 }
 
 AF_EXPORT(fitRoute) double fitRoute(int species, int a, double u, int b, double v, int g, double w) {

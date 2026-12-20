@@ -172,8 +172,9 @@
           <button class="secondary" id="muscleExport" title="Export these muscle routes as a reusable .af.json profile">Export pulls</button>
           <input type="file" id="profileFile" accept=".json" hidden>
         </div>
+        <button class="secondary" id="loadAnatomy" title="Replace all pulls with illustrative regional estimates and a brief left knee pulse. Undo restores your routes.">Load anatomy</button>
         <div id="muscleEmpty">
-          <p>Add a pull on top of the current drive. Connect two bones, then raise excitation. Presets start relaxed.</p>
+          <p>Anatomy adds a brief knee pulse. For relaxed pulls, load presets or connect two bones and raise excitation.</p>
           <button class="primary" id="musclePresets">Load presets</button>
           <button class="secondary" id="muscleNew">Add one muscle</button>
         </div>
@@ -197,6 +198,25 @@
             </dl>
             <div id="muscleLimited" hidden></div>
           </div>
+          <details id="estimator">
+            <summary>Capacity estimator</summary>
+            <p id="estimateSource"></p>
+            <label>Mass (kg)<input id="estimateMass" type="number" min="0" max="10000" step="any" required></label>
+            <label>Fibre (mm)<input id="estimateFibre" type="number" min="0.1" max="100000" step="any" required></label>
+            <label>Pennation (°)<input id="estimatePennation" type="number" min="0" max="90" step="any" required></label>
+            <label>Stress (kPa)<input id="estimateStress" type="number" min="0" max="10000" step="any" required></label>
+            <dl aria-live="polite">
+              <dt title="Physiological cross-sectional area before pennation">Fibre area</dt><dd id="estimateArea"></dd>
+              <dt>Force</dt><dd id="estimateForce"></dd>
+              <dt>Capacity</dt><dd id="estimateCurrent"></dd>
+            </dl>
+            <p id="estimateError" role="status" hidden></p>
+            <div class="row">
+              <button id="estimateApply" class="primary">Apply force</button>
+              <button id="estimateReset" class="secondary">Reset</button>
+            </div>
+            <p>Illustrative estimates assume 1,060 kg/m³. Only the applied capacity is saved.</p>
+          </details>
           <details open>
             <summary>Attachments</summary>
             <div id="anchorControls"></div>
@@ -317,6 +337,7 @@
   <p>Each rig keeps its edits during the session. Save downloads the active editable take. Export GLB bakes one skeleton loop and any prop socket, without the preview shapes.</p>
   <p>In Motion, strips show planned footfalls. Physics shows loaded pads from the simulated trial. Use Root motion to include travel in the viewport and export. Jump and turning leap need 1× speed and a take without pose keys.</p>
   <p>Open Muscles to place a pull between two segments and add a guide. The selected path is pink. Change excitation to see tension, activation and work during playback. Save keeps the editable routes. Export pulls shares just the routes with Godot, Blender and the desktop editor. Import pulls replaces the routes for this rig and keeps your motion.</p>
+  <p>Load anatomy replaces the custom pulls with regional examples for your rig. Estimate capacity from muscle mass, fibre length, pennation and stress. Apply force updates the selected pull. Undo restores the previous settings.</p>
   <p>In Physics, choose Muscles only to inspect the six generated channels at each joint or grip. Adjust local capacity and global response, then choose Apply. Inspect the first limit or export the selected joint’s sampled trace.</p>
   <p>Review compares authored poses at the same cycle step. Capture A, edit B, then accept B or revert to A. The blue ghost includes A’s root motion and prop. Save keeps both versions. Export uses only the current take or trial.</p>
   <p>Protect a pose or one inclusive range of steps from 0 to 119. This locks walk settings and prevents edits that would change the protected curves. Physics can still simulate a different result.</p>

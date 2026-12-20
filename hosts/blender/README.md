@@ -51,6 +51,12 @@ The add-on checks the local executable name, runs one bounded process without a 
 
 Use **Save As** to write a separate `.af.json` profile and **Open** to read a profile or Studio take for the loaded rig. Profiles include muscle routes, motion and physics controls. Pose keys and playback speed stay in Studio, so keep your original take and save the profile under a new name. Blender uses single precision for editable numbers. The editor rejects invalid profiles before replacing the current selection. Saving a Blender scene preserves its editor settings.
 
+### Estimate muscle force
+
+**Load Anatomy** replaces the current routes with 13–16 regional routes for the selected rig. These use illustrative estimates for animation. The left knee starts with a 1% excitation pulse from 18% to 55% of the cycle. Choose **Bake Muscle Trial** to try it with or without the rig's prop.
+
+Select a route and click **Estimate Route Force** beneath **Force (N)**. The dialog starts with the rig's values for that route name. Custom labels start at 0.106 kg, 100 mm fibre length, 0° pennation and 300 kPa specific tension. For example, changing that angle to 60° gives a 10 cm² cross section and 150 N along the route. **Apply Force** sends the inputs to the native estimator, reports the area and updates only the selected force capacity. The profile stores the resulting force. Reopening the dialog starts again from the rig or custom defaults.
+
 ## What transfers
 
 The add-on reads Studio's animation-only GLB format. Each named segment becomes a bone from the parent joint to its endpoint. The pelvis is a short root control. A held prop becomes a bone at the grip with the exported direction and length. The first pose defines the rest pose.
@@ -92,4 +98,4 @@ Run the editor tests against the packaged add-on and the native physics executab
 blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python hosts/blender/test_muscles.py -- build/native/Release/actionfigure-physics.exe
 ```
 
-These tests compare fitted lengths with the native presets, round-trip a timed three-point route and exercise local weakening on six rigs walking, jumping and leaping with and without props. They also cover both motor modes, temporary profile cleanup and deliberate invalid inputs that produce expected error reports.
+These tests compare fitted lengths with the native presets, round-trip a timed three-point route, exercise local weakening and check the force estimator. They bake 36 edited and 36 anatomical trials on six rigs walking, jumping and leaping with and without props. They also cover both motor modes, temporary profile cleanup and deliberate invalid inputs that produce expected error reports.

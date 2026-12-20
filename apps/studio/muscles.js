@@ -1,3 +1,5 @@
+import { createEstimator } from './estimator.js';
+
 // Edit immutable take data through the same commit and history path as pose keys.
 // Only the selected slot and uncommitted form values live in this inspector.
 export function createMuscles({ el, core, take, commit, redraw, notify }) {
@@ -16,6 +18,7 @@ export function createMuscles({ el, core, take, commit, redraw, notify }) {
     ['insertion', 'Insertion'],
   ];
   const library = new Map();
+  const estimator = createEstimator({ el, core, apply: (capacity) => edit({ capacity }) });
   const routes = () => take().muscles ?? [];
   let index = 0;
   let species = -1;
@@ -135,6 +138,10 @@ export function createMuscles({ el, core, take, commit, redraw, notify }) {
       routes().filter((_, i) => i !== index),
       index,
     );
+  el('loadAnatomy').onclick = () => {
+    replace(estimator.profile(species).muscles, 0);
+    el('estimator').open = true;
+  };
   el('musclePresets').onclick = el('muscleReset').onclick = () => replace(presets(), 0);
   el('muscleClear').onclick = () => replace([], 0);
   el('muscleFit').onclick = () => edit({}, true);
@@ -179,6 +186,7 @@ export function createMuscles({ el, core, take, commit, redraw, notify }) {
     }
     index = Math.min(index, list.length - 1);
     const m = list[index];
+    estimator.bind(species, m);
     el('muscleChoice').replaceChildren(...list.map((item, i) => new Option(i + 1 + ' · ' + item.name, i)));
     el('muscleChoice').value = index;
     el('muscleAdd').disabled = list.length >= 32;

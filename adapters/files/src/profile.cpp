@@ -1,5 +1,6 @@
 #include <af/muscle_profile.hpp>
 #include <af/take.hpp>
+#include <af/anatomy.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -75,14 +76,28 @@ Json encode(MuscleAnchor site) {
 }
 } // namespace
 
-bool presetProfile(Species species, MuscleProfile& out, bool anatomical) noexcept try {
+namespace {
+bool makePreset(Species species, MuscleProfile& out, AnatomicalProfile* preset) {
     Pose pose;
     BodyModel body;
     MuscleProfile p;
-    if (anatomical || !reference(species, pose, body) || !defaultMuscles(body, pose, p.rig)) return false;
-    for (std::size_t i = 0; i < p.rig.count; ++i) p.names[i] = muscleName(i);
+    if (!reference(species, pose, body)) return false;
+    if (preset) {
+        if (!anatomicalMuscles(species, pose, *preset)) return false;
+        p.rig = preset->rig;
+        for (std::size_t i = 0; i < p.rig.count; ++i) p.names[i] = preset->names[i];
+    } else {
+        if (!defaultMuscles(body, pose, p.rig)) return false;
+        for (std::size_t i = 0; i < p.rig.count; ++i) p.names[i] = muscleName(i);
+    }
     out = std::move(p);
     return true;
+}
+} // namespace
+
+bool presetProfile(Species species, MuscleProfile& out, bool anatomical) noexcept try {
+    AnatomicalProfile preset;
+    return makePreset(species, out, anatomical ? &preset : nullptr);
 } catch (...) { return false; }
 
 bool loadProfile(const std::filesystem::path& path, Species species, MuscleProfile& out) noexcept try {
@@ -121,7 +136,8 @@ bool loadProfile(const std::filesystem::path& path, Species species, MuscleProfi
     return true;
 } catch (...) { return false; }
 
-bool writeProfile(std::ostream& output, const MuscleProfile& p) noexcept try {
+namespace {
+bool write(std::ostream& output, const MuscleProfile& p, const AnatomicalProfile* estimates) {
     if (!validate(p)) return false;
     auto rows = Json::array();
     for (std::size_t i = 0; i < p.rig.count; ++i) {
@@ -133,11 +149,32 @@ bool writeProfile(std::ostream& output, const MuscleProfile& p) noexcept try {
                         {"damping", m.damping}, {"activationTime", m.activationTime},
                         {"onset", m.onset}, {"release", m.release}});
     }
-    const Json take{{"version", 1}, {"species", static_cast<int>(p.rig.species)},
+    Json take{{"version", 1}, {"species", static_cast<int>(p.rig.species)},
                     {"stride", 1}, {"lift", 1}, {"action", 1}, {"speed", 1},
                     {"acting", false}, {"travel", true}, {"keys", Json::array()},
                     {"muscles", std::move(rows)}};
+    if (estimates) {
+        auto parameters = Json::array();
+        for (std::size_t i = 0; i < p.rig.count; ++i) {
+            const auto& a = estimates->inputs[i];
+            parameters.push_back({{"massKg", a.massKg}, {"fibreM", a.fibreM},
+                                  {"pennationDeg", a.pennationDeg}, {"stressPa", a.stressPa}});
+        }
+        take["architecture"] = std::move(parameters);
+    }
     return static_cast<bool>(output << take.dump(2) << '\n');
+}
+} // namespace
+
+bool writeProfile(std::ostream& output, const MuscleProfile& p) noexcept try {
+    return write(output, p, nullptr);
+} catch (...) { return false; }
+
+bool writePresets(std::ostream& output, Species species, bool anatomical) noexcept try {
+    MuscleProfile p;
+    AnatomicalProfile preset;
+    auto* inputs = anatomical ? &preset : nullptr;
+    return makePreset(species, p, inputs) && write(output, p, inputs);
 } catch (...) { return false; }
 
 bool saveProfile(const std::filesystem::path& path, const MuscleProfile& p) noexcept try {
