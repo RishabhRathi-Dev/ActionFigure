@@ -88,6 +88,8 @@ $engine = "./build/godot-tools/godot/Godot_v4.4.1-stable_win64_console.exe"
 ./hosts/godot/verify-live.ps1 -Profiles out/Profiles -Takes out/Takes -Baked out
 ```
 
+After building Studio, the native CLI and the Godot project, run `npm run test:walk-parity` from the repository root. It compares 120 disturbed walks using all three hosts, with and without props. It checks the live stage, project and take replay, clock, kick work, COM, contact impulses and ground forces. It leaves failing inputs under `build/walk-parity-*`. Use `-- --godot PATH --project DIR --native PATH --wasm PATH` to override individual build locations.
+
 Open `build/godot-player/live-release/LiveBody.exe` with its siblings `LiveBody.pck`, `af_godot_body.dll` and `af_godot_compiler.dll`. For a different build folder, use that same path for `cmake -B`, `cmake --build` and `verify-live.ps1 -Build`.
 
 ### Edit a live walk
