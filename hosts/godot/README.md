@@ -86,7 +86,15 @@ Use **Parameters** to set onset and release as fractions of the motion. For exam
 
 The application retains edits per species for this session. **Save profile** writes local Studio version 1 JSON with the muscle array, selected rig and prop, default walking controls and no keys. **Open profile** reads only the muscle array from a matching profile or Studio take of up to 1 MiB and selects the first route with nonzero excitation. Save to a separate profile so you retain the original take's animation and timing. Impulses are session-only.
 
-The solver can reject a step after a disturbance or route edit. The app pauses and restores the last valid pair of states. Clear impulses, reduce excitation or reset the rig. The controller does not provide general fall recovery or interaction with Godot collision objects.
+### Release a prop
+
+Enable **Drop at apex** on any unassisted jump or leap carrying a prop. During the edited run the load leaves at the middle tick. The gold sphere represents its center of mass. The scrubbable preview uses a closed-form ballistic arc with a frictionless inelastic floor. It retains the horizontal velocity. No intrinsic spin, detailed prop shape or secondary collision with the rig is modelled. Compare the edited rig against the reference, which keeps carrying the load.
+
+For a game host, call `AFBody.drop_prop()` once during clear flight. It returns eight doubles in Godot coordinates. They are mass in kg, position XYZ in metres, velocity XYZ in m/s and a suggested sphere radius in metres. An empty result leaves the rig unchanged. The runtime removes the prop from the active point arrays while retaining the current tick, pose, velocities and muscle history. Restore the host object alongside any rig checkpoint to avoid duplicating a payload.
+
+The separate `--exercise-release` test transfers all 12 airborne loads to GodotPhysics3D at 250 Hz. Only Godot advances the loose spheres and resolves their floor contacts. The character keeps its own solver floor. The test checks the observed impulse against the change in momentum, allowing the measured one-tick reporting delay. The Windows run showed a maximum initial overlap of 26.158 mm and a settled error of 0.101 mm. No center crossed the plane. These figures apply to the dedicated test world with the penetration and contact recycling settings in [release_check.gd](live/release_check.gd).
+
+The solver can reject a step after a disturbance or route edit. The app pauses and restores the last valid pair of states. Clear impulses, reduce excitation or reset the rig. The controller does not provide general fall recovery or two-way contact with other Godot bodies.
 
 ### What the verification checks
 
@@ -115,4 +123,4 @@ One Godot 4.4.1 release run applied +3.420851 N·s at tick 159. Peak separation 
 
 Twenty further randomized release runs passed with no measured overruns in these segments. A separate native sweep tested all 96 event ticks at ±3 and ±6 N·s. All 384 variants finished. The minimum immediate chest response was 0.797 mm. The controller can keep the grip almost still despite a chest disturbance.
 
-These timings cover one assisted rig against the solver's floor. They exclude drawing, validation, rollback and the rest of a game frame. Godot collision coupling, production frame budgets and cross-machine determinism remain untested.
+These timings cover one assisted rig against the solver's floor. They exclude drawing, validation, rollback and the rest of a game frame. General coupled collisions, production frame budgets and cross-machine determinism remain untested.

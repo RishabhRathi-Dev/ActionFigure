@@ -51,6 +51,10 @@ func _ready() -> void:
     if "--expect-release" in OS.get_cmdline_user_args():
         if OS.has_feature("editor") or not OS.has_feature("release"):
             return fail("expected Windows release")
+    if "--exercise-release" in OS.get_cmdline_user_args():
+        set_physics_process(false)
+        add_child(load("res://release_check.gd").new())
+        return
     if DisplayServer.get_name() != "headless" or "--exercise-ui" in OS.get_cmdline_user_args():
         set_physics_process(false)
         add_child(load("res://studio.gd").new())

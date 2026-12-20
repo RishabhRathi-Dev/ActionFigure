@@ -14,6 +14,7 @@ window/stretch/aspect="keep"
 
 [physics]
 common/physics_ticks_per_second=250
+3d/default_gravity=9.81
 
 [rendering]
 renderer/rendering_method="gl_compatibility"

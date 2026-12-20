@@ -65,6 +65,10 @@ class CompiledMuscles {
 public:
     [[nodiscard]] std::size_t count() const noexcept { return rig_.count; }
     [[nodiscard]] bool matches(const BodyModel&) const noexcept;
+    // Revalidate existing routes after a change to the attached load.
+    [[nodiscard]] bool rebind(const BodyModel& body) noexcept {
+        return compileMuscles(body, rig_, *this);
+    }
 
 private:
     friend bool compileMuscles(const BodyModel&, const MuscleRig&, CompiledMuscles&) noexcept;

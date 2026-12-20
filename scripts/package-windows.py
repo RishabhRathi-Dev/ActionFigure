@@ -55,6 +55,7 @@ def main():
                 "Extract the entire archive. Open Godot/LiveBody.exe for Muscle Studio.\n"
                 "Use 1 to 6 for the rigs, P for the prop, and Space for playback.\n"
                 "Try Jump or Turning leap. Toggle Assisted or Unassisted and scrub the timeline.\n"
+                "For a release, try Unassisted with a prop and click Drop at apex during a jump.\n"
                 "In a walk, click Open profile and select the matching file in Profiles.\n"
                 "Watch the edited side pull, then relax. Each file also opens in ActionFigure.html.\n\n"
                 "Open ActionFigure Lab.exe for native Windows physics.\n"

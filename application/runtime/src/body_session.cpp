@@ -47,4 +47,30 @@ bool BodySession::advance(std::uint64_t tick, const Pose& target, Vec3 impulse) 
     report_ = report;
     return true;
 }
+
+bool BodySession::releaseProp(ReleasedProp& out) noexcept {
+    if (!state_.tick || model_.prop == Prop::none || settings_.assisted ||
+        settings_.movement == Movement::walk || report_.groundForce.z != 0) return false;
+    // The branch begins in flight. Do not transfer a point still touching
+    // the environment or alter any velocity or muscle activation on release.
+    for (std::size_t i = 0; i < model_.count; ++i)
+        if (state_.position[i].z <= 1e-6 || report_.contact[i].z != 0) return false;
+
+    BodyModel free = model_;
+    const auto i = --free.count;
+    free.points[i] = {};
+    free.prop = Prop::none;
+    free.totalMass -= model_.propMass;
+    free.propMass = 0;
+    if (muscles_.count() && !muscles_.rebind(free)) return false;
+
+    out = {model_.prop, model_.propMass, state_.position[i], state_.velocity[i]};
+    model_ = free;
+    settings_.launch.reset();
+    state_.position[i] = state_.velocity[i] = state_.target[i] = state_.targetVelocity[i] = {};
+    report_.com = {};
+    for (std::size_t j = 0; j < model_.count; ++j)
+        report_.com = report_.com + state_.position[j] * (model_.points[j].mass / model_.totalMass);
+    return true;
+}
 } // namespace af

@@ -2,6 +2,8 @@
 
 **Start with [Godot Muscle Studio](hosts/godot/README.md#muscle-studio).** Extract the full Windows package and run `Godot/LiveBody.exe`. Keep the PCK and DLL beside it. The human starts walking with a sword, with the external balance guide off. Drag to orbit, scroll to zoom and press **F** to fit. **Space** pauses playback, **1–6** select a rig and **P** toggles the prop. Use the motion menu to jump or perform a turning leap.
 
+**Try a release.** Keep the sword, select **Turning leap**, leave balance on **Unassisted** and click **Drop at apex**. The reference keeps the sword. On the edited side, a gold sphere tracks its released mass. Pause and scrub through takeoff, separation and landing.
+
 **Try a timed pull.** With Human selected, open `Profiles/human.af.json`. Compare the original and edited sides. The right elbow muscle activates at 18% and releases at 55% of the clip. Adjust excitation, switch a segment attachment or add a guide point. Save the profile under a new name. Each character has a matching example. Godot imports only the muscle array for the selected skeleton, so keep any full Studio project separately.
 
 **Open [ActionFigure.html](ActionFigure.html) in Chrome or Edge** for the offline WebAssembly editor, pose keys, comparison, physics playback and GLB export. Both `index.html` and `apps/studio/index.html` open this editor from the checkout. On GitHub download the HTML first. It needs WebGL 2. The browser runs the C++20 solver in a worker. The native Godot extension uses the same body sessions with build-time motion targets.

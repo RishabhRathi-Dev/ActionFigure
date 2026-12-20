@@ -22,6 +22,10 @@ if ($LASTEXITCODE -ne 0 -or $ui -notmatch 'AF_PROFILES_OK variants=6 steps=2260'
     $ui -notmatch 'AF_RECOVERY_OK variants=48 steps=23928 ' -or $ui -notmatch 'AF_STUDIO_OK variants=72') {
     throw "Godot profile check failed. See $folder/ui.log"
 }
+$handoff = & $game --headless --quit-after 600 --fixed-fps 250 --log-file "$folder/handoff.log" -- --expect-release --exercise-release | Out-String
+if ($LASTEXITCODE -ne 0 -or $handoff -notmatch 'AF_RELEASE_OK variants=12 contacts=12 ') {
+    throw "Godot handoff failed. See $folder/handoff.log"
+}
 $matrix = & "$folder/Tools/actionfigure-physics.exe" --matrix
 if ($LASTEXITCODE -ne 0 -or $matrix.Count -ne 37) { throw 'Incomplete physical trial matrix' }
 & "$folder/ActionFigure Lab.exe" --smoke "$folder/native-views" | Out-String | Write-Host

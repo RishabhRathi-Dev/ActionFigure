@@ -58,6 +58,7 @@ protected:
     static void _bind_methods() {
         ClassDB::bind_method(D_METHOD("load_motion", "id", "asset", "assisted"), &AFBody::load_motion);
         ClassDB::bind_method(D_METHOD("restart"), &AFBody::restart);
+        ClassDB::bind_method(D_METHOD("drop_prop"), &AFBody::drop_prop);
         ClassDB::bind_method(D_METHOD("get_muscle_names"), &AFBody::get_muscle_names);
         ClassDB::bind_method(D_METHOD("get_profile"), &AFBody::get_profile);
         ClassDB::bind_method(D_METHOD("set_profile", "values"), &AFBody::set_profile);
@@ -110,6 +111,20 @@ public:
 
     bool restart() { return apply(muscles_); }
 
+    PackedFloat64Array drop_prop() {
+        PackedFloat64Array result;
+        if (!motion_ || get_tick() >= get_action_steps() || result.resize(8) != 0) return {};
+        const auto radius = std::clamp(.12 * motion_->start().prop.length, .06, .16);
+        const auto& body = live_.body;
+        if (body.state().position[body.model().count-1].z <= radius) return {};
+        af::ReleasedProp prop;
+        if (!live_.body.releaseProp(prop)) return {};
+        const double values[]{prop.mass, prop.position.x, prop.position.z, -prop.position.y,
+                              prop.velocity.x, prop.velocity.z, -prop.velocity.y, radius};
+        std::copy(std::begin(values), std::end(values), result.ptrw());
+        return result;
+    }
+
     PackedStringArray get_muscle_names() const {
         PackedStringArray names;
         for (std::size_t i = 0; i < muscles_.count; ++i) {
@@ -145,6 +160,9 @@ public:
         constexpr std::int64_t stride = 14;
         if (!motion_ || values.size() % stride || values.size() > stride * std::int64_t(af::max_muscles))
             return false;
+        // Profile edits restart at the original bind, including its load.
+        af::BodyModel bind;
+        if (!af::compileBody(motion_->species(), motion_->start(), settings_.loadScale, bind)) return false;
         auto rig = muscles_;
         rig.count = static_cast<std::size_t>(values.size() / stride);
         ++rig.revision;
@@ -165,7 +183,7 @@ public:
             muscle.activationTime = values.get(cursor++);
             muscle.onset = values.get(cursor++);
             muscle.release = values.get(cursor++);
-            if (!af::fitMuscle(live_.body.model(), motion_->start(), muscle)) return false;
+            if (!af::fitMuscle(bind, motion_->start(), muscle)) return false;
             // A zero length requests refitting after an anchor edit.
             if (requestedRest != 0) muscle.restLength = requestedRest;
         }
@@ -263,6 +281,7 @@ public:
         af::Pose target;
         const auto frame = static_cast<unsigned>(std::min(tick, get_action_steps()));
         if (!motion_->target(frame, target)) return false;
+        if (live_.body.model().prop == af::Prop::none) target.prop = {};
         // Godot is Y up. The solver uses Z up and positive Y to the left.
         const af::Vec3 kick{impulse.x, -impulse.z, impulse.y};
         const auto before = live_.body.state().velocity;

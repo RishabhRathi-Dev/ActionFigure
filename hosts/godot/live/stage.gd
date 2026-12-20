@@ -23,6 +23,7 @@ var cables: Array[MeshInstance3D] = []
 var prop: Array[MeshInstance3D] = []
 var species := 0
 var show_load := false
+var released: MeshInstance3D
 var height_m := 2.1
 var width_m := 1.6
 var focus := Vector3.ZERO
@@ -142,6 +143,8 @@ func bind_rig(body: AFBody, index: int, load_prop: bool) -> void:
     height_m = HEIGHT[index]
     width_m = WIDTH[index]
     if load_prop:
+        released = shape(Color("ffd16c"), true)
+        released.visible = false
         match species:
             0:
                 prop = [shape(Color("bacaff")), shape(Color("ffd16c"))]
@@ -195,7 +198,19 @@ func draw_prop(grip: Vector3, midpoint: Vector3) -> void:
             prop[1].scale = Vector3.ONE * axis.length() * 0.32
 
 
-func pose(points: PackedVector3Array, distance: float, route: PackedFloat64Array) -> void:
+# For scrubbing, evaluate the released mass directly at the requested time.
+# A frictionless inelastic floor removes only the vertical velocity.
+func draw_release(packet: PackedFloat64Array, elapsed: float) -> void:
+    var start := Vector3(packet[1], packet[2], packet[3])
+    var velocity := Vector3(packet[4], packet[5], packet[6])
+    var center := start + velocity * elapsed + Vector3.DOWN * (0.5 * 9.81 * elapsed * elapsed)
+    center.y = maxf(center.y, packet[7])
+    released.position = center
+    released.scale = Vector3.ONE * packet[7]
+
+
+func pose(points: PackedVector3Array, distance: float, route: PackedFloat64Array,
+          packet := PackedFloat64Array(), elapsed := 0.0) -> void:
     focus = Vector3(distance + MID_X[species], height_m * 0.46, 0)
     update_camera()
     for i in range(nodes.size()):
@@ -206,7 +221,13 @@ func pose(points: PackedVector3Array, distance: float, route: PackedFloat64Array
             pads[i].position = Vector3(points[i].x, 0.003, points[i].z)
             pads[i].visible = points[i].y < 0.002
     if show_load:
-        draw_prop(points[parents[-1]], points[-1])
+        released.visible = not packet.is_empty()
+        for item in prop:
+            item.visible = not released.visible
+        if released.visible:
+            draw_release(packet, elapsed)
+        else:
+            draw_prop(points[parents[-1]], points[-1])
     for item in anchors + cables:
         item.visible = false
     if route.size() < 6:

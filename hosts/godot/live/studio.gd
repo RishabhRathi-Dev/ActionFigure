@@ -30,6 +30,9 @@ var playing := true
 var pending_seek := -1
 var hit_tick := -1
 var impulses := {}
+var drop_button: Button
+var drop_at_apex := false
+var released := PackedFloat64Array()
 var profiles := {}
 var names := PackedStringArray()
 var presets := PackedStringArray()
@@ -152,8 +155,10 @@ func draw_library() -> void:
         b.text = "   " + b.text
         rig_cards.append(b)
     prop_button = button("", 19, 504, 198, 44, toggle_prop)
-    label("Balance", 22, 576, 190, 17)
-    assistance = button("", 19, 614, 198, 42, toggle_assisted)
+    drop_button = button("Drop at apex", 19, 554, 198, 36, toggle_drop)
+    drop_button.tooltip_text = "Release halfway through an unassisted jump at the planned apex. Gold marks the released mass."
+    label("Balance", 22, 598, 190, 17)
+    assistance = button("", 19, 631, 198, 38, toggle_assisted)
     label("Chest impulse", 22, 686, 192, 17)
     button("Kick left", 19, 728, 95, 42, push.bind(-1))
     button("Kick right", 122, 728, 95, 42, push.bind(1))
@@ -267,6 +272,10 @@ func select_rig(id: int) -> bool:
     slider_time.max_value = test.get_steps()
     slider_time.set_block_signals(false)
     var acting := bool(id % 2)
+    drop_at_apex = false
+    released.clear()
+    drop_button.disabled = not acting or assisted or not jumping
+    update_drop()
     var labels := test.get_labels()
     presets = baseline.get_muscle_names()
     names = profiles[index].names if profiles.has(index) else presets.duplicate()
@@ -399,6 +408,8 @@ func reset_muscle() -> void:
 
 
 func reset_profile() -> void:
+    drop_at_apex = false
+    update_drop()
     hit_tick = -1
     impulses.clear()
     if commit_profile(defaults, presets):
@@ -582,6 +593,21 @@ func _unhandled_key_input(event: InputEvent) -> void:
         KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6: pick(event.keycode - KEY_1)
 
 
+func update_drop() -> void:
+    drop_button.text = "✓  Drop at apex" if drop_at_apex else "Drop at apex"
+    accent(drop_button, drop_at_apex)
+
+
+func toggle_drop() -> void:
+    if drop_button.disabled:
+        return
+    drop_at_apex = not drop_at_apex
+    update_drop()
+    if current >= test.get_action_steps() >> 1 and not replay(current):
+        return
+    notice("Gold sphere tracks the released mass" if drop_at_apex else "Prop stays attached")
+
+
 func push(direction: int) -> void:
     if current == test.get_steps():
         if not replay(0):
@@ -630,6 +656,17 @@ func advance() -> bool:
         notice("Step %d rejected. Reduce the load or reset this rig." % t, true)
         dirty = true
         return false
+    if drop_at_apex and t == test.get_action_steps() >> 1:
+        var packet := test.drop_prop()
+        if packet.size() != 8:
+            baseline.restore_checkpoint()
+            test.restore_checkpoint()
+            playing = false
+            play.text = "Play"
+            notice("No clear flight at the apex. Turn off Drop at apex or reset the rig.", true)
+            dirty = true
+            return false
+        released = packet
     current = t
     dirty = true
     return true
@@ -641,6 +678,7 @@ func replay(target: int) -> bool:
         fatal("Cannot restore the initial state")
         return false
     current = 0
+    released.clear()
     dirty = true
     for i in range(target):
         if not advance():
@@ -706,11 +744,15 @@ func refresh() -> void:
         if routed:
             route = values.slice(offset, offset + 6)
     var distance := test.get_travel() * mini(current, test.get_action_steps()) / test.get_action_steps()
-    trial_view.pose(actual, distance, route)
+    var elapsed := (current - (test.get_action_steps() >> 1)) * seconds_per_tick
+    trial_view.pose(actual, distance, route, released, elapsed)
+    var release_info := "" if released.is_empty() else "    ·    %.2f kg released" % released[0]
+    mode_text.text = "%s    ·    %.1f Hz    ·    %.2f kg%s" % [
+        assistance.text, 1 / seconds_per_tick, test.get_mass(), release_info]
     if comparison:
         reference_view.pose(reference, distance, PackedFloat64Array())
     var max_error := 0.0
-    for i in range(reference.size()):
+    for i in range(actual.size()):
         max_error = maxf(max_error, actual[i].distance_to(reference[i]))
     displacement.text = "Peak point difference   %.2f mm" % (max_error * 1000)
     var data := test.get_measurements()
@@ -815,6 +857,19 @@ func run_ui_checks() -> void:
                 var drift := test.get_hold_drift()
                 if not replay(test.get_steps()) or settled != test.get_history() or drift != test.get_hold_drift():
                     return fatal("Landing hold replay")
+                if id % 2:
+                    toggle_drop()
+                    refresh()
+                    var dropped := test.get_history()
+                    if released.size() != 8 or not trial_view.released.visible or not test.is_standing():
+                        return fatal("Apex release")
+                    if not replay(0) or not released.is_empty() or not replay(test.get_steps()):
+                        return fatal("Scrub through release")
+                    if dropped != test.get_history() or not test.set_profile(values):
+                        return fatal("Release replay or profile edit")
+                    toggle_drop()
+                    if not released.is_empty() or test.get_history() != settled:
+                        return fatal("Restore attachment")
         compare()
         refresh()
         await get_tree().process_frame
