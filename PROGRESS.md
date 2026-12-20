@@ -142,3 +142,8 @@ The design references in `docs/physics-animation` are preserved as supplied.
 - All 36 assisted trials ran at the initial rate. All 36 unassisted cases and 36 unassisted cases with a lateral 0.1 m/s kick completed in native and WebAssembly with zero guide force. A replay from the accepted rate reproduced the exported poses and forces. All 432 walk-speed combinations completed.
 - Unassisted rigs can tumble, with deviations up to 6.17 m in stress tests. Turning every motor off resulted in 30 rejected non-human pileups in the 36-case passive sweep. No partial clip was published. A successful solve does not imply balance.
 - All 16 native suites passed in Release and AddressSanitizer. Prettier, 59 Node tests, the browser scenario and 36 fresh GLB exports passed.
+
+## 23. Blender physical trials
+
+- Added an explicit File → Import → ActionFigure Physics Trial operator. It runs only the selected local executable with bounded output, timeout and checked arguments. The GLB importer cannot launch a worker. The physics importer checks the entire response before creating an editable armature and separate Action.
+- Blender 4.5.3 LTS passed all 36 GLBs, all 36 matching native trials and both original 12-clip routes. The worst sampled endpoint differences were 0.005254 mm through GLB and 0.005043 mm through the direct physical route. The rollback and no-executable checks passed. Rebuilt the add-on ZIP.

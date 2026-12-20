@@ -1,4 +1,4 @@
-"""Bounded, single-request AF1 client. No Blender data is mutated here."""
+"""Bounded local AF1 and physics clients. No Blender data is mutated here."""
 
 from itertools import count
 import math
@@ -23,19 +23,31 @@ STEPS = 120
 MAX_REPLY = 4 * 1024 * 1024
 HEADER = ("frame,seconds,phase,joint,parent,name,x_m,y_m,z_m,radius_m,foot,planted,"
           "prop,axis_x,axis_y,axis_z,length_m")
+PHYSICS_HEADER = ("frame,time_s,point,parent,x_m,y_m,z_m,loaded_pad,mass_kg,prop_kg,"
+                  "com_x,com_y,com_z,floor_x_N,floor_y_N,floor_z_N,guide_N,"
+                  "tracking_m,stretch_m,slip_m_s,contacts")
+# Built-in joint counts and the nominal body and prop masses in kilograms.
+PHYSICS_RIGS = {
+    "human": (24, 75, 1.2), "dinosaur": (34, 330, 5),
+    "crocodile": (36, 150, 1.2), "cheetah": (37, 40, .65),
+    "giraffe": (40, 850, .4), "elephant": (47, 3200, 28),
+}
+MOVEMENTS = ("walk", "jump", "leap")
 _revisions = count(1)
 
 
-def _request(path, text):
+def _run(path, program, arguments, text=""):
+    if program not in ("actionfigure-worker", "actionfigure-physics"):
+        raise ValueError("Unknown ActionFigure program")
     executable = Path(path)
     if not executable.is_absolute() or executable.as_posix().startswith("//"):
-        raise ValueError("Choose an absolute path to your local ActionFigure worker")
+        raise ValueError(f"Choose an absolute path to your local {program} executable")
     executable = executable.resolve(strict=True)
     if (executable.as_posix().startswith("//") or
-            executable.name.lower() not in ("actionfigure-worker.exe", "actionfigure-worker") or
+            executable.name.lower() not in (program + ".exe", program) or
             not executable.is_file()):
-        raise ValueError("Choose the ActionFigure worker executable")
-    with subprocess.Popen([str(executable)], shell=False, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        raise ValueError(f"Choose the {program} executable")
+    with subprocess.Popen([str(executable), *arguments], shell=False, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as child:
         # The watchdog never touches Blender. Join it before returning to the host.
         deadline = Timer(8, child.kill)
@@ -45,15 +57,32 @@ def _request(path, text):
             child.stdin.close()
             reply = child.stdout.read(MAX_REPLY + 1)
             if len(reply) > MAX_REPLY:
-                raise ValueError("Worker output exceeds 4 MiB")
+                raise ValueError(f"{program} output exceeds 4 MiB")
             if child.wait() != 0:
-                raise RuntimeError("Worker failed or timed out")
+                raise RuntimeError(f"{program} rejected the trial or timed out")
             return reply
         finally:
             deadline.cancel()
             deadline.join()
             if child.poll() is None:
                 child.kill()
+
+
+def _request(path, text):
+    return _run(path, "actionfigure-worker", (), text)
+
+
+def _check_bone(bones, index, name, parent):
+    bone = Bone(name, int(parent))
+    if len(bones) == index:
+        valid_parent = bone.parent == -1 if index == 0 else 0 <= bone.parent < index
+        if (not valid_parent or not name.strip() or len(name) > 63 or not name.isprintable() or
+                name.startswith("Prop ") or (index == 0 and name != "Pelvis") or
+                any(b.name == name for b in bones)):
+            raise ValueError("Invalid worker skeleton")
+        bones.append(bone)
+    elif bones[index] != bone:
+        raise ValueError("Worker hierarchy changed within a take")
 
 
 def _parse(reply, revision, prop, grip):
@@ -83,16 +112,9 @@ def _parse(reply, revision, prop, grip):
                 if (frame == 0 and seconds != 0) or (frame and seconds <= times[-1]):
                     raise ValueError("Invalid worker timing")
                 times.append(seconds)
-            bone = Bone(name, int(parent))
-            if frame == 0:
-                valid_parent = bone.parent == -1 if i == 0 else 0 <= bone.parent < i
-                if (not valid_parent or not name.strip() or len(name) > 63 or not name.isprintable() or
-                        name.startswith("Prop ") or (i == 0 and name != "Pelvis") or
-                        any(b.name == name for b in bones)):
-                    raise ValueError("Invalid worker skeleton")
-                bones.append(bone)
-            if bones[i] != bone or seconds != times[-1]:
-                raise ValueError("Worker hierarchy or timing changed within a frame")
+            _check_bone(bones, i, name, parent)
+            if seconds != times[-1]:
+                raise ValueError("Worker timing changed within a frame")
             point = Vector((x, y, z))
             positions.append(point)
             if kind == "none":
@@ -112,6 +134,70 @@ def _parse(reply, revision, prop, grip):
         points.append(positions)
     if prop:
         bones.append(Bone("Prop " + prop.title(), grip_index))
+    return bones, times, points
+
+
+def _parse_physics(reply, species, acting, load):
+    count, mass, prop_mass = PHYSICS_RIGS[species]
+    prop, grip = RIGS[species]
+    prop_mass = prop_mass * load if acting else 0
+    width = count + int(acting)
+    expected = 1 + width * (STEPS + 1)
+    if len(reply) > MAX_REPLY or reply.count(b"\n") != expected:
+        raise ValueError("Incomplete or excessive physics response")
+    lines = reply.decode("ascii").splitlines()
+    if len(lines) != expected or lines[0] != PHYSICS_HEADER:
+        raise ValueError("Unexpected physics output layout")
+    bones, times, points = [], [], []
+    for frame in range(STEPS + 1):
+        positions = []
+        loaded = 0
+        for i in range(width):
+            line = lines[1 + frame * width + i]
+            if len(line) > 512 or line.count(",") != 20:
+                raise ValueError("Malformed physics row")
+            f, time, name, parent, x, y, z, pad, *metrics = line.split(",")
+            seconds = float(time)
+            xyz = tuple(map(float, (x, y, z)))
+            if (int(f) != frame or not 0 <= seconds <= 120 or pad not in ("0", "1") or
+                    not all(abs(v) <= 100 for v in xyz) or xyz[2] < -1e-6):
+                raise ValueError("Invalid physics sample")
+            if not i:
+                if (frame == 0 and seconds != 0) or (frame and seconds <= times[-1]):
+                    raise ValueError("Invalid physics timing")
+                times.append(seconds)
+                summary = metrics
+                values = tuple(map(float, metrics[:-1]))
+                contacts = int(metrics[-1])
+                if (not all(math.isfinite(v) for v in values) or
+                        not math.isclose(values[0], mass + prop_mass) or
+                        not math.isclose(values[1], prop_mass) or min(values[7:]) < 0 or
+                        not 0 <= contacts <= 4):
+                    raise ValueError("Invalid physics mass or diagnostics")
+            elif seconds != times[-1] or metrics != summary:
+                raise ValueError("Physics frame contains inconsistent timing or diagnostics")
+            if pad == "1":
+                if name not in ("Left foot", "Right foot", "Left paw", "Right paw") or abs(xyz[2]) > 1e-6:
+                    raise ValueError("Invalid loaded pad")
+                loaded += 1
+            point = Vector(xyz)
+            if i == count:
+                anchor = int(parent)
+                if name != "Prop centre" or not 0 <= anchor < count or bones[anchor].name != grip:
+                    raise ValueError("Invalid physics attachment")
+                if not frame:
+                    bones.append(Bone("Prop " + prop.title(), anchor))
+                # The physical particle represents the midpoint. The editable
+                # bone must extend all the way from the grip to the prop tip.
+                point = 2 * point - positions[anchor]
+            else:
+                _check_bone(bones, i, name, parent)
+            positions.append(point)
+        if loaded != contacts:
+            raise ValueError("Physics pad count differs from the reported contacts")
+        points.append(positions)
+    if any(abs(t - i * times[-1] / STEPS) > 1e-7 for i, t in enumerate(times)):
+        raise ValueError("Unexpected physics sampling interval")
     return bones, times, points
 
 
@@ -153,4 +239,25 @@ def evaluate(path, species, acting, stride, lift, action, travel):
                + (" --travel" if travel else "") + "\n")
     prop, grip = RIGS[species]
     bones, times, points = _parse(_request(path, message), revision, prop if acting else None, grip)
+    return bones, times, *_transforms(bones, points)
+
+
+def simulate(path, species, movement, acting=False, stride=1, lift=1, action=1, load=1,
+             strength=1, friction=.8, assisted=True, push=(0, 0, 0)):
+    if (species not in PHYSICS_RIGS or movement not in MOVEMENTS or
+            type(acting) is not bool or type(assisted) is not bool or
+            not .5 <= stride <= 1.2 or not .5 <= lift <= 1.5 or not 0 <= action <= 1 or
+            not .1 <= load <= 5 or not 0 <= strength <= 2 or not 0 <= friction <= 2 or
+            len(push) != 3 or not all(abs(v) <= 100 for v in push)):
+        raise ValueError("Invalid physics controls")
+    arguments = [species, movement, "--stride", str(stride), "--lift", str(lift),
+                 "--strength", str(strength), "--friction", str(friction)]
+    if acting:
+        arguments.extend(["--prop", "--load", str(load), "--action", str(action)])
+    if not assisted:
+        arguments.append("--unassisted")
+    if any(push):
+        arguments.extend(["--push", *map(str, push)])
+    reply = _run(path, "actionfigure-physics", arguments)
+    bones, times, points = _parse_physics(reply, species, acting, load)
     return bones, times, *_transforms(bones, points)

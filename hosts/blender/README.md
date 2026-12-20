@@ -8,6 +8,8 @@ Open `out/ActionFigure.blend` with **Load UI** enabled. No add-on is needed for 
 
 Each scene has a separate armature, an editable Action and a camera fitted to the whole motion. Left bones are cyan, right bones are amber and the prop bone is green. Each loop excludes the duplicate closing frame and uses a scene-specific FPS base to preserve the motion duration. These are viewport skeletons. Rendering a character requires a mesh.
 
+For the physical trials, install the add-on and import any clip in `out/PhysicsExamples`. Each of the six rigs has a walk, a vertical jump and a forward turning leap, each with and without a prop. These clips include world travel. A jump or leap plays once from preparation to landing. The animal jumps are solver stress tests.
+
 ## Install and import
 
 1. In Blender, open **Edit → Preferences → Add-ons**. Choose **Install from Disk** in the menu at the top right and select `out/ActionFigure-Blender.zip`. Keep the ZIP intact. Enable **ActionFigure Studio**.
@@ -28,6 +30,16 @@ The optional **File → Import → ActionFigure Worker Take** command runs a loc
 4. Choose **Run ActionFigure Worker**. A successful job creates a fresh armature and Action with 121 keys per track.
 
 Each command starts one process without a shell. Blender waits for the response with an eight-second worker timeout and a 4 MiB reply limit. The importer checks the job revision, frame order, skeleton, numeric ranges and attachment before baking. AF1 supplies joint positions and prop directions. The adapter chooses bone roll consistently over one cycle, so roll can differ from the GLB route.
+
+## Run a physical trial directly in Blender
+
+1. In **Object Mode**, place the playhead at the desired first frame and choose **File → Import → ActionFigure Physics Trial**.
+2. Select only a trusted local `actionfigure-physics.exe` from your own build or distribution. The Windows Release build places it in `build/native/Release`. This is a separate program from the authoring worker.
+3. Choose the rig and motion. For example, select **Human**, **Leap** and **Hold prop** for a turning jump with a sword. Change **Lift** for the apex or **Stride or distance** for forward travel. With a prop, **Prop mass scale** changes the physical load and **Gesture strength** changes the carry posture.
+4. Leave **Stance guide** enabled for the default trials. Use **Motor strength** and **Floor friction** to explore contact response. **Push** applies a world-space XYZ impulse in N s to the chest at 25% of the clip. A strong push or an unguided trial can cause a fall or a rejected solve.
+5. Choose **Run ActionFigure Physics**. A successful trial produces a new armature and Action with 121 samples in world space, preserving the current scene timing. Scrub to the reported frame range to inspect the result.
+
+The add-on checks the local executable name, runs one bounded process without a shell and validates the complete CSV before creating the armature. It verifies timing, hierarchy, masses, finite measurements, contacts and grip. The CSV stores the prop midpoint. The importer reconstructs the full bone from the grip through that point. For a force or slip report, keep the CSV from the command-line tool. The Action contains the baked motion. Importing a GLB never launches either executable.
 
 ## What transfers
 
@@ -53,3 +65,13 @@ blender --background --factory-startup --disable-autoexec --python-exit-code 1 -
 The test loads the ZIP in a factory session. It checks every evaluated bone head, tail and roll against the GLB hierarchy at every exported key, with a position tolerance of 0.1 mm. It also checks repeated import, preservation of an existing Action, malformed input and cleanup after a failed bake.
 
 The optional `--worker` run requires the native build. It also compares direct worker endpoints with the GLB samples, exercises travel and rejects stale or oversized responses. A deliberately stale reply produces an expected error report during this test. The last command regenerates `out/ActionFigure.blend`. Save your edits under another name first.
+
+To compare all 36 physical GLBs with native simulation, build the native targets and Studio, package the add-on and run the following commands. Generating the examples replaces the matching files under `out/PhysicsExamples`.
+
+```powershell
+node scripts/physics-examples.mjs
+$physical = (Get-ChildItem -Path out/PhysicsExamples -Filter *.glb).FullName
+blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python hosts/blender/test_import.py -- $physical --physics build/native/Release/actionfigure-physics.exe
+```
+
+The test checks evaluated head and tail positions at every exported key across both import routes, including the prop tip. GLB imports also check bone roll. A deliberate malformed physics response produces an expected error report and leaves the scene unchanged.

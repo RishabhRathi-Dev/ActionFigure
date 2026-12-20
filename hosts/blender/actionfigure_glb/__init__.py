@@ -3,7 +3,7 @@
 bl_info = {
     "name": "ActionFigure Studio",
     "author": "ActionFigure",
-    "version": (0, 2, 0),
+    "version": (0, 3, 0),
     "blender": (4, 5, 0),
     "location": "File > Import > ActionFigure Studio (.glb)",
     "description": "Bake a standalone ActionFigure clip onto a new editable armature",
@@ -15,7 +15,7 @@ from pathlib import Path
 from struct import pack, unpack
 
 import bpy
-from bpy.props import BoolProperty, EnumProperty, FloatProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, StringProperty
 from bpy_extras.io_utils import ImportHelper
 from mathutils import Matrix, Quaternion
 
@@ -206,6 +206,67 @@ class IMPORT_OT_actionfigure_worker(bpy.types.Operator, ImportHelper):
         return {"FINISHED"}
 
 
+class IMPORT_OT_actionfigure_physics(bpy.types.Operator, ImportHelper):
+    bl_idname = "import_scene.actionfigure_physics"
+    bl_label = "Run ActionFigure Physics"
+    bl_description = "Run a trusted local ActionFigure physics executable and bake the simulated motion"
+    bl_options = {"UNDO"}
+    filter_glob: StringProperty(default="actionfigure-physics;actionfigure-physics.exe", options={"HIDDEN"})
+    relative_path: BoolProperty(default=False, options={"HIDDEN"})
+    species: EnumProperty(name="Rig", items=[(s, s.title(), "") for s in worker.PHYSICS_RIGS])
+    movement: EnumProperty(name="Motion", items=[(m, m.title(), "") for m in worker.MOVEMENTS])
+    acting: BoolProperty(name="Hold prop")
+    stride: FloatProperty(name="Stride or distance", default=1, min=.5, max=1.2)
+    lift: FloatProperty(name="Lift", default=1, min=.5, max=1.5)
+    action: FloatProperty(name="Gesture strength", default=1, min=0, max=1)
+    load: FloatProperty(name="Prop mass scale", default=1, min=.1, max=5)
+    strength: FloatProperty(name="Motor strength", default=1, min=0, max=2)
+    friction: FloatProperty(name="Floor friction", default=.8, min=0, max=2)
+    assisted: BoolProperty(name="Stance guide", default=True,
+                           description="Apply a stabilising torque during support")
+    push: FloatVectorProperty(name="Push (N s)", size=3, min=-100, max=100,
+                              description="World XYZ impulse applied to the chest at 25% of the clip")
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == "OBJECT"
+
+    def draw(self, context):
+        self.layout.label(text="Select a trusted physics executable", icon="INFO")
+        self.layout.prop(self, "species")
+        self.layout.prop(self, "movement")
+        if self.movement != "jump":
+            self.layout.prop(self, "stride")
+        self.layout.prop(self, "lift")
+        self.layout.prop(self, "acting")
+        if self.acting:
+            self.layout.prop(self, "action")
+            self.layout.prop(self, "load")
+        self.layout.prop(self, "strength")
+        self.layout.prop(self, "friction")
+        self.layout.prop(self, "push")
+        self.layout.prop(self, "assisted")
+        if not self.assisted:
+            self.layout.label(text="Unguided trials can lose balance", icon="INFO")
+
+    def execute(self, context):
+        title = f"{self.species.title()} {self.movement} physics" + (" prop" if self.acting else "")
+        try:
+            # Round Blender's single-precision controls back to visible values.
+            result = worker.simulate(
+                self.filepath, self.species, self.movement, self.acting, round(self.stride, 6),
+                round(self.lift, 6), round(self.action, 6), round(self.load, 6),
+                round(self.strength, 6), round(self.friction, 6), self.assisted,
+                tuple(round(v, 6) for v in self.push))
+            rig = _bake(context, title, *result)
+        except (ValueError, RuntimeError, OSError) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        start, end = rig.animation_data.action.frame_range
+        self.report({"INFO"}, f"Imported {rig.name} on frames {start:g} to {end:g}")
+        return {"FINISHED"}
+
+
 class IMPORT_OT_actionfigure(bpy.types.Operator, ImportHelper):
     bl_idname = "import_scene.actionfigure"
     bl_label = "Import ActionFigure Studio"
@@ -227,15 +288,18 @@ class IMPORT_OT_actionfigure(bpy.types.Operator, ImportHelper):
 def _import_menu(self, context):
     self.layout.operator(IMPORT_OT_actionfigure.bl_idname, text="ActionFigure Studio (.glb)")
     self.layout.operator(IMPORT_OT_actionfigure_worker.bl_idname, text="ActionFigure Worker Take")
+    self.layout.operator(IMPORT_OT_actionfigure_physics.bl_idname, text="ActionFigure Physics Trial")
 
 
 def register():
     bpy.utils.register_class(IMPORT_OT_actionfigure)
     bpy.utils.register_class(IMPORT_OT_actionfigure_worker)
+    bpy.utils.register_class(IMPORT_OT_actionfigure_physics)
     bpy.types.TOPBAR_MT_file_import.append(_import_menu)
 
 
 def unregister():
     bpy.types.TOPBAR_MT_file_import.remove(_import_menu)
+    bpy.utils.unregister_class(IMPORT_OT_actionfigure_physics)
     bpy.utils.unregister_class(IMPORT_OT_actionfigure_worker)
     bpy.utils.unregister_class(IMPORT_OT_actionfigure)

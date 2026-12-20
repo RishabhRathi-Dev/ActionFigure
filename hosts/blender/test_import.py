@@ -25,11 +25,16 @@ def blender_point(point):
     return Vector((point.x, -point.z, point.y))
 
 
-def test_pose(path, worker_path=None):
+def test_pose(path, worker_path=None, physics_path=None):
     clip = addon.read_clip(path)
     scene = bpy.context.scene
     scene.frame_set(7)
-    if worker_path:
+    if physics_path:
+        species, motion, *suffix = path.stem.split("-")
+        require(suffix in ([], ["prop"]), "Unexpected physical trial name")
+        result = bpy.ops.import_scene.actionfigure_physics(
+            filepath=physics_path, species=species, movement=motion, acting=bool(suffix))
+    elif worker_path:
         result = bpy.ops.import_scene.actionfigure_worker(
             filepath=worker_path, species=path.stem.split("-")[0], acting=not path.stem.endswith("-walk"))
     else:
@@ -38,6 +43,9 @@ def test_pose(path, worker_path=None):
     obj = bpy.context.active_object
     require(obj.type == "ARMATURE" and len(obj.data.bones) == len(clip.tracks), "Missing bones")
     require(obj.animation_data and obj.animation_data.action, "Missing Action")
+    first, last = obj.animation_data.action.frame_range
+    require(abs(first - 7) < 1e-5 and abs(last - 7 - clip.times[-1] * scene.render.fps /
+                                         scene.render.fps_base) < 1e-5, "Timing changed")
     maximum = 0.0
     for key, time in enumerate(clip.times):
         frame = 7 + time * scene.render.fps / scene.render.fps_base
@@ -54,7 +62,7 @@ def test_pose(path, worker_path=None):
                 rotation = parent_rotation @ rotation
             worlds.append((point, rotation))
             bone = evaluated.pose.bones[track.name]
-            if not worker_path:  # AF1 exports points only, without authored roll.
+            if not (worker_path or physics_path):  # Direct routes export points without roll.
                 expected_x = blender_point(rotation @ Vector((1, 0, 0)))
                 require((expected_x - bone.matrix.to_3x3().col[0]).length < 1e-4,
                         f"{track.name} roll differs at {frame}")
@@ -67,7 +75,7 @@ def test_pose(path, worker_path=None):
                 error = (blender_point(expected) - actual).length
                 require(error < 0.0001, f"{path} {track.name} at {frame}: {error} m")
                 maximum = max(error, maximum)
-    route = "Worker" if worker_path else "GLB"
+    route = "Physics" if physics_path else "Worker" if worker_path else "GLB"
     print(f"{route} {path.name} {len(clip.tracks)} bones, {len(clip.times)} keys, max error {maximum:.8g} m")
     return obj
 
@@ -167,9 +175,61 @@ def test_worker(path):
     require(abs(locations[1] - locations[0] - 1.2 * 1.06) < 1e-5, "Worker travel lost")
 
 
+def test_physics(path):
+    worker = addon.worker
+    for invalid_path in ("actionfigure-physics.exe", str(Path(__file__).resolve())):
+        try:
+            worker.simulate(invalid_path, "human", "walk")
+        except ValueError:
+            continue
+        raise AssertionError("Accepted an invalid physics executable")
+    with patch.object(worker, "MAX_REPLY", 128):
+        try:
+            worker.simulate(path, "human", "jump")
+        except ValueError as exc:
+            require("exceeds" in str(exc), "Wrong physics response cap failure")
+        else:
+            raise AssertionError("Accepted oversized physics output")
+    reply = worker._run(path, "actionfigure-physics", ["human", "jump", "--prop"])
+    original = (len(bpy.data.armatures), len(bpy.data.actions), bpy.context.active_object)
+    corrupt = []
+    for column, invalid in ((0, "2"), (1, "nan"), (2, "Fake root"), (3, "42"), (4, "inf"),
+                            (7, "1"), (8, "999"), (9, "0"), (12, "nan"), (20, "7")):
+        rows = reply.decode("ascii").splitlines()
+        fields = rows[1].split(",")
+        fields[column] = invalid
+        rows[1] = ",".join(fields)
+        corrupt.append(("\n".join(rows) + "\n").encode("ascii"))
+    corrupt.extend([reply[:-12], reply.replace(b"Prop centre", b"Prop other", 1)])
+    for invalid in corrupt:
+        try:
+            worker._parse_physics(invalid, "human", True, 1)
+        except ValueError:
+            continue
+        raise AssertionError("Accepted malformed physics data")
+    with patch.object(worker, "_run", return_value=corrupt[0]):
+        try:
+            bpy.ops.import_scene.actionfigure_physics(filepath=path, species="human",
+                                                      movement="jump", acting=True)
+        except RuntimeError as exc:
+            require("Invalid physics sample" in str(exc), "Wrong physics rejection reason")
+        else:
+            raise AssertionError("Blender accepted a malformed physics clip")
+    require(original == (len(bpy.data.armatures), len(bpy.data.actions), bpy.context.active_object),
+            "Rejected physics trial changed the scene")
+    result = bpy.ops.import_scene.actionfigure_physics(
+        filepath=path, species="human", movement="walk", acting=True, load=2, action=0,
+        stride=1.1, lift=1.1, strength=.9, friction=1.1, push=(.5, 0, 0))
+    require("FINISHED" in result, "Custom physics controls failed")
+    require("Prop Sword" in bpy.context.active_object.pose.bones, "Physical load disappeared")
+
+
 def main():
     args = sys.argv[sys.argv.index("--") + 1:]
-    worker_path = None
+    worker_path = physics_path = None
+    if "--physics" in args:
+        physics_path = str(Path(args[args.index("--physics") + 1]).resolve())
+        args = args[:args.index("--physics")]
     if "--worker" in args:
         worker_path = str(Path(args[args.index("--worker") + 1]).resolve())
         args = args[:args.index("--worker")]
@@ -182,12 +242,16 @@ def main():
     original = source.animation_data.action
     addon.register()
     try:
-        test_rollback(paths[0])
-        rigs = [test_pose(path) for path in paths]
-        rigs.append(test_pose(paths[0]))
+        with patch.object(addon.worker, "_run", side_effect=AssertionError("GLB launched an executable")):
+            test_rollback(paths[0])
+            rigs = [test_pose(path) for path in paths]
+            rigs.append(test_pose(paths[0]))
         if worker_path:
             test_worker(worker_path)
             rigs.extend(test_pose(path, worker_path) for path in paths)
+        if physics_path:
+            test_physics(physics_path)
+            rigs.extend(test_pose(path, physics_path=physics_path) for path in paths)
         require(source.animation_data.action == original, "Replaced original Action")
         require(len({obj.animation_data.action for obj in rigs}) == len(rigs), "Reused an Action")
     finally:
