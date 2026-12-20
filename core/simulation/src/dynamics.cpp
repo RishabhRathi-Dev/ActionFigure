@@ -9,6 +9,10 @@ namespace af {
 namespace {
 using namespace mechanics;
 
+bool isBiped(const BodyModel& model) noexcept {
+    return model.species == Species::human || model.species == Species::dinosaur;
+}
+
 // On a free stance the flat forefoot can oppose yaw by shearing against
 // the rear pad. Each request remains within the individual friction cone.
 void stanceDrive(const BodyModel& model, const BodyState& state, const PointVectors& goals,
@@ -42,8 +46,36 @@ void stanceDrive(const BodyModel& model, const BodyState& state, const PointVect
     // Apply any change to total vertical drive through the COM. The
     // requested pressure must be independent of the world origin.
     moment = moment + cross(com, {0,0,normal-required.z});
+    // During double support steer towards the decaying lateral mode of
+    // the incoming foot. For e = COM error relative to that foot, e' =
+    // -sqrt(g/h)*e cancels the growing mode of the inverted pendulum.
+    // Replace only the lateral feedback, preserving the COM moment.
+    if (settings.movement == Movement::walk && pads.count > 2 && isBiped(model)) {
+        auto front = model.count;
+        for (std::size_t j = 0; j < pads.count; ++j) {
+            const auto i = index[j];
+            if (model.points[i].foot && (front == model.count || state.target[i].x > state.target[front].x))
+                front = i;
+        }
+        if (front != model.count) {
+            const auto omega = std::sqrt(settings.gravity / std::max(.1, com.z));
+            const auto offset = state.position[front].y - state.target[front].y;
+            const auto delta = com.y - center(model, state.target).y;
+            const auto drift = center(model, state.velocity).y - center(model, state.targetVelocity).y;
+            constexpr double captureRate = 50; // s^-1
+            const auto demand = captureRate * (omega * (offset - delta) - drift);
+            const auto change = dt * model.totalMass * (demand + rate*rate*delta + 2*rate*drift);
+            required.y += change;
+            moment = moment + cross(com, {0, change, 0});
+        }
+    }
     const Vec3 requested{-moment.y/normal, moment.x/normal, 0};
-    const auto pressure = pads.project(requested, pads.count==2 ? .18 : .012);
+    // With the crocodile's low COM, even a small pressure error costs
+    // significant traction (normal / height below). Use half the planned
+    // 1.2% per-site reserve for feedback on that sprawling stance.
+    const bool sprawling = settings.movement == Movement::walk && model.species == Species::crocodile;
+    const auto reserve = pads.count == 2 ? .18 : (sprawling ? .006 : .012);
+    const auto pressure = pads.project(requested, reserve);
     // When the desired pressure falls outside support, modify the
     // tangential request to preserve pitch and roll about the COM.
     const auto height = std::max(.1, com.z);
@@ -125,16 +157,26 @@ bool driveBody(const BodyModel& model, const BodyState& state, const PointVector
     const double rate = (balancing ? 28 : 65) * std::sqrt(settings.strength);
     const double inv = 1 / (1 + 2*rate*dt + rate*rate*dt*dt);
     PointVectors drive{};
-    const bool stepping = balancing &&
-                          (settings.muscleOnly || model.species == Species::human || model.species == Species::dinosaur);
-    Vec3 landing{};
+    const bool biped = isBiped(model);
+    const bool stepping = balancing && (settings.muscleOnly || biped);
+    Vec3 landing{}, translation{}, drift{};
     if (stepping) {
         // Linear inverted pendulum capture point relative to the plan.
         // Lead the swinging foot, leaving the actual landing to contact.
         const auto velocity = center(model, state.velocity) - center(model, state.targetVelocity);
         const double horizon = std::sqrt(std::max(0., c.z) / std::max(.1, settings.gravity));
-        landing = c - center(model, state.target) + velocity * horizon;
-        landing = limited({landing.x,landing.y,0}, model.height * .15);
+        const auto displacement = c - center(model, state.target);
+        if (biped) {
+            // Track the upper body relative to its displaced COM. Bound
+            // only the additional reach, leaving room to take another
+            // step even after moving far from the authored path.
+            translation = {displacement.x, displacement.y, 0};
+            drift = {velocity.x, velocity.y, 0};
+            landing = translation + limited(drift * horizon, model.height * .10);
+        } else {
+            landing = displacement + velocity * horizon;
+            landing = limited({landing.x,landing.y,0}, model.height * .15);
+        }
     }
     bool flying = settings.movement != Movement::walk;
     for (std::size_t i = 0; i < model.count; ++i) {
@@ -147,15 +189,27 @@ bool driveBody(const BodyModel& model, const BodyState& state, const PointVector
         auto command = (error * (rate*rate) + (goalVelocity - state.velocity[i]) * (2*rate)) * inv;
         // Acceleration feedforward avoids a delayed push-off on non-looping trajectories.
         if ((settings.movement != Movement::walk || !settings.assisted) && settings.strength > 0) {
-            const auto dv = state.targetVelocity[i] - state.velocity[i];
+            auto dv = state.targetVelocity[i] - state.velocity[i];
             auto dx = state.target[i] - state.position[i];
             if (stepping) {
                 const bool ankle = i+1 < model.count && model.points[i+1].foot;
                 const bool toe = i > 0 && model.points[i-1].foot;
                 if (ankle || model.points[i].foot || toe) {
                     const auto pad = ankle ? i+1 : toe ? i-1 : i;
-                    if (goals[pad].z > 1e-6) dx = dx + landing;
-                    else if (!ankle) dx.x = dx.y = 0;
+                    if (goals[pad].z > 1e-6) {
+                        dx = dx + landing;
+                        dv = dv + drift;
+                    } else if (!ankle) {
+                        dx.x = dx.y = 0;
+                    } else if (biped) {
+                        // Pose the stance ankle relative to the actual
+                        // pad, allowing a recovery step to bear weight.
+                        dx.x += state.position[pad].x - state.target[pad].x;
+                        dx.y += state.position[pad].y - state.target[pad].y;
+                    }
+                } else if (biped) {
+                    dx = dx + translation;
+                    dv = dv + drift;
                 }
             }
             command = (goalVelocity - state.targetVelocity[i]) / dt +

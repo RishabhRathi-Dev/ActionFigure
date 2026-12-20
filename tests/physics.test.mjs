@@ -465,6 +465,24 @@ test('Disturbed WASM walks match the native solver through the final stride', { 
           writeFileSync(path, text);
           const trial = core.simulate(JSON.parse(text));
           assert.equal(trial.frames.length, steps * cycles + 1);
+          if (muscleOnly) {
+            // A fallen body can still complete a run with perfect cross-host
+            // agreement. Require support and height through the disturbance.
+            // A toe can carry the load even with the heel unplanted.
+            const start = trial.frames[0].stats;
+            for (const { stats } of trial.frames.slice(1)) {
+              assert.equal(stats.guide, 0);
+              assert.equal(stats.motorWork, 0);
+              assert.ok(stats.force > 0 && stats.z > 0.85 * start.z, 'lost upright support');
+            }
+            if (cycles > 1) {
+              const last = trial.frames.at(-1);
+              const previous = trial.frames.at(-steps - 1);
+              near(last.stats.z / start.z, 1, 'recovered height', 0.05);
+              const advance = last.stats.x - previous.stats.x;
+              near(advance / (last.travel / cycles), 1, 'last stride after kick', 0.08);
+            }
+          }
           checkNative(trial, ['--project', path]);
         });
       }

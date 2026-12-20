@@ -219,14 +219,23 @@ static func _kick(s, pane, id: int) -> bool:
     pane.reset_settings()
     pane.submit()
     if id in [2, 3]:
-        # At this drive strength the two dinosaur variants can run one
-        # stride with a large push, but fail late on the five-stride grid.
+        # Exercise a recorded fine grid even when the new controller
+        # completes all five strides on the first grid.
         pane.kick_control.value = 0.3
         pane.submit()
         if pane.changed or not s.replay(0):
             return false
+        var fine := Projects.decode(Projects.encode(s.test, s.names, {}, false))
+        fine.refinement = 1
+        if not s.import_project(fine) or s.test.get_refinement() != 1:
+            return false
+        s.refresh()
+        if not s.mode_text.text.begins_with("Refined"):
+            return false
         var previous: AFBody = s.test
-        s.impulses[3] = Vector3(0, 0, 0.00001)
+        # Reject a future invalid manual event without changing the open
+        # grid. A disappearing solver failure must not disable this check.
+        s.impulses[previous.get_action_steps() - 1] = Vector3(0, 0, INF)
         s.change_cycles(4)
         if s.cycles != 1 or s.test != previous or s.current != 0:
             return false
@@ -237,7 +246,9 @@ static func _kick(s, pane, id: int) -> bool:
         s.refresh()
         if s.cycles != 5 or s.current != s.test.get_action_steps() / 2 or s.seconds_per_tick != s.test.get_dt():
             return false
-        if s.test.get_refinement() < 1 or not s.mode_text.text.begins_with("Refined") or not s.replay(s.test.get_steps()):
+        if s.mode_text.text.begins_with("Refined") != (s.test.get_refinement() > 0):
+            return false
+        if not s.replay(s.test.get_steps()):
             return false
         s.change_cycles(0)
         pane.reset_settings()

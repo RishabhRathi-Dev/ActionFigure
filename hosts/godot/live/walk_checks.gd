@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Walks = preload("res://walks.gd")
 const Projects = preload("res://projects.gd")
 const Takes = preload("res://takes.gd")
 const Trace = preload("res://trace.gd")
@@ -109,9 +110,23 @@ static func _slow_compare(s, loaded: bool) -> bool:
         slow.kick = -slow.kick
     if not s.import_project(slow) or not s.baseline:
         return false
+    # Both edited walks should now finish on the first grid. Exercise
+    # the older recorded fish grid and both clock ratios independently
+    # of whether the current solver needs a retry.
+    if s.test.get_steps() != 2880 or s.baseline.get_steps() != 2880:
+        return false
+    if loaded:
+        slow.refinement = 4
+        if not s.import_project(slow) or not s.baseline:
+            return false
     var n: int = s.test.get_steps()
+    var original: AFBody = s.baseline
+    s.baseline = Walks.alternate_reference(s.test, slow.recipe, true, 3)
+    if not s.baseline:
+        return false
+    s.layout_stage()
     var m: int = s.baseline.get_steps()
-    if n != (14400 if loaded else 2880) or m != 4320 or s.baseline.get_project_kick() != 0:
+    if n != (14400 if loaded else 2880) or m != (2880 if loaded else 4320) or s.baseline.get_project_kick() != 0:
         return false
     if not s.comparison:
         s.compare()
@@ -131,7 +146,9 @@ static func _slow_compare(s, loaded: bool) -> bool:
                 return false
             if s.baseline.get_history() != before or s.test.get_tick() != t - 1:
                 return false
-        if not s.advance() or not edited.advance(t, Vector3.ZERO):
+        if not s.advance() or not edited.advance(t, Vector3.ZERO) or not original.advance(t, Vector3.ZERO):
+            return false
+        if not s.test.is_standing() or not original.is_standing() or not s.baseline.is_standing():
             return false
         if s.baseline.get_tick() != ceili(float(t * m) / n):
             return false
@@ -153,7 +170,7 @@ static func _slow_compare(s, loaded: bool) -> bool:
         return false
     if not s.select_rig(slow.id % 12, saved) or not s.baseline:
         return false
-    if s.test.get_history() != state or s.baseline.get_history() != reference:
+    if s.test.get_history() != state or s.baseline.get_history() != original.get_history():
         return false
     s.change_cycles(0)
     return s.cycles == 1

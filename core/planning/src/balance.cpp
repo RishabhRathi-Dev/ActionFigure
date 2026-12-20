@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace af {
@@ -51,6 +52,38 @@ bool solve(std::vector<T>& cycle) {
     cycle[0].shift = cycle[0].shift + first;
     for (std::size_t i = 1; i < n; ++i)
         cycle[i].shift = cycle[i].shift + cycle[i].rhs + first * cycle[i].coupling;
+    return true;
+}
+
+// In fast biped walks the vertical bob can almost unload the only
+// supporting leg. Begin reducing the bob at 0.6g downward COM
+// acceleration and taper the target to 0.4g at nominal free fall.
+// Lower high samples towards the lowest COM and refit planted legs.
+bool reduceBob(const BodyModel& model, std::span<Sample> cycle, double dt, double gravity) noexcept {
+    const auto n = cycle.size();
+    double lowest = std::numeric_limits<double>::max();
+    double downward = 0;
+    for (std::size_t t = 0; t < n; ++t) {
+        const auto& prev = cycle[t ? t-1 : n-1].x;
+        const auto& next = cycle[(t+1)%n].x;
+        double height = 0, second = 0;
+        for (std::size_t i = 0; i < model.count; ++i) {
+            const auto z = cycle[t].x[i].z;
+            const auto mass = model.points[i].mass;
+            height += mass * z;
+            second += mass * ((z - prev[i].z) + (z - next[i].z));
+        }
+        lowest = std::min(lowest, height);
+        downward = std::max(downward, second);
+        // Reuse the workspace before assembling the pressure equations.
+        cycle[t].rhs.z = height;
+    }
+    const double gravityScale = dt * dt * model.totalMass * gravity;
+    const auto onset = .6 * gravityScale;
+    const auto limit = std::max(.4 * gravityScale, onset - .5 * (downward - onset));
+    const auto fraction = downward > onset ? 1 - limit / downward : 0;
+    if (fraction == 0) return false;
+    for (auto& s : cycle) s.shift.z = fraction * (lowest - s.rhs.z) / model.totalMass;
     return true;
 }
 
@@ -176,6 +209,8 @@ bool balanceWalk(const BodyModel& model, double dt, double gravity, std::span<Po
     }
     if (model.species == Species::dinosaur) stance.stepOffset = -.24;
     if (!stance.refit(model, world, cycle, yaw)) return false;
+    if (stance.count == 2 && reduceBob(model, cycle, dt, gravity) &&
+        !stance.refit(model, world, cycle, yaw)) return false;
     // Solve for a periodic COM shift from the desired ground pressure.
     // The linearization treats the whole body as translating together.
     // Recompute the true centroidal moment after each fixed-foot IK pass.
