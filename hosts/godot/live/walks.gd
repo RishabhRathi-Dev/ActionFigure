@@ -22,9 +22,11 @@ static func trial(body: AFBody, events: Dictionary = {}) -> bool:
 static func prepare(id: int, recipe: PackedFloat64Array, refinement: int,
                     muscles: bool, capacity: float, cycles: int,
                     condition: PackedFloat64Array, profile: Variant,
-                    removing_grip: bool) -> Dictionary:
+                    removing_grip: bool, kick := 0.0) -> Dictionary:
     var custom := not recipe.is_empty()
     if id < 0 or id >= Takes.VARIANTS or (custom and id >= 24):
+        return {}
+    if not Takes.valid_kick(kick) or (kick != 0 and not custom):
         return {}
     if refinement < -1 or refinement > MAX_REFINEMENT or condition.size() != 4:
         return {}
@@ -44,6 +46,8 @@ static func prepare(id: int, recipe: PackedFloat64Array, refinement: int,
             return {}
         if cycles > 1 and (not a.set_walk_cycles(cycles) or not b.set_walk_cycles(cycles)):
             return {}
+        if kick != 0 and not b.set_walk_kick(kick):
+            return {}
         if muscles:
             var point := int(condition[0])
             if removing_grip and point >= b.get_positions().size():
@@ -53,7 +57,12 @@ static func prepare(id: int, recipe: PackedFloat64Array, refinement: int,
         var defaults := b.get_profile()
         if profile != null and not b.set_profile(profile):
             return {}
-        if custom and refinement == -1 and (not trial(b) or not trial(a)):
+        if custom and refinement == -1 and not trial(b):
             continue
-        return {"reference": a, "edited": b, "defaults": defaults}
+        # The edited body owns the clock. A fall of the comparison rig
+        # must not change the accepted trajectory or block its replay.
+        var presets := a.get_muscle_names()
+        if custom and not trial(a):
+            a = null
+        return {"reference": a, "edited": b, "defaults": defaults, "presets": presets}
     return {}

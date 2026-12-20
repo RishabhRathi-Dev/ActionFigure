@@ -190,14 +190,16 @@ static func decode(text: String) -> Dictionary:
         return {"error": INVALID}
     if not _index(cycles, 1, Takes.MAX_CYCLES) or (cycles > 1 and (not muscles or p.movement != 0)):
         return {"error": "Multiple cycles require a muscle-driven walk."}
-    if not _index(p.kick, 0, 0):
-        return {"error": "Offline kicks use a different clock. Set kick to 0 and add the impulse in Godot."}
+    if not Takes.valid_kick(p.kick):
+        return {"error": "Lateral kick must be between −0.3 and 0.3 m/s."}
     var recipe := _recipe(data, p)
     if recipe.is_empty():
         return {"error": "Invalid gait settings, physics or pose keys."}
-    var custom := recipe != PackedFloat64Array(DEFAULT_WALK)
+    # A kick alone requires the same clock as the portable preview.
+    var kick := float(p.kick)
+    var custom := recipe != PackedFloat64Array(DEFAULT_WALK) or kick != 0
     if custom and p.movement != 0:
-        return {"error": "Live jumps and leaps need the bundled settings and no walk keys."}
+        return {"error": "Live jumps and leaps need bundled settings, no walk keys and zero kick."}
     var condition := PackedFloat64Array(Takes.DEFAULT_CONDITION)
     if p.has("condition"):
         var c: Variant = p.condition
@@ -223,6 +225,8 @@ static func decode(text: String) -> Dictionary:
                    "cycles": int(cycles), "travel": data.travel, "impulses": {}, "drop_at_apex": false}
     if custom:
         record.recipe = recipe
+    if kick != 0:
+        record.kick = kick
     return record
 
 
@@ -254,8 +258,11 @@ static func encode(body: AFBody, names: PackedStringArray, events: Dictionary, d
     if drive.size() != 8 or body.get_action_steps() <= 0:
         return ""
     var cycles := roundi(float(body.get_steps()) / body.get_action_steps()) if movement == 0 else 1
+    var kick := body.get_walk_kick()
+    if not Takes.valid_kick(kick):
+        return ""
     var physics := {"movement": movement, "assisted": assisted, "friction": 0.8, "load": 1,
-                    "kick": 0, "strength": 1, "gravity": 9.81, "muscleOnly": drive[0] == 1, "capacity": drive[1]}
+                    "kick": kick, "strength": 1, "gravity": 9.81, "muscleOnly": drive[0] == 1, "capacity": drive[1]}
     if not recipe.is_empty():
         _apply_recipe(take, physics, recipe)
     var condition := PackedFloat64Array(Takes.DEFAULT_CONDITION)
@@ -277,7 +284,7 @@ static func encode(body: AFBody, names: PackedStringArray, events: Dictionary, d
         return ""
     if condition != round_trip.condition or round_trip.capacity != drive[1]:
         return ""
-    if round_trip.get("recipe", PackedFloat64Array()) != recipe:
+    if round_trip.get("recipe", PackedFloat64Array()) != recipe or round_trip.get("kick", 0.0) != kick:
         return ""
     return text
 

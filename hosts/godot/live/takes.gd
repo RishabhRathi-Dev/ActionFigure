@@ -5,6 +5,8 @@ extends RefCounted
 # V4 stores a multi-cycle walk and the exact drive condition.
 # V5 stores a compiled walk's exact inputs and refinement level. The digest
 # binds them to the regenerated targets, timing and physical settings.
+# V6 adds a nonzero project kick in m/s at one quarter of the full run.
+# It is independent of tick-indexed live impulses in N·s.
 # Save inputs only. The simulator reconstructs drive history and limits.
 const Profiles = preload("res://profiles.gd")
 const FORMAT := "ActionFigure.LiveTake"
@@ -13,6 +15,7 @@ const MUSCLE_VERSION := 2
 const CONDITION_VERSION := 3
 const WALK_VERSION := 4
 const RECIPE_VERSION := 5
+const KICK_VERSION := 6
 const RECIPE_HEADER := 8
 const KEY_WIDTH := 5
 const MAX_KEYS := 256
@@ -23,6 +26,7 @@ const MAX_BYTES := 1048576
 const VARIANTS := 72
 const MAX_ROUTES := 32
 const MAX_IMPULSE_NS := 100000.0
+const MAX_KICK_MPS := 0.3
 const FIELDS := ["format", "version", "id", "species", "loaded", "assisted",
                  "motion_sha256", "dt", "steps", "action_steps", "tick", "drop_at_apex",
                  "names", "values_f64le", "impulses"]
@@ -111,6 +115,10 @@ static func _valid_impulse(v: Vector3) -> bool:
     return v.is_finite() and v.x * v.x + v.y * v.y + v.z * v.z <= MAX_IMPULSE_NS * MAX_IMPULSE_NS
 
 
+static func valid_kick(x: Variant) -> bool:
+    return Profiles.numeric(x) and absf(x) <= MAX_KICK_MPS
+
+
 static func _valid_hex(value: Variant, doubles: int) -> bool:
     if not value is String or value.length() != doubles * 16:
         return false
@@ -170,6 +178,9 @@ static func encode(id: int, tick: int, body: AFBody, names: PackedStringArray,
         var v: Vector3 = impulses[key]
         events.append([key, v.x, v.y, v.z])
     var recipe := body.get_walk_recipe()
+    var kick := body.get_walk_kick()
+    if not valid_kick(kick) or (kick != 0 and recipe.is_empty()):
+        return ""
     var digest := _digest(verified_asset(body, recipe))
     if digest.is_empty():
         return ""
@@ -205,6 +216,9 @@ static func encode(id: int, tick: int, body: AFBody, names: PackedStringArray,
             record.version = RECIPE_VERSION
             record.recipe_f64le = recipe.to_byte_array().hex_encode()
             record.refinement = body.get_refinement()
+            if kick != 0:
+                record.version = KICK_VERSION
+                record.kick_f64le = PackedFloat64Array([kick]).to_byte_array().hex_encode()
     var text := JSON.stringify(record, "  ", true, true)
     # Godot rounds some tiny numbers to zero even in full-precision mode.
     # Refuse a lossy export instead of silently replaying a different kick.
@@ -224,14 +238,22 @@ static func decode(text: String) -> Dictionary:
     var data: Dictionary = source.data
     if not data.has_all(FIELDS) or not data.format is String or data.format != FORMAT:
         return {}
-    if not _index(data.version, MOTOR_VERSION, RECIPE_VERSION):
+    if not _index(data.version, MOTOR_VERSION, KICK_VERSION):
         return {}
     var version := int(data.version)
-    var custom := version == RECIPE_VERSION
+    var custom := version >= RECIPE_VERSION
+    var kick := 0.0
     var has_drive := version >= MUSCLE_VERSION
     var adjusted := version >= CONDITION_VERSION
     var continuous := version >= WALK_VERSION
     var field_count := FIELDS.size() + (MUSCLE_FIELDS.size() if has_drive else 0)
+    if version >= KICK_VERSION:
+        if not _valid_hex(data.get("kick_f64le"), 1):
+            return {}
+        kick = data.kick_f64le.hex_decode().decode_double(0)
+        if not valid_kick(kick) or kick == 0:
+            return {}
+        field_count += 1
     if custom:
         if not data.has_all(RECIPE_FIELDS):
             return {}
@@ -305,6 +327,8 @@ static func decode(text: String) -> Dictionary:
             return {}
     if cycles > 1 and not body.set_walk_cycles(cycles):
         return {}
+    if kick != 0 and not body.set_walk_kick(kick):
+        return {}
     var steps := body.get_steps()
     var action := body.get_action_steps()
     if not _index(data.steps, steps, steps) or not _index(data.action_steps, action, action):
@@ -349,6 +373,8 @@ static func decode(text: String) -> Dictionary:
     if custom:
         record.recipe = recipe
         record.refinement = refinement
+    if kick != 0:
+        record.kick = kick
     return record
 
 

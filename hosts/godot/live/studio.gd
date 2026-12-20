@@ -101,6 +101,7 @@ var document := Document.PROFILE
 # Studio's root-motion export preference does not change the live camera.
 var project_travel := {}
 var walk_recipes := {}
+var walk_kicks := {}
 var walk_editor := preload("res://walk_editor.gd").new()
 var walk_button: Button
 var pose_preview := PackedVector3Array()
@@ -376,7 +377,7 @@ func change_cycles(index: int) -> void:
             return
     var record := {
         "id": test.get_motion_id(), "tick": mini(last, current), "cycles": index + 1,
-        "recipe": test.get_walk_recipe(), "refinement": test.get_refinement(),
+        "recipe": test.get_walk_recipe(), "refinement": test.get_refinement(), "kick": test.get_walk_kick(),
         "muscle_only": true, "capacity": capacity, "condition": test.get_condition(),
         "names": names, "values": values, "impulses": impulses, "drop_at_apex": false,
     }
@@ -452,12 +453,18 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive, resize_wa
     if inherit:
         condition = test.get_condition()
     var recipe: PackedFloat64Array = record.get("recipe", PackedFloat64Array())
+    var kick: float = record.get("kick", 0.0)
     if record.is_empty() and not jumping:
         recipe = walk_recipes.get(index, PackedFloat64Array())
+        kick = walk_kicks.get(index, 0.0)
     var previous: Dictionary = profiles.get(index, {})
     var profile: Variant = record.get("values", previous.get("values"))
-    var pair := Walks.prepare(clip, recipe, record.get("refinement", -1), muscles,
-                             scale_factor, span, condition, profile, inherit)
+    # A scheduled kick has no absolute tick to preserve. If no manual
+    # impulses are recorded, allow the new run to select a stable grid.
+    var resample: bool = resize_walk and kick != 0 and record.impulses.is_empty()
+    var level: int = -1 if resample else record.get("refinement", -1)
+    var pair := Walks.prepare(clip, recipe, level, muscles,
+                             scale_factor, span, condition, profile, inherit, kick)
     if pair.is_empty():
         notice("Motion unavailable. Previous take retained.", true)
         return false
@@ -469,22 +476,32 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive, resize_wa
     # Recreate a take on independent bodies. Do not discard the open trial
     # until every recorded step through the playhead has been accepted.
     if not record.is_empty():
-        if record.tick < 0 or record.tick > b.get_steps():
+        var cursor: int = record.tick
+        if resample:
+            cursor = roundi(float(cursor) * b.get_action_steps() / test.get_action_steps())
+        if cursor < 0 or cursor > b.get_steps():
             return false
-        for tick in range(1, record.tick + 1):
+        for tick in range(1, cursor + 1):
             if not step_pair(a, b, tick, record.impulses, record.drop_at_apex, packet).is_empty():
                 return false
         if resize_walk:
+            # Resizing moves a project kick even when the stride grid is
+            # unchanged. Check the future as well as the current tick.
+            if not resample and not recipe.is_empty() and not Walks.trial(b, record.impulses):
+                return false
             # Changing duration leaves the inspector, camera and selected
             # route intact. Publish both sides only after a full replay.
             baseline = a
             test = b
-            current = record.tick
+            current = cursor
+            seconds_per_tick = b.get_dt()
+            initial_height = start_height
             pending_seek = -1
             remaining = 0
             dirty = true
             set_timeline(span)
             sync_walk_editor(true)
+            layout_stage()
             if current == test.get_steps():
                 playing = false
             play.text = "Pause" if playing else ("Replay" if current == test.get_steps() else "Play")
@@ -494,10 +511,7 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive, resize_wa
         profiles[index] = {"values": record["values"].duplicate(), "names": record.names.duplicate()}
         project_travel[index] = record.get("travel", true)
     if not jumping:
-        if recipe.is_empty():
-            walk_recipes.erase(index)
-        else:
-            walk_recipes[index] = recipe.duplicate()
+        remember_walk(index, recipe, kick)
     if not record.is_empty():
         playing = false
         play.text = "Replay" if record.tick == b.get_steps() else "Play"
@@ -534,7 +548,7 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive, resize_wa
     drop_button.disabled = not acting or guide or not jumping
     update_drop()
     var labels := test.get_labels()
-    presets = baseline.get_muscle_names()
+    presets = pair.presets
     names = profiles[index].names if profiles.has(index) else presets.duplicate()
     update_names()
     for i in range(3):
@@ -556,12 +570,24 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive, resize_wa
     prop_button.text = ("✓   " if acting else "+   ") + prop
     accent(prop_button, acting)
     rig_title.text = RIGS[index] + ("   /   " + prop if acting else "")
-    trial_view.bind_rig(baseline, index, acting)
-    reference_view.bind_rig(baseline, index, acting)
+    var binding := baseline if baseline else test
+    trial_view.bind_rig(binding, index, acting)
+    reference_view.bind_rig(binding, index, acting)
     fit_camera()
     layout_stage()
     sync_walk_editor()
     return true
+
+
+func remember_walk(index: int, recipe: PackedFloat64Array, kick: float) -> void:
+    if recipe.is_empty():
+        walk_recipes.erase(index)
+    else:
+        walk_recipes[index] = recipe.duplicate()
+    if kick == 0:
+        walk_kicks.erase(index)
+    else:
+        walk_kicks[index] = kick
 
 
 func sync_walk_editor(keep_joint := false) -> void:
@@ -600,14 +626,15 @@ func seek_stride(step_index: int) -> void:
     request_seek(mini(current / n, cycles - 1) * n + roundi(step_index * n / 120.0))
 
 
-func apply_walk(input: PackedFloat64Array, key: int) -> void:
+func apply_walk(input: PackedFloat64Array, key: int, kick: float) -> void:
     if not walk_editor.visible or movement != Movement.WALK or key < -1 or key >= 120 or input.is_empty():
         return walk_editor.rejected()
-    var recipe := PackedFloat64Array() if input == PackedFloat64Array(Projects.DEFAULT_WALK) else input
+    var plain := kick == 0 and input == PackedFloat64Array(Projects.DEFAULT_WALK)
+    var recipe := PackedFloat64Array() if plain else input
     var muscles := drive == Drive.MUSCLES
     var condition := test.get_condition() if muscles else PackedFloat64Array(Takes.DEFAULT_CONDITION)
     var pair := Walks.prepare(test.get_motion_id(), recipe, -1, muscles,
-                              capacity, cycles, condition, values, false)
+                              capacity, cycles, condition, values, false, kick)
     if pair.is_empty():
         return walk_editor.rejected()
     var a: AFBody = pair.reference
@@ -644,10 +671,7 @@ func apply_walk(input: PackedFloat64Array, key: int) -> void:
             return walk_editor.rejected()
     baseline = a
     test = b
-    if recipe.is_empty():
-        walk_recipes.erase(variant >> 1)
-    else:
-        walk_recipes[variant >> 1] = recipe.duplicate()
+    remember_walk(variant >> 1, recipe, kick)
     defaults = pair.defaults
     values = b.get_profile()
     impulses = events
@@ -662,6 +686,7 @@ func apply_walk(input: PackedFloat64Array, key: int) -> void:
     set_timeline(cycles)
     bind_monitor(true)
     sync_walk_editor(true)
+    layout_stage()
     notice("Walk applied   ·   %.3f s per stride" % (next * seconds_per_tick))
 
 
@@ -1078,10 +1103,13 @@ func compare() -> void:
 
 
 func layout_stage() -> void:
-    var stacked := comparison and (variant >> 1) in [1, 2, 3, 5]
+    var both := comparison and baseline != null
+    compare_button.disabled = baseline == null
+    compare_button.tooltip_text = "" if baseline else "Reference simulation failed on the chosen clock."
+    var stacked := both and (variant >> 1) in [1, 2, 3, 5]
     var area := Vector2(858, 543)
     var origin := Vector2(238, 136)
-    if comparison:
+    if both:
         if stacked:
             area.y = 270
             trial_view.position = origin + Vector2(0, 273)
@@ -1090,12 +1118,12 @@ func layout_stage() -> void:
             trial_view.position = origin + Vector2(430, 0)
     else:
         trial_view.position = origin
-    reference_view.visible = comparison
-    ref_tag.visible = comparison
+    reference_view.visible = both
+    ref_tag.visible = both
     test_tag.position = trial_view.position + Vector2(15, 10)
     trial_view.size = area
     reference_view.size = area
-    accent(compare_button, comparison)
+    accent(compare_button, both)
     accent(muscle_button, routed)
     dirty = true
 
@@ -1183,9 +1211,9 @@ func push(direction: int) -> void:
     if walk_editor.visible and walk_editor.changed:
         walk_editor.restore()
     var restart := current == test.get_steps()
-    var a := baseline.fork_start(1.0) if restart else baseline
+    var a := baseline.fork_start(1.0) if restart and baseline else baseline
     var b := test.fork_start(capacity) if restart else test
-    if not a or not b:
+    if (baseline and not a) or not b:
         notice("Could not prepare the next impulse.", true)
         return
     var tick := 1 if restart else current + 1
@@ -1201,7 +1229,7 @@ func push(direction: int) -> void:
         return
     if playing:
         # Let the normal fixed-rate clock consume the kick exactly once.
-        if not a.restore_checkpoint() or not b.restore_checkpoint():
+        if (a and not a.restore_checkpoint()) or not b.restore_checkpoint():
             return fatal("Cannot restore the preview before the impulse.")
     else:
         released = packet
@@ -1261,13 +1289,14 @@ static func advance_edited(body: AFBody, tick: int, events: Dictionary, drop: bo
 static func step_pair(a: AFBody, b: AFBody, tick: int, events: Dictionary,
                       drop: bool, packet: PackedFloat64Array) -> String:
     # Both previews publish the same tick or roll back to the previous pair.
-    if not a.save_checkpoint() or not b.save_checkpoint():
+    if (a and not a.save_checkpoint()) or not b.save_checkpoint():
         return "Cannot checkpoint this rig."
     var problem := "Reference step %d rejected." % tick
-    if a.advance(tick, Vector3.ZERO):
+    if not a or a.advance(tick, Vector3.ZERO):
         problem = advance_edited(b, tick, events, drop, packet)
     if not problem.is_empty():
-        a.restore_checkpoint()
+        if a:
+            a.restore_checkpoint()
         b.restore_checkpoint()
     return problem
 
@@ -1289,9 +1318,9 @@ func advance() -> bool:
 func replay(target: int) -> bool:
     if target < 0 or target > test.get_steps():
         return false
-    var a := baseline.fork_start(1.0)
+    var a := baseline.fork_start(1.0) if baseline else null
     var b := test.fork_start(capacity)
-    if not a or not b:
+    if (baseline and not a) or not b:
         notice("Cannot restore the initial state.", true)
         return false
     var packet := PackedFloat64Array()
@@ -1361,7 +1390,7 @@ func refresh() -> void:
     dirty = false
     if walk_editor.visible:
         walk_editor.follow(current, test.get_action_steps())
-    var reference := baseline.get_positions()
+    var reference := baseline.get_positions() if baseline else PackedVector3Array()
     var actual := test.get_positions()
     var route := PackedFloat64Array()
     var offset := selected * STRIDE
@@ -1392,20 +1421,34 @@ func refresh() -> void:
     var release_info := "" if released.is_empty() else " (−%.2f)" % released[0]
     mode_text.text = "%s  ·  %.1f Hz  ·  %.2f%s kg" % [
         drive_menu.text, 1 / seconds_per_tick, test.get_mass(), release_info]
-    if comparison:
+    var refinement := test.get_refinement()
+    if refinement > 0:
+        mode_text.text = "Refined %d   ·   %.1f Hz   ·   %.2f kg" % [refinement, 1 / seconds_per_tick, test.get_mass()]
+        mode_text.tooltip_text = "The solver reduced the time step for this simulation. Save a live take for exact replay."
+        mode_text.mouse_filter = Control.MOUSE_FILTER_PASS
+    else:
+        mode_text.tooltip_text = ""
+        mode_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    mode_text.add_theme_color_override("font_color", AMBER if refinement > 0 else TEAL)
+    if comparison and baseline:
         reference_view.pose(reference, distance, PackedFloat64Array())
         if not released.is_empty():
             reference_view.camera.size = trial_view.camera.size
             reference_view.camera.transform = trial_view.camera.transform
     var max_error := 0.0
-    for i in range(actual.size()):
+    for i in range(reference.size()):
         max_error = maxf(max_error, actual[i].distance_to(reference[i]))
     displacement.text = "Peak point difference   %.2f mm" % (max_error * 1000)
+    if not baseline:
+        displacement.text = "Reference unavailable at this rate"
     if preview:
         displacement.text = "Pose preview   ·   Apply to simulate"
     var data := test.get_measurements()
     if movement == Movement.WALK:
-        info.text = "Kick at tick %d" % hit_tick if hit_tick >= 0 else "No external impulse"
+        info.text = "Live kick  ·  %d" % hit_tick if hit_tick >= 0 else "No external impulse"
+        if test.get_walk_kick() != 0:
+            var scheduled := "Project kick  ·  %d" % (test.get_steps() / 4)
+            info.text = scheduled + ("   /   " + info.text if hit_tick >= 0 else "")
         if cycles > 1:
             var cycle := ceili(float(maxi(current, 1)) / test.get_action_steps())
             info.text = "Cycle %d / %d   ·   %s" % [cycle, cycles, info.text]

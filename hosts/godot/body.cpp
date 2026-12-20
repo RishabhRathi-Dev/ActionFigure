@@ -42,6 +42,7 @@ class AFBody : public RefCounted {
     af::MuscleRig muscles_;
     bool ready_{};
     std::int64_t cycles_{1};
+    double walkKick_{}; // lateral velocity increment in m/s
 
     static bool begin(LiveState& state, const motion::Asset& asset, const af::PhysicsSettings& settings,
                       const af::MuscleRig& rig) {
@@ -77,6 +78,8 @@ protected:
         ClassDB::bind_method(D_METHOD("get_drive"), &AFBody::get_drive);
         ClassDB::bind_method(D_METHOD("get_routes"), &AFBody::get_routes);
         ClassDB::bind_method(D_METHOD("set_walk_cycles", "count"), &AFBody::set_walk_cycles);
+        ClassDB::bind_method(D_METHOD("set_walk_kick", "delta_v"), &AFBody::set_walk_kick);
+        ClassDB::bind_method(D_METHOD("get_walk_kick"), &AFBody::get_walk_kick);
         ClassDB::bind_method(D_METHOD("fork_start", "capacity"), &AFBody::fork_start);
         ClassDB::bind_method(D_METHOD("restart"), &AFBody::restart);
         ClassDB::bind_method(D_METHOD("drop_prop"), &AFBody::drop_prop);
@@ -135,6 +138,7 @@ public:
         settings_ = settings;
         saved_.reset();
         cycles_ = 1;
+        walkKick_ = 0;
         ready_ = true;
         return true;
     }
@@ -147,6 +151,15 @@ public:
         cycles_ = count;
         return true;
     }
+
+    // Like the horizon, the project kick is fixed once a checkpoint exists.
+    bool set_walk_kick(double delta_v) {
+        if (!ready_ || settings_.movement != af::Movement::walk || get_tick() != 0 ||
+            saved_ || !(delta_v >= -.3 && delta_v <= .3)) return false;
+        walkKick_ = delta_v;
+        return true;
+    }
+    double get_walk_kick() const { return walkKick_; }
 
     bool restart() { return apply(muscles_); }
 
@@ -163,6 +176,7 @@ public:
         branch->motion_ = motion_;
         branch->settings_ = settings;
         branch->cycles_ = cycles_;
+        branch->walkKick_ = walkKick_;
         if (!branch->apply(muscles_)) return {};
         branch->ready_ = true;
         return branch;
@@ -404,6 +418,7 @@ public:
         branch->settings_ = settings_;
         branch->muscles_ = muscles_;
         branch->cycles_ = cycles_;
+        branch->walkKick_ = walkKick_;
         branch->live_ = *saved_;
         branch->ready_ = true;
         return branch;
@@ -426,7 +441,11 @@ public:
         }
         if (live_.body.model().prop == af::Prop::none) target.prop = {};
         // Godot is Y up. The solver uses Z up and positive Y to the left.
-        const af::Vec3 kick{impulse.x, -impulse.z, impulse.y};
+        af::Vec3 kick{impulse.x, -impulse.z, impulse.y};
+        // Keep the portable input in double precision. The native preview
+        // applies one chest impulse at a quarter of the entire walk.
+        if (walkKick_ != 0 && tick == get_steps() / 4)
+            kick.y += get_mass() * walkKick_;
         const auto before = live_.body.state().velocity;
         if (!live_.body.advance(static_cast<std::uint64_t>(tick), target, kick)) return false;
 

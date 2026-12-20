@@ -1,7 +1,7 @@
 extends "res://kit.gd"
 
 # The panel owns a draft. Only the Studio can replace a running take.
-signal submitted(recipe: PackedFloat64Array, step: int)
+signal submitted(recipe: PackedFloat64Array, step: int, kick: float)
 signal seek_requested(step: int)
 signal previewed(points: PackedVector3Array)
 signal closed
@@ -17,6 +17,10 @@ var compiler := AFWalkCompiler.new()
 var id := 0
 var recipe := PackedFloat64Array()
 var draft := PackedFloat64Array()
+var kick := 0.0
+var draft_kick := 0.0
+var kick_control: SpinBox
+var kick_detail: Label
 var angles := PackedFloat64Array()
 var labels := PackedStringArray()
 var pose_controls: Array[Control] = []
@@ -80,10 +84,15 @@ func _ready() -> void:
         pose_controls.append(get_child(i))
     first = get_child_count()
     for i in range(HEADER):
-        var y := 128 + i * 61
+        var y := 124 + i * 52
         label(FIELDS[i], 22, y, 142, 15, MUTED)
         boxes.append(number(165, y - 3, 154, Projects.MIN_WALK[i], Projects.MAX_WALK[i],
                             0.001, UNITS[i], input_setting.bind(i)))
+    label("Lateral kick", 22, 540, 142, 15, MUTED)
+    kick_control = number(165, 537, 154, -Takes.MAX_KICK_MPS, Takes.MAX_KICK_MPS, 0.001, "m/s", change_kick)
+    kick_control.tooltip_text = "Positive is left. Applied once to the edited chest at 25% of the whole walk."
+    kick_detail = label("", 22, 576, 190, 13, MUTED)
+    button("Clear kick", 215, 574, 104, 31, clear_kick)
     button("Restore walk settings", 22, 643, 297, 36, reset_settings)
     label("Restores controls and keeps pose keys.", 22, 608, 297, 13, MUTED)
     for i in range(first, get_child_count()):
@@ -103,6 +112,7 @@ func finish() -> void:
 
 func bind(body: AFBody, tick: int, keep_joint := false) -> void:
     id = body.get_motion_id()
+    kick = body.get_walk_kick()
     recipe = body.get_walk_recipe()
     if recipe.is_empty():
         recipe = PackedFloat64Array(Projects.DEFAULT_WALK)
@@ -162,6 +172,8 @@ func key_offset() -> int:
 func restore() -> void:
     changed = false
     pending = false
+    draft_kick = kick
+    kick_control.set_value_no_signal(kick)
     draft = recipe.duplicate()
     joint.select(channel)
     key_step.set_value_no_signal(step)
@@ -240,23 +252,36 @@ func change_angle(value: float, axis: int) -> void:
 
 func change_setting(value: float, index: int) -> void:
     draft[index] = value
-    changed = draft != recipe
+    update_settings()
+
+
+func change_kick(value: float) -> void:
+    draft_kick = roundf(value * 1000.0) / 1000.0
+    update_settings()
+
+
+func update_settings() -> void:
+    changed = draft != recipe or draft_kick != kick
     if changed:
         previewed.emit(PackedVector3Array())
     update_buttons()
+
+
+func clear_kick() -> void:
+    kick_control.set_value_no_signal(0.0)
+    change_kick(0.0)
 
 
 func reset_settings() -> void:
     for i in range(HEADER):
         draft[i] = Projects.DEFAULT_WALK[i]
         boxes[i + 3].set_value_no_signal(draft[i])
-    changed = draft != recipe
-    if changed:
-        previewed.emit(PackedVector3Array())
-    update_buttons()
+    clear_kick()
 
 
 func update_buttons() -> void:
+    kick_detail.text = "At 25%   ·   Positive is left" if draft_kick == 0 else "At 25%%   ·   %s m/s" % compiler.format_number(draft_kick)
+    kick_control.tooltip_text = "Kick at 25%%  ·  %s m/s  ·  Positive moves left" % compiler.format_number(draft_kick)
     var saved := key_offset() >= 0
     var full := not saved and selected_key.item_count > Takes.MAX_KEYS
     remove.disabled = changed or not saved
@@ -280,6 +305,8 @@ func update_buttons() -> void:
 
 
 func submit() -> void:
+    if timing and kick_control.get_line_edit().has_focus():
+        kick_control.apply()
     for box in boxes:
         if box.visible and box.get_line_edit().has_focus():
             box.apply()
@@ -288,7 +315,7 @@ func submit() -> void:
     if not timing and not changed and key_offset() < 0:
         change_angle(angles[0], 0)
     pending = true
-    submitted.emit(draft.duplicate(), -1 if timing else step)
+    submitted.emit(draft.duplicate(), -1 if timing else step, draft_kick)
 
 
 func delete_key() -> void:
@@ -298,7 +325,7 @@ func delete_key() -> void:
     var reduced := recipe.slice(0, index)
     reduced.append_array(recipe.slice(index + WIDTH))
     pending = true
-    submitted.emit(reduced, step)
+    submitted.emit(reduced, step, kick)
 
 
 func rejected() -> void:

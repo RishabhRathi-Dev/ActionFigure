@@ -23,19 +23,10 @@ static func generate(source: AFBody, joint: int, events: Dictionary, drop: bool)
         if not t is int or t < 1 or t > steps or not events[t] is Vector3 or not events[t].is_finite():
             return ""
     # Never seek the playhead or consume a checkpoint to compute the trace.
-    var body := AFBody.new()
-    var bytes := source.get_motion_bytes()
-    if not source.matches_motion(bytes) or not body.load_motion(id, bytes, false, true, source.get_drive()[1]):
+    if id < 24 and steps > Takes.MAX_CYCLES * source.get_action_steps():
         return ""
-    if id < 24 and steps != body.get_steps():
-        var cycles := roundi(float(steps) / body.get_action_steps())
-        if cycles > Takes.MAX_CYCLES or not body.set_walk_cycles(cycles):
-            return ""
-    if steps != body.get_steps() or joint < 1 or joint >= body.get_positions().size():
-        return ""
-    if not body.set_condition(int(condition[0]), int(condition[1]), condition[2], condition[3]):
-        return ""
-    if not body.set_profile(source.get_profile()):
+    var body := source.fork_start(source.get_drive()[1])
+    if not body or steps != body.get_steps() or joint < 1 or joint >= body.get_positions().size():
         return ""
 
     var header := HEADER

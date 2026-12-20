@@ -137,8 +137,28 @@ static func verify(s, root: String) -> bool:
             if not check.call(s):
                 push_error("%s failed %s" % [name, check.get_method()])
                 return false
+    # On the slow crocodile's third stride the default comparison rig
+    # fails before the edited one. Keep the accepted 2,880-tick clock.
+    var slow := Projects.read(root.path_join("KeyedWalks/crocodile.af.json"))
+    if slow.has("error"):
+        return false
+    slow.recipe[0] = 0.465
+    slow.recipe[6] = 2
+    slow.cycles = 3
+    slow.kick = -0.005000000000000003
+    if not s.import_project(slow) or s.test.get_steps() != 2880 or not s.replay(2880):
+        return false
+    s.refresh()
+    if not s.baseline and (s.reference_view.visible or not s.compare_button.disabled):
+        return false
+    var state: PackedFloat64Array = s.test.get_history()
+    var saved := Takes.decode(Takes.encode(slow.id, 2880, s.test, s.names, {}, false))
+    if saved.is_empty() or not s.select_rig(4, saved) or s.test.get_history() != state:
+        return false
+    s.change_cycles(0)
     s.profiles.clear()
     s.walk_recipes.clear()
+    s.walk_kicks.clear()
     s.project_travel.clear()
     if not s.select_rig(1, {}, s.Drive.MUSCLES):
         return false

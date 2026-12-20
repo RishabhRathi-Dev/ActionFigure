@@ -16,7 +16,7 @@ static func verify(studio) -> bool:
                 push_error("Project round trip failed on motion %d, muscles=%s" % [id, muscle_only])
                 return false
             cases += 1
-    if not _recipe_precision() or not _custom_codecs():
+    if not _recipe_precision() or not _custom_codecs() or not _kick_codecs():
         push_error("Custom walk codecs")
         return false
     if not _files(studio) or not _rejections(studio):
@@ -188,6 +188,57 @@ static func _custom_codecs() -> bool:
         if not Takes.decode('{"recipe_f64le":"",' + text.substr(1)).is_empty():
             return false
     return true
+
+
+# A kick alone selects the portable clock. Store it separately from a
+# simultaneous live impulse so resizing a walk can reschedule the kick.
+static func _kick_codecs() -> bool:
+    var source := ('{"version":1,"species":0,"acting":true,"travel":true,"speed":1,'
+            + '"stride":1,"action":1,"lift":1,"keys":[],"physics":{"movement":%d,'
+            + '"friction":0.8,"strength":1,"load":1,"assisted":true,"kick":%s}}')
+    var plain := Projects.decode(source % [0, "0"])
+    if plain.has("error") or plain.has("recipe") or plain.get("kick", 0.0) != 0:
+        return false
+    for invalid in ["0.30000000000000004", "-0.30000000000000004", "true", "null", '"0.1"']:
+        if not Projects.decode(source % [0, invalid]).has("error"):
+            return false
+    for movement in [1, 2]:
+        if not Projects.decode(source % [movement, "0.01"]).has("error"):
+            return false
+    var expected := PackedFloat64Array(Projects.DEFAULT_WALK)
+    var bytes := AFWalkCompiler.new().compile_walk(plain.id, expected, 0)
+    var body := AFBody.new()
+    if not body.load_motion(plain.id, bytes, true) or not body.set_profile(plain["values"]):
+        return false
+    var tick := body.get_steps() >> 2
+    var events := {tick: Vector3(0, 0, -0.25)}
+    var take := {}
+    for sample in [["0.3", "333333333333d33f"], ["-0.3", "333333333333d3bf"],
+                   ["0.0123456789012345", "bf9105f9b048893f"]]:
+        var parsed := Projects.decode(source % [0, sample[0]])
+        if parsed.get("recipe") != expected or not body.set_walk_kick(parsed.kick):
+            return false
+        var result := Projects.decode(Projects.encode(body, plain.names, {}, false))
+        if result.get("recipe") != expected or result.get("kick") != parsed.kick:
+            return false
+        var text := Takes.encode(plain.id, tick, body, plain.names, events, false)
+        var saved := Takes.decode(text)
+        if saved.get("kick") != parsed.kick or saved.impulses != events or saved.recipe != expected:
+            return false
+        take = JSON.parse_string(text)
+        if take.version != Takes.KICK_VERSION or take.kick_f64le != sample[1]:
+            return false
+    take.version = Takes.RECIPE_VERSION
+    if not Takes.decode(JSON.stringify(take, "", true, true)).is_empty():
+        return false
+    take.version = Takes.KICK_VERSION
+    for bad in [null, 0.05, "", "0".repeat(15), "z".repeat(16), "0".repeat(16),
+                "343333333333d33f", "343333333333d3bf", "000000000000f87f", "000000000000f07f"]:
+        take.kick_f64le = bad
+        if not Takes.decode(JSON.stringify(take, "", true, true)).is_empty():
+            return false
+    take.erase("kick_f64le")
+    return Takes.decode(JSON.stringify(take, "", true, true)).is_empty()
 
 
 static func _files(s) -> bool:

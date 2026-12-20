@@ -54,7 +54,7 @@ static func _keys(s, pane) -> bool:
     var bad: PackedFloat64Array = pane.recipe.duplicate()
     bad[-1] = NAN
     body = s.test
-    s.apply_walk(bad, 40)
+    s.apply_walk(bad, 40, pane.kick)
     if s.test != body or pane.pending:
         return false
     pane.restore()
@@ -147,6 +147,105 @@ static func _retime(s, pane) -> bool:
     return s.test.get_walk_recipe().is_empty() and pane.selected_key.item_count == 1
 
 
+# Check the schedule against a manual chest push at the same tick.
+# The manual Vector3 is float precision. Integrated quantities and
+# the portable velocity increment are kept at double precision.
+static func _kick(s, pane, id: int) -> bool:
+    var dv := -0.015 if id % 2 else 0.015
+    pane.show_timing(true)
+    pane.change_setting(0.9375412345123456, 0)
+    pane.change_kick(0.1)
+    pane.clear_kick()
+    if pane.draft_kick != 0 or pane.draft[0] != 0.9375412345123456:
+        return false
+    pane.restore()
+    pane.kick_control.value = dv
+    pane.submit()
+    if pane.changed or s.test.get_walk_kick() != dv or s.baseline.get_walk_kick() != 0:
+        return false
+    if s.test.get_walk_recipe() != PackedFloat64Array(Projects.DEFAULT_WALK):
+        return false
+    var data := Projects.decode(Projects.encode(s.test, s.names, {}, false))
+    if data.get("kick") != dv or not s.import_project(data):
+        return false
+    s.toggle_prop()
+    s.toggle_prop()
+    if s.variant != id or s.test.get_walk_kick() != dv:
+        return false
+    # A portable kick moves to a quarter of the whole run. Once only.
+    s.change_cycles(1)
+    var body: AFBody = s.test
+    var end := body.get_steps()
+    var tick := end / 4
+    var manual := body.fork_start(s.capacity)
+    if s.cycles != 2 or body.get_walk_kick() != dv or not manual or not manual.set_walk_kick(0):
+        return false
+    if manual.set_walk_kick(0.3001) or manual.set_walk_kick(NAN):
+        return false
+    var push := Vector3(0, 0, -dv * body.get_mass())
+    for t in range(1, end + 1):
+        if not s.advance() or not manual.advance(t, push if t == tick else Vector3.ZERO):
+            return false
+        var m := body.get_measurements()
+        if absf(m[6]) > 1e-8 or absf(m[7]) > 1e-10 or m[2] != 0 or m[10] != 0:
+            return false
+        if t == tick:
+            if m[13] == 0 or body.set_walk_kick(0):
+                return false
+            if absf(m[13] - manual.get_measurements()[13]) > 0.000001 * body.get_mass():
+                return false
+            if body.get_positions()[2].distance_to(manual.get_positions()[2]) > 0.00001:
+                return false
+        elif m[13] != 0:
+            return false
+    var history := body.get_history()
+    s.impulses[tick] = -0.25 * push
+    if not s.replay(tick):
+        return false
+    var combined: float = s.test.get_measurements()[13]
+    if not s.replay(end) or s.test.get_history() == history:
+        return false
+    var kicked: PackedFloat64Array = s.test.get_history()
+    var take := Takes.decode(Takes.encode(body.get_motion_id(), end, s.test, s.names, s.impulses, false))
+    if take.get("kick") != dv or not s.select_rig(id, take) or s.test.get_history() != kicked:
+        return false
+    var trace := preload("res://trace.gd").generate(s.test, 2, s.impulses, false)
+    if trace.count("\n") != end + 1 or not is_equal_approx(float(trace.get_slice("\n", tick).get_slice(",", 10)), combined):
+        return false
+    s.clear_push()
+    if s.test.get_history() != history or s.test.get_walk_kick() != dv:
+        return false
+    s.change_cycles(0)
+    pane.reset_settings()
+    pane.submit()
+    if id in [2, 3]:
+        # At this drive strength the two dinosaur variants can run one
+        # stride with a large push, but fail late on the five-stride grid.
+        pane.kick_control.value = 0.3
+        pane.submit()
+        if pane.changed or not s.replay(0):
+            return false
+        var previous: AFBody = s.test
+        s.impulses[3] = Vector3(0, 0, 0.00001)
+        s.change_cycles(4)
+        if s.cycles != 1 or s.test != previous or s.current != 0:
+            return false
+        s.clear_push()
+        if not s.replay(previous.get_action_steps() / 2):
+            return false
+        s.change_cycles(4)
+        s.refresh()
+        if s.cycles != 5 or s.current != s.test.get_action_steps() / 2 or s.seconds_per_tick != s.test.get_dt():
+            return false
+        if s.test.get_refinement() < 1 or not s.mode_text.text.begins_with("Refined") or not s.replay(s.test.get_steps()):
+            return false
+        s.change_cycles(0)
+        pane.reset_settings()
+        pane.submit()
+    pane.show_timing(false)
+    return s.test.get_walk_kick() == 0 and s.test.get_walk_recipe().is_empty()
+
+
 static func verify(s) -> bool:
     var pane = s.walk_editor
     for id in range(12):
@@ -160,6 +259,9 @@ static func verify(s) -> bool:
                 push_error("Walk editor %s failed on variant %d at tick %d, %s" %
                            [check.get_method(), id, s.current, pane.status.text])
                 return false
+        if not _kick(s, pane, id):
+            push_error("Walk kick failed on variant %d at tick %d" % [id, s.current])
+            return false
         pane.finish()
         if pane.visible or not s.pose_preview.is_empty():
             return false
@@ -171,4 +273,5 @@ static func verify(s) -> bool:
     if not s.select_rig(1):
         return false
     print("AF_WALK_EDITOR_OK variants=12")
+    print("AF_WALK_KICK_OK variants=12")
     return true
