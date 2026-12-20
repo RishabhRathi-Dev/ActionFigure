@@ -14,9 +14,9 @@ const PAGES := [
     ]],
     ["Choose an editor", "Where to work", [
         ["Live physics in Godot", "Play a rig here, push it during playback or drop a prop. Use [b]Save take[/b] for a replay with those events. Open a baked GLB instead to review finished animation."],
-        ["Pose and compare in Web Studio", "Open [b]ActionFigure.html[/b] in Chrome or Edge. Under [b]Video to rig[/b], choose [b]Walk cycle[/b], track, test physics and apply. Save the project for live playback here."],
-        ["Play a full video capture", "For jumps and one-off actions choose [b]Full video[/b] in Studio. Track movement, check the jump marks and choose [b]Test physics → Play recording → Export GLB[/b]. Open the baked GLB here. Try [b]fixtures/video/Jump.glb[/b]. The last pose holds until you replay."],
-        ["Inspect in Windows Lab", "Run [b]ActionFigure Lab.exe[/b]. Use [b]Ctrl+O[/b] to open the same project, compare the physical result with its target and export a contact trace."],
+        ["Turn video into a live walk", "Open [b]ActionFigure.html[/b] in Chrome or Edge. Choose [b]Video to rig → Walk cycle[/b]. Trim one stride, then choose [b]Track movement → Test physics → Apply & play[/b]. Save the [b].af.json[/b] and use [b]Project → Open project[/b] here."],
+        ["Record jumps and landings", "In Studio choose [b]Video to rig → Full video · play once[/b]. Track movement, check each jump and use [b]Mark apex here[/b] at a missed high point. Choose [b]Test physics → Play recording → Export GLB[/b]. See [b]Baked playback[/b] to watch it here."],
+        ["Run the recording again", "Choose [b]Save motion[/b] in Studio. Open the [b].afmotion.json[/b] in Studio or press [b]Ctrl+O[/b] in Windows Lab. Seek to a jump mark and step through the landing to compare the target with the physical result."],
         ["Bake an Action in Blender", "In the ActionFigure add-on, select [b]actionfigure-physics.exe[/b] from Tools, then choose [b]Open Project[/b]. Bake a separate Action to continue editing in Blender."],
     ]],
     ["Walk keys & timing", "Change a walk", [
@@ -61,7 +61,9 @@ const PAGES := [
         ["Bake from the live editor", "Choose [b]Project → Export baked GLB[/b]. This solves the portable project offline. Save the [b].af.json[/b] as well if you want to edit settings later."],
         ["Pick a travel mode", "Before export, check [b]Project → Export root motion[/b] for forward travel. Uncheck it to subtract planned forward travel. Physical drift remains."],
         ["Open the clip", "Choose [b]Project → Open baked GLB[/b] for an ActionFigure export. Custom rigs keep their added bones, grip and proportions. Open their [b].af.json[/b] project for live physics. A [b]Live unavailable[/b] preview plays a bake while keeping your previous take intact."],
+        ["Review a video jump", "Try [b]fixtures/video/Jump.glb[/b]. [b]VIDEO · PLAY ONCE[/b] holds the final pose. Choose [b]Replay[/b] to start again. Studio supports up to 24 hours. Samples can be closer together near jumps, so follow the clock as you step."],
         ["Inspect and return", "Press [b]Space[/b] to play or pause. Step with [b]←[/b] and [b]→[/b], or use [b]Home[/b] and [b]End[/b]. Press [b]F[/b] to fit. Choose [b]Back to live[/b] or press [b]Esc[/b] in the viewer to return."],
+        ["Change a landing", "Baked playback follows the exported poses. To correct a jump, return to the video in Studio, adjust its marks and run [b]Test physics[/b] again. Use a smaller kick if the rig loses its footing."],
     ]],
     ["Shortcuts & fixes", "Controls and common fixes", [
         ["Move around", "[b]1–6[/b] select a rig. [b]P[/b] switches the prop. Drag to orbit, scroll to zoom and press [b]F[/b] to fit. [b]Space[/b] toggles playback, [b]←[/b] and [b]→[/b] step, and [b]Home[/b] returns to the start."],

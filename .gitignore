@@ -1,4 +1,5 @@
 /build/
+/dist/pages/
 /out/
 /node_modules/
 /.vs/

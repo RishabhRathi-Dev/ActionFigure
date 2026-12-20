@@ -55,7 +55,8 @@ def navigate(manager):
                   "Save Project As", "Refresh Drive", "Side impulse", "slow-crocodile-fish.af.json",
                   "actionfigure-physics.exe", "actionfigure-worker.exe", "ActionFigure Studio (.glb)",
                   "Godot", "Web Studio", "Windows Lab", "Create Rig", "Edit Segment", "Add Child",
-                  "Resume Selected Rig"):
+                  "Resume Selected Rig", "Walk cycle", "Full video", "Mark apex here", "Play recording",
+                  "Export GLB", ".afmotion.json", "fixtures/video/Jump.glb", "24 hours", "12 fps"):
         require(label in " ".join(content), f"Missing help for {label}")
 
 

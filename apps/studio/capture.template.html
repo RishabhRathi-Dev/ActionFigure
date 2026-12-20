@@ -1,5 +1,8 @@
 <dialog id="capture" aria-labelledby="captureTitle">
-  <h2 id="captureTitle">Video to rig <small id="captureTarget"></small><button id="captureClose" title="Close video capture" data-i="close"></button></h2>
+  <h2 id="captureTitle">Video to rig <small id="captureTarget"></small>
+    <button id="captureHelp" data-i="help" title="Video help (F1)" aria-label="Video help" aria-haspopup="dialog" aria-controls="guide"></button>
+    <button id="captureClose" title="Close video capture" data-i="close"></button>
+  </h2>
   <div class="captureBody">
     <section class="captureEditor">
       <div class="captureActions">
@@ -62,7 +65,7 @@
     </section>
   </div>
   <div id="captureSamples" aria-label="Tracked samples"></div>
-  <div class="captureFooter"><div id="captureStatus" role="status" aria-live="polite">Video poses become editable keys in one walk cycle.</div>
+  <div class="captureFooter"><div id="captureStatus" role="status" aria-live="polite">Choose a video to track its movement.</div>
     <button id="captureStop" hidden>Stop</button>
     <button id="captureSolve" class="secondary" disabled>Test physics</button>
     <button id="captureApply" class="primary" disabled>Apply &amp; play</button>
@@ -70,7 +73,10 @@
 </dialog>
 
 <dialog id="recording" aria-labelledby="recordingTitle">
-  <h2><span id="recordingTitle">Recording</span><small>Play once</small><button id="recordingClose" title="Close recording" data-i="close"></button></h2>
+  <h2><span id="recordingTitle">Recording</span><small>Play once</small>
+    <button id="recordingHelp" data-i="help" title="Recording help (F1)" aria-label="Recording help" aria-haspopup="dialog" aria-controls="guide"></button>
+    <button id="recordingClose" title="Close recording" data-i="close"></button>
+  </h2>
   <div class="recordingStage">
     <canvas id="recordingCanvas" aria-label="Physics recording. Drag to orbit and scroll to zoom."></canvas>
     <svg id="recordingGhost" hidden aria-hidden="true"><path/><path/><path/></svg>

@@ -35,10 +35,23 @@ try {
       console.error(m.text().slice(0, 300));
     }
   });
-  page.on('request', (r) => {
-    if (/^https?:/i.test(r.url())) errors.push(r.url());
+  const port = process.env.AF_TEST_PAGES_PORT;
+  const url = port
+    ? `http://127.0.0.1:${Number(port)}/ActionFigure/`
+    : pathToFileURL(resolve(process.argv[3] ?? '.', 'ActionFigure.html')).href;
+  // Only the initial Pages navigation may use HTTP. In particular, no
+  // tracking inputs, model weights or WASM may travel over the network.
+  let initial = true;
+  await page.context().route(/^https?:/i, (route) => {
+    const request = route.request();
+    if (initial && request.isNavigationRequest() && request.method() === 'GET' && request.url() === url) {
+      initial = false;
+      return route.continue();
+    }
+    errors.push(request.url());
+    return route.abort();
   });
-  await page.goto(pathToFileURL(resolve(process.argv[3] ?? '.', 'ActionFigure.html')).href);
+  await page.goto(url);
   const $ = (id) => page.locator('#' + id);
   const click = (id) => $(id).click();
   const status = () => $('captureStatus').textContent();
@@ -115,12 +128,26 @@ try {
     console.log(await status());
     assert.notEqual(await $('captureStatus').getAttribute('data-state'), 'error', await status());
   }
+  async function checkGuide(title, parent) {
+    await $('guide').waitFor();
+    assert.equal(await $('guideStatus').textContent(), title);
+    assert.ok(await $('guideGo').isHidden());
+    await page.keyboard.press('Escape');
+    await $('guide').waitFor({ state: 'hidden' });
+    assert.ok(await $(parent).isVisible());
+  }
   async function mark(x, y) {
     const box = await $('captureCanvas').boundingBox();
     return [box.x + (x / 640) * box.width, box.y + (y / 360) * box.height];
   }
   try {
     await $('rig5').waitFor({ timeout: 30000 });
+    if (port) {
+      await click('help');
+      await $('guideSearch').fill('video to rig');
+      assert.equal(await $('guideStatus').textContent(), 'Video to rig');
+      await page.keyboard.press('Escape');
+    }
     // The full-video path keeps both endpoints, transports a marked
     // flight through the real physics worker and stops at the final pose.
     await click('videoCapture');
@@ -131,6 +158,9 @@ try {
     const name = extended ? 'LongJump.webm' : 'Jump.webm';
     const jump = resolve(process.argv[3] ?? '.', 'fixtures/video', name);
     await load({ name, mimeType: 'video/webm', buffer: await readFile(jump) });
+    await click('captureHelp');
+    await checkGuide('Video to rig', 'capture');
+    assert.equal(await $('captureFileName').textContent(), name);
     await run('captureTrack');
     assert.equal(await page.locator('#captureMarks span').count(), 1);
     await page.locator('#captureMarks button').first().click();
@@ -149,6 +179,10 @@ try {
     await page.waitForFunction(() =>
       document.querySelector('#recordingStats').textContent.includes('Airborne'),
     );
+    const apexFrame = await $('recordingScrub').inputValue();
+    await page.keyboard.press('F1');
+    await checkGuide('Recording playback', 'recording');
+    assert.equal(await $('recordingScrub').inputValue(), apexFrame);
     await page.screenshot({ path: 'build/screens/jump-air.png' });
     const stem = extended ? 'build/Extended' : 'build/Jump';
     const motion = JSON.parse(await save('recordingSave', stem + '.afmotion.json'));

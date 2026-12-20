@@ -85,6 +85,7 @@ export function createPlayer(el, bytes, download, pauseEditor) {
   let last = -1;
   function draw(now) {
     if (!sequence || !dialog.open) return;
+    if (playing && el('guide').open) play(false);
     const { count, rig, peaks } = sequence;
     const end = count - 1;
     if (playing) {

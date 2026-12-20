@@ -1,7 +1,7 @@
 # Catch a falling bar
 
 The native `actionfigure-catch` command runs the two-palm experiment from
-[chapter 43.3](../../docs/physics-animation/43-own-solver.md). Run these
+chapter 43.3 of `docs/physics-animation/43-own-solver.md` in the source checkout. Run these
 examples from the directory containing the executable.
 
 ```powershell

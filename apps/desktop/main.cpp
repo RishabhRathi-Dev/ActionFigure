@@ -1825,7 +1825,7 @@ bool checkHelp(const fs::path& folder, const CLSID& png) {
                 std::fprintf(stderr, "Help topic %d failed at width %d\n", topic + 1, width);
                 return false;
             }
-            const auto row = ui.hit({x + 48, 177 + 45.f * topic});
+            const auto row = ui.hit({x + 48, 177 + 41.f * topic});
             if (row.action != Action::helpTopic || row.index != topic) return false;
             if (!folder.empty() && width == 1280 &&
                 bitmap.Save((folder / "editor" / std::format(L"help-{:02}.png", topic + 1)).c_str(),

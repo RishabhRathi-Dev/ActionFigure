@@ -176,8 +176,8 @@ if ($LASTEXITCODE -ne 0 -or $rows.Count -ne 361 -or
 if ($LASTEXITCODE -ne 0 -or @(Get-ChildItem -LiteralPath "$folder/native-views" -File -Filter '*.png').Count -ne 36) {
     throw 'Physics Lab rendering check failed'
 }
-if (@(Get-ChildItem -LiteralPath "$folder/native-views/editor" -File -Filter 'help-*.png').Count -ne 11) {
-    throw 'Physics Lab Help did not render all 11 topics'
+if (@(Get-ChildItem -LiteralPath "$folder/native-views/editor" -File -Filter 'help-*.png').Count -ne 12) {
+    throw 'Physics Lab Help did not render all 12 topics'
 }
 Push-Location -LiteralPath $root
 try {

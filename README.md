@@ -2,7 +2,7 @@
 
 ## Find the right workflow
 
-Each editor includes an offline **Help** section. For a first exercise, play the human walk, add the sword and compare the motion. Then try **Kick recovery** with the crocodile and fish.
+Each editor includes **Help**. For a first exercise, play the human walk, add the sword and compare the motion. Then try **Kick recovery** with the crocodile and fish. To try video capture immediately, open [Studio](ActionFigure.html) in Chrome or Edge, choose **Open** and select [Jump.afmotion.json](fixtures/video/Jump.afmotion.json). Use **F1** in the player for the landing checklist.
 
 | I want to… | Open | Find help |
 | --- | --- | --- |
@@ -12,7 +12,16 @@ Each editor includes an offline **Help** section. For a first exercise, play the
 | Inspect contact forces, test a kick or export a trace | [Windows Physics Lab](apps/desktop/README.md) | **Help** or **F1**. Use the arrow keys to change topics. |
 | Bake a project into an Action or use a GLB in a scene | [Blender add-on](hosts/blender/README.md) | In the 3D Viewport press **N**, then open **ActionFigure → Help**. |
 
-To keep editing across applications, save a physical project as `.af.json`. Use a `.glb` for baked playback. Keep a separate Godot `.aftake.json` for live events such as releasing a prop. Press **Esc** to close the guide in Godot, Studio or Lab.
+### Which file should I save?
+
+| What to keep | Save | Open it in |
+| --- | --- | --- |
+| Editable rig, keys, muscles and physics settings | **Save** a physical project as `.af.json` | Studio, Lab, Godot or Blender. Keep a separate Studio copy for reviews and protected poses. |
+| A full video performance to simulate again | **Save motion** as `.afmotion.json` in the recording player | Studio or Windows Lab. Keep the original video to correct tracking or jump marks. |
+| A finished animation | **Export GLB** from the player showing the desired result | Godot’s **Open baked GLB** or Blender’s ActionFigure add-on. |
+| Live impulses, release and playhead | Godot’s **Save take** as `.aftake.json` | The matching Godot player. |
+
+Press **Esc** to close Help in Godot, Studio or Lab. In Studio, **Help** or **F1** inside Video to rig and the recording player opens the relevant guide. Closing the guide keeps your footage and position.
 
 **Command-line tools.** In the extracted `Tools` folder open PowerShell and run `./actionfigure-physics.exe --help` for examples. Try `./actionfigure-physics.exe human leap --prop > leap.csv` to save a sword leap. Every tool accepts `--help`, including [the streaming worker](adapters/worker/README.md).
 
@@ -70,7 +79,7 @@ Each design keeps the movement base's support chains, gait and prop type. A desi
 
 **Try a timed pull.** With Human selected, open `Profiles/human.af.json`. Compare the original and edited sides. The right elbow muscle activates at 18% and releases at 55% of the clip. Adjust excitation, switch a segment attachment or add a guide point. Save the profile under a new name. Each character has a matching example. **Open profile** imports only the muscle array for the selected skeleton, so keep any full Studio project separately.
 
-**Open [ActionFigure.html](ActionFigure.html) in Chrome or Edge** for the offline WebAssembly editor, pose keys, comparison, physics playback and GLB export. Both `index.html` and `apps/studio/index.html` open this editor from the checkout. On GitHub download the HTML first. It needs WebGL 2. The browser runs the C++20 solver in a worker. Godot uses the same body sessions with bundled or edited targets.
+**Open [ActionFigure.html](ActionFigure.html) in Chrome or Edge** for the WebAssembly editor, pose keys, comparison, physics playback and GLB export. Both `index.html` and `apps/studio/index.html` open this editor from the checkout. In the GitHub file browser, download the HTML first. Studio needs WebGL 2. The browser runs the C++20 solver in a worker. Godot uses the same body sessions with bundled or edited targets. For static hosting, see the [GitHub Pages guide](docs/github-pages.md).
 
 **Windows Physics Lab** is also available as `ActionFigure Lab.exe` or `build/native/Release/actionfigure-lab.exe` in a Release checkout. [Lab](apps/desktop/README.md) compares physical motion to the target, lets you change the load or kick and exports a contact trace.
 
@@ -122,7 +131,7 @@ Use **←** and **→** to step, **Home** for the beginning, **K** to key a sele
 
 Open **Custom muscles** in Godot or **Muscles** in Studio, then choose **Load anatomy**. Lab and Blender offer the same presets. This replaces the custom routes on the selected rig. Save existing edits first. Scrub through the middle of the cycle to see the left knee pull at 1% excitation. It starts at 18% and releases at 55%. Try **Estimate**, halve the fibre stress, apply the result and compare the live tension. The custom drive can reduce tension to keep acceleration within its limit.
 
-**What the estimate means.** Each rig has 13–16 editable groups. The source mass is a share of an existing point mass. For each pair we average the fibre length inferred from the two unloaded paths. Each side keeps its own fitted slack. The force estimate multiplies fibre area by stress and the cosine of the pennation angle. The model uses 1,060 kg/m³ and starts at 300 kPa following the [line-of-action model in How to Build a Dinosaur](https://www.cambridge.org/core/journals/paleobiology/article/how-to-build-a-dinosaur-musculoskeletal-modeling-and-simulation-of-locomotor-biomechanics-in-extinct-animals/CE84BB804E697DF47C0A3A367CC16B22). The mass fractions, angles and fibre ratios are illustrative inputs in [anatomy.cpp](core/model/src/anatomy.cpp). These estimates are independent of the chosen motion, prop and live pose.
+**What the estimate means.** Each rig has 13–16 editable groups. The source mass is a share of an existing point mass. For each pair we average the fibre length inferred from the two unloaded paths. Each side keeps its own fitted slack. The force estimate multiplies fibre area by stress and the cosine of the pennation angle. The model uses 1,060 kg/m³ and starts at 300 kPa following the [line-of-action model in How to Build a Dinosaur](https://www.cambridge.org/core/journals/paleobiology/article/how-to-build-a-dinosaur-musculoskeletal-modeling-and-simulation-of-locomotor-biomechanics-in-extinct-animals/CE84BB804E697DF47C0A3A367CC16B22). The mass fractions, angles and fibre ratios are illustrative inputs in the source file `core/model/src/anatomy.cpp`. These estimates are independent of the chosen motion, prop and live pose.
 
 The profile saves the applied force in newtons. Reopening the estimator starts from the region's assumptions or a generic example for an unfamiliar name. The calculated force belongs to an editable route. The separate balance controller still uses generated tension pairs. The animal rigs, including the fictional dinosaur, have no specimen-specific calibration.
 
@@ -160,7 +169,7 @@ These are animation fixtures. Masses and jump heights are illustrative. The mode
 
 ## Native tools
 
-Use a C++20 compiler and CMake 3.23 or later. On Windows use a Visual Studio x64 developer shell with the C++ AddressSanitizer component. Start in the repository root. Native profile I/O uses the vendored [nlohmann/json v3.11.3](third_party/nlohmann/LICENSE.MIT) header.
+Use a C++20 compiler and CMake 3.23 or later. On Windows use a Visual Studio x64 developer shell with the C++ AddressSanitizer component. Start in the repository root. Native profile I/O uses the vendored nlohmann/json v3.11.3 header. Its license is in `third_party/nlohmann/LICENSE.MIT` in the checkout and `Tools/nlohmann-json-LICENSE.MIT` in the Windows package.
 
 ```powershell
 cmake --preset native
@@ -201,7 +210,7 @@ With a Visual Studio generator the executables are in `build/native/Release`. Wi
 - [CLI and AF1 worker](adapters/worker/README.md) sample the six procedural performances. The worker uses standard input and output. No background service is installed.
 - [Blender 4.5](hosts/blender/README.md) supports GLB import, native physical trials, local authored takes and a 12-scene sample. Each import creates an independent armature and Action.
 - [Godot 4.4.1](hosts/godot/README.md) is the primary engine target. It includes Muscle Studio, the native arm probe and a 156-clip offline playback regression. Walks, jumps and leaps each offer three drive modes.
-- [C runtime boundary](adapters/runtime/include/af/host.h) exposes exclusive session handles, a fixed tick and copied results. Configure separate build trees with `-DAF_BUILD_AUTHORING=OFF` or `-DAF_BUILD_RUNTIME=OFF` to isolate the two branches.
+- The C runtime interface in `adapters/runtime/include/af/host.h` exposes exclusive session handles, a fixed tick and copied results. Configure separate build trees with `-DAF_BUILD_AUTHORING=OFF` or `-DAF_BUILD_RUNTIME=OFF` to isolate the two branches.
 
 ## Rebuild Studio
 
@@ -222,7 +231,9 @@ The UI regression uses locally installed Chrome. Set `CHROME_CHANNEL=msedge` to 
 
 For video, the first Studio build downloads [Pose Landmarker Lite, float16 revision 1](https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task). For an offline rebuild, supply this file at `build/pose_landmarker_lite.task`. The builder verifies SHA-256 `59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a`. The HTML embeds the detector, model, WebAssembly and dependency notices. Opening Studio and tracking footage require no server or upload.
 
-Run `npm run test:video` to track the animated arm raise and a marker recording offline, exercise cancellation and invalid footage, and save the browser projects. With Godot and native tools built, run `npm run test:video-parity` to replay all six marker transfers and the arm raise, each with and without a prop, on all three runtimes. Optionally pass a local full-body test JPEG to `node tests/capture-ui.mjs path/to/person.jpg` to exercise human detection on a panning clip.
+Run `npm run test:video` to track the jump, animated arm raise and a marker recording offline, exercise Help, cancellation and invalid footage, and save the browser projects. Use `node tests/capture-ui.mjs --long` for a jump after two minutes and `npm run test:recording-parity` for native and WASM replay. With Godot and native tools built, run `npm run test:video-parity` to replay all six marker transfers and the arm raise, each with and without a prop, on all three runtimes. Optionally pass a local full-body test JPEG to `node tests/capture-ui.mjs path/to/person.jpg` to exercise human detection on a panning clip.
+
+Run `npm run build:pages` to stage the checked-in editor as `dist/pages/index.html`. Run `npm run test:pages` to verify capture, physics, export and replay under the project path in local Chrome. Neither command publishes anything.
 
 ## Package for Windows
 
@@ -239,4 +250,4 @@ python scripts/package-windows.py --godot build/godot-player/live-release
 
 Generated archives, checksums and examples go under `out/` and stay out of source control. The package includes the Godot editor, six editable profiles, seven Godot takes and a drive trace, native Physics Lab, offline Studio, seven command-line tools, Blender files, 12 authored GLBs and 180 physical GLBs, including 12 keyed walks and 12 custom examples. The `Walks/` folder includes 12 five-stride clips with matching projects, six empty and six with props. The six files under `Anatomy/` reproduce the calibrated pulls used for the 36 anatomy clips. Open a matching file in Studio, Godot, Lab or Blender. In Godot and Lab, select the desired drive, action and load separately.
 
-See [the software and physics audit](AUDIT.md) for reproduction steps and open issues, and [PROGRESS.md](PROGRESS.md) for measured results. The [original design](docs/physics-animation/README.md) remains separate from the implementation record.
+See [the software and physics audit](AUDIT.md) for reproduction steps and open issues, and [PROGRESS.md](PROGRESS.md) for measured results. For the original design, open `docs/physics-animation/README.md` in the source checkout.

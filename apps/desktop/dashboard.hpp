@@ -333,7 +333,7 @@ class Dashboard {
         g.centered(L"?", {x + 23, y + 32, 26, 28}, 17, lilac, true);
         g.label(L"Physics Lab Help", {x + 60, y + 26, 168, 40}, 18, ink, true);
         for (int i = 0; i < topicCount; ++i) {
-            const Box row{nav, y + 90 + i * 45.f, sidebarWidth - 28, 39};
+            const Box row{nav, y + 90 + i * 41.f, sidebarWidth - 28, 37};
             hits_.push_back({Action::helpTopic, row, i});
             const bool active = topic_ == i;
             const bool over = hover.action == Action::helpTopic && hover.index == i;

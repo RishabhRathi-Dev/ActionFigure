@@ -502,23 +502,35 @@
       <p>A custom bone starts with a fixed offset in the template. Add pose keys for its own movement. For a bare frame the initial grip is the chest. The library keeps your other rigs in this session.</p>
     </article>
     <article data-title="Video to rig" data-icon="play" data-panel="videoCapture">
-      <h3>Turn a video into a physics take</h3>
+      <h3>Capture a jump or a one-off performance</h3>
       <ol>
-        <li>Choose a rig and optional prop, then <strong>Video to rig</strong>. Choose <strong>Full video · play once</strong> for the entire recording (up to 24 hours), or <strong>Walk cycle</strong> for a repeating action. Video stays on this device. Long recordings show the effective sample rate. Use a smaller trim to capture very quick movements at higher resolution.</li>
-        <li>For one person, start with <strong>Human · upper body</strong> to keep the gait. Full body also steers the legs. For any rig, pick a side or front view, select a bone and mark its parent and tip on high-contrast features.</li>
-        <li>Choose <strong>Track movement</strong>. Click a numbered sample and drag any misplaced dot. Orange marks indicate low confidence. Motion from first frame adds changes to the existing pose.</li>
-        <li>For a recording, use a fixed camera and show both feet. Check detected jumps. Scrub to the highest point and choose <strong>Mark apex here</strong> for missed jumps. Remove incorrect marks with ×. Lower lift or move marks apart if launches overlap. The solver plans in-place jumps with supported landings.</li>
-        <li><strong>Test physics → Play recording</strong> opens a separate 3D view. Inspect the target and loaded feet. <strong>Save motion</strong> keeps a local recording for Studio. Export GLB for baked playback in Godot or Blender.</li>
-        <li>For loops, <strong>Keep foot contacts</strong> uses leg motion to steer the hips or shoulders. Turn it off for direct keys. <strong>Test physics</strong> overlays the solved rig in mint. Allow slower timing retries at lower speeds if tracking or slip is high.</li>
-        <li>Check the duration and correction. Reduce video influence if needed. Apply and play, or edit keys directly. This replaces keys on tracked bones and sets one walk cycle. Undo restores your prior take.</li>
+        <li>Choose your rig, prop and drive. Open <strong>Video to rig → Full video · play once → Choose video</strong>. Try <strong>fixtures/video/Jump.webm</strong> from the Windows package. Footage stays on your device.</li>
+        <li>For one person, use <strong>Human · full body</strong>. Keep the camera still and both feet visible. For a different subject, use <strong>Track bone</strong> in side or front view and click the parent and tip on distinct features.</li>
+        <li>Choose <strong>Track movement</strong>. Scrub and drag misplaced dots. Orange marks indicate low confidence. <strong>Motion from first frame</strong> applies changes relative to the opening pose.</li>
+        <li>Select a jump time to inspect the apex. Remove a bad mark with ×. To add a jump, scrub to its highest point, choose <strong>Lift</strong> and click <strong>Mark apex here</strong>. Auto-detect replaces your marks. Leave room for takeoff and landing.</li>
+        <li>Choose <strong>Test physics → Play recording</strong>. The solver uses an in-place stance and plans vertical jumps. It does not recover travel through the scene. See <strong>Recording playback</strong> to check landings and save the result.</li>
       </ol>
-      <p>Save the project to replay it in Godot, Lab or Blender. Footage is omitted. The rig supplies root movement, contacts and prop handling.</p>
+      <h3>Make editable walk keys</h3>
+      <p>Choose <strong>Walk cycle</strong> for a repeating 0.2–12 second section. Try <strong>ArmRaise.webm</strong> with Human · upper body, 16 samples, 100% influence and Motion from first frame off. Keep foot contacts lets the gait place the feet. Switch it off for direct leg keys.</p>
+      <p>Track, correct and test the movement. Allow slower timing can retry a difficult loop. <strong>Apply &amp; play</strong> replaces keys on tracked bones for one cycle. Undo restores the previous take. Save a physical <strong>.af.json</strong> project for live use in Godot.</p>
+    </article>
+    <article data-title="Recording playback" data-icon="play">
+      <h3>Check a landing and keep the final pose</h3>
+      <ol>
+        <li>Choose <strong>Open</strong> and select <strong>Jump.afmotion.json</strong> from the package, or choose <strong>Play recording</strong> after testing a full video. Your editable walk stays separate.</li>
+        <li>Choose a time under <strong>Jumps</strong> to go to the apex. Scrub either side. Look for loaded feet before takeoff, <strong>Airborne</strong> during flight and renewed floor force after landing. <strong>Show target</strong> overlays the planned pose.</li>
+        <li>If feet slide or a landing fails, close the player, correct the marks and try less lift or influence. Check the kick and drive in Physics. Test again before exporting.</li>
+        <li>Press <kbd>J</kbd> or <kbd>L</kbd> to seek ten seconds. Drag to orbit, scroll to zoom or choose <strong>Fit</strong>. The final pose holds until you choose <strong>Replay</strong>.</li>
+        <li><strong>Save motion</strong> stores a local <strong>.afmotion.json</strong> with no footage. Open it again in Studio or Windows Lab. <strong>Export GLB</strong> sends the solved motion to a file for Godot’s baked viewer or Blender’s ActionFigure add-on.</li>
+      </ol>
+      <h3>Long videos</h3>
+      <p>Full video preserves the source timing from 0.2 seconds to 24 hours. Set <strong>In</strong> and <strong>Out</strong> for a shorter range or choose <strong>Use full video</strong> to reset it. Check the displayed sample rate before tracking. The 108,001-sample limit fits 2½ hours at 12 Hz. At 24 hours the rate drops to 1.25 Hz. Short gestures can disappear. Trim for finer detail or mark jumps manually.</p>
     </article>
     <article data-title="Choose an editor" data-icon="cube">
       <h3>Where should I work?</h3>
       <p>Choose the workflow that fits what you want to make. The Windows package includes all four editors or their add-ons.</p>
       <ul>
-        <li><strong>Studio · ActionFigure.html</strong> runs offline in your browser. Pose a rig, compare two authored walks, then bake a GLB.</li>
+        <li><strong>Studio · ActionFigure.html</strong> runs in your browser. Track a local video, pose a rig, compare two authored walks or bake a GLB.</li>
         <li><strong>Godot · Godot/LiveBody.exe</strong> runs the simulation live. Compare a reference against your edits, apply a push or release a prop. Open a baked GLB to play a finished clip.</li>
         <li><strong>Physics Lab · ActionFigure Lab.exe</strong> is the native Windows editor. Run a trial, inspect the forces and export the result or a CSV trace.</li>
         <li><strong>Blender · ActionFigure-Blender.zip</strong> adds an ActionFigure sidebar. Bake a project using the native physics tool, or import a finished GLB for animation work.</li>
@@ -601,6 +613,7 @@
       <ul>
         <li><strong>Save · .af.json</strong> downloads the active rig’s editable take, including keys, muscles and trial settings. Use Open to continue. Each rig keeps its own edits during the session.</li>
         <li><strong>Export GLB · .glb</strong> bakes the displayed walk or completed trial, including all cycles and any prop socket. It contains the skeleton animation without the preview shapes. Turn on Root motion for forward travel.</li>
+        <li><strong>Save motion · .afmotion.json</strong> keeps the rig, recording, jump marks and drive. Use Open in Studio or Ctrl+O in Lab to simulate it again. For a full video, export the GLB from the recording player.</li>
         <li><strong>Muscles → Export pulls</strong> saves a reusable muscle profile for the selected species. Use Import pulls to apply it to another take.</li>
         <li><strong>Export joint CSV</strong> records the selected joint’s simulated drive data. Mechanics lab has its own Export trace.</li>
       </ul>
@@ -613,7 +626,7 @@
         <li><strong>Jump rejected?</strong> Save your keyed draft from Pose first. For a fresh flight, reset that rig using the circular arrow in Inspector and select Jump at 1× speed.</li>
         <li><strong>Export unavailable?</strong> After adjusting physics sliders, choose Run trial. If the simulation fails, reduce the kick or use Defaults to reset trial settings.</li>
         <li><strong>Edits locked?</strong> Open Review and check the protected steps. Choose Unlock to edit them.</li>
-        <li><strong>File rejected?</strong> Open an editable Studio project up to 256 KiB. Import pulls accepts a matching profile up to 1 MiB. Use Godot for saved live takes.</li>
+        <li><strong>File rejected?</strong> Open a Studio project up to 256 KiB or a recording up to 192 MiB. Keep the <strong>.afmotion.json</strong> suffix for recordings. Import pulls accepts a matching profile up to 1 MiB. Use Godot for saved live takes.</li>
       </ul>
     </article>
     <article data-title="Shortcuts" data-icon="key">
@@ -626,6 +639,7 @@
         <dt>Frame rig or focus viewport</dt><dd>F / V</dd>
         <dt>Undo or redo</dt><dd>Ctrl Z / Ctrl Y</dd>
         <dt>Save or open</dt><dd>Ctrl S / Ctrl O</dd>
+        <dt>Recording back or ahead 10 s</dt><dd>J / L</dd>
         <dt>Open help</dt><dd>? / F1</dd>
         <dt>Close help</dt><dd>Esc</dd>
       </dl>

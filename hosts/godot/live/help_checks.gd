@@ -48,6 +48,10 @@ static func verify(s, folder: String) -> bool:
         send_key(s, KEY_DOWN)
     if not guide.next.disabled:
         return false
+    click(guide.topics[HelpPanel.Topic.HOSTS])
+    for label in ["Walk cycle", "Full video", "Mark apex here", "Export GLB", ".afmotion.json"]:
+        if not guide.article.get_parsed_text().contains(label):
+            return false
     click(guide.topics[HelpPanel.Topic.KICKS])
     if guide.topic != HelpPanel.Topic.KICKS or not guide.article.get_parsed_text().contains("slow-crocodile-fish.af.json"):
         return false
@@ -85,6 +89,9 @@ static func verify(s, folder: String) -> bool:
         click(view.help_button)
         if not guide.visible or guide.topic != HelpPanel.Topic.BAKED or view.is_processing():
             return false
+        for label in ["Open baked GLB", "fixtures/video/Jump.glb", "24 hours", "Replay"]:
+            if not guide.article.get_parsed_text().contains(label):
+                return false
         send_key(s, KEY_SPACE)
         send_key(s, KEY_END)
         send_key(s, KEY_ESCAPE)

@@ -51,7 +51,7 @@ export function createHelp(el, goToPanel) {
     if (selected) picker.value = selected.article.dataset.title;
     body.scrollTop = 0;
     el('guideEmpty').hidden = !!selected;
-    go.hidden = !selected?.panel || el('bench').open;
+    go.hidden = !selected?.panel || el('bench').open || el('capture').open || el('recording').open;
     if (!go.hidden) go.textContent = 'Go to ' + destinations[selected.panel] + ' →';
     el('guideStatus').textContent = selected ? selected.article.dataset.title : 'No topics found';
     selected?.button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -65,24 +65,27 @@ export function createHelp(el, goToPanel) {
     picker.replaceChildren(...matches.map(({ article }) => new Option(article.dataset.title)));
     if (picker.disabled) picker.add(new Option('No topics found'));
     const match = matches.find(({ panel, title }) =>
-      preferred ? panel === preferred : words.every((word) => title.includes(word)),
+      preferred ? panel === preferred || title === preferred : words.every((word) => title.includes(word)),
     );
     show((match ?? matches[0])?.article);
   }
 
   function open() {
     if (dialog.open) return;
-    const context = el('bench').open
-      ? 'experiments'
-      : ['reviewTab', 'muscleTab', 'physicsTab', 'poseTab', 'motionTab'].find(
-          (id) => el(id).getAttribute('aria-pressed') === 'true',
-        );
+    let context;
+    if (el('recording').open) context = 'recording playback';
+    else if (el('capture').open) context = 'videoCapture';
+    else if (el('bench').open) context = 'experiments';
+    else
+      context = ['reviewTab', 'muscleTab', 'physicsTab', 'poseTab', 'motionTab'].find(
+        (id) => el(id).getAttribute('aria-pressed') === 'true',
+      );
     search.value = '';
     dialog.showModal();
     filter(context);
   }
 
-  el('help').onclick = el('benchHelp').onclick = open;
+  for (const id of ['help', 'benchHelp', 'captureHelp', 'recordingHelp']) el(id).onclick = open;
   picker.onchange = () => show(topics.find(({ article }) => article.dataset.title === picker.value)?.article);
   search.oninput = () => filter();
   el('guideClear').onclick = () => {
@@ -93,7 +96,7 @@ export function createHelp(el, goToPanel) {
   el('close').onclick = () => dialog.close();
   go.onclick = () => {
     const target = selected?.panel;
-    if (!target || el('bench').open) return;
+    if (!target || go.hidden) return;
     dialog.close();
     goToPanel(target);
   };

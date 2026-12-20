@@ -3,7 +3,10 @@
 from argparse import ArgumentParser
 from hashlib import sha256
 from pathlib import Path
+import posixpath
+import re
 from tempfile import NamedTemporaryFile
+from urllib.parse import unquote, urlsplit
 from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,6 +18,7 @@ RIGS = ("human", "dinosaur", "crocodile", "cheetah", "giraffe", "elephant")
 def contents(godot):
     for name in ("ActionFigure.html", "index.html", "apps/studio/index.html", "README.md", "AUDIT.md", "PROGRESS.md"):
         yield ROOT / name, name
+    yield ROOT / "docs/github-pages.md", "docs/github-pages.md"
     for extension in (".webm", ".af.json", ".glb"):
         sample = "fixtures/video/ArmRaise" + extension
         yield ROOT / sample, sample
@@ -66,6 +70,23 @@ def contents(godot):
             yield OUT / name, name
 
 
+def verify_guide_links(bundle):
+    """Check inline Markdown file links against the archive, including exact case."""
+    names = set(bundle.namelist())
+    count = 0
+    for guide in sorted(name for name in names if name.endswith(".md")):
+        text = bundle.read(guide).decode("utf-8")
+        for target in re.findall(r"\[[^\]\n]*\]\(([^)\s]+)\)", text):
+            link = urlsplit(target)
+            if link.scheme or link.netloc or not link.path:
+                continue
+            path = posixpath.normpath(posixpath.join(posixpath.dirname(guide), unquote(link.path)))
+            if path not in names:
+                raise ValueError(f"Missing packaged link in {guide}: {target}")
+            count += 1
+    print(f"Verified {count} local guide links")
+
+
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--godot", type=Path, default=ROOT / "build/godot-player/live-release",
@@ -84,9 +105,12 @@ def main():
                 "Use Project > Create rig in Godot, or Create rig in ActionFigure.html.\n"
                 "In ActionFigure.html open fixtures/video/Jump.afmotion.json to play a recording.\n"
                 "Video to rig defaults to Full video and keeps up to 24 hours at the displayed sample rate. Try fixtures/video/Jump.webm.\n"
-                "Track movement, Test physics and Play recording. Export GLB for Godot or Blender.\n"
+                "Track movement, Test physics and Play recording. Press F1 inside either window for help.\n"
+                "Choose a jump to inspect its landing. J and L seek ten seconds. Save motion for Studio or Lab.\n"
+                "In Lab press Ctrl+O for .afmotion.json. For Godot or Blender use Export GLB in the recording player.\n"
+                "Try fixtures/video/Jump.glb in Godot under Project > Open baked GLB.\n"
                 "For a repeating motion, switch to Walk cycle and trim to one stride.\n"
-                "Try fixtures/video/ArmRaise.webm on Human, upper body, 16 samples, 100% influence.\n"
+                "Try fixtures/video/ArmRaise.webm on Human, upper body, 16 samples, 100% influence, Motion from first frame off.\n"
                 "Track movement, Test physics and Apply & play. Save the .af.json and open it in Godot.\n"
                 "The same folder has the finished project and GLB for immediate playback.\n"
                 "In Studio try Muscles > Compare without this pull to see how the crest moves.\n"
@@ -142,6 +166,7 @@ def main():
         with ZipFile(temp) as bundle:
             if bundle.testzip() is not None or set(bundle.namelist()) != {*files.values(), "START HERE.txt"}:
                 raise RuntimeError("Incomplete or corrupt archive")
+            verify_guide_links(bundle)
             for source, name in files.items():
                 if source.read_bytes() != bundle.read(name):
                     raise RuntimeError(f"Package differs from {source}")

@@ -714,7 +714,7 @@ function start() {
     el('hover').hidden = true;
   });
   window.addEventListener('keydown', (e) => {
-    if (e.altKey || el('capture').open || el('recording').open) return;
+    if (e.altKey) return;
     if (
       !e.ctrlKey &&
       !e.metaKey &&
@@ -724,7 +724,14 @@ function start() {
       openHelp();
       return;
     }
-    if (el('guide').open || el('bench').open || el('newRig').open) return;
+    if (
+      el('guide').open ||
+      el('bench').open ||
+      el('newRig').open ||
+      el('capture').open ||
+      el('recording').open
+    )
+      return;
     if (e.key === 'Escape' && muscles.cancelPick()) {
       e.preventDefault();
       return;

@@ -1,4 +1,19 @@
-# Godot integration checks
+# ActionFigure for Godot
+
+In the extracted Windows package, open `Godot/LiveBody.exe`. In a source build, use `build/godot-player/live-release/LiveBody.exe`. Press **F1** for the local guide. **Choose an editor** explains video transfer, and **Baked playback** covers the viewer.
+
+## Bring video into Godot
+
+**Try the example first.** Choose **Project → Open baked GLB…** and select [Jump.glb](../../fixtures/video/Jump.glb). Press **Space** to pause. Step through takeoff and landing with **←** and **→**. Press **End** to inspect the raised hand in the last pose. Choose **Replay** to start again or **Esc** to return to the live rig.
+
+| Goal | In Studio | In Godot |
+| --- | --- | --- |
+| Edit a repeating walk and test live physics | In **Video to rig**, switch to **Walk cycle**, trim one stride, then choose **Track movement → Test physics → Apply & play**. Save the physical `.af.json` project. | Choose **Project → Open project**. Try **Compare**, switch the prop with **P** or adjust keys with **K**. |
+| Play an entire performance once | Keep **Full video · play once** selected. Track and check the jumps, then choose **Test physics → Play recording → Export GLB**. | Choose **Project → Open baked GLB…**. The viewer follows the exported timing and holds the final pose. |
+
+To create a recording, open [Studio](../../ActionFigure.html) in desktop Chrome or Edge, choose a rig and prop, then choose **Video to rig → Choose video**. Start with [Jump.webm](../../fixtures/video/Jump.webm) or your own footage. Choose **Track movement**. Check the detected jump marks, scrub to any missed high point and use **Mark apex here**. Leave room for takeoff and landing. The recording uses an in-place stance with vertical jumps. If a fast gesture is missing, shorten the range for a higher sampling rate. **Use full video** restores the full range for clips up to 24 hours.
+
+**Save motion** keeps a separate `.afmotion.json` for replay in Studio or Windows Lab. Keep the source footage to revise tracking or jump marks. To change a recorded landing, solve again in Studio and export a new GLB. Use **Save take** for live Godot events such as manual pushes or prop releases.
 
 ## Export a baked GLB from Muscle Studio
 
@@ -26,9 +41,9 @@ For the exact authored animation, use **Export GLB** from Studio's Motion or Pos
 
 Open **Project → Open baked GLB…** and pick an ActionFigure clip from Studio, Lab, Blender or the physics CLI. Space pauses or resumes, the arrow keys step through samples, Home and End seek, and F fits the camera. Esc returns to the paused live take. To change a muscle or contact, reopen the editable project in its authoring tool and export a new GLB. Events recorded only in a live take remain in that file.
 
-The viewer accepts the ActionFigure animation-only GLB 2.0 layout for template and custom rigs. It validates the hierarchy and prop socket using the template or the embedded design metadata, bounds the input at 2 MiB and 601 samples, and ignores external resources. It interpolates local translations and unit quaternions before composing world transforms. The prop proxy follows the socket's local positive Y axis. The camera follows the root. Between samples, standard glTF interpolation can move a planted foot slightly or shorten a bone. Use the arrow keys to inspect the solver samples. The player runs without a planner or an offline solve.
+The viewer accepts the ActionFigure animation-only GLB 2.0 layout for template and custom rigs. It validates the hierarchy and prop socket using the template or the embedded design metadata and ignores external resources. Ordinary clips are limited to 2 MiB and 601 samples. The viewer interpolates local translations and unit quaternions before composing world transforms. The prop proxy follows the socket's local positive Y axis. The camera follows the root. Between samples, standard glTF interpolation can move a planted foot slightly or shorten a bone. Use the arrow keys to inspect the solver samples. The player runs without a planner or an offline solve.
 
-For a non-looping recording use **Video to rig → Full video → Test physics → Play recording → Export GLB** in Studio. Only clips carrying the version 1 `asset.extras.actionFigureCapture` marker with `loop` set to false can use the extended limits of 24 hours, 108,001 samples and 256 MiB. Playback follows the individual key times and holds the last pose. The baked viewer moves the root linearly and rotates links through their full arc between sparse recording keys. Other glTF viewers may interpolate the link offsets along straight lines and show shorter limbs during fast rotations.
+Only clips carrying the version 1 `asset.extras.actionFigureCapture` marker with `loop` set to false can use the extended limits of 24 hours, 108,001 samples and 256 MiB. Long recordings can have closer samples around jumps. Each arrow press moves one sample, so the time interval can vary. The baked viewer moves the root linearly and rotates links through their full arc between sparse recording keys. Other glTF viewers may interpolate the link offsets along straight lines and show shorter limbs during fast rotations.
 
 Run `./hosts/godot/verify-live.ps1 -Baked out` to check 156 standard clips and the 12 torso and toe edits in `KeyedWalks` in both the project and the Windows player. The keyed test checks the toe at rest and at peak lift. After the offline playback check below, add `-Samples build/godot-playback/project` to compare 907,426 point positions with the native CSV samples.
 
@@ -212,7 +227,7 @@ Enable **Drop at apex** on any unassisted jump or leap carrying a prop. During t
 
 For a game host, call `AFBody.drop_prop()` once during clear flight. It returns eight doubles in Godot coordinates. They are mass in kg, position XYZ in metres, velocity XYZ in m/s and a suggested sphere radius in metres. An empty result leaves the rig unchanged. The runtime removes the prop from the active point arrays while retaining the current tick, pose, velocities and muscle history. Restore the host object alongside any rig checkpoint to avoid duplicating a payload.
 
-The separate `--exercise-release` test transfers all 12 airborne loads once with free motors and once with muscle drive to GodotPhysics3D at 250 Hz. Only Godot advances the loose spheres and resolves their floor contacts. The character keeps its own solver floor. The test checks the observed impulse against the change in momentum, allowing the measured one-tick reporting delay. The Windows run showed a maximum initial overlap of 26.158 mm and a settled error of 0.101 mm. No center crossed the plane. These figures apply to the dedicated test world with the penetration and contact recycling settings in [release_check.gd](live/release_check.gd).
+The separate `--exercise-release` test transfers all 12 airborne loads once with free motors and once with muscle drive to GodotPhysics3D at 250 Hz. Only Godot advances the loose spheres and resolves their floor contacts. The character keeps its own solver floor. The test checks the observed impulse against the change in momentum, allowing the measured one-tick reporting delay. The Windows run showed a maximum initial overlap of 26.158 mm and a settled error of 0.101 mm. No center crossed the plane. These figures apply to the dedicated test world with the penetration and contact recycling settings in the source file `hosts/godot/live/release_check.gd`.
 
 The solver can reject a step after a disturbance or route edit. The app pauses and restores the last valid pair of states. Clear impulses, reduce excitation or reset the rig. The controller does not provide general fall recovery or two-way contact with other Godot bodies.
 

@@ -21,10 +21,14 @@ TOPICS = {
          "or prop, then bake an Action."),
         ("Edit bones", "Import a baked ActionFigure .glb and work in Pose Mode. This route needs no "
          "external program."),
-        ("Try other editors", "Use Godot for live kicks and comparison or Windows Lab for physical trials. "
-         "In Web Studio choose Video to rig → Track movement → Test physics → Apply & play. "
-         "Save a project and open it here to bake an Action. For a full video, use Play recording "
-         "and Export GLB, then import the GLB here to keep the landing and final pose."),
+        ("Transfer a looping walk", "In Web Studio choose Video to rig → Walk cycle. Trim one stride, "
+         "then choose Track movement → Test physics → Apply & play. Save the .af.json project. "
+         "Open it here to bake an Action or in Godot for live kicks and comparison."),
+        ("Transfer jumps and landings", "Choose Video to rig → Full video · play once in Studio. "
+         "Track movement and check each jump. Use Mark apex here for missed jumps. "
+         "Choose Test physics → Play recording → Export GLB. Follow Import a GLB here."),
+        ("Run the recording again", "Save motion keeps an .afmotion.json file for Studio or Windows Lab. "
+         "Keep the original video to adjust tracking or jump marks."),
     )),
     "TOOLS": ("Find the tools", (
         ("Locate the files", "Extract the Windows package and open Tools. In a source build, look in "
@@ -36,9 +40,12 @@ TOPICS = {
     )),
     "GLB": ("Import a GLB", (
         ("Pick a clip", "In Object Mode set the first frame. Choose File → Import → ActionFigure Studio "
-         "(.glb). Try elephant-free-leap-prop.glb from PhysicsExamples."),
+         "(.glb). Try fixtures/video/Jump.glb or PhysicsExamples/elephant-free-leap-prop.glb."),
+        ("Fit a long recording", "For 24 hours, set the scene to 12 fps and start at frame 1 before "
+         "import. If a clip exceeds the frame range, move the start earlier or lower the frame rate."),
         ("Play it", "The import report gives the key range. Adjust the scene’s end frame if playback "
-         "stops early. Hide older rigs if they overlap."),
+         "stops early. Video keys can fall between frames. The Action holds its final pose beyond "
+         "the last key. Blender can still loop at the scene end."),
         ("Edit the Action", "Enter Pose Mode to adjust bones. The clip supplies a skeleton and motion. "
          "Add your own mesh for rendering."),
     )),

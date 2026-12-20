@@ -4,13 +4,24 @@ Physics Lab is an offline Windows editor for custom rigs, walk poses, muscles an
 
 ## Play a recording
 
-In Studio, choose **Video to rig → Full video → Track movement → Test physics → Play recording → Save motion**. In Lab, press **Ctrl+O** and select the **.afmotion.json** file. Lab solves it locally in the background using its recorded rig, muscles, prop and drive. The viewer is separate from your editable trial. If the file cannot be solved, check the jump timing and video influence in Studio.
+**Try the jump example.** From the extracted Windows package or the repository root, open `fixtures/video/Jump.afmotion.json` in Lab with **Ctrl+O**. Press **Home** and then **Page Down** to land on the jump mark. Check for **Airborne** and zero floor force, then step forward with **Right** until the feet carry weight again. **End** shows the final raised hand.
 
-Playback stops on the final pose. Use **Space** to pause or replay, **Home** and **End** for the first and last samples, and the arrow keys for frame stepping. Drag the timeline to inspect a landing. Gold marks indicate the requested jump apices. The blue target overlay shows the planned pose. **G** toggles the overlay. Drag the view to orbit, scroll to zoom and press **F** to fit. The floor, guide force, tracking error and loaded pads refer to the physical simulation.
+### Transfer your own footage
 
-For longer recordings, use **J** or **L** to move ten seconds backwards or forwards. **Page Up** and **Page Down** seek to the closest display sample at the previous or next jump mark. Times use hours, minutes, seconds and milliseconds. The solver preserves the original duration. Long recordings can use extra samples around a jump and fewer in between. The timeline follows each sample’s actual time, so one step with the arrow keys can cover a different interval depending on the movement.
+1. In Studio, select the rig, prop and drive. Open **Video to rig → Full video · play once** and load a local video. Keep the whole body visible in a fixed shot. To undo a trim, click **Use full video**. Choose **Track movement**.
+2. Review the detected jumps. For a missed jump, scrub to its highest point and choose **Mark apex here**. Leave space on each side for takeoff and landing. Choose **Test physics → Play recording → Save motion**.
+3. In Lab, open the saved `.afmotion.json` with **Ctrl+O**. Lab simulates the recorded rotations, muscles, prop and drive locally in the background. The document omits the source footage. The rig jumps in place at Earth gravity. Travel across the camera frame is not reconstructed.
+4. The recording viewer leaves your editable trial intact. To change a mark or adjust the video influence, return to the video in Studio and save a new motion. Use **Export GLB** in Studio’s recording player for baked playback in Godot or Blender. For editable repeating motion instead, use **Walk cycle** in Studio and save an `.af.json` project.
 
-For each marked jump, Lab checks at full solver rate for loaded feet before and after a force-free apex. Contact through the prop or torso alone cannot count as a supported landing. Gold readings flag high error, slip, missed landings or a final pose without loaded feet.
+### Check timing and support
+
+Recordings span 0.2 seconds to 24 hours, with up to 108,001 input samples, 4,096 jump marks and a 192 MiB document limit. Studio shows the effective tracking rate. At the default 12 Hz, 2½ hours fit before the rate drops. At 24 hours, 1.25 Hz can miss short movements. Select a shorter section for finer detail, or mark jumps manually. Allow more time to simulate long recordings.
+
+Playback stops on the final pose. Use **Space** to pause or replay, **Home** and **End** for the first and last samples, and **Left** and **Right** for frame stepping. Drag the timeline to inspect a landing. Gold marks indicate the requested jump apices. The blue target overlay shows the planned pose. **G** toggles the overlay. Drag the view to orbit, scroll to zoom and press **F** to fit. The floor, guide force, tracking error and loaded pads refer to the physical simulation.
+
+For longer recordings, use **J** or **L** to move ten seconds backwards or forwards. **Page Up** and **Page Down** seek to the closest display sample at the previous or next jump mark. Beyond the first or last mark these keys seek to the start or end. Times use hours, minutes, seconds and milliseconds. The solver preserves the original duration. Long recordings can use extra samples around a jump and fewer in between. The timeline follows each sample’s actual time, so one step with the arrow keys can cover a different interval depending on the movement.
+
+For each marked jump, Lab checks at full solver rate for loaded feet before and after a force-free apex. Contact through the prop or torso alone cannot count as a supported landing. Gold readings flag a peak tracking error above 50 mm, peak slip above 100 mm/s, missed landings or a final pose without loaded feet. Check jump spacing and reduce video influence or the lateral kick in Studio if a solve fails.
 
 **Esc** or **Back to trial** returns to the unchanged trial. A progress bar appears during simulation. **Cancel** or **Esc** requests a stop and discards the partial recording. You can keep editing the trial as the worker releases its resources.
 
@@ -30,9 +41,9 @@ For example, capture the relaxed trial, then raise a single route's excitation i
 
 ## Get help in Lab
 
-Click **Help** in the top bar or press **F1**. The guide works offline. Choose a topic in the left column, use the arrow keys or scroll. **Home** opens the first walkthrough and **End** opens the shortcut list. **Esc**, **F1** or **Close** returns to the same trial and pose preview. Playback pauses while you read and resumes if it was running.
+From a trial, click **Help** in the top bar or press **F1**. If you are in the recording viewer, press **Esc** first. The guide works offline. Choose a topic in the left column, use the arrow keys or scroll. **Home** opens the first walkthrough and **End** opens the shortcut list. **Esc**, **F1** or **Close** returns to the same trial and pose preview. Playback pauses while you read and resumes if it was running.
 
-Start with **First walk** to try a sword slash or **Choose an editor** to decide when to switch to Studio, Godot or Blender. For a worked recovery example, choose **Kick recovery** and open `Recovery/slow-crocodile-fish.af.json` from the Windows package after closing Help. **Overlay** shows the planned motion alongside the simulation. The vertical gold mark on the timeline shows when the kick occurs.
+Start with **First walk** to try a sword slash or **Choose an editor** to decide when to switch to Studio, Godot or Blender. Choose **Video recordings** for the jump walkthrough. For a worked recovery example, choose **Kick recovery** and open `Recovery/slow-crocodile-fish.af.json` from the Windows package after closing Help. **Overlay** shows the planned motion alongside the simulation. The vertical gold mark on the timeline shows when the kick occurs.
 
 ## Run a trial
 
@@ -140,12 +151,21 @@ To see a limit, try the human walk with a sword and set **All capacities** to 0.
 - A lateral kick applies one impulse at the quarter mark. Multiply the slider value in m/s by the total mass including the prop to obtain the impulse in N·s.
 - **Export trial CSV** writes the simulated points and measurements in world coordinates. With **Root motion** off, the viewport compensates for forward travel to keep the rig in view. The CSV retains that travel.
 
+## Troubleshoot a trial
+
+- **A control is unavailable.** Choose **Walk** for pose keys, speed and gravity. Select **Muscles** as well for multiple cycles. Turn on the prop to change its mass and intensity.
+- **Only the target appears.** Wait for **Trial ready**, then select **Muscles**, **Motors** or **Assisted**.
+- **An edit was rejected.** Lab keeps the last successful trial. Try smaller rotations or kicks. Check the feet for ground penetration. Resetting a keyed walk asks before clearing its keys.
+- **A change is missing from an export.** Press **Enter** to apply the pose preview, then wait for **Trial ready**. Save a project to keep trial settings and keys. A profile contains only the muscles. A baked GLB contains fixed motion.
+
 ## Offscreen checks
 
 ```powershell
 ctest --preset native -R '^desktop$'
 ```
 
-The smoke test renders all 11 Help topics at four window widths and checks text fit, keyboard and scroll navigation, blocked editor input and preservation of the trial and pose preview. Review the pages in `build/native/native-views/editor/help-01.png` through `help-11.png`.
+The smoke test renders all 12 Help topics at four window widths and checks text fit, keyboard and scroll navigation, blocked editor input and preservation of the trial and pose preview. Review the pages in `build/native/native-views/editor/help-01.png` through `help-12.png`.
+
+Recording checks exercise all six rigs with and without props, a 132-second solve and cancellation, malformed input, replay, scrubbing and jump navigation. The clock test covers every sample on a synthetic 24-hour timeline. See `editor/recording.png` for a human carrying the sword at the jump apex.
 
 The test renders all 36 rig, motion and prop combinations in `build/native/native-views` and the muscle and pose editor panels in its `editor` subdirectory. It runs the full matrix with assisted motion, generated muscle drive, an excited route with local channel scaling and an anatomical profile with a changed knee capacity. It checks timing, grip removal, route limits, refitting, rejected edits, per-rig state, rapid resubmission and stale results. Export checks cover joint and grip rows, first-limit navigation and preservation of the previous file when replacement fails. Five-cycle trials cover all six rigs with and without props, including scrubbing and playback across seams. A separate matrix opens and saves 36 physical projects and checks the exported GLB for each trial. A keyed three-cycle trial checks rig and motion switches, stale results, malformed files and rollback after a rejected simulation. The test compares both root motion settings, checks the previous animation survives a failed edit and verifies the saved bytes of `editor/project.glb`. The matching `editor/project.png` shows world travel and pose keys. The `editor/cycles.png` view shows a five-cycle muscle trace. The `editor/pose.png` view shows a head rotation preview. The pose tests add, update, save, reopen and delete head keys on each rig with and without props. They also exercise rejected knee edits, invalid angles, step 119, the closing sample and the 256-key limit. To run without saving images, invoke the executable with `--smoke` and omit the output folder.

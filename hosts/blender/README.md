@@ -7,6 +7,7 @@ Edit ActionFigure physical projects, export GLBs for Godot and import Studio GLB
 With the add-on enabled, move the pointer over the **3D Viewport**, press **N** to open the sidebar and choose **ActionFigure → Help**. Pick a topic from the menu or use the arrows to change pages. Collapse **Help** to return to the controls. Reading a guide needs no executable or network connection.
 
 - **First walk** takes you from a human rig to an editable sword animation. **Find the tools** explains where to select the local programs.
+- **Choose a workflow** covers importing a full recording or transferring a looping walk from Web Studio.
 - **Import a GLB** works without either program. **Open a project** shows how to change a simulation before baking it.
 - **Kick recovery** compares two bakes of `Recovery/slow-crocodile-fish.af.json`. Find it in the extracted Windows package or under `out/Recovery/` in a checkout with generated examples.
 - **Save and export** explains which edits belong in the Blender file, an editable project or a baked GLB.
@@ -31,13 +32,24 @@ For the physical trials, install the add-on and import any clip in `out/PhysicsE
 
 ## Install and import
 
-1. In Blender, open **Edit → Preferences → Add-ons**. Choose **Install from Disk** in the menu at the top right and select `out/ActionFigure-Blender.zip`. Keep the ZIP intact. Enable **ActionFigure Studio**.
+1. In Blender, open **Edit → Preferences → Add-ons**. Choose **Install from Disk** in the menu at the top right and select `ActionFigure-Blender.zip` from the extracted Windows package or `out/ActionFigure-Blender.zip` from a source build. Keep the add-on ZIP intact. Enable **ActionFigure Studio**.
 2. Export a GLB from Studio. Keep the editable Studio project if you plan to change the walk or grip later.
 3. In Blender, switch to **Object Mode** and move the playhead to the desired first frame. Choose **File → Import → ActionFigure Studio (.glb)**.
 4. Select the exported clip. The imported armature is selected. Press **Numpad .** to frame it, then scrub the timeline. The import report gives the frame range. Adjust the scene playback range as needed.
 5. Enter **Pose Mode** to edit individual bones. Importing another version creates a separate armature and Action. Hide earlier rigs to avoid overlap.
 
 Each sample is keyed at the scene's frame rate, including subframes. The scene frame range, frame rate and existing Actions are preserved. The root follows the exported travel setting. One Studio metre becomes one Blender unit.
+
+## Turn a video into an editable Action
+
+**Try a finished jump.** In Object Mode, choose **File → Import → ActionFigure Studio (.glb)** and select [Jump.glb](../../fixtures/video/Jump.glb). Scrub through the landing and the final raised hand. Imported recordings hold their last pose beyond the last key. Blender can still loop at the scene end.
+
+1. Open [Studio](../../ActionFigure.html) in desktop Chrome or Edge. Select the rig, prop and drive. Choose **Video to rig → Full video · play once → Choose video**. Try [Jump.webm](../../fixtures/video/Jump.webm) or your own footage.
+2. Choose **Track movement**. Scrub to each high point and use **Mark apex here** for any missed jumps. Leave room for preparation and landing. Recordings use an in-place stance with vertical jumps. Trim long footage for a higher sample rate if a quick movement is missing.
+3. Choose **Test physics → Play recording**. Inspect the loaded feet after landing. Choose **Export GLB** in the recording player. **Save motion** separately keeps a replayable `.afmotion.json` for Studio or Windows Lab. Keep the footage to correct tracking or jump marks later.
+4. Set the Blender scene rate and starting frame **before** importing. For a 24-hour clip, start at frame 1 and use 12 fps. Import the GLB as above. Set the playback range using the reported frames. Edit the new Action in Pose Mode and save the `.blend` to retain curve edits.
+
+For an editable repeating stride, choose **Walk cycle** in Studio, then **Track movement → Test physics → Apply & play**. Save the physical `.af.json` project. In Blender, select `actionfigure-physics.exe` in **Muscle Editor**, use **Open Project** and choose **Bake Muscle Trial**. Direct GLB import works without the executable.
 
 ## Create a take directly in Blender
 
@@ -103,9 +115,9 @@ The add-on reads Studio's animation-only GLB format. Each named segment becomes 
 
 The file contains baked motion. Meshes, skinning, control rigs, physical state, prop geometry and editor controls stay outside this format. The add-on does not retarget onto an existing character. Blender's linear quaternion component curves may differ from glTF interpolation between authored samples.
 
-The reader accepts one rooted skeleton with up to 81 nodes and one shared timeline of 2–601 samples, up to 120 seconds. Files are limited to 8 MiB including at most 1 MiB of JSON. It rejects external buffers, malformed hierarchies, varying bone lengths, nonfinite samples and unsupported channels.
+The reader accepts one rooted skeleton with up to 81 nodes and one shared timeline. Ordinary clips allow 2–601 samples, up to 120 seconds and 8 MiB including at most 1 MiB of JSON. It rejects external buffers, malformed hierarchies, varying bone lengths, nonfinite samples and unsupported channels.
 
-For a non-looping recording use **Video to rig → Full video → Test physics → Play recording → Export GLB** in Studio. Only clips carrying the version 1 `asset.extras.actionFigureCapture` marker with `loop` set to false can use the extended limits of 24 hours, 108,001 samples and 256 MiB. Playback follows the individual key times and holds the last pose. Blender limits the available scene frame range. For a 24-hour clip, start on frame 1 and set 12 fps or less before import. Subframe keys preserve the original timing. Blender uses linear quaternion channels, so orientations between keys can differ slightly from Godot’s spherical interpolation.
+Only clips carrying the version 1 `asset.extras.actionFigureCapture` marker with `loop` set to false can use the extended limits of 24 hours, 108,001 samples and 256 MiB. Subframe keys preserve the original timing, including denser samples near jumps. If the final key would exceed frame 1,048,574, move the playhead earlier or lower the scene frame rate before importing. If quick motions merge, trim the source to a shorter range and import at a higher frame rate.
 
 ## Package and verify from source
 
@@ -114,6 +126,8 @@ Run these commands at the repository root after building Studio. Use Python 3.10
 ```powershell
 python scripts/pack-blender.py
 blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python hosts/blender/test_help.py
+node tests/capture-ui.mjs --long
+blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python hosts/blender/test_import.py -- --long-capture build/Extended.glb
 node scripts/examples.mjs build/blender-examples
 $clips = (Get-ChildItem -Path build/blender-examples -Filter *.glb).FullName
 blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python hosts/blender/test_import.py -- $clips

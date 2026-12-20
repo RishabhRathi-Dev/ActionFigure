@@ -78,7 +78,7 @@ try {
   await click('help');
   const index = page.locator('#guideTopics button');
   const search = page.locator('#guideSearch');
-  assert.equal(await index.count(), 14);
+  assert.equal(await index.count(), 15);
   assert.equal(await text('guideStatus'), 'Get started');
   assert.equal(await page.locator('#guideRigs svg').count(), rigs.length);
   await capture('help');
@@ -94,7 +94,10 @@ try {
   await search.fill('no-such-help-page');
   assert.equal(await page.locator('#guideEmpty').isVisible(), true);
   await click('guideClear');
-  assert.equal(await page.locator('#guideTopics button:visible').count(), 14);
+  assert.equal(await page.locator('#guideTopics button:visible').count(), 15);
+  await search.fill('recording playback');
+  assert.equal(await text('guideStatus'), 'Recording playback');
+  assert.match(await page.locator('#guide article:visible').textContent(), /\.afmotion\.json/);
   await search.fill('pose keys');
   await click('guideGo');
   assert.equal(await page.locator('#poseTab').getAttribute('aria-pressed'), 'true');
@@ -233,7 +236,7 @@ try {
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#bench').isVisible(), true);
   assert.equal(await value('moment'), '0');
-  console.log('Studio help passed 14 topics, search, shortcuts, phone, playback, muscles and mechanics');
+  console.log('Studio help passed 15 topics, search, shortcuts, phone, playback, muscles and mechanics');
   const trace = await download('traceExport');
   assert.equal(trace.toString().trim().split('\n').length, 122);
   await click('dismissBench');
