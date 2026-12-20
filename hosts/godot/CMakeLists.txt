@@ -30,7 +30,7 @@ if(AF_BUILD_AUTHORING AND AF_BUILD_RUNTIME)
     target_link_libraries(af_godot_reference PRIVATE af_planning)
     set(goals "${CMAKE_CURRENT_BINARY_DIR}/motion_bind.hpp")
     set(assets)
-    foreach(index RANGE 47)
+    foreach(index RANGE 71)
         list(APPEND assets "${CMAKE_CURRENT_BINARY_DIR}/live/${index}.afmotion")
     endforeach()
     add_custom_command(OUTPUT "${goals}" ${assets}

@@ -23,14 +23,18 @@ function Invoke-LiveTrial {
     $code = $LASTEXITCODE
     $lines | Write-Output
     $ui = $Options -contains '--exercise-ui'
-    $pattern = if ($ui) { '^AF_STUDIO_OK variants=48$' } else { '^AF_LIVE_OK ticks=270 replayed=246 rejected=1080 ' }
+    $pattern = if ($ui) { '^AF_STUDIO_OK variants=72$' } else { '^AF_LIVE_OK ticks=270 replayed=246 rejected=1080 ' }
     $summary = @($lines | Select-String $pattern)
     $walks = @($lines | Select-String '^AF_WALKS_OK variants=24 steps=9040$')
-    $flight = @($lines | Select-String '^AF_FLIGHT_OK variants=24 steps=8640 ')
+    $flight = @($lines | Select-String '^AF_FLIGHT_OK variants=48 steps=17280 ')
+    $landing = @($lines | Select-String '^AF_LANDING_OK variants=24 steps=[1-9][0-9]* ')
     if ($ui -and $Profiles -and -not ($lines -match '^AF_PROFILES_OK variants=6 steps=2260$')) {
         throw "$Label did not complete all six Studio examples. See $log"
     }
-    if ($code -ne 0 -or $summary.Count -ne 1 -or (-not $ui -and ($walks.Count -ne 1 -or $flight.Count -ne 1))) {
+    if ($ui -and $Profiles -and -not ($lines -match '^AF_RECOVERY_OK variants=48 steps=23928 ')) {
+        throw "$Label did not recover after the airborne impulses. See $log"
+    }
+    if ($code -ne 0 -or $summary.Count -ne 1 -or (-not $ui -and ($walks.Count -ne 1 -or $flight.Count -ne 1 -or $landing.Count -ne 1))) {
         throw "$Label failed. See $log"
     }
 }

@@ -7,6 +7,9 @@ const PROPS := ["Sword slash", "Stone lift", "Fish shake", "Fish snatch", "Grass
 const INTRO := "Drag to orbit   ·   Wheel to zoom   ·   F to fit"
 const STRIDE := Profiles.STRIDE
 enum Movement { WALK, JUMP, LEAP }
+# Motion file groups indexed by Movement. Each contains twelve rig/prop pairs.
+const ASSISTED_GROUPS := [0, 2, 3]
+const UNASSISTED_GROUPS := [1, 4, 5]
 
 var baseline: AFBody
 var test: AFBody
@@ -54,6 +57,7 @@ var muscle_button: Button
 var play: Button
 var slider_time: HSlider
 var excitation_window := ColorRect.new()
+var hold_window := ColorRect.new()
 var clock: Label
 var feedback: Label
 var mode_text: Label
@@ -132,6 +136,9 @@ func draw_shell() -> void:
     slider_time = slider(509, 840, 384, 0, 270, 1, request_seek)
     place(excitation_window, 516, 875, 370, 5)
     excitation_window.tooltip_text = "Excitation window of the selected muscle"
+    place(hold_window, 516, 875, 0, 5)
+    hold_window.color = LILAC
+    hold_window.tooltip_text = "Landing hold · The solver keeps running with the final pose as its target"
     clock = label("", 897, 840, 173, 15, MUTED, HORIZONTAL_ALIGNMENT_RIGHT)
     draw_inspector()
     parameter_dialog()
@@ -227,12 +234,12 @@ func toggle_assisted() -> void:
 func select_rig(id: int) -> bool:
     var index := id >> 1
     var jumping := movement != Movement.WALK
-    var guide := assisted or jumping
-    var clip := id + (12 * (1 + movement) if jumping else (0 if assisted else 12))
+    var group: int = ASSISTED_GROUPS[movement] if assisted else UNASSISTED_GROUPS[movement]
+    var clip := id + RIGS.size() * 2 * group
     var bytes := FileAccess.get_file_as_bytes("res://%d.afmotion" % clip)
     var a := AFBody.new()
     var b := AFBody.new()
-    if not a.load_motion(clip, bytes, guide) or not b.load_motion(clip, bytes, guide):
+    if not a.load_motion(clip, bytes, assisted) or not b.load_motion(clip, bytes, assisted):
         notice("Motion unavailable. Previous rig retained.", true)
         return false
     var new_defaults := b.get_profile()
@@ -277,10 +284,9 @@ func select_rig(id: int) -> bool:
     prop_button.text = ("✓   " if acting else "+   ") + prop
     accent(prop_button, acting)
     rig_title.text = RIGS[index] + ("   /   " + prop if acting else "")
-    assistance.text = "Assisted" if guide else "Unassisted"
-    assistance.disabled = jumping
-    assistance.tooltip_text = "Assisted on the ground, ballistic in flight" if jumping else "Toggle external stance assistance"
-    accent(assistance, guide)
+    assistance.text = "Assisted" if assisted else "Unassisted"
+    assistance.tooltip_text = "Toggle external assistance on the ground. Flight is always ballistic."
+    accent(assistance, assisted)
     mode_text.text = "%s    ·    %.1f Hz    ·    %.2f kg" % [assistance.text, 1 / seconds_per_tick, test.get_mass()]
     trial_view.bind_rig(test, index, acting)
     reference_view.bind_rig(baseline, index, acting)
@@ -686,16 +692,20 @@ func refresh() -> void:
     var actual := test.get_positions()
     var route := PackedFloat64Array()
     var offset := selected * STRIDE
+    var action_width := 370.0 * test.get_action_steps() / test.get_steps()
+    hold_window.visible = test.get_steps() > test.get_action_steps()
+    hold_window.position.x = 516 + action_width
+    hold_window.size.x = 370 - action_width
     excitation_window.visible = not names.is_empty()
     if not names.is_empty():
         var onset := values[offset + 12]
         var release := values[offset + 13]
-        excitation_window.position.x = 516 + 370 * onset
-        excitation_window.size.x = maxf(1, 370 * (release - onset))
+        excitation_window.position.x = 516 + action_width * onset
+        excitation_window.size.x = maxf(1, action_width * (release - onset))
         excitation_window.color = TEAL if values[offset + 7] > 0 else LINE
         if routed:
             route = values.slice(offset, offset + 6)
-    var distance := test.get_travel() * current / test.get_steps()
+    var distance := test.get_travel() * mini(current, test.get_action_steps()) / test.get_action_steps()
     trial_view.pose(actual, distance, route)
     if comparison:
         reference_view.pose(reference, distance, PackedFloat64Array())
@@ -706,6 +716,11 @@ func refresh() -> void:
     var data := test.get_measurements()
     if movement == Movement.WALK:
         info.text = "Kick at tick %d" % hit_tick if hit_tick >= 0 else "No external impulse"
+    elif current > test.get_action_steps():
+        var support := "Hold" if test.is_standing() else "Off feet"
+        info.text = "%s %.2f s  ·  COM drift %.1f mm  ·  %.3f m/s" % [
+            support, (current - test.get_action_steps()) * seconds_per_tick,
+            test.get_hold_drift() * 1000, test.get_com_speed()]
     else:
         var phase := "Airborne" if current > 0 and data[0] == 0 and data[1] == 0 else "Grounded"
         info.text = "%s   ·   COM height   %+.0f mm" % [phase, (test.get_height() - initial_height) * 1000]
@@ -731,13 +746,15 @@ func run_ui_checks() -> void:
     # Exercise the same rig picker, authoring commands and rendering callbacks
     # as the windowed project in a headless process.
     playing = false
-    for id in range(48):
-        assisted = id < 12
-        if id == 24:
+    for id in range(72):
+        var use_guide := id < 12 or (id >= 24 and id < 48)
+        if use_guide != assisted:
+            toggle_assisted()
+        if id in [24, 48]:
             change_motion(Movement.JUMP)
-        if id == 36:
+        if id in [36, 60]:
             change_motion(Movement.LEAP)
-        if not select_rig(id % 12) or assistance.disabled != (id >= 24):
+        if not select_rig(id % 12) or assistance.disabled or assisted != use_guide:
             return fatal("Rig or motion selection")
         playing = false
         choose_muscle(routes.item_count - 1)
@@ -790,6 +807,14 @@ func run_ui_checks() -> void:
                 simulate_time(1.0 / 250)
             if playing or current != test.get_steps() or test.get_measurements()[0] < 1:
                 return fatal("Jump playback or landing")
+            refresh()
+            if hold_window.visible != (id >= 48) or (id >= 48 and not info.text.contains("COM drift")):
+                return fatal("Landing hold display")
+            if id >= 48:
+                var settled := test.get_history()
+                var drift := test.get_hold_drift()
+                if not replay(test.get_steps()) or settled != test.get_history() or drift != test.get_hold_drift():
+                    return fatal("Landing hold replay")
         compare()
         refresh()
         await get_tree().process_frame
@@ -797,7 +822,7 @@ func run_ui_checks() -> void:
         if argument.begins_with("--profiles-dir="):
             if not check_examples(argument.trim_prefix("--profiles-dir=")):
                 return fatal("Studio example profile")
-    print("AF_STUDIO_OK variants=48")
+    print("AF_STUDIO_OK variants=72")
     get_tree().quit()
 
 
@@ -823,4 +848,65 @@ func check_examples(folder: String) -> bool:
             return false
         print("Profile %s / %s reached %.2f N" % [RIGS[id], names[selected], peak])
     print("AF_PROFILES_OK variants=6 steps=%d" % steps)
+    return check_recovery()
+
+
+# Keep the imported muscle profiles active during a midair chest impulse.
+# Restart from the first hold tick to check that the COM anchor and the
+# activation state both survive restoration of a live solver checkpoint.
+func check_recovery() -> bool:
+    var peak_drift := 0.0
+    var ticks := 0
+    var cases := 0
+    for id in range(48, 72):
+        var body := AFBody.new()
+        var bytes := FileAccess.get_file_as_bytes("res://%d.afmotion" % id)
+        var rig := (id % 12) >> 1
+        if not body.load_motion(id, bytes, false) or not body.set_profile(profiles[rig]["values"]):
+            return false
+        var action := body.get_action_steps()
+        var apex := action >> 1
+        var parents := body.get_parents()
+        for sign_value in [-1.0, 1.0]:
+            if not body.restart():
+                return false
+            var kick := Vector3(0, 0, sign_value * 0.05 * body.get_mass())
+            var prev := body.get_history()[2]
+            var velocity := 0.0
+            for tick in range(1, body.get_steps() + 1):
+                if not body.advance(tick, kick if tick == apex else Vector3.ZERO):
+                    return false
+                ticks += 1
+                var m := body.get_measurements()
+                if m[2] != 0 or m[11] != 0 or absf(m[6]) > 1e-7 or absf(m[7]) > 1e-8:
+                    return false
+                if tick <= apex:
+                    var lateral := body.get_history()[2]
+                    var next := (lateral - prev) / body.get_dt()
+                    # Native +Y is Godot -Z. The floor must supply no impulse here.
+                    if tick == apex and (m[1] != 0 or absf(next - velocity + kick.z/body.get_mass()) > 1e-7):
+                        return false
+                    prev = lateral
+                    velocity = next
+                if id % 2:
+                    var points := body.get_positions()
+                    if 2 * points[-1].y - points[parents[-1]].y < 0:
+                        return false
+                if tick > action:
+                    peak_drift = maxf(peak_drift, body.get_hold_drift())
+                    if not body.is_standing() or peak_drift > 0.015 or body.get_com_speed() > 0.05:
+                        return false
+                    if tick == action + 1 and not body.save_checkpoint():
+                        return false
+            var end := body.get_history()
+            var drift := body.get_hold_drift()
+            if not body.restore_checkpoint() or body.get_tick() != action + 1:
+                return false
+            for tick in range(action + 2, body.get_steps() + 1):
+                if not body.advance(tick, Vector3.ZERO):
+                    return false
+            if end != body.get_history() or drift != body.get_hold_drift():
+                return false
+            cases += 1
+    print("AF_RECOVERY_OK variants=%d steps=%d max_drift_mm=%.3f" % [cases, ticks, peak_drift * 1000])
     return true

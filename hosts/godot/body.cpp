@@ -9,6 +9,8 @@
 #include <godot_cpp/variant/packed_int32_array.hpp>
 #include <godot_cpp/variant/packed_string_array.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <iterator>
 #include <optional>
@@ -19,6 +21,7 @@ using namespace godot;
 struct LiveState {
     af::BodySession body;
     double impulseResidual{};
+    af::Vec3 holdStart{};
 };
 
 // The main physics thread owns one live state per instance. Checkpoints are
@@ -65,7 +68,11 @@ protected:
         ClassDB::bind_method(D_METHOD("get_travel"), &AFBody::get_travel);
         ClassDB::bind_method(D_METHOD("get_dt"), &AFBody::get_dt);
         ClassDB::bind_method(D_METHOD("get_height"), &AFBody::get_height);
+        ClassDB::bind_method(D_METHOD("get_action_steps"), &AFBody::get_action_steps);
         ClassDB::bind_method(D_METHOD("get_steps"), &AFBody::get_steps);
+        ClassDB::bind_method(D_METHOD("get_hold_drift"), &AFBody::get_hold_drift);
+        ClassDB::bind_method(D_METHOD("get_com_speed"), &AFBody::get_com_speed);
+        ClassDB::bind_method(D_METHOD("is_standing"), &AFBody::is_standing);
         ClassDB::bind_method(D_METHOD("get_mass"), &AFBody::get_mass);
         ClassDB::bind_method(D_METHOD("advance", "tick", "impulse_ns"), &AFBody::advance);
         ClassDB::bind_method(D_METHOD("save_checkpoint"), &AFBody::save_checkpoint);
@@ -84,11 +91,8 @@ public:
         af::PhysicsSettings settings;
         settings.assisted = assisted;
         settings.movement = motion::movement(index);
-        if (settings.movement == af::Movement::walk) {
-            if ((index < motion::rigs) != assisted) return false;
-        } else {
-            settings.launch = motion::plans[index].launch;
-        }
+        if (motion::assisted(index) != assisted) return false;
+        if (settings.movement != af::Movement::walk) settings.launch = motion::plans[index].launch;
         LiveState initial;
         af::MuscleRig rig;
         af::BodyModel model;
@@ -209,7 +213,36 @@ public:
     double get_dt() const { return motion_ ? motion_->dt() : 0; }
     double get_height() const { return live_.body.report().com.z; }
     double get_travel() const { return motion_ ? motion_->start().travel : 0; }
-    std::int64_t get_steps() const { return motion_ ? motion_->steps() : 0; }
+    std::int64_t get_action_steps() const { return motion_ ? motion_->steps() : 0; }
+    std::int64_t get_steps() const {
+        if (!motion_ || settings_.assisted || settings_.movement == af::Movement::walk)
+            return get_action_steps();
+        // Continue integrating against the final goal for at least half a second.
+        return get_action_steps() + static_cast<std::int64_t>(std::ceil(0.5 / motion_->dt()));
+    }
+    double get_hold_drift() const {
+        return get_tick() <= get_action_steps() ? 0 : af::length(live_.body.report().com - live_.holdStart);
+    }
+    double get_com_speed() const {
+        if (!ready_) return 0;
+        const auto& model = live_.body.model();
+        af::Vec3 momentum{};
+        for (std::size_t i = 0; i < model.count; ++i)
+            momentum = momentum + model.points[i].mass * live_.body.state().velocity[i];
+        return af::length(momentum) / model.totalMass;
+    }
+    bool is_standing() const {
+        const auto& report = live_.body.report();
+        if (!ready_ || !report.contacts) return false;
+        const auto& model = live_.body.model();
+        for (std::size_t i = 0; i < model.count; ++i) {
+            // Each canonical pad is followed by its toe. No other particle
+            // (including a prop) may help support the body during the hold.
+            const bool toe = i > 0 && model.points[i - 1].foot;
+            if (report.contact[i].z > 1e-10 && !model.points[i].foot && !toe) return false;
+        }
+        return true;
+    }
     double get_mass() const { return live_.body.model().totalMass; }
     bool save_checkpoint() {
         if (!ready_) return false;
@@ -226,9 +259,10 @@ public:
     }
 
     bool advance(std::int64_t tick, Vector3 impulse) {
-        if (!motion_ || tick != get_tick() + 1 || tick > motion_->steps()) return false;
+        if (!motion_ || tick != get_tick() + 1 || tick > get_steps()) return false;
         af::Pose target;
-        if (!motion_->target(static_cast<unsigned>(tick), target)) return false;
+        const auto frame = static_cast<unsigned>(std::min(tick, get_action_steps()));
+        if (!motion_->target(frame, target)) return false;
         // Godot is Y up. The solver uses Z up and positive Y to the left.
         const af::Vec3 kick{impulse.x, -impulse.z, impulse.y};
         const auto before = live_.body.state().velocity;
@@ -243,6 +277,7 @@ public:
             balance = balance + body.model().points[i].mass * change - report.contact[i] - report.assist[i];
         }
         live_.impulseResidual = af::length(balance);
+        if (tick == get_action_steps()) live_.holdStart = report.com;
         return true;
     }
 

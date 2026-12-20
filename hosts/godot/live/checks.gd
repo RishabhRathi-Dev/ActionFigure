@@ -15,13 +15,18 @@ func verify() -> bool:
     var min_air := INF
     var max_air := 0.0
     var peak_error := 0.0
-    for variant in range(48):
+    var holds := 0
+    var max_drift := 0.0
+    var max_speed := 0.0
+    for variant in range(72):
         var jumping := variant >= 24
-        var assisted := jumping or variant < 12
+        var assisted := variant < 12 or (variant >= 24 and variant < 48)
         var bytes := FileAccess.get_file_as_bytes("res://%d.afmotion" % variant)
         if not body.load_motion(variant, bytes, assisted):
             return false
         var before := body.get_history()
+        if body.load_motion(variant, bytes, not assisted):
+            return false
         if body.load_motion(variant ^ 1, bytes, assisted) or body.load_motion(variant, bytes.slice(1), assisted):
             return false
         bytes.encode_double(16, NAN)
@@ -38,12 +43,17 @@ func verify() -> bool:
         var longest := 0
         var support := false
         var dt := body.get_dt()
+        var action := body.get_action_steps()
+        var extension := body.get_steps() - action
+        if (jumping and not assisted and extension != ceili(0.5 / dt)) or ((assisted or not jumping) and extension != 0):
+            return false
+        var landing := PackedFloat64Array()
         for i in range(1, body.get_steps() + 1):
             if not body.advance(i, Vector3.ZERO):
                 push_error("Variant %d rejected step %d" % [variant, i])
                 return false
             var m := body.get_measurements()
-            if not assisted and m[2] != 0:
+            if not assisted and (m[2] != 0 or m[11] != 0):
                 return false
             if absf(m[6]) > 1e-7 or absf(m[7]) > 1e-8:
                 return false
@@ -53,7 +63,22 @@ func verify() -> bool:
             for point in positions:
                 if not point.is_finite() or point.y < -1e-6:
                     return false
-            if jumping:
+            if i == action and extension > 0:
+                landing = body.get_history()
+                if not body.is_standing():
+                    push_error("No clean landing on variant %d" % variant)
+                    return false
+            if i > action:
+                holds += 1
+                var drift := body.get_hold_drift()
+                var speed := body.get_com_speed()
+                max_drift = maxf(max_drift, drift)
+                max_speed = maxf(max_speed, speed)
+                if not body.is_standing() or drift > 0.02 or speed > 0.1 or m[5] > 0.1:
+                    push_error("Hold %d step %d. Pads %d, drift %.4f m, speed %.4f m/s, slip %.4f m/s" %
+                               [variant, i, m[0], drift, speed, m[5]])
+                    return false
+            elif jumping:
                 jumps += 1
                 var height := body.get_height()
                 rise = maxf(rise, height - before[3])
@@ -73,8 +98,13 @@ func verify() -> bool:
             else:
                 walks += 1
         if jumping:
-            var travel := body.get_history()[1] - before[1]
-            var target := deg_to_rad(20.0) if variant >= 36 else 0.0
+            var final := body.get_history()
+            if extension > 0:
+                var offset := Vector3(final[1] - landing[1], final[2] - landing[2], final[3] - landing[3])
+                if absf(offset.length() - body.get_hold_drift()) > 1e-7:
+                    return false
+            var travel := final[1] - before[1]
+            var target := deg_to_rad(20.0) if (variant >= 36 and variant < 48) or variant >= 60 else 0.0
             var error := absf(start.angle_to(heading(body.get_positions())) - target)
             peak_error = maxf(peak_error, error)
             if body.get_measurements()[0] <= 0 or longest * dt < 0.08 or rise < 0.03 or absf(travel - body.get_travel()) > 0.1 or error > 0.15:
@@ -83,7 +113,10 @@ func verify() -> bool:
                 return false
             min_air = minf(min_air, longest * dt)
             max_air = maxf(max_air, longest * dt)
-        if not body.restart() or before != body.get_history():
+        var completed := body.get_history()
+        if body.advance(body.get_steps() + 1, Vector3.ZERO) or completed != body.get_history():
+            return false
+        if not body.restart() or before != body.get_history() or body.get_hold_drift() != 0:
             return false
         if variant in [14, 15] and not verify_dinosaur(body):
             push_error("Disturbed dinosaur failed on variant %d" % variant)
@@ -92,8 +125,10 @@ func verify() -> bool:
             push_error("Muscle round trip failed on variant %d" % variant)
             return false
     print("AF_WALKS_OK variants=24 steps=%d" % walks)
-    print("AF_FLIGHT_OK variants=24 steps=%d airborne_s=%.3f..%.3f max_turn_error_deg=%.3f" %
+    print("AF_FLIGHT_OK variants=48 steps=%d airborne_s=%.3f..%.3f max_turn_error_deg=%.3f" %
           [jumps, min_air, max_air, rad_to_deg(peak_error)])
+    print("AF_LANDING_OK variants=24 steps=%d max_drift_mm=%.3f max_speed_mps=%.4f" %
+          [holds, max_drift * 1000, max_speed])
     return true
 
 
@@ -183,7 +218,9 @@ func verify_muscles(body: AFBody, species: int) -> bool:
         if not body.advance(step, Vector3.ZERO):
             return false
         var active := body.muscle_sample(0)[3]
-        var phase := float(step) / body.get_steps()
+        var phase := float(step) / body.get_action_steps()
+        if phase > 1.0 and active > 1e-4:
+            return false
         if (phase < 0.19 and active > 1e-9) or (phase > 0.32 and phase < 0.4 and active < 0.2):
             return false
     if body.muscle_sample(0)[3] > 1e-4:

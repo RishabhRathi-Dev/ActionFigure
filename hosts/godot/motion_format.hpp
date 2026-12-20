@@ -17,14 +17,19 @@ static_assert(sizeof(Header) == 16 && sizeof(Record) == 32 &&
 
 constexpr std::uint32_t version = 0x314d4641; // AFM1
 constexpr unsigned rigs = 12; // species x prop choice
-constexpr unsigned variants = 4 * rigs;
+constexpr unsigned variants = 6 * rigs;
 constexpr double walkRate = 250;
 
-// The two walk modes need different motor targets. The jumps share an
-// authored trajectory and angular momentum target between balance modes.
+// Keep existing asset IDs stable. Each group has a distinct set of targets.
+// Groups 0/1 are walks, 2/3 assisted jumps/leaps, 4/5 unassisted jumps/leaps.
 constexpr af::Movement movement(std::size_t id) noexcept {
-    return id < 2 * rigs ? af::Movement::walk :
-           id < 3 * rigs ? af::Movement::jump : af::Movement::leap;
+    const auto group = id / rigs;
+    if (group < 2) return af::Movement::walk;
+    return group % 2 == 0 ? af::Movement::jump : af::Movement::leap;
+}
+constexpr bool assisted(std::size_t id) noexcept {
+    const auto group = id / rigs;
+    return group == 0 || group == 2 || group == 3;
 }
 
 struct Plan {

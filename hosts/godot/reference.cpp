@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <iostream>
 #include <limits>
 #include <locale>
 #include <vector>
@@ -35,6 +36,7 @@ bool writeMotion(const std::filesystem::path& folder, unsigned id, motion::Plan&
     af::Controls c{.species = static_cast<af::Species>((id % motion::rigs) / 2), .acting = id % 2 != 0};
     af::PhysicsSettings settings;
     settings.movement = motion::movement(id);
+    settings.assisted = motion::assisted(id);
     const bool walking = settings.movement == af::Movement::walk;
     af::Pose pose;
     if (walking) {
@@ -61,10 +63,13 @@ bool writeMotion(const std::filesystem::path& folder, unsigned id, motion::Plan&
         }
         if (frame.count != pose.count) return false;
     }
-    if (walking && id >= motion::rigs) {
+    if (!settings.assisted) {
         af::BodyModel model;
-        if (!af::compileBody(c.species, pose, 1, model) ||
-            !af::balanceWalk(model, 1.0 / motion::walkRate, 9.81, goals)) return false;
+        if (!af::compileBody(c.species, pose, settings.loadScale, model)) return false;
+        const bool planned = walking
+            ? af::balanceWalk(model, 1.0 / motion::walkRate, settings.gravity, goals)
+            : af::balanceJump(model, pose.duration / steps, settings.gravity, goals);
+        if (!planned) return false;
     }
     std::ofstream data(folder / (std::to_string(id) + ".afmotion"), std::ios::binary);
     const motion::Header header{motion::version, id, steps, static_cast<unsigned>(pose.count)};
@@ -101,7 +106,10 @@ int main(int argc, char** argv) {
     metadata << "};\ninline constexpr Plan plans[]{\n";
     for (unsigned id = 0; id < motion::variants; ++id) {
         motion::Plan plan{};
-        if (!writeMotion(argv[2], id, plan)) return 1;
+        if (!writeMotion(argv[2], id, plan)) {
+            std::cerr << "Cannot generate motion " << id << '\n';
+            return 1;
+        }
         metadata << "Plan{" << plan.steps << ',' << plan.duration << ',' << plan.travel << ",{";
         vector(metadata, plan.launch.momentum);
         metadata << ',' << plan.launch.time << "}},\n";
