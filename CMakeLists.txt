@@ -77,7 +77,8 @@ if(AF_BUILD_AUTHORING)
 endif()
 
 if(AF_BUILD_RUNTIME)
-    af_library(simulation core/simulation core/simulation/src/arm.cpp core/simulation/src/catch.cpp
+    af_library(simulation core/simulation core/simulation/src/arm.cpp
+        core/simulation/src/material.cpp core/simulation/src/catch.cpp
         core/simulation/src/dynamics.cpp core/simulation/src/constraints.cpp)
     target_link_libraries(af_simulation PUBLIC af_model)
 
@@ -90,6 +91,7 @@ if(AF_BUILD_RUNTIME)
     af_app(actionfigure-arm arm af_runtime)
     af_app(actionfigure-catch catch af_simulation)
     af_test(catch af_simulation)
+    af_test(material af_simulation)
     af_test(runtime af_runtime af_simulation)
     af_test(door af_runtime)
     af_test(exchange af_runtime)

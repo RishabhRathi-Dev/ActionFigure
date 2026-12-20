@@ -165,3 +165,8 @@ The design references in `docs/physics-animation` are preserved as supplied.
 - Added arm inverse dynamics and a checkpointable latched-door reference. Key-side evaluation distinguishes the force before and after frame 84 without consuming the capacity change twice. Integration splits at each load or capacity change.
 - Release and AddressSanitizer reproduced the loaded hold, 7.903 versus 8.780 N m peak elbow demand, the 0.32525 N m shoulder shortfall and 24 versus 21.5 N s requested and delivered handle impulses. Separate samples gave instantaneous hinge accelerations of 3 and 1.667 rad/s². The reference does not model a subsequent door swing.
 - A 5,000-case timing sweep gave a maximum impulse difference of 3.53e-12 N s. The tests also detect rounded timing and dropped events.
+
+## 27. Material history and air loading
+
+- Added a tension-only yielding strap with accumulated permanent extension, rupture time, work and dissipation. Tested checkpoint restoration, a momentum-preserving two-piece split, aerodynamic drag on either side of a triangle and a hinged rectangular cape at two resolutions.
+- Release and AddressSanitizer showed 200 N versus 50 N at the same 10 mm extension after different histories. The rupture interval carried 2.4375 N s. Both cape grids gave 0.12 kg and 4.608 N. The angular difference at one second was below 0.001 rad. The cape uses a single swing coordinate and surface integration.
