@@ -51,6 +51,14 @@ func _ready() -> void:
     if "--expect-release" in OS.get_cmdline_user_args():
         if OS.has_feature("editor") or not OS.has_feature("release"):
             return fail("expected Windows release")
+    if "--exercise-extensions" in OS.get_cmdline_user_args():
+        set_physics_process(false)
+        for probe in ["ensemble", "correction", "elastic"]:
+            var script := load("res://%s.gd" % probe)
+            if not script or not script.new().verify():
+                return fail(probe)
+        get_tree().quit()
+        return
     if "--exercise-release" in OS.get_cmdline_user_args():
         set_physics_process(false)
         add_child(load("res://release_check.gd").new())

@@ -28,6 +28,11 @@ $handoff = & $game --headless --quit-after 600 --fixed-fps 250 --log-file "$fold
 if ($LASTEXITCODE -ne 0 -or $handoff -notmatch 'AF_RELEASE_OK variants=12 contacts=12 ') {
     throw "Godot handoff failed. See $folder/handoff.log"
 }
+$extras = & $game --headless --quit-after 600 --fixed-fps 250 --log-file "$folder/extras.log" -- --expect-release --exercise-extensions | Out-String
+if ($LASTEXITCODE -ne 0 -or $extras -notmatch 'AF_ENSEMBLE_OK bodies=72 frames=600 ' -or
+    $extras -notmatch 'AF_CORRECTION_OK variants=36 delay=12 ' -or $extras -notmatch 'AF_ELASTIC_OK pairs=18 ') {
+    throw "Godot extension checks failed. See $folder/extras.log"
+}
 $matrix = & "$folder/Tools/actionfigure-physics.exe" --matrix
 if ($LASTEXITCODE -ne 0 -or $matrix.Count -ne 37) { throw 'Incomplete physical trial matrix' }
 & "$folder/ActionFigure Lab.exe" --smoke "$folder/native-views" | Out-String | Write-Host

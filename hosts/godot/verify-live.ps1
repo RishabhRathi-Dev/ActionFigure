@@ -28,6 +28,14 @@ function Invoke-LiveTrial {
         Out-String -Stream
     $code = $LASTEXITCODE
     $lines | Write-Output
+    if ($Options -contains '--exercise-extensions') {
+        if ($code -ne 0 -or -not ($lines -match '^AF_ENSEMBLE_OK bodies=72 frames=600 ') -or
+            -not ($lines -match '^AF_CORRECTION_OK variants=36 delay=12 ') -or
+            -not ($lines -match '^AF_ELASTIC_OK pairs=18 ')) {
+            throw "$Label failed an extension check. See $log"
+        }
+        return
+    }
     if ($Options -contains '--exercise-release') {
         if ($code -ne 0 -or -not ($lines -match '^AF_RELEASE_OK variants=12 contacts=12 ')) {
             throw "$Label failed a host-owned contact. See $log"
@@ -62,6 +70,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Live project import failed' }
 Invoke-LiveTrial $engine @('--path', $project) 'project'
 Invoke-LiveTrial $engine (@('--path', $project, '--') + $uiOptions) 'project-ui'
 Invoke-LiveTrial $engine @('--path', $project, '--', '--exercise-release') 'project-release'
+Invoke-LiveTrial $engine @('--path', $project, '--', '--exercise-extensions') 'project-extensions'
 
 $game = Join-Path $release 'LiveBody.exe'
 & $engine --headless --path $project --export-release Windows $game
@@ -72,3 +81,4 @@ foreach ($file in 'LiveBody.exe', 'LiveBody.pck', 'af_godot_body.dll') {
 Invoke-LiveTrial $game @('--', '--expect-release') 'packaged'
 Invoke-LiveTrial $game (@('--', '--expect-release') + $uiOptions) 'packaged-ui'
 Invoke-LiveTrial $game @('--', '--expect-release', '--exercise-release') 'packaged-release'
+Invoke-LiveTrial $game @('--', '--expect-release', '--exercise-extensions') 'packaged-extensions'

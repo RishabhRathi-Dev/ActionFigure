@@ -80,6 +80,7 @@ protected:
         ClassDB::bind_method(D_METHOD("advance", "tick", "impulse_ns"), &AFBody::advance);
         ClassDB::bind_method(D_METHOD("save_checkpoint"), &AFBody::save_checkpoint);
         ClassDB::bind_method(D_METHOD("restore_checkpoint"), &AFBody::restore_checkpoint);
+        ClassDB::bind_method(D_METHOD("branch_checkpoint"), &AFBody::branch_checkpoint);
         ClassDB::bind_method(D_METHOD("get_tick"), &AFBody::get_tick);
         ClassDB::bind_method(D_METHOD("get_positions"), &AFBody::get_positions);
         ClassDB::bind_method(D_METHOD("get_measurements"), &AFBody::get_measurements);
@@ -275,6 +276,20 @@ public:
         if (!saved_) return false;
         live_ = *saved_;
         return true;
+    }
+    // Try a late event on a separate owner. Discarding the branch cannot
+    // invalidate the caller's speculative state or consume its checkpoint.
+    Ref<AFBody> branch_checkpoint() const {
+        if (!ready_ || !motion_ || !saved_) return {};
+        Ref<AFBody> branch;
+        branch.instantiate();
+        if (branch.is_null()) return {};
+        branch->motion_ = motion_;
+        branch->settings_ = settings_;
+        branch->muscles_ = muscles_;
+        branch->live_ = *saved_;
+        branch->ready_ = true;
+        return branch;
     }
     std::int64_t get_tick() const {
         return ready_ ? static_cast<std::int64_t>(live_.body.state().tick) : -1;

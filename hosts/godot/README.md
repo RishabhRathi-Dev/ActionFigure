@@ -132,3 +132,15 @@ One Godot 4.4.1 release run applied +3.420851 N·s at tick 159. Peak separation 
 Twenty further randomized release runs passed with no measured overruns in these segments. A separate native sweep tested all 96 event ticks at ±3 and ±6 N·s. All 384 variants finished. The minimum immediate chest response was 0.797 mm. The controller can keep the grip almost still despite a chest disturbance.
 
 These timings cover one assisted rig against the solver's floor. They exclude drawing, validation, rollback and the rest of a game frame. General coupled collisions, production frame budgets and cross-machine determinism remain untested.
+
+### Coupling, corrections and crowd workload
+
+Run the following in an extracted Windows package to repeat the three headless checks. The normal verification script also runs them in the project and the exported game.
+
+```powershell
+./Godot/LiveBody.exe --headless --fixed-fps 250 --quit-after 600 --log-file "$PWD/extension-results.log" -- --expect-release --exercise-extensions
+```
+
+- **Independent sessions** exercise two copies of all 36 unassisted motions. A 250 Hz host clock dispatches every due interval for 600 frames. Finished takes restart with their original state on the next due interval. The test checks work, impulses, guide, final support and exact agreement between copies. CPU timing includes serial dispatch and measurement reads. The report counts frames above 4 ms. This workload excludes rendering and inter-character collision.
+- **Delayed inputs** compare two local sessions per motion. One misses a chest impulse, restores its pre-event checkpoint on arrival 12 ticks later and replays through the current tick. A speculative release is held until confirmation. The test rejects stale and duplicate inputs and compares full states and measurements with the uninterrupted peer. This exercises local correction logic only. It makes no claim about transport, remote clocks or cross-machine determinism.
+- **Elastic pairs** connect a loaded rig to an empty one. A light spring joins the two chest points during the second half of the action. Both solvers receive equal and opposite impulses. An independent control for each body shows the response to the connection. The fixture measures the energy discrepancy, peak load, displacement and hold drift. This is a single spring interaction on parallel tracks.
