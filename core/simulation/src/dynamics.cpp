@@ -145,6 +145,42 @@ bool driveBody(const BodyModel& model, const BodyState& state, const PointVector
     }
     return true;
 }
+
+// For each subtree, the net impulse after removing all known drives and
+// contacts must lie along the old parent rod. Recover that scalar impulse
+// by a reverse pass, then measure its work on the two ends. Any unmatched
+// transverse work remains visible in the independent endpoint balance.
+bool account(const BodyModel& model, const BodyState& state, const PointVectors& free,
+             const BodyState& next, Vec3 push, double gravity, double dt, StepReport& report) noexcept {
+    auto& w = report.work;
+    PointVectors reaction{};
+    const Vec3 g{0, 0, -gravity};
+    for (std::size_t i = 0; i < model.count; ++i) {
+        const auto m = model.points[i].mass;
+        const auto before = state.velocity[i], after = next.velocity[i];
+        const auto mean = (before + after) * .5;
+        const auto external = i == 2 ? push : Vec3{};
+        const auto motor = m * (free[i] - before - g*dt) - external - report.assist[i];
+        w.kinetic += .5 * m * (dot(after, after) - dot(before, before));
+        w.potential += m * gravity * (next.position[i].z - state.position[i].z);
+        w.motors += dot(motor, mean);
+        w.guide += dot(report.assist[i], mean);
+        w.floor += dot(report.contact[i], mean);
+        w.push += dot(external, mean);
+        w.integration += m * dt * dot(g, mean - after);
+        reaction[i] = m * (after - free[i]) - report.contact[i];
+    }
+    for (std::size_t i = model.count; --i > 0;) {
+        const auto parent = static_cast<std::size_t>(model.points[i].parent);
+        const auto r = state.position[i] - state.position[parent];
+        const auto axial = r * (dot(r, reaction[i]) / dot(r, r));
+        const auto relative = state.velocity[i] - state.velocity[parent] +
+                              next.velocity[i] - next.velocity[parent];
+        w.rods += .5 * dot(axial, relative);
+        reaction[parent] = reaction[parent] + reaction[i];
+    }
+    return std::isfinite(w.residual());
+}
 } // namespace
 
 bool trialBody(const BodyModel& model, const BodyState& state, const PhysicsSettings& settings,
@@ -202,6 +238,7 @@ bool trialBody(const BodyModel& model, const BodyState& state, const PhysicsSett
     }
     report.com = center(model, next.position);
     return report.maxStretch <= 1e-6 && finite(report.com) && finite(report.groundForce) &&
-           std::isfinite(report.assistForce) && std::isfinite(report.trackingError);
+           std::isfinite(report.assistForce) && std::isfinite(report.trackingError) &&
+           account(model, state, free, next, impulse, settings.gravity, dt, report);
 }
 } // namespace af

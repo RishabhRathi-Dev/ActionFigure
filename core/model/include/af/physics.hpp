@@ -33,6 +33,19 @@ struct BodyState {
     PointVectors targetVelocity{};
 };
 
+// Joules over one accepted tick. Work uses the midpoint velocity dotted
+// with each impulse. The rod projection and semi-implicit gravity update
+// can dissipate or add numerical energy, so both remain separate.
+struct WorkBalance {
+    double kinetic{}, potential{}; // endpoint changes
+    double motors{}, guide{}, floor{}, push{};
+    double rods{}, integration{};
+
+    [[nodiscard]] double residual() const noexcept {
+        return kinetic + potential - motors - guide - floor - push - rods - integration;
+    }
+};
+
 struct StepReport {
     PointVectors contact{}; // floor impulse per particle, N s
     PointVectors assist{};  // explicit external guide impulse per particle
@@ -43,6 +56,7 @@ struct StepReport {
     double slip{};          // max loaded pad speed (m/s)
     double assistForce{};   // sum of guide force magnitudes (N)
     int contacts{};         // loaded pads
+    WorkBalance work{};
 };
 
 [[nodiscard]] bool valid(const PhysicsSettings& settings) noexcept;

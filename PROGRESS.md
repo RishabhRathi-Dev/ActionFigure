@@ -129,3 +129,9 @@ The design references in `docs/physics-animation` are preserved as supplied.
 - Tested the WASM human turning leap with a sword against the independent native world-space CSV. Used Godot 4.4.1 and the exported Windows release. The 121 timestamps covered 24 joint transforms and the sword centre. Both runs gave 0.604147 mm maximum and 0.062001 mm RMS deviation. The maximum sword discrepancy was 0.000829 mm.
 - The tighter 0.1 mm whole-body limit failed on lower legs. Recorded the result and kept a 1 mm bound for those points and 0.1 mm for pelvis, hand and sword. Negative controls rejected a substituted jump, missing samples and a 20 mm hand offset.
 - The packaged arm probe still passed 72 ticks and rejected 288 duplicate commands. The skeletal test covers sampled transform playback only.
+
+## 21. Energy audit and sustained load
+
+- Each physical tick now accounts for changes in kinetic and potential energy, motor work, the guide, the floor, the external push and numerical work from the rods and gravity integration. A reverse pass reconstructs axial rod impulses. Independent momentum and endpoint work tests passed in Release and AddressSanitizer.
+- Ran actionfigure-audit with 2,400 ticks per row at 240 Hz on an AMD Ryzen 5 7600X, Windows build 26100, x64 Release. The six simultaneous loaded walkers took 168.4 µs median, 250 µs p99 and 444.6 µs worst in this run. The unloaded group took 134.8 µs median, 221.9 µs p99 and 797.5 µs worst. The illustrative 767 µs budget was missed once unloaded and zero times loaded.
+- Each group had 14,400 supported body ticks. Maximum absolute work residual was below 2e-15 J/kg per step. Timings include sampling, integration and diagnostics on one CPU thread. They exclude rendering and host overhead. No hard real-time guarantee is inferred.

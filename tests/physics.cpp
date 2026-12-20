@@ -76,6 +76,7 @@ void checkStep(const BodySession& session, const BodyState& before, const Physic
     require(model.count > 2 && model.count <= max_points, "invalid model size");
     require(next.tick == before.tick + 1, "tick count");
     double stretch = 0, effort = 0, slip = 0, tracking = 0;
+    double mechanical = 0, contactWork = 0, guideWork = 0;
     int pads = 0;
     Vec3 floor{}, guide{}, torqueError{};
     for (std::size_t i = 0; i < model.count; ++i) {
@@ -95,6 +96,11 @@ void checkStep(const BodySession& session, const BodyState& before, const Physic
         require(std::hypot(contact.x, contact.y) <= settings.friction * contact.z + 1e-9,
                 "floor impulse exceeds isotropic friction cone");
         const auto v = next.velocity[i];
+        const auto mean = .5 * (v + before.velocity[i]);
+        mechanical += node.mass * (dot(mean, v - before.velocity[i]) +
+            settings.gravity * (p.z - before.position[i].z));
+        contactWork += dot(contact, mean);
+        guideWork += dot(assist, mean);
         const auto work = contact.x * v.x + contact.y * v.y;
         const auto loss = settings.friction * contact.z * std::hypot(v.x, v.y);
         limit(work + loss, 1e-6 * (1 + contact.z), "sliding friction failed to oppose slip");
@@ -115,6 +121,13 @@ void checkStep(const BodySession& session, const BodyState& before, const Physic
     const Vec3 gravity{0, 0, -settings.gravity};
     const Vec3 change = average(model, next.velocity) - average(model, before.velocity);
     const Vec3 impulse = (floor + guide + push) / model.totalMass + gravity * dt;
+    const auto& w = report.work;
+    limit(w.residual() / model.totalMass, 1e-8, "unaccounted work per kg");
+    limit(mechanical - w.kinetic - w.potential, 1e-8, "mechanical energy change");
+    limit(contactWork - w.floor, 1e-9, "contact work");
+    limit(guideWork - w.guide, 1e-9, "external torque work");
+    if (!settings.strength) limit(w.motors, 1e-9, "passive motors performed work");
+    limit(w.push - .5 * dot(push, next.velocity[2]+before.velocity[2]), 1e-9, "push work");
     limit(norm(change - impulse), 1e-8, "net momentum residual per kg");
     limit(norm(guide) / model.totalMass, 1e-8, "stance torque caused translation");
     limit(norm(torqueError) / model.totalMass, 1e-7, "angular impulse error per kg");
