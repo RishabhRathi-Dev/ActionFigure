@@ -41,7 +41,9 @@ bool readPhysics(const Json& data, Project& p) {
     return valid(s);
 }
 
-bool prepare(const Project& p, PhysicsSettings& settings) {
+} // namespace
+
+bool files::prepareProject(const Project& p, PhysicsSettings& settings) {
     const auto& s = p.physics;
     const bool walk = s.movement == Movement::walk;
     if (!valid(s) || p.controls.phase != 0 || s.launch || s.push.x != 0 || s.push.y != 0 || s.push.z != 0 ||
@@ -62,7 +64,7 @@ bool prepare(const Project& p, PhysicsSettings& settings) {
     return true;
 }
 
-bool readProject(const Json& data, Project& out) {
+bool files::readProject(const Json& data, Project& out) {
     if (!data.is_object() || number(data.at("version")) != 1) return false;
     Project candidate;
     auto& c = candidate.controls;
@@ -89,11 +91,10 @@ bool readProject(const Json& data, Project& out) {
     candidate.profile.rig.species = c.species;
     if (data.contains("muscles") && !files::readProfile(data, c.species, candidate.profile, c.design)) return false;
     PhysicsSettings settings;
-    if (!prepare(candidate, settings)) return false;
+    if (!prepareProject(candidate, settings)) return false;
     out = std::move(candidate);
     return true;
 }
-} // namespace
 
 // Read the entire graph before publishing the shared, immutable design.
 // Reject explicit null and incomplete designs instead of reverting to a template.
@@ -137,16 +138,16 @@ files::Json files::encodeDesign(const RigDesign& design) {
 }
 
 bool decodeProject(std::string_view text, Project& out) noexcept try {
-    return readProject(files::decode(text), out);
+    return files::readProject(files::decode(text), out);
 } catch (...) { return false; }
 
 bool loadProject(const std::filesystem::path& path, Project& out) noexcept try {
-    return readProject(files::read(path), out);
+    return files::readProject(files::read(path), out);
 } catch (...) { return false; }
 
 bool writeProject(std::ostream& output, const Project& p) noexcept try {
     PhysicsSettings checked;
-    if (!output || !prepare(p, checked)) return false;
+    if (!output || !files::prepareProject(p, checked)) return false;
     const auto& c = p.controls;
     const auto& s = p.physics;
     Json physics{{"movement", static_cast<int>(s.movement)}, {"friction", s.friction}, {"load", s.loadScale},
@@ -178,7 +179,7 @@ bool saveProject(const std::filesystem::path& path, const Project& p) noexcept t
 
 bool simulateProject(const Project& p, PhysicsClip& out) noexcept try {
     PhysicsSettings settings;
-    if (!prepare(p, settings)) return false;
+    if (!files::prepareProject(p, settings)) return false;
     const auto* muscles = p.profile.rig.count ? &p.profile.rig : nullptr;
     return simulate(p.controls, settings, out, p.keys, p.speed, muscles, p.cycles);
 } catch (...) { return false; }

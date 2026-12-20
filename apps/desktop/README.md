@@ -2,6 +2,16 @@
 
 Physics Lab is an offline Windows editor for custom rigs, walk poses, muscles and physical trials. It runs the C++ simulation locally and draws an orbitable skeleton with Win32 and GDI+. Lab opens and saves Studio physical projects. Use Studio to manage review history.
 
+## Play a recording
+
+In Studio, choose **Video to rig → Full video → Track movement → Test physics → Play recording → Save motion**. In Lab, press **Ctrl+O** and select the **.afmotion.json** file. Lab solves it locally in the background using its recorded rig, muscles, prop and drive. The viewer is separate from your editable trial. If the file cannot be solved, check the jump timing and video influence in Studio.
+
+Playback stops on the final pose. Use **Space** to pause or replay, **Home** and **End** for the first and last samples, and the arrow keys for frame stepping. Drag the timeline to inspect a landing. Gold marks indicate the requested jump apices. The blue target overlay shows the planned pose. **G** toggles the overlay. Drag the view to orbit, scroll to zoom and press **F** to fit. The floor, guide force, tracking error and loaded pads refer to the physical simulation.
+
+For each marked jump, Lab checks for loaded feet before and after a force-free apex. Contact through the prop or torso alone cannot count as a supported landing. Gold readings flag high error, slip, missed landings or a final pose without loaded feet.
+
+**Esc** or **Back to trial** returns to the unchanged trial. Closing the view while loading discards the result when the current background solve finishes. You can keep editing the trial while it finishes.
+
 ## Build a custom rig
 
 1. Choose the closest of the six movement templates. Click **Create rig** and either copy the current motion and muscles or choose **Start with torso and legs**. Give it a name. The torso and support legs keep the selected template's gait. A bare scaffold starts with a chest grip and no authored pulls or pose keys.
@@ -43,7 +53,7 @@ The human opens mid-stride. Press **Space** to play and **P** to add the sword. 
 | Enter / Esc | Apply or revert the previewed pose key |
 | Delete | Delete the current pose key when no preview is pending |
 | M | Open the muscle editor or return to trial settings |
-| Ctrl+O / Ctrl+S | Open a Studio project / save the active physical take |
+| Ctrl+O / Ctrl+S | Open a Studio project or recording / save the active physical take |
 | Ctrl+E | Export the simulated take as GLB |
 | R | Toggle root motion |
 | Space / Home | Play or pause / return to sample zero |

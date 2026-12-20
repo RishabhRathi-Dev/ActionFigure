@@ -187,7 +187,7 @@ inline void drawSkeleton(Paint& g, const Projection& project, const af::Pose& po
             const float r = std::max(5.f, project.size(j.radius * 2.4));
             const Box footprint{p.X - r, p.Y - r * .36f, r * 2, r * .72f};
             g.oval(footprint, 0x8004050a);
-            if (j.planted) g.ring(footprint, tint(j.name), 2);
+            if (j.planted) g.ring(footprint, tint(af::sourceName(species, pose, i)), 2);
         }
     }
     if (pose.prop.kind != af::Prop::none) {
@@ -202,10 +202,12 @@ inline void drawSkeleton(Paint& g, const Projection& project, const af::Pose& po
         const auto& j = pose.joints[item.joint];
         const auto p = pos(item.joint);
         const bool human = species == af::Species::human;
-        const bool head = j.name == "Head", trunk = j.name.starts_with("Trunk");
-        const bool marker = j.name.starts_with("Tail") || trunk || j.name.ends_with("ear");
+        // User labels never choose the decoration or hide a free branch.
+        const auto role = af::sourceName(species, pose, item.joint);
+        const bool head = role == "Head", trunk = role.starts_with("Trunk");
+        const bool marker = role.starts_with("Tail") || trunk || role.ends_with("ear");
         const float r = std::max(2.5f, project.size(j.radius));
-        const auto color = tint(j.name);
+        const auto color = tint(role);
         if (item.kind == Item::attachment) {
             const auto& prop = pose.prop;
             drawProp(g, prop.kind, p, project.project(local(item.joint) + prop.axis * prop.length),
@@ -225,7 +227,7 @@ inline void drawSkeleton(Paint& g, const Projection& project, const af::Pose& po
             }
         } else if (marker) {
             g.ball(p, r * .73f, 0xffeceffa, 0xff858aa9);
-        } else if (j.name != "Face") {
+        } else if (role != "Face") {
             g.ball(p, r * .87f, 0xff666a86, 0xff171827);
             g.oval(circle(p, r * .44f), color);
         }

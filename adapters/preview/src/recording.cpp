@@ -66,7 +66,8 @@ bool orient(const Recording& input, double seconds, double fade, Pose& pose) noe
 
 bool validate(const Recording& input, const Pose& pose) noexcept {
     const auto n = input.joints.size();
-    if (!(input.seconds >= .2 && input.seconds <= 120) || n == 0 || n > 16 ||
+    if (pose.count > max_joints || !(pose.duration > 0 && pose.duration <= 30) ||
+        !(input.seconds >= .2 && input.seconds <= 120) || n == 0 || n > 16 ||
         input.rotations.size()%n || input.rotations.size()/n < 2 ||
         input.rotations.size()/n > 3601 || input.jumps.size() > 128) return false;
     std::array<bool,max_joints> used{};
@@ -82,6 +83,27 @@ bool validate(const Recording& input, const Pose& pose) noexcept {
     for (const auto& q : input.rotations)
         if (!(std::abs(inner(q,q)-1) < 1e-6)) return false;
     return true;
+}
+
+struct Arc { double start, end, lift; };
+using Schedule = std::array<Arc,128>;
+
+Status schedule(const Recording& input, const Pose& stance, Schedule& out) noexcept {
+    if (!validate(input,stance)) return Status::invalid;
+    std::size_t n = 0;
+    for (const auto& [apex,lift] : input.jumps) {
+        if (!(lift >= .5 && lift <= 1.5 && apex >= 0 && apex <= input.seconds)) return Status::invalid;
+        const double half = stance.duration*std::sqrt(lift)*.5;
+        // Adjacent windows may share one rest instant. Compare in
+        // seconds with a tolerance well below the integration interval.
+        constexpr double tolerance = 1e-12;
+        if ((n && apex-half < out[n-1].end-tolerance) ||
+            apex-half*(1-2*launchPhase) < 1./60-tolerance ||
+            apex+half*(1-2*launchPhase) > input.seconds-1./60+tolerance)
+            return Status::timing;
+        out[n++] = {apex-half,apex+half,lift};
+    }
+    return Status::ok;
 }
 
 void capture(const BodySession& session, int tick, double dt, RecordingResult& result) {
@@ -100,15 +122,32 @@ void capture(const BodySession& session, int tick, double dt, RecordingResult& r
     f.target = session.state().target;
     f.com = r.com;
     f.force = r.groundForce.z;
-    f.contacts = r.contacts;
     f.error = r.trackingError;
     f.slip = r.slip;
     f.assist = r.assistForce;
     for (const auto& m : r.muscles.samples)
         f.authoredActivation = std::max(f.authoredActivation,m.activation);
-    for (std::size_t i = 0; i < max_joints; ++i) f.planted[i] = r.contact[i].z > 1e-10;
+    // Report a loaded foot only above numerical contact noise at impact.
+    // Leave reaction forces, impulses and the physical state untouched.
+    const auto& body = session.model();
+    const double threshold = dt*body.totalMass*9.81*1e-7;
+    for (std::size_t i = 0; i < std::min(body.count,max_joints); ++i) {
+        f.planted[i] = body.points[i].foot && r.contact[i].z > threshold;
+        if (f.planted[i]) ++f.contacts;
+    }
 }
 } // namespace
+
+bool recordingStance(Controls controls, double load, Pose& out) noexcept {
+    controls.phase = 0;
+    controls.lift = 1;
+    return jumpTarget(controls,{.loadScale=load,.movement=Movement::jump},out);
+}
+
+bool validRecording(const Recording& input, const Pose& stance) noexcept {
+    Schedule planned{};
+    return schedule(input,stance,planned) == Status::ok;
+}
 
 RecordingStatus simulateRecording(Controls controls, PhysicsSettings settings,
     const Recording& input, RecordingResult& output, const MuscleRig* muscles) {
@@ -118,19 +157,13 @@ RecordingStatus simulateRecording(Controls controls, PhysicsSettings settings,
     controls.lift = 1;
     Pose neutral;
     BodyModel model;
-    if (!jumpTarget(controls,settings,neutral) || !validate(input,neutral) ||
+    if (!jumpTarget(controls,settings,neutral) ||
         !compileBody(controls.species,neutral,settings.loadScale,model)) return Status::invalid;
 
-    struct Arc { double start, end, lift; };
-    std::vector<Arc> arcs;
-    for (const auto& [apex,lift] : input.jumps) {
-        if (!(lift >= .5 && lift <= 1.5 && apex >= 0 && apex <= input.seconds)) return Status::invalid;
-        const double half = neutral.duration*std::sqrt(lift)*.5;
-        if ((!arcs.empty() && apex-half < arcs.back().end) ||
-            apex-half*(1-2*launchPhase) < 1./60 || apex+half*(1-2*launchPhase) > input.seconds-1./60)
-            return Status::timing;
-        arcs.push_back({apex-half,apex+half,lift});
-    }
+    Schedule planned{};
+    const auto status = schedule(input,neutral,planned);
+    if (status != Status::ok) return status;
+    const auto arcs = std::span(planned).first(input.jumps.size());
     RecordingResult result;
     result.ticks = 4*static_cast<int>(std::ceil(input.seconds*60));
     result.frames.reserve(static_cast<std::size_t>(result.ticks/4)+1);

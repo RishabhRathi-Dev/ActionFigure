@@ -1,6 +1,5 @@
 #include <af/preview.hpp>
 #include <af/recording.hpp>
-#include <af/jump.hpp>
 #include <af/anatomy.hpp>
 #include <af/motion.hpp>
 #include <af/experiments.hpp>
@@ -225,11 +224,7 @@ static const double* pack() {
 }
 
 AF_EXPORT(recordStance) const double* recordStance(double load) {
-    auto c = controls;
-    c.phase = 0;
-    c.lift = 1;
-    return ready && af::jumpTarget(c,{.loadScale=load,.movement=af::Movement::jump},frame)
-        ? pack() : nullptr;
+    return ready && af::recordingStance(controls,load,frame) ? pack() : nullptr;
 }
 
 AF_EXPORT(beginRecording) void beginRecording(double seconds) {

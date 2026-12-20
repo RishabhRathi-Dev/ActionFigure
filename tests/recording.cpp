@@ -46,6 +46,14 @@ void exercise(Controls c, double duration = 3) {
     check(r.frames.back().contacts && r.peakForce > 0,"landing");
     check(length(r.frames.back().target[head]-r.frames.front().target[head]) > .002,"no wrap");
     check(length(r.frames.back().solved[head]-r.frames.front().solved[head]) > .002,"solved endpoint");
+    Pose neutral;
+    check(recordingStance(c,1,neutral), "neutral");
+    auto adjacent = input;
+    adjacent.seconds = 6;
+    adjacent.jumps = {{1.01,1},{1.01+neutral.duration,1}};
+    check(validRecording(adjacent,neutral),"exactly adjacent jumps");
+    adjacent.jumps.back().apex -= 1e-6;
+    check(!validRecording(adjacent,neutral),"real overlap");
     const auto count = r.frames.size();
     input.jumps.push_back(input.jumps.back());
     check(simulateRecording(c,drive,input,r) == RecordingStatus::timing,"overlap");

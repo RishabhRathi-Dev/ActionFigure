@@ -16,7 +16,6 @@
 
 namespace af {
 namespace files {
-constexpr std::size_t maxBytes = 1048576;
 
 bool reference(Species species, const RigPtr& design, Pose& pose, BodyModel& body) {
     Take take;
@@ -56,13 +55,13 @@ MuscleAnchor anchor(const Json& value) {
     return {static_cast<int>(joint), number(value.at("fraction"))};
 }
 
-Json decode(std::string_view text) {
-    if (text.empty() || text.size() > maxBytes || text.find('\0') != text.npos) return {};
+Json decode(std::string_view text, JsonLimits limits) {
+    if (text.empty() || text.size() > limits.bytes || text.find('\0') != text.npos) return {};
     std::vector<std::set<std::string>> fields;
     std::size_t events = 0;
     return Json::parse(text, [&](int depth, Json::parse_event_t event, Json& parsed) {
         using Event = Json::parse_event_t;
-        if (depth > 32 || ++events > 65536) throw std::invalid_argument("Profile too complex");
+        if (depth > 32 || ++events > limits.events) throw std::invalid_argument("Document too complex");
         if (event == Event::object_start) fields.emplace_back();
         if (event == Event::object_end) fields.pop_back();
         if (event == Event::key && !fields.back().insert(parsed.get<std::string>()).second)
@@ -102,14 +101,14 @@ bool presetProfile(Species species, MuscleProfile& out, bool anatomical, const R
     return makePreset(species, out, anatomical ? &preset : nullptr, design);
 } catch (...) { return false; }
 
-files::Json files::read(const std::filesystem::path& path) {
+files::Json files::read(const std::filesystem::path& path, JsonLimits limits) {
     std::ifstream input(path, std::ios::binary | std::ios::ate);
     const auto size = input.tellg();
-    if (size <= 0 || size > static_cast<std::streamoff>(maxBytes)) return {};
+    if (size <= 0 || size > static_cast<std::streamoff>(limits.bytes)) return {};
     std::string text(static_cast<std::size_t>(size), '\0');
     if (!input.seekg(0).read(text.data(), static_cast<std::streamsize>(size)) ||
         input.peek() != std::char_traits<char>::eof() || input.bad()) return {};
-    return decode(text);
+    return decode(text, limits);
 }
 
 bool loadProfile(const std::filesystem::path& path, Species species, MuscleProfile& out,
@@ -211,7 +210,7 @@ bool saveProfile(const std::filesystem::path& path, const MuscleProfile& p, cons
 } catch (...) { return false; }
 
 bool files::publish(const std::filesystem::path& path, std::string_view bytes) {
-    if (path.empty() || bytes.empty() || bytes.size() > maxBytes) return false;
+    if (path.empty() || bytes.empty() || bytes.size() > JsonLimits{}.bytes) return false;
     auto temp = path;
     temp += "." + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".part";
     // Exclusive creation keeps a collision from truncating an unrelated file.

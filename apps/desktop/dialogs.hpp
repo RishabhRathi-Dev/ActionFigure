@@ -136,9 +136,11 @@ inline std::optional<std::filesystem::path> documentPath(HWND parent, bool save,
     OPENFILENAMEW picker{};
     picker.lStructSize = sizeof picker;
     picker.hwndOwner = parent;
-    picker.lpstrTitle = full ? (save ? L"Save physical project" : L"Open Studio project")
+    picker.lpstrTitle = full ? (save ? L"Save physical project" : L"Open Studio project or recording")
                                : (save ? L"Save muscle profile only" : L"Load muscle profile for this rig");
-    picker.lpstrFilter = L"ActionFigure (*.json, *.af)\0*.json;*.af\0";
+    picker.lpstrFilter = full && !save
+        ? L"Projects and recordings (*.json, *.af)\0*.json;*.af\0Video motions (*.afmotion.json)\0*.afmotion.json\0"
+        : L"ActionFigure (*.json, *.af)\0*.json;*.af\0";
     picker.lpstrFile = name.data();
     picker.nMaxFile = static_cast<DWORD>(name.size());
     picker.lpstrDefExt = L"json";

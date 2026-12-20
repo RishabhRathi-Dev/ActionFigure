@@ -32,6 +32,11 @@ struct RecordingResult {
     int ticks{};
 };
 
+// Neutral metadata and grip shared by the native and WASM recording readers.
+[[nodiscard]] bool recordingStance(Controls controls, double load, Pose& out) noexcept;
+// Supply the neutral recordingStance, whose duration is one nominal jump.
+[[nodiscard]] bool validRecording(const Recording& input, const Pose& stance) noexcept;
+
 enum class RecordingStatus { ok, invalid, timing, reach, balance, simulation };
 // Keep a single body, contact history and muscle state through the entire
 // take. Failed attempts never publish a partially solved clip.

@@ -31,7 +31,7 @@ inline constexpr HelpTopic helpTopics[] = {
      {{{L"Physics Lab    ·    native Windows",
         L"Adjust a trial, inspect contacts and export a simulated animation or measurements here. All calculations run on this computer."},
        {L"Studio    ·    browser",
-        L"Open ActionFigure.html for offline poses and reviews. For video use Video to rig, Track movement, Test physics and Apply & play. Save the project and open it here."},
+        L"In Studio use Video to rig → Full video → Track movement → Test physics → Play recording → Save motion. Open .afmotion.json here. Esc returns to your trial."},
        {L"Godot    ·    live or baked",
         L"Open a project in Godot Muscle Studio for side-by-side live trials. Save timed events in a Godot take. Open a baked GLB to replay fixed motion."},
        {L"Blender    ·    animation",
@@ -44,7 +44,7 @@ inline constexpr HelpTopic helpTopics[] = {
        {L"Link several strides",
         L"Choose Walk and Muscles, then set Cycles to 2–5 in the header. Motion carries across each seam. The loop button replays the whole run."},
        {L"Jump or turn in the air",
-        L"Jump rises in place. Leap travels and turns. Both use Speed 1× and Earth gravity. Lift adds height and airtime. Stride sets leap distance."},
+        L"Jump rises in place. Leap travels and turns. Both use Speed 1× and Earth gravity. Low turns can extend ground time and shorten the requested stride."},
        {L"See the full path",
         L"Press R for Root motion. Turn it off to subtract planned forward travel from the view and GLB. You can still see jumps and physical drift."}}}},
 

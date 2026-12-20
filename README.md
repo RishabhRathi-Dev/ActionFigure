@@ -20,7 +20,7 @@ To keep editing across applications, save a physical project as `.af.json`. Use 
 
 ### Play a full recording once
 
-To see the result immediately, open [Studio](ActionFigure.html), click **Open** and choose [Jump.afmotion.json](fixtures/video/Jump.afmotion.json). It contains the rig, local rotations, jump marks and drive settings. It omits the footage. You can also open [Jump.glb](fixtures/video/Jump.glb) in the Godot baked viewer or import it with the Blender add-on.
+To see the result immediately, open [Studio](ActionFigure.html), click **Open** and choose [Jump.afmotion.json](fixtures/video/Jump.afmotion.json). In Windows Lab, use **Ctrl+O** on the same file to run the native solver. It contains the rig, local rotations, jump marks and drive settings. It omits the footage. You can also open [Jump.glb](fixtures/video/Jump.glb) in the Godot baked viewer or import it with the Blender add-on.
 
 1. Choose the rig, prop and drive in Studio. Open **Video to rig**, switch **Walk cycle** to **Full video · play once**, then choose [Jump.webm](fixtures/video/Jump.webm) or a local video. The example is an original 3.5-second animation with a jump and a raised hand at the end. For the example use Human, full body, motion from first frame, 12 samples per second and 65% influence.
 2. Choose a section of 0.2–120 seconds, sampled at 6–30 Hz. Both endpoints are kept. The original timing stays fixed. Choose **Track movement**. For one person, keep the camera still and show the whole body. A simultaneous rise of both ankles and hips suggests a jump. For manual tracking, select a bone and mark its parent and tip. Use **Mark apex here** at the highest point of each jump.

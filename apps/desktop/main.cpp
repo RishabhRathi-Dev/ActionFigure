@@ -1,4 +1,5 @@
 #include "dialogs.hpp"
+#include "recording.hpp"
 
 #include <af/glb.hpp>
 #include <chrono>
@@ -104,6 +105,7 @@ void exportClip(HWND window, const Session& session, Action action) {
 
 class Window final {
     Dashboard ui_;
+    RecordingPlayer recording_;
     Worker worker_;
     std::unique_ptr<gd::Bitmap> buffer_;
     Hit drag_{};
@@ -156,6 +158,14 @@ class Window final {
                             title, MB_ICONERROR);
             return;
         }
+        if (_wcsicmp(path->stem().extension().c_str(), L".afmotion") == 0) {
+            if (!recording_.open(*path)) {
+                MessageBoxW(hwnd, L"A recording could not start. Let the previous solve finish and retry.",
+                            title, MB_ICONWARNING);
+            }
+            last_ = Clock::now();
+            return;
+        }
         af::Project next;
         if (!af::loadProject(*path, next)) {
             MessageBoxW(hwnd, L"Choose a valid Studio .af.json file. Jumps require 1× speed, Earth gravity "
@@ -177,6 +187,16 @@ class Window final {
     }
 
     void tick(HWND hwnd) {
+        if (recording_.visible() || recording_.loading()) {
+            const auto now = Clock::now();
+            const bool paused = IsIconic(hwnd) || !IsWindowEnabled(hwnd);
+            if (recording_.tick(paused ? 0. : std::chrono::duration<double>(now - last_).count()))
+                InvalidateRect(hwnd, nullptr, FALSE);
+            if (recording_.visible()) {
+                last_ = now;
+                return;
+            }
+        }
         // Leave the playback cursor and any pending worker result intact.
         // Closing Help starts a fresh time interval before the next tick.
         if (ui_.helpOpen()) return;
@@ -713,7 +733,8 @@ class Window final {
         {
             gd::Graphics surface(buffer_.get());
             Paint g(surface, scale_);
-            ui_.paint(g, width / scale_, height / scale_);
+            if (recording_.visible()) recording_.paint(g, width / scale_, height / scale_);
+            else ui_.paint(g, width / scale_, height / scale_);
         }
         gd::Graphics display(paint.dc);
         display.SetPageUnit(gd::UnitPixel);
@@ -762,6 +783,12 @@ class Window final {
             tick(hwnd);
             return 0;
         case WM_LBUTTONDOWN: {
+            if (recording_.visible()) {
+                if (recording_.press(mouse())) SetCapture(hwnd);
+                last_ = Clock::now();
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
             if (ui_.session.opening()) return 0;
             const auto p = mouse();
             const auto hit = ui_.hit(p);
@@ -781,19 +808,27 @@ class Window final {
             return 0;
         }
         case WM_MOUSEMOVE:
-            move(hwnd, mouse());
+            if (recording_.visible()) {
+                if (recording_.move(mouse())) InvalidateRect(hwnd, nullptr, FALSE);
+            } else move(hwnd, mouse());
             return 0;
         case WM_CAPTURECHANGED:
+            recording_.release();
             drag_ = {};
             return 0;
         case WM_LBUTTONUP:
             if (GetCapture() == hwnd) {
-                move(hwnd, mouse());
+                if (recording_.visible()) {
+                    recording_.move(mouse());
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                } else move(hwnd, mouse());
                 ReleaseCapture();
             }
             return 0;
         case WM_MOUSEWHEEL:
-            if (ui_.helpOpen())
+            if (recording_.visible())
+                recording_.wheel(GET_WHEEL_DELTA_WPARAM(key));
+            else if (ui_.helpOpen())
                 ui_.scrollHelp(GET_WHEEL_DELTA_WPARAM(key));
             else
                 ui_.orbit.zoom =
@@ -801,6 +836,13 @@ class Window final {
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         case WM_KEYDOWN:
+            if (recording_.visible()) {
+                if (key == VK_ESCAPE && GetCapture() == hwnd) ReleaseCapture();
+                recording_.key(key, (data & (LPARAM{1} << 30)) != 0);
+                last_ = Clock::now();
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
             if (drag_.action != Action::none || ui_.session.opening()) return 0;
             if (ui_.helpKey(key, (data & (LPARAM{1} << 30)) != 0)) {
                 last_ = Clock::now();
@@ -938,6 +980,74 @@ std::string projectText(const af::Project& project) {
     std::ostringstream json;
     if (!af::writeProject(json, project)) return {};
     return std::move(json).str();
+}
+
+bool checkRecordings(const fs::path& folder, gd::Bitmap& buffer, const CLSID& png) {
+    TemporaryFile file(folder.empty() ? fs::temp_directory_path() : folder);
+    if (!file.path()) return false;
+    RecordingPlayer player;
+    const auto wait = [&] {
+        const auto deadline = Clock::now() + std::chrono::seconds(30);
+        while (player.loading() && Clock::now() < deadline) {
+            player.tick(0);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return !player.loading();
+    };
+    const auto draw = [&] {
+        gd::Graphics surface(&buffer);
+        Paint g(surface, 1);
+        player.paint(g, 1280, 800);
+        return surface.GetLastStatus() == gd::Ok;
+    };
+    // Closing a pending solve must not transfer its eventual result into
+    // the next view. A malformed file must remain closable as well.
+    if (!player.open(file.path()) || player.open(file.path())) return false;
+    player.key(VK_ESCAPE, false);
+    if (!wait() || player.visible() || player.ready() || !player.open(file.path()) ||
+        !wait() || !player.visible() || player.ready() || !draw()) return false;
+    player.key(VK_ESCAPE, false);
+    for (std::size_t i = 0; i < presets.size(); ++i) {
+        for (bool loaded : {false, true}) {
+            af::Project project;
+            project.controls.species = project.profile.rig.species = static_cast<af::Species>(i);
+            project.controls.acting = loaded;
+            project.travel = false;
+            project.physics = {.assisted = false, .movement = af::Movement::jump, .muscleOnly = true};
+            af::Pose basePose;
+            if (!af::sample(project.controls, basePose)) return false;
+            std::size_t head = 0;
+            while (head < basePose.count && basePose.joints[head].name != "Head") ++head;
+            if (head == basePose.count) return false;
+            const auto json = std::string(R"({"format":"ActionFigure motion","version":1,"take":)") +
+                projectText(project) + R"(,"track":{"seconds":3,"joints":[)" + std::to_string(head) +
+                R"(],"rotations":[0,0,0,1,0,0.1,0,0.99498743710662],"jumps":[{"apex":1.5,"lift":1}]}})";
+            if (!saveExport(file.path(), json) || !player.open(file.path()) || !wait() ||
+                !player.ready() || !player.playing() || !draw()) return false;
+            player.tick(.99 / 60);
+            if (player.index() != 0) return false;
+            player.tick(10);
+            if (player.playing() || player.index() != 180 || player.tick(1)) return false;
+            player.key(VK_SPACE, false);
+            if (!player.playing() || player.index() != 0 || !player.press({597, 704}) ||
+                player.index() != 90 || player.playing()) return false;
+            player.release();
+            if (!draw()) return false;
+            if (!i && loaded && !folder.empty()) {
+                fs::create_directories(folder / "editor");
+                if (buffer.Save((folder / "editor/recording.png").c_str(), &png, nullptr) != gd::Ok)
+                    return false;
+            }
+            player.key(VK_RIGHT, false);
+            player.key('G', false);
+            if (player.index() != 91 || !player.press({520, 300}) || !player.move({580, 320}))
+                return false;
+            player.release();
+            player.wheel(120);
+            if (!draw() || player.press({42, 32}) || player.visible() || player.ready()) return false;
+        }
+    }
+    return true;
 }
 
 // The core GLB tests reconstruct every joint. Here check that the UI routes
@@ -1499,6 +1609,34 @@ bool checkEditor(Dashboard& ui, gd::Bitmap& bitmap, const CLSID& png, const fs::
     return !e.changed && s.unsavedProfiles() && checkCalibration(ui, render) && checkWalkRuns(ui, render);
 }
 
+// Exercise the renderer with identical bindings and deliberately
+// misleading display names. A free bone called Face must remain visible.
+bool checkRoles(af::Species species, const af::Pose& pose) {
+    if (!pose.design || pose.design->bones.back().source != -1) return false;
+    auto renamed = std::make_shared<af::RigDesign>(*pose.design);
+    af::Pose copy = pose;
+    copy.design = renamed;
+    for (std::size_t i = 0; i < copy.count; ++i) {
+        auto& name = renamed->bones[i].name;
+        name = i + 1 == copy.count ? "Face" : std::format("Part {}", i);
+        copy.joints[i].name = name;
+    }
+    Extent extent;
+    extent.include(pose, 0);
+    const Projection projection(extent, {}, {0, 0, 480, 360});
+    const auto render = [&](const af::Pose& p, std::vector<BYTE>& pixels) {
+        gd::Bitmap bitmap(480, 360, 480 * 4, PixelFormat32bppPARGB, pixels.data());
+        if (bitmap.GetLastStatus() != gd::Ok) return false;
+        gd::Graphics surface(&bitmap);
+        Paint g(surface, 1);
+        drawSkeleton(g, projection, p, 0, species);
+        return surface.GetLastStatus() == gd::Ok;
+    };
+    std::vector<BYTE> a(480 * 360 * 4), b(a.size());
+    return render(pose, a) && render(copy, b) && a == b &&
+           std::any_of(a.begin(), a.end(), [](BYTE v) { return v != 0; });
+}
+
 bool checkRigDesigner(const fs::path& folder, const CLSID& png) {
     Dashboard ui;
     auto& s = ui.session;
@@ -1525,6 +1663,7 @@ bool checkRigDesigner(const fs::path& folder, const CLSID& png) {
             if (!run(s.editDesign(design)) || s.monitorPoint() != n + 1 || s.edits.condition.point != n + 1 ||
                 s.sample()->pose.joints[n].name != "Crest" || !s.canTrimDesign() || !checkGlb(s, p.travel))
                 return false;
+            if (!checkRoles(species, s.sample()->pose)) return false;
             if (i == 0 && !scaffold) {
                 auto& a = ui.comparison;
                 if (!a.capture(s.clip()) || !a.visible || a.capture(nullptr) || !a.captured()) return false;
@@ -1667,6 +1806,7 @@ int smoke(std::wstring_view args) {
     Dashboard ui;
     gd::Bitmap bitmap(1280, 800, PixelFormat32bppPARGB);
     const CLSID png{0x557cf406, 0x1a04, 0x11d3, {0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e}};
+    if (!checkRecordings(folder, bitmap, png)) return 16;
     if (!checkHelp(folder, png)) return 14;
     if (!checkRigDesigner(folder, png)) return 15;
     if (!checkProjects(folder, png)) return 12;

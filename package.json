@@ -10,6 +10,7 @@
     "test:walk-parity": "node scripts/check-walk-parity.mjs",
     "test:ui": "node tests/browser.mjs",
     "test:video": "node tests/capture-ui.mjs",
+    "test:recording-parity": "node scripts/check-recording-parity.mjs",
     "test:video-parity": "node scripts/check-walk-parity.mjs --captures build/video-projects",
     "check": "prettier --check \"apps/studio/*.{css,js}\" \"scripts/*.mjs\" \"tests/*.mjs\""
   },
