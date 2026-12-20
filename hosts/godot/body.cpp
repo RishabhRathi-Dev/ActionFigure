@@ -42,7 +42,7 @@ class AFBody : public RefCounted {
     af::MuscleRig muscles_;
     bool ready_{};
     std::int64_t cycles_{1};
-    double walkKick_{}; // lateral velocity increment in m/s
+    double projectKick_{}; // lateral velocity increment in m/s
 
     static bool begin(LiveState& state, const motion::Asset& asset, const af::PhysicsSettings& settings,
                       const af::MuscleRig& rig) {
@@ -78,6 +78,8 @@ protected:
         ClassDB::bind_method(D_METHOD("get_drive"), &AFBody::get_drive);
         ClassDB::bind_method(D_METHOD("get_routes"), &AFBody::get_routes);
         ClassDB::bind_method(D_METHOD("set_walk_cycles", "count"), &AFBody::set_walk_cycles);
+        ClassDB::bind_method(D_METHOD("set_project_kick", "delta_v"), &AFBody::set_project_kick);
+        ClassDB::bind_method(D_METHOD("get_project_kick"), &AFBody::get_project_kick);
         ClassDB::bind_method(D_METHOD("set_walk_kick", "delta_v"), &AFBody::set_walk_kick);
         ClassDB::bind_method(D_METHOD("get_walk_kick"), &AFBody::get_walk_kick);
         ClassDB::bind_method(D_METHOD("fork_start", "capacity"), &AFBody::fork_start);
@@ -98,6 +100,7 @@ protected:
         ClassDB::bind_method(D_METHOD("get_height"), &AFBody::get_height);
         ClassDB::bind_method(D_METHOD("matches_motion", "bytes"), &AFBody::matches_motion);
         ClassDB::bind_method(D_METHOD("get_motion_bytes"), &AFBody::get_motion_bytes);
+        ClassDB::bind_method(D_METHOD("get_motion_recipe"), &AFBody::get_motion_recipe);
         ClassDB::bind_method(D_METHOD("get_walk_recipe"), &AFBody::get_walk_recipe);
         ClassDB::bind_method(D_METHOD("get_refinement"), &AFBody::get_refinement);
         ClassDB::bind_method(D_METHOD("get_motion_id"), &AFBody::get_motion_id);
@@ -138,7 +141,7 @@ public:
         settings_ = settings;
         saved_.reset();
         cycles_ = 1;
-        walkKick_ = 0;
+        projectKick_ = 0;
         ready_ = true;
         return true;
     }
@@ -153,13 +156,18 @@ public:
     }
 
     // Like the horizon, the project kick is fixed once a checkpoint exists.
-    bool set_walk_kick(double delta_v) {
-        if (!ready_ || settings_.movement != af::Movement::walk || get_tick() != 0 ||
-            saved_ || !(delta_v >= -.3 && delta_v <= .3)) return false;
-        walkKick_ = delta_v;
+    bool set_project_kick(double delta_v) {
+        if (!ready_ || get_tick() != 0 || saved_ || !(delta_v >= -.3 && delta_v <= .3)) return false;
+        projectKick_ = delta_v;
         return true;
     }
-    double get_walk_kick() const { return walkKick_; }
+    double get_project_kick() const { return projectKick_; }
+    bool set_walk_kick(double delta_v) {
+        return settings_.movement == af::Movement::walk && set_project_kick(delta_v);
+    }
+    double get_walk_kick() const {
+        return settings_.movement == af::Movement::walk ? projectKick_ : 0;
+    }
 
     bool restart() { return apply(muscles_); }
 
@@ -176,7 +184,7 @@ public:
         branch->motion_ = motion_;
         branch->settings_ = settings;
         branch->cycles_ = cycles_;
-        branch->walkKick_ = walkKick_;
+        branch->projectKick_ = projectKick_;
         if (!branch->apply(muscles_)) return {};
         branch->ready_ = true;
         return branch;
@@ -363,7 +371,10 @@ public:
     double get_travel() const { return motion_ ? motion_->start().travel * static_cast<double>(cycles_) : 0; }
     bool matches_motion(const PackedByteArray& bytes) const { return motion_ && motion_->matches(bytes); }
     PackedByteArray get_motion_bytes() const { return motion_ ? motion_->bytes() : PackedByteArray{}; }
-    PackedFloat64Array get_walk_recipe() const { return motion_ ? motion_->recipe() : PackedFloat64Array{}; }
+    PackedFloat64Array get_motion_recipe() const { return motion_ ? motion_->recipe() : PackedFloat64Array{}; }
+    PackedFloat64Array get_walk_recipe() const {
+        return settings_.movement == af::Movement::walk ? get_motion_recipe() : PackedFloat64Array{};
+    }
     std::int64_t get_refinement() const { return motion_ ? motion_->refinement() : 0; }
     std::int64_t get_motion_id() const { return motion_ ? static_cast<std::int64_t>(motion_->id()) : -1; }
     std::int64_t get_action_steps() const { return motion_ ? motion_->steps() : 0; }
@@ -418,7 +429,7 @@ public:
         branch->settings_ = settings_;
         branch->muscles_ = muscles_;
         branch->cycles_ = cycles_;
-        branch->walkKick_ = walkKick_;
+        branch->projectKick_ = projectKick_;
         branch->live_ = *saved_;
         branch->ready_ = true;
         return branch;
@@ -443,9 +454,10 @@ public:
         // Godot is Y up. The solver uses Z up and positive Y to the left.
         af::Vec3 kick{impulse.x, -impulse.z, impulse.y};
         // Keep the portable input in double precision. The native preview
-        // applies one chest impulse at a quarter of the entire walk.
-        if (walkKick_ != 0 && tick == get_steps() / 4)
-            kick.y += get_mass() * walkKick_;
+        // applies one chest impulse at 25% of the action, across all
+        // walking strides but excluding the live landing hold.
+        if (projectKick_ != 0 && tick == (action * cycles_) / 4)
+            kick.y += get_mass() * projectKick_;
         const auto before = live_.body.state().velocity;
         if (!live_.body.advance(static_cast<std::uint64_t>(tick), target, kick)) return false;
 

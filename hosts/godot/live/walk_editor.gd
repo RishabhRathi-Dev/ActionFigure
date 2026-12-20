@@ -40,6 +40,11 @@ var revert: Button
 var status: Label
 var description: Label
 var timing := false
+var flight := false
+var heading: Label
+var settings_reset: Button
+var help: Label
+var setting_labels: Array[Label] = []
 var changed := false
 var pending := false
 var step := 0
@@ -61,7 +66,9 @@ func number(x: float, y: float, w: float, low: float, high: float, increment: fl
 
 func _ready() -> void:
     panel(0, 0, 342, 828)
-    label("Walk editor", 22, 17, 206, 20)
+    heading = label("Walk editor", 22, 17, 206, 20)
+    help = label("Speed and gravity are fixed in flight.", 22, 73, 297, 14, LILAC)
+    help.hide()
     button("Done", 241, 14, 78, 36, finish)
     pose_tab = button("Pose keys", 22, 68, 142, 38, show_timing.bind(false))
     timing_tab = button("Timing & physics", 172, 68, 147, 38, show_timing.bind(true))
@@ -85,7 +92,7 @@ func _ready() -> void:
     first = get_child_count()
     for i in range(HEADER):
         var y := 124 + i * 52
-        label(FIELDS[i], 22, y, 142, 15, MUTED)
+        setting_labels.append(label(FIELDS[i], 22, y, 142, 15, MUTED))
         boxes.append(number(165, y - 3, 154, Projects.MIN_WALK[i], Projects.MAX_WALK[i],
                             0.001, UNITS[i], input_setting.bind(i)))
     label("Lateral kick", 22, 540, 142, 15, MUTED)
@@ -93,8 +100,8 @@ func _ready() -> void:
     kick_control.tooltip_text = "Positive is left. Applied once to the edited chest at 25% of the whole walk."
     kick_detail = label("", 22, 576, 190, 13, MUTED)
     button("Clear kick", 215, 574, 104, 31, clear_kick)
-    button("Restore walk settings", 22, 643, 297, 36, reset_settings)
-    label("Restores controls and keeps pose keys.", 22, 608, 297, 13, MUTED)
+    settings_reset = button("Restore walk settings", 22, 643, 297, 36, reset_settings)
+    label("Reset the draft, then apply to simulate.", 22, 608, 297, 13, MUTED)
     for i in range(first, get_child_count()):
         timing_controls.append(get_child(i))
     status = label("", 22, 693, 297, 14, TEAL)
@@ -102,7 +109,7 @@ func _ready() -> void:
     apply = button("Add key", 22, 766, 181, 40, submit)
     accent(apply, true)
     revert = button("Revert", 213, 766, 106, 40, restore)
-    status.tooltip_text = "Apply commits an edit after the full walk simulates successfully."
+    status.tooltip_text = "The editor checks the full action before applying your edit."
     show_timing(false)
 
 
@@ -111,9 +118,22 @@ func finish() -> void:
 
 
 func bind(body: AFBody, tick: int, keep_joint := false) -> void:
+    var was_flight := flight
     id = body.get_motion_id()
-    kick = body.get_walk_kick()
-    recipe = body.get_walk_recipe()
+    flight = id >= 24
+    var leap := flight and (id / 12) % 2 == 1
+    heading.text = ("Leap settings" if leap else "Jump settings") if flight else "Walk editor"
+    pose_tab.visible = not flight
+    timing_tab.visible = not flight
+    help.visible = flight
+    settings_reset.text = "Restore flight settings" if flight else "Restore walk settings"
+    setting_labels[1].text = ("Distance" if leap else "Stride") if flight else "Stride"
+    setting_labels[2].text = "Apex height" if flight else "Foot lift"
+    boxes[3].editable = not flight
+    boxes[4].editable = not flight or leap
+    boxes[7].editable = not flight
+    kick = body.get_project_kick()
+    recipe = body.get_motion_recipe()
     if recipe.is_empty():
         recipe = PackedFloat64Array(Projects.DEFAULT_WALK)
     labels = body.get_labels()
@@ -131,7 +151,7 @@ func bind(body: AFBody, tick: int, keep_joint := false) -> void:
         selected_key.add_item("%03d   ·   %s" % [int(recipe[offset + 1]), labels[int(recipe[offset])]])
     selected_key.disabled = selected_key.item_count <= 1
     count.text = "Saved keys   ·   %d / %d" % [selected_key.item_count - 1, Takes.MAX_KEYS]
-    restore()
+    show_timing(flight or (timing and not was_flight))
 
 
 static func local_step(tick: int, intervals: int) -> int:
@@ -151,7 +171,7 @@ func follow(tick: int, intervals: int) -> void:
 
 
 func show_timing(active: bool) -> void:
-    timing = active
+    timing = active or flight
     accent(pose_tab, not timing)
     accent(timing_tab, timing)
     for node in pose_controls:
@@ -180,12 +200,13 @@ func restore() -> void:
     stride.set_value_no_signal(step)
     var index := key_offset()
     selected_key.select(0 if index < 0 else 1 + (index - HEADER) / WIDTH)
-    angles = compiler.angles(id, recipe, channel, step)
-    if angles.size() != 3:
-        rejected()
-        return
-    for i in range(3):
-        display_angle(i)
+    if not flight:
+        angles = compiler.angles(id, recipe, channel, step)
+        if angles.size() != 3:
+            rejected()
+            return
+        for i in range(3):
+            display_angle(i)
     for i in range(HEADER):
         boxes[i + 3].set_value_no_signal(recipe[i])
     previewed.emit(PackedVector3Array())
@@ -291,7 +312,10 @@ func update_buttons() -> void:
     status.text = "Preview only" if changed else "Live walk   ·   %.3f× speed" % recipe[0]
     status.add_theme_color_override("font_color", AMBER if changed else TEAL)
     description.text = "Apply before switching controls." if changed else "Keys repeat on each stride."
-    if timing:
+    if flight:
+        status.text = "Draft   ·   Apply to simulate" if changed else "Live flight   ·   %.3f× height" % recipe[2]
+        description.text = "Release follows the new apex."
+    elif timing:
         description.text = "Timing changes keep impulses at their phase."
     elif full:
         status.text = "All 256 key slots are in use."
@@ -330,7 +354,7 @@ func delete_key() -> void:
 
 func rejected() -> void:
     pending = false
-    status.text = "Rejected   ·   Live walk unchanged"
+    status.text = "Rejected   ·   Motion unchanged"
     status.add_theme_color_override("font_color", AMBER)
     description.text = "Adjust the edit or press Revert."
     revert.disabled = false

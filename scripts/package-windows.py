@@ -70,7 +70,7 @@ def main():
             bundle.writestr("START HERE.txt", (
                 "Extract the entire archive. Open Godot/LiveBody.exe for Muscle Studio.\n"
                 "Use 1 to 6 for the rigs, P for the prop, and Space for playback.\n"
-                "Press K to edit pose keys, timing and physics. Apply before switching tabs.\n"
+                "Press K to edit walk keys, timing, jump height or leap distance. Apply before switching tabs.\n"
                 "Projects contains 36 editable walks, jumps and turning leaps for all four editors.\n"
                 "In Godot choose Project > Open project for .af.json or Open take for .aftake.json.\n"
                 "Choose Project > Export baked GLB to bake the project on the offline solver clock.\n"

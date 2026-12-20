@@ -70,6 +70,9 @@ function Invoke-LiveTrial {
     if ($ui -and $Baked -and -not ($lines -match '^AF_GLB_EXPORT_OK variants=12 clips=60 ')) {
         throw "Project GLB export failed"
     }
+    if ($ui -and -not ($lines -match '^AF_AIR_EDITOR_OK variants=24 releases=12 ')) {
+        throw "Custom flight editor checks failed"
+    }
     if ($ui -and -not ($lines -match '^AF_WALK_KICK_OK variants=12$')) {
         throw "Project walk kick checks failed"
     }

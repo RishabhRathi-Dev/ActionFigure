@@ -1,6 +1,6 @@
 extends RefCounted
 
-# Default projects select a bundled motion. Custom walks carry the editor
+# Default projects select a bundled motion. Custom actions carry the editor
 # inputs through to a separate compiler, never a solved pose sequence.
 const Profiles = preload("res://profiles.gd")
 const Takes = preload("res://takes.gd")
@@ -11,8 +11,8 @@ const OPTIONS := ["movement", "friction", "load", "strength", "kick", "assisted"
 const MAX_BYTES := 256 * 1024
 # The remaining fields cover project controls, physics and drive condition.
 const MAX_NUMBERS := 32 + Profiles.STRIDE * Takes.MAX_ROUTES + Takes.KEY_WIDTH * Takes.MAX_KEYS
-# The first eight values follow the AFM2 recipe layout. Subsequent entries
-# are ordered joint, stride step and three additive rotations in degrees.
+# AFM2 walks and AFM3 flights share the first eight controls. Only walks
+# append joint, stride step and three additive rotations in degrees.
 const DEFAULT_WALK := [1.0, 1.0, 1.0, 1.0, 9.81, 0.8, 1.0, 1.0]
 const MIN_WALK := [0.25, 0.5, 0.5, 0.0, 0.0, 0.0, 0.1, 0.0]
 const MAX_WALK := [2.0, 1.2, 1.5, 1.0, 30.0, 2.0, 5.0, 2.0]
@@ -198,8 +198,8 @@ static func decode(text: String) -> Dictionary:
     # A kick alone requires the same clock as the portable preview.
     var kick := float(p.kick)
     var custom := recipe != PackedFloat64Array(DEFAULT_WALK) or kick != 0
-    if custom and p.movement != 0:
-        return {"error": "Live jumps and leaps need bundled settings, no walk keys and zero kick."}
+    if p.movement != 0 and not Takes.valid_air_recipe(recipe):
+        return {"error": "Jumps and leaps require 1× speed, 9.81 m/s² gravity and no walk keys."}
     var condition := PackedFloat64Array(Takes.DEFAULT_CONDITION)
     if p.has("condition"):
         var c: Variant = p.condition
@@ -244,7 +244,7 @@ static func encode(body: AFBody, names: PackedStringArray, events: Dictionary, d
     if not is_instance_valid(body) or drop or not events.is_empty():
         return ""
     var id := body.get_motion_id()
-    var recipe := body.get_walk_recipe()
+    var recipe := body.get_motion_recipe()
     if id < 0 or id >= Takes.VARIANTS or Takes.verified_asset(body, recipe).is_empty():
         return ""
     var values := body.get_profile()
@@ -258,7 +258,7 @@ static func encode(body: AFBody, names: PackedStringArray, events: Dictionary, d
     if drive.size() != 8 or body.get_action_steps() <= 0:
         return ""
     var cycles := roundi(float(body.get_steps()) / body.get_action_steps()) if movement == 0 else 1
-    var kick := body.get_walk_kick()
+    var kick := body.get_project_kick()
     if not Takes.valid_kick(kick):
         return ""
     var physics := {"movement": movement, "assisted": assisted, "friction": 0.8, "load": 1,

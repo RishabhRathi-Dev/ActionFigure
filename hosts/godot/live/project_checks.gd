@@ -19,6 +19,9 @@ static func verify(studio) -> bool:
     if not _recipe_precision() or not _custom_codecs() or not _kick_codecs():
         push_error("Custom walk codecs")
         return false
+    if not _air_codecs():
+        push_error("Custom jump and leap codecs")
+        return false
     if not _files(studio) or not _rejections(studio):
         return false
     studio.profiles.clear()
@@ -202,10 +205,11 @@ static func _kick_codecs() -> bool:
     for invalid in ["0.30000000000000004", "-0.30000000000000004", "true", "null", '"0.1"']:
         if not Projects.decode(source % [0, invalid]).has("error"):
             return false
-    for movement in [1, 2]:
-        if not Projects.decode(source % [movement, "0.01"]).has("error"):
-            return false
     var expected := PackedFloat64Array(Projects.DEFAULT_WALK)
+    for movement in [1, 2]:
+        var air := Projects.decode(source % [movement, "0.01"])
+        if air.get("recipe") != expected or air.get("kick") != 0.01:
+            return false
     var bytes := AFWalkCompiler.new().compile_walk(plain.id, expected, 0)
     var body := AFBody.new()
     if not body.load_motion(plain.id, bytes, true) or not body.set_profile(plain["values"]):
@@ -228,9 +232,10 @@ static func _kick_codecs() -> bool:
         take = JSON.parse_string(text)
         if take.version != Takes.KICK_VERSION or take.kick_f64le != sample[1]:
             return false
-    take.version = Takes.RECIPE_VERSION
-    if not Takes.decode(JSON.stringify(take, "", true, true)).is_empty():
-        return false
+    for version in [Takes.RECIPE_VERSION, Takes.AIR_VERSION]:
+        take.version = version
+        if not Takes.decode(JSON.stringify(take, "", true, true)).is_empty():
+            return false
     take.version = Takes.KICK_VERSION
     for bad in [null, 0.05, "", "0".repeat(15), "z".repeat(16), "0".repeat(16),
                 "343333333333d33f", "343333333333d3bf", "000000000000f87f", "000000000000f07f"]:
@@ -239,6 +244,64 @@ static func _kick_codecs() -> bool:
             return false
     take.erase("kick_f64le")
     return Takes.decode(JSON.stringify(take, "", true, true)).is_empty()
+
+
+# A V7 flight uses the action clock for the kick and may include a
+# recorded release. The landing hold is not a second action or cycle.
+static func _air_codecs() -> bool:
+    var compiler := AFWalkCompiler.new()
+    var names := PackedStringArray()
+    var project := Profiles.document(0, names, PackedFloat64Array(), true)
+    project.stride = 0.975
+    project.lift = 1.0123456789012345
+    project.action = 0.9375
+    var expected := PackedFloat64Array([1, project.stride, project.lift, project.action, 9.81, 0.9, 1.25, 1.125])
+    for movement in [1, 2]:
+        for mode in range(3):
+            var muscles := mode == 2
+            var guide := mode == 0
+            var id: int = 1 + 12 * (Projects.ASSISTED_GROUPS if guide else Projects.UNASSISTED_GROUPS)[movement]
+            var refinement := 1 if muscles else 0
+            var kick := -0.0123456789012345 if muscles else 0.0
+            project.physics = {"movement": movement, "assisted": guide, "muscleOnly": muscles,
+                               "friction": 0.9, "load": 1.25, "strength": 1.125, "kick": kick}
+            var data := Projects.decode(Projects._project_text(project, compiler))
+            if data.get("id") != id or data.get("recipe") != expected or data.get("kick", 0.0) != kick:
+                return false
+            var body := AFBody.new()
+            if not body.load_motion(id, compiler.compile_air(id, expected, refinement), guide, muscles):
+                return false
+            if not body.set_profile(data["values"]) or not body.set_project_kick(kick):
+                return false
+            var exported := Projects.decode(Projects.encode(body, names, {}, false))
+            if exported != data or not body.get_walk_recipe().is_empty():
+                return false
+            var tick := body.get_action_steps() / 4
+            var events := {tick: Vector3(0, 0, 0.25)}
+            var text := Takes.encode(id, tick, body, names, events, not guide)
+            var restored := Takes.decode(text)
+            if restored.get("id") != id or restored.get("recipe") != expected or restored.get("kick", 0.0) != kick:
+                return false
+            if restored.refinement != refinement or restored.tick != tick or restored.impulses != events:
+                return false
+            if restored.cycles != 1 or restored.muscle_only != muscles or restored.drop_at_apex == guide:
+                return false
+            var take: Dictionary = JSON.parse_string(text)
+            if take.version != Takes.AIR_VERSION:
+                return false
+            for patch in [{"version": Takes.KICK_VERSION}, {"walk_cycles": 2}, {"refinement": 1 - refinement},
+                          {"recipe_f64le": take.recipe_f64le + "0".repeat(80)}, {"kick_f64le": "000000000000f87f"}]:
+                var broken := take.duplicate(true)
+                broken.merge(patch, true)
+                if not Takes.decode(JSON.stringify(broken, "", true, true)).is_empty():
+                    return false
+            take.erase("kick_f64le")
+            if not Takes.decode(JSON.stringify(take, "", true, true)).is_empty():
+                return false
+            take.version = Takes.RECIPE_VERSION
+            if not Takes.decode(JSON.stringify(take, "", true, true)).is_empty():
+                return false
+    return true
 
 
 static func _files(s) -> bool:
@@ -271,12 +334,13 @@ static func _rejections(s) -> bool:
         return false
     var history: PackedFloat64Array = s.test.get_history()
     var invalid := []
-    for update in [{"review": {}}, {"keys": [{"joint": 2}]}, {"speed": 1.5}, {"acting": 0},
-                   {"stride": 0.75}, {"lift": 1.2}, {"action": 0}, {"release": true}, {"muscles": null}]:
+    for update in [{"review": {}}, {"keys": [{"joint": 2, "step": 40, "degrees": [0, 0, 1]}]},
+                   {"speed": 1.5}, {"acting": 0}, {"stride": 0.49}, {"lift": 1.51},
+                   {"action": -0.01}, {"release": true}, {"muscles": null}]:
         var bad := project.duplicate(true)
         bad.merge(update, true)
         invalid.append(JSON.stringify(bad))
-    for update in [{"kick": 0.1}, {"strength": 0.9}, {"friction": 1}, {"load": 2}, {"gravity": 0},
+    for update in [{"kick": 0.31}, {"strength": -0.1}, {"friction": 2.01}, {"load": 5.01}, {"gravity": 0},
                    {"cycles": 2}, {"assisted": true}, {"capacity": 3}, {"movement": 1.5}, {"condition": null},
                    {"condition": {"point": 79, "channel": 0, "responseMs": 2, "scale": 1}}]:
         var bad := project.duplicate(true)

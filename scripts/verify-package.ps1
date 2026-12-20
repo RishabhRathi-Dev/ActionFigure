@@ -23,6 +23,7 @@ $ui = & $game --headless --quit-after 600 --fixed-fps 250 --log-file "$folder/ui
 if ($LASTEXITCODE -ne 0 -or $ui -notmatch 'AF_PROFILES_OK variants=6 steps=2260' -or
     $ui -notmatch 'AF_ANATOMY_OK variants=36 regions=89 steps=16484 ' -or
     $ui -notmatch 'AF_GLB_EXPORT_OK variants=12 clips=60 ' -or
+    $ui -notmatch 'AF_AIR_EDITOR_OK variants=24 releases=12 ' -or
     $ui -notmatch 'AF_WALK_KICK_OK variants=12' -or
     $ui -notmatch 'AF_WALK_EDITOR_OK variants=12' -or
     $ui -notmatch 'AF_LIVE_KEYS_OK variants=12 frames=1452 ' -or

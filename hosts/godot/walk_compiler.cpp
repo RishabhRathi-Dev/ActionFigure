@@ -3,6 +3,7 @@
 #include <af/balance.hpp>
 #include <af/glb.hpp>
 #include <af/project.hpp>
+#include <af/jump.hpp>
 #include <af/take.hpp>
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/core/class_db.hpp>
@@ -68,7 +69,7 @@ bool planWalk(const WalkInput& walk, double speed, unsigned refinement, std::vec
     };
     af::Pose first;
     if (!sample(0, first)) return false;
-    const auto steps = motion::walkSteps(first.duration, refinement);
+    const auto steps = motion::sampleSteps(first.duration, refinement);
     if (!steps) return false;
     goals.resize(steps + 1);
     goals.front() = first;
@@ -82,14 +83,38 @@ bool planWalk(const WalkInput& walk, double speed, unsigned refinement, std::vec
            af::balanceWalk(model, first.duration / steps, settings.gravity, goals);
 }
 
+// The launch goal is measured on the authored arc, before the optional
+// stance and landing corrections. Keep the runtime independent of planning.
+bool planAir(af::Controls input, af::PhysicsSettings& settings, unsigned refinement,
+             std::vector<af::Pose>& goals) {
+    af::Pose first;
+    if (!af::jumpTarget(input, settings, first) || !af::launchPlan(input, first, settings))
+        return false;
+    const auto steps = motion::sampleSteps(first.duration, refinement);
+    if (!steps) return false;
+    goals.resize(steps + 1);
+    goals.front() = first;
+    for (unsigned i = 1; i <= steps; ++i) {
+        input.phase = static_cast<double>(i) / steps;
+        if (!af::jumpTarget(input, settings, goals[i])) return false;
+    }
+    if (settings.assisted || settings.strength == 0) return true;
+    af::BodyModel model;
+    return af::compileBody(input.species, first, settings.loadScale, model) &&
+           af::balanceJump(model, first.duration / steps, settings.gravity, goals);
+}
+
 PackedByteArray encode(std::uint32_t id, std::span<const double> recipe, unsigned refinement,
-                       std::span<const af::Pose> goals) {
+                       std::span<const af::Pose> goals, const af::PhysicsSettings& settings) {
     const auto& first = goals.front();
-    const motion::Header header{motion::walkVersion, id, static_cast<std::uint32_t>(goals.size()-1),
+    const auto& launch = settings.launch;
+    const motion::Header header{launch ? motion::airVersion : motion::walkVersion, id,
+                                static_cast<std::uint32_t>(goals.size()-1),
                                 static_cast<std::uint32_t>(first.count)};
     const motion::WalkMeta meta{first.duration, first.travel, static_cast<double>(recipe.size()),
                                 static_cast<double>(refinement)};
     const auto size = sizeof(header) + sizeof(meta) + recipe.size_bytes() +
+                      (launch ? sizeof(motion::Record) : 0) +
                       goals.size() * (first.count + 1) * sizeof(motion::Record);
     PackedByteArray bytes;
     if (bytes.resize(static_cast<std::int64_t>(size)) != 0) return {};
@@ -101,6 +126,11 @@ PackedByteArray encode(std::uint32_t id, std::span<const double> recipe, unsigne
     append(header.data(), sizeof(header));
     append(meta.data(), sizeof(meta));
     append(recipe.data(), recipe.size_bytes());
+    if (launch) {
+        const auto& m = launch->momentum;
+        const motion::Record record{m.x, m.y, m.z, launch->time};
+        append(record.data(), sizeof(record));
+    }
     for (const auto& frame : goals) {
         if (frame.count != first.count) return {};
         for (std::size_t j = 0; j <= frame.count; ++j) {
@@ -126,6 +156,8 @@ protected:
         ClassDB::bind_method(D_METHOD("pose_walk", "id", "recipe", "step"), &AFWalkCompiler::pose_walk);
         ClassDB::bind_method(D_METHOD("compile_walk", "id", "recipe", "refinement"),
                              &AFWalkCompiler::compile_walk, DEFVAL(0));
+        ClassDB::bind_method(D_METHOD("compile_air", "id", "recipe", "refinement"),
+                             &AFWalkCompiler::compile_air, DEFVAL(0));
     }
 
 public:
@@ -223,7 +255,25 @@ public:
         const auto level = static_cast<unsigned>(refinement);
         std::vector<af::Pose> goals;
         if (!planWalk(walk, recipe[0], level, goals)) return {};
-        return encode(id, recipe, level, goals);
+        return encode(id, recipe, level, goals, walk.settings);
+    } catch (...) {
+        return {};
+    }
+
+    PackedByteArray compile_air(std::int64_t index, const PackedFloat64Array& values,
+                                std::int64_t refinement) const try {
+        if (index < 2 * motion::rigs || index >= motion::variants ||
+            refinement < 0 || refinement > motion::maxRefinement ||
+            values.size() != static_cast<std::int64_t>(motion::walkPrefix)) return {};
+        const std::span recipe(values.ptr(), motion::walkPrefix);
+        const auto id = static_cast<std::uint32_t>(index);
+        const auto level = static_cast<unsigned>(refinement);
+        af::Controls input;
+        af::PhysicsSettings settings;
+        std::vector<af::Pose> goals;
+        if (!motion::readRecipe(id, recipe, af::max_joints, input, settings) ||
+            !planAir(input, settings, level, goals) || !settings.launch) return {};
+        return encode(id, recipe, level, goals, settings);
     } catch (...) {
         return {};
     }

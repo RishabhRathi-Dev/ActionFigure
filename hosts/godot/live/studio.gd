@@ -102,6 +102,7 @@ var document := Document.PROFILE
 var project_travel := {}
 var walk_recipes := {}
 var walk_kicks := {}
+var air_settings := {}
 var walk_editor := preload("res://walk_editor.gd").new()
 var walk_button: Button
 var pose_preview := PackedVector3Array()
@@ -265,7 +266,7 @@ func draw_library() -> void:
     button("Kick right", 122, 728, 95, 42, push.bind(1))
     button("Clear impulse", 19, 779, 198, 38, clear_push)
     walk_button = button("Edit walk   ·   K", 19, 835, 198, 42, toggle_walk_editor)
-    walk_button.tooltip_text = "K  ·  Edit walk timing, physics and pose keys"
+    walk_button.tooltip_text = "K  ·  Edit motion settings and walk keys"
 
 
 func show_monitor(enabled: bool) -> void:
@@ -456,9 +457,14 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive, resize_wa
         condition = test.get_condition()
     var recipe: PackedFloat64Array = record.get("recipe", PackedFloat64Array())
     var kick: float = record.get("kick", 0.0)
-    if record.is_empty() and not jumping:
-        recipe = walk_recipes.get(index, PackedFloat64Array())
-        kick = walk_kicks.get(index, 0.0)
+    if record.is_empty():
+        if jumping:
+            var air: Dictionary = air_settings.get(index + movement * RIGS.size(), {})
+            recipe = air.get("recipe", PackedFloat64Array())
+            kick = air.get("kick", 0.0)
+        else:
+            recipe = walk_recipes.get(index, PackedFloat64Array())
+            kick = walk_kicks.get(index, 0.0)
     var previous: Dictionary = profiles.get(index, {})
     var profile: Variant = record.get("values", previous.get("values"))
     # A scheduled kick has no absolute tick to preserve. If no manual
@@ -512,8 +518,7 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive, resize_wa
         motion_menu.select(movement)
         profiles[index] = {"values": record["values"].duplicate(), "names": record.names.duplicate()}
         project_travel[index] = record.get("travel", true)
-    if not jumping:
-        remember_walk(index, recipe, kick)
+    remember_settings(index, recipe, kick)
     if not record.is_empty():
         playing = false
         play.text = "Replay" if record.tick == b.get_steps() else "Play"
@@ -572,7 +577,7 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive, resize_wa
     prop_button.text = ("✓   " if acting else "+   ") + prop
     accent(prop_button, acting)
     rig_title.text = RIGS[index] + ("   /   " + prop if acting else "")
-    var binding := baseline if baseline else test
+    var binding := baseline if baseline else (test if released.is_empty() else test.fork_start(capacity))
     trial_view.bind_rig(binding, index, acting)
     reference_view.bind_rig(binding, index, acting)
     fit_camera()
@@ -581,7 +586,14 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive, resize_wa
     return true
 
 
-func remember_walk(index: int, recipe: PackedFloat64Array, kick: float) -> void:
+func remember_settings(index: int, recipe: PackedFloat64Array, kick: float) -> void:
+    if movement != Movement.WALK:
+        var slot := index + movement * RIGS.size()
+        if recipe.is_empty():
+            air_settings.erase(slot)
+        else:
+            air_settings[slot] = {"recipe": recipe.duplicate(), "kick": kick}
+        return
     if recipe.is_empty():
         walk_recipes.erase(index)
     else:
@@ -593,21 +605,18 @@ func remember_walk(index: int, recipe: PackedFloat64Array, kick: float) -> void:
 
 
 func sync_walk_editor(keep_joint := false) -> void:
-    walk_button.disabled = movement != Movement.WALK
-    if walk_button.disabled:
-        walk_editor.hide()
     pose_preview.clear()
     accent(walk_button, walk_editor.visible)
     var keys := maxi(0, (test.get_walk_recipe().size() - Takes.RECIPE_HEADER) / Takes.KEY_WIDTH)
-    walk_button.text = "Edit walk   ·   K" if not keys else "Edit walk   ·   %d keys" % keys
+    walk_button.text = ["Edit walk   ·   K", "Edit jump   ·   K", "Edit leap   ·   K"][movement]
+    if keys:
+        walk_button.text = "Edit walk   ·   %d keys" % keys
     if walk_editor.visible:
         walk_editor.bind(test, current, keep_joint)
     dirty = true
 
 
 func toggle_walk_editor() -> void:
-    if movement != Movement.WALK:
-        return
     walk_editor.visible = not walk_editor.visible
     if walk_editor.visible:
         playing = false
@@ -628,8 +637,34 @@ func seek_stride(step_index: int) -> void:
     request_seek(mini(current / n, cycles - 1) * n + roundi(step_index * n / 120.0))
 
 
+# Airborne actions have a separate landing hold. Keep flight phase
+# through touchdown, then preserve the elapsed time on the ground.
+func map_tick(tick: int, candidate: AFBody) -> int:
+    var n := test.get_action_steps()
+    var next := candidate.get_action_steps()
+    if tick == test.get_steps():
+        return candidate.get_steps()
+    if movement == Movement.WALK or tick <= n:
+        return roundi(float(tick) * next / n)
+    var elapsed := (tick - n) * seconds_per_tick
+    return mini(candidate.get_steps(), next + maxi(1, roundi(elapsed / candidate.get_dt())))
+
+
+func trial_events(body: AFBody, events: Dictionary) -> bool:
+    var probe := body.fork_start(capacity)
+    if not probe:
+        return false
+    var packet := PackedFloat64Array()
+    for tick in range(1, probe.get_steps() + 1):
+        if not advance_edited(probe, tick, events, drop_at_apex, packet).is_empty():
+            return false
+    return true
+
+
 func apply_walk(input: PackedFloat64Array, key: int, kick: float) -> void:
-    if not walk_editor.visible or movement != Movement.WALK or key < -1 or key >= 120 or input.is_empty():
+    if not walk_editor.visible or key < -1 or key >= 120 or input.is_empty():
+        return walk_editor.rejected()
+    if key >= 0 and movement != Movement.WALK:
         return walk_editor.rejected()
     var plain := kick == 0 and input == PackedFloat64Array(Projects.DEFAULT_WALK)
     var recipe := PackedFloat64Array() if plain else input
@@ -644,7 +679,7 @@ func apply_walk(input: PackedFloat64Array, key: int, kick: float) -> void:
     var n := test.get_action_steps()
     var next := b.get_action_steps()
     var cursor := current if pending_seek < 0 else pending_seek
-    var target := roundi(float(cursor) * next / n)
+    var target := map_tick(cursor, b)
     if key == 0:
         # A stride has a single seam key, addressable from either end.
         target = roundi(float(cursor) / n) * next
@@ -655,25 +690,26 @@ func apply_walk(input: PackedFloat64Array, key: int, kick: float) -> void:
     var events := {}
     var last := -1
     for tick in impulses:
-        var mapped := maxi(1, roundi(float(tick) * next / n))
+        var mapped := maxi(1, map_tick(tick, b))
         if mapped > b.get_steps() or events.has(mapped):
             walk_editor.rejected()
-            notice("Two impulses share a tick. Clear impulses or choose another speed.", true)
+            notice("Two impulses share a tick. Clear impulses or adjust timing.", true)
             return
         events[mapped] = impulses[tick]
         last = maxi(last, mapped)
-    if not events.is_empty() and not Walks.trial(b, events):
+    if (not events.is_empty() or drop_at_apex or plain) and not trial_events(b, events):
         return walk_editor.rejected()
-    if recipe.is_empty() and (not Walks.trial(a) or (events.is_empty() and not Walks.trial(b))):
+    if plain and not Walks.trial(a):
         return walk_editor.rejected()
     var start := b.get_height()
     var packet := PackedFloat64Array()
     for tick in range(1, target + 1):
-        if not step_pair(a, b, tick, events, false, packet).is_empty():
+        if not step_pair(a, b, tick, events, drop_at_apex, packet).is_empty():
             return walk_editor.rejected()
     baseline = a
     test = b
-    remember_walk(variant >> 1, recipe, kick)
+    released = packet
+    remember_settings(variant >> 1, recipe, kick)
     defaults = pair.defaults
     values = b.get_profile()
     impulses = events
@@ -689,7 +725,7 @@ func apply_walk(input: PackedFloat64Array, key: int, kick: float) -> void:
     bind_monitor(true)
     sync_walk_editor(true)
     layout_stage()
-    notice("Walk applied   ·   %.3f s per stride" % (next * seconds_per_tick))
+    notice("Motion applied   ·   %.3f s" % (next * seconds_per_tick))
 
 
 func update_names() -> void:
@@ -1023,9 +1059,11 @@ func import_project(data: Dictionary) -> bool:
     if data.is_empty() or not select_rig(data.id % 12, data):
         notice("Project rejected. Check muscle attachments and the drive condition.", true)
         return false
-    var recipe := test.get_walk_recipe()
+    var recipe := test.get_motion_recipe()
     if recipe.is_empty():
         notice("Project opened at tick zero. Press Space to play.")
+    elif movement != Movement.WALK:
+        notice("Flight settings loaded. Press Space to play.")
     else:
         notice("Live walk   ·   %d keys   ·   %.3f× speed   ·   Space to play" % [int((recipe.size() - 8) / 5), recipe[0]])
     return true
@@ -1036,7 +1074,7 @@ func portable_ready() -> bool:
         notice(Projects.LIVE_ONLY, true)
         return false
     if walk_editor.visible and walk_editor.changed:
-        notice("Apply or revert the walk draft before exporting.", true)
+        notice("Apply or revert the motion draft before exporting.", true)
         return false
     if pending_edit:
         notice("Finish the muscle edit before exporting.", true)
@@ -1498,6 +1536,8 @@ func refresh() -> void:
     else:
         var phase := "Airborne" if current > 0 and data[0] == 0 and data[1] == 0 else "Grounded"
         info.text = "%s   ·   COM height   %+.0f mm" % [phase, (test.get_height() - initial_height) * 1000]
+    if movement != Movement.WALK and test.get_project_kick() != 0:
+        info.text += "   ·   Kick at %d" % (test.get_action_steps() / 4)
     stat_labels[0].text = "%d" % data[0]
     stat_labels[1].text = "%.1f N" % data[1]
     stat_labels[2].text = "%.1f N" % data[2]
@@ -1545,6 +1585,8 @@ func run_ui_checks() -> void:
         return fatal("Live keyed walks")
     if not preload("res://walk_editor_checks.gd").verify(self):
         return fatal("Live walk editor")
+    if not preload("res://air_checks.gd").verify(self):
+        return fatal("Flight editor")
     if not preload("res://project_checks.gd").verify(self):
         return fatal("Studio project exchange")
     if not check_anatomy():

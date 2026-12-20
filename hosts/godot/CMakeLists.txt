@@ -56,7 +56,7 @@ if(AF_BUILD_AUTHORING AND AF_BUILD_RUNTIME)
         RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/live>"
         PREFIX "")
     set(scene_files project.godot body.gdextension compiler.gdextension live.gd live.tscn export_presets.cfg
-                    walks.gd walk_checks.gd walk_editor.gd walk_editor_checks.gd
+                    walks.gd walk_checks.gd walk_editor.gd walk_editor_checks.gd air_checks.gd
                     anatomy.gd checks.gd kit.gd profiles.gd projects.gd project_checks.gd
                     baked_clip.gd baked_view.gd baked_checks.gd release_check.gd studio.gd stage.gd takes.gd
                     ensemble.gd correction.gd elastic.gd locomotion.gd drive_panel.gd trace.gd)

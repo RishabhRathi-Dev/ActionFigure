@@ -33,13 +33,28 @@ class Asset final {
     }
 
     std::size_t frameOffset() const noexcept {
-        return recipeSize_ ? recipeOffset + recipeSize_ * sizeof(double) : sizeof(Header);
+        if (!recipeSize_) return sizeof(Header);
+        return recipeOffset + recipeSize_ * sizeof(double) +
+               (settings_.movement == af::Movement::walk ? 0 : sizeof(Record));
     }
 
-    // The compiler can select a different sampling grid but cannot change
-    // the binding, the clock implied by speed or the distance per stride.
-    bool readWalk() {
-        if (settings_.movement != af::Movement::walk ||
+    // Lift scales the ballistic height. Duration and time to takeoff
+    // therefore scale with its square root, up to floating point rounding.
+    bool readLaunch(double lift, double duration) {
+        Record launch{};
+        std::memcpy(launch.data(), bytes_.ptr() + frameOffset() - sizeof(launch), sizeof(launch));
+        const auto& base = plans[id_];
+        const double scale = std::sqrt(lift);
+        constexpr double tolerance = 16 * std::numeric_limits<double>::epsilon();
+        if (!(std::abs(duration - base.duration * scale) <= tolerance &&
+              std::abs(launch[3] - base.launch.time * scale) <= tolerance)) return false;
+        settings_.launch = af::LaunchGoal{{launch[0], launch[1], launch[2]}, launch[3]};
+        return af::valid(settings_);
+    }
+
+    bool readInputs(std::uint32_t format) {
+        const bool walking = settings_.movement == af::Movement::walk;
+        if ((format == walkVersion) != walking ||
             bytes_.size() < static_cast<std::int64_t>(recipeOffset)) return false;
         WalkMeta meta{};
         std::memcpy(meta.data(), bytes_.ptr() + sizeof(Header), sizeof(meta));
@@ -54,9 +69,10 @@ class Asset final {
         std::memcpy(recipe.data(), bytes_.ptr() + recipeOffset, recipeSize_ * sizeof(double));
         af::Controls controls;
         if (!readRecipe(id_, std::span(recipe).first(recipeSize_), start_.count, controls, settings_) ||
-            duration != start_.duration / recipe[0] || travel != start_.travel * controls.stride)
+            travel != start_.travel * controls.stride) return false;
+        if (walking ? duration != start_.duration / recipe[0] : !readLaunch(controls.lift, duration))
             return false;
-        steps_ = walkSteps(duration, refinement_);
+        steps_ = sampleSteps(duration, refinement_);
         if (!steps_ || steps_ > maxWalkSteps) return false;
         start_.duration = duration;
         start_.travel = travel;
@@ -121,8 +137,8 @@ public:
         std::memcpy(header.data(), bytes.ptr(), sizeof(header));
         if (header[1] != id || header[3] != pose.count) return std::nullopt;
         Asset candidate(id, bytes);
-        if (header[0] == walkVersion) {
-            if (!candidate.readWalk()) return std::nullopt;
+        if (header[0] == walkVersion || header[0] == airVersion) {
+            if (!candidate.readInputs(header[0])) return std::nullopt;
         } else if (header[0] != version) return std::nullopt;
         const auto steps = candidate.steps();
         const auto size = candidate.frameOffset() + (steps + 1) * (pose.count + 1) * sizeof(Record);
@@ -136,13 +152,14 @@ public:
         for (unsigned t = 0; t <= steps; ++t) {
             if (!candidate.target(t, frame) || !af::bodyTargets(model, frame, points)) return std::nullopt;
             if (t == 0) candidate.start_ = frame;
-            if (header[0] != walkVersion) continue;
+            if (header[0] == version) continue;
             // Check the same velocity envelope as trialBody, plus the
             // repeated stride closure, including the carried mass centre.
             if (t == 0) first = points;
             for (std::size_t i = 0; i < model.count; ++i) {
                 if (t && af::length(points[i] - previous[i]) > 200 * candidate.dt()) return std::nullopt;
-                if (t == steps && af::length(points[i] - first[i] - af::Vec3{frame.travel, 0, 0}) > 1e-7)
+                if (header[0] == walkVersion && t == steps &&
+                    af::length(points[i] - first[i] - af::Vec3{frame.travel, 0, 0}) > 1e-7)
                     return std::nullopt;
             }
             previous = points;

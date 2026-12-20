@@ -7,6 +7,8 @@ extends RefCounted
 # binds them to the regenerated targets, timing and physical settings.
 # V6 adds a nonzero project kick in m/s at one quarter of the full run.
 # It is independent of tick-indexed live impulses in N·s.
+# V7 is for custom jumps and leaps only. It requires a single action and
+# stores its kick (including zero) at one quarter of the pre-hold action.
 # Save inputs only. The simulator reconstructs drive history and limits.
 const Profiles = preload("res://profiles.gd")
 const FORMAT := "ActionFigure.LiveTake"
@@ -16,6 +18,7 @@ const CONDITION_VERSION := 3
 const WALK_VERSION := 4
 const RECIPE_VERSION := 5
 const KICK_VERSION := 6
+const AIR_VERSION := 7
 const RECIPE_HEADER := 8
 const KEY_WIDTH := 5
 const MAX_KEYS := 256
@@ -119,6 +122,10 @@ static func valid_kick(x: Variant) -> bool:
     return Profiles.numeric(x) and absf(x) <= MAX_KICK_MPS
 
 
+static func valid_air_recipe(recipe: PackedFloat64Array) -> bool:
+    return recipe.size() == RECIPE_HEADER and recipe[0] == 1.0 and recipe[4] == 9.81
+
+
 static func _valid_hex(value: Variant, doubles: int) -> bool:
     if not value is String or value.length() != doubles * 16:
         return false
@@ -128,12 +135,22 @@ static func _valid_hex(value: Variant, doubles: int) -> bool:
     return true
 
 
+static func motion_asset(id: int, recipe: PackedFloat64Array, refinement: int) -> PackedByteArray:
+    if id < 0 or id >= VARIANTS or refinement < 0 or refinement > MAX_REFINEMENT:
+        return PackedByteArray()
+    if recipe.is_empty():
+        return FileAccess.get_file_as_bytes("res://%d.afmotion" % id)
+    if id < 24:
+        return AFWalkCompiler.new().compile_walk(id, recipe, refinement)
+    if not valid_air_recipe(recipe):
+        return PackedByteArray()
+    return AFWalkCompiler.new().compile_air(id, recipe, refinement)
+
+
 # A body can be supplied by another host. Verify that the saved inputs
 # actually reproduce its asset before accepting a project or live take.
 static func verified_asset(body: AFBody, recipe: PackedFloat64Array) -> PackedByteArray:
-    var id := body.get_motion_id()
-    var bytes := FileAccess.get_file_as_bytes("res://%d.afmotion" % id) if recipe.is_empty() else \
-            AFWalkCompiler.new().compile_walk(id, recipe, body.get_refinement())
+    var bytes := motion_asset(body.get_motion_id(), recipe, body.get_refinement())
     return bytes if body.matches_motion(bytes) else PackedByteArray()
 
 
@@ -177,8 +194,8 @@ static func encode(id: int, tick: int, body: AFBody, names: PackedStringArray,
     for key in ticks:
         var v: Vector3 = impulses[key]
         events.append([key, v.x, v.y, v.z])
-    var recipe := body.get_walk_recipe()
-    var kick := body.get_walk_kick()
+    var recipe := body.get_motion_recipe()
+    var kick := body.get_project_kick()
     if not valid_kick(kick) or (kick != 0 and recipe.is_empty()):
         return ""
     var digest := _digest(verified_asset(body, recipe))
@@ -216,8 +233,8 @@ static func encode(id: int, tick: int, body: AFBody, names: PackedStringArray,
             record.version = RECIPE_VERSION
             record.recipe_f64le = recipe.to_byte_array().hex_encode()
             record.refinement = body.get_refinement()
-            if kick != 0:
-                record.version = KICK_VERSION
+            if id >= 24 or kick != 0:
+                record.version = AIR_VERSION if id >= 24 else KICK_VERSION
                 record.kick_f64le = PackedFloat64Array([kick]).to_byte_array().hex_encode()
     var text := JSON.stringify(record, "  ", true, true)
     # Godot rounds some tiny numbers to zero even in full-precision mode.
@@ -238,7 +255,7 @@ static func decode(text: String) -> Dictionary:
     var data: Dictionary = source.data
     if not data.has_all(FIELDS) or not data.format is String or data.format != FORMAT:
         return {}
-    if not _index(data.version, MOTOR_VERSION, KICK_VERSION):
+    if not _index(data.version, MOTOR_VERSION, AIR_VERSION):
         return {}
     var version := int(data.version)
     var custom := version >= RECIPE_VERSION
@@ -251,7 +268,7 @@ static func decode(text: String) -> Dictionary:
         if not _valid_hex(data.get("kick_f64le"), 1):
             return {}
         kick = data.kick_f64le.hex_decode().decode_double(0)
-        if not valid_kick(kick) or kick == 0:
+        if not valid_kick(kick) or (version == KICK_VERSION and kick == 0):
             return {}
         field_count += 1
     if custom:
@@ -299,19 +316,19 @@ static func decode(text: String) -> Dictionary:
         return {}
     if not data.motion_sha256 is String or data.motion_sha256.length() != 64:
         return {}
-    var asset: PackedByteArray
     var recipe := PackedFloat64Array()
     var refinement := 0
     if custom:
-        if id >= 24 or not _index(data.refinement, 0, MAX_REFINEMENT):
+        # Never interpret a V5/6 walk as a V7 flight or the reverse.
+        if (id >= 24) != (version == AIR_VERSION) or not _index(data.refinement, 0, MAX_REFINEMENT):
+            return {}
+        if version == AIR_VERSION and (cycles != 1 or not _valid_hex(data.recipe_f64le, RECIPE_HEADER)):
             return {}
         refinement = int(data.refinement)
         recipe = _decode_recipe(data.recipe_f64le)
         if recipe.is_empty():
             return {}
-        asset = AFWalkCompiler.new().compile_walk(id, recipe, refinement)
-    else:
-        asset = FileAccess.get_file_as_bytes("res://%d.afmotion" % id)
+    var asset := motion_asset(id, recipe, refinement)
     var body := AFBody.new()
     if asset.is_empty() or data.motion_sha256 != _digest(asset):
         return {}
@@ -327,7 +344,7 @@ static func decode(text: String) -> Dictionary:
             return {}
     if cycles > 1 and not body.set_walk_cycles(cycles):
         return {}
-    if kick != 0 and not body.set_walk_kick(kick):
+    if kick != 0 and not body.set_project_kick(kick):
         return {}
     var steps := body.get_steps()
     var action := body.get_action_steps()

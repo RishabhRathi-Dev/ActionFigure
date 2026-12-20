@@ -22,6 +22,9 @@ constexpr std::uint32_t version = 0x314d4641; // AFM1
 // AFM2 walks insert WalkMeta and the exact authoring inputs between the
 // header and the target records. No solved positions or forces are stored.
 constexpr std::uint32_t walkVersion = 0x324d4641; // AFM2
+// AFM3 reuses this layout for jumps and leaps. Follow the eight controls
+// with a launch record (angular momentum x, y, z and time) before frame 0.
+constexpr std::uint32_t airVersion = 0x334d4641; // AFM3
 using WalkMeta = std::array<double, 4>; // duration, travel, recipe size in doubles, refinement
 static_assert(sizeof(WalkMeta) == 32);
 constexpr std::size_t walkPrefix = 8, keyWidth = 5, maxKeys = 256;
@@ -44,8 +47,8 @@ constexpr bool assisted(std::size_t id) noexcept {
 }
 
 // Mirror the preview adapter's fixed clock. Each refinement restarts the
-// entire walk with more ticks per authored interval. Zero means invalid.
-inline unsigned walkSteps(double duration, unsigned refinement) noexcept {
+// entire action with more ticks per authored interval. Zero means invalid.
+inline unsigned sampleSteps(double duration, unsigned refinement) noexcept {
     if (!(duration > 0 && duration <= 30) || refinement > maxRefinement) return 0;
     auto stride = static_cast<unsigned>(std::ceil(duration * 240 / walkIntervals));
     for (unsigned i = 0; i < refinement; ++i) stride += std::max(1u, stride / 2);
@@ -57,14 +60,18 @@ inline unsigned walkSteps(double duration, unsigned refinement) noexcept {
 // Each key stores (joint, step, X, Y, Z) with angles in degrees.
 inline bool readRecipe(std::size_t id, std::span<const double> values, std::size_t joints,
                        af::Controls& controls, af::PhysicsSettings& settings) noexcept {
-    if (id >= 2 * rigs || !joints || joints > af::max_joints ||
+    if (id >= variants || !joints || joints > af::max_joints ||
         values.size() < walkPrefix || values.size() > maxRecipe ||
         (values.size() - walkPrefix) % keyWidth != 0) return false;
+    const auto kind = movement(id);
+    if (kind != af::Movement::walk &&
+        (values.size() != walkPrefix || values[0] != 1 || values[4] != 9.81)) return false;
     const af::Controls c{.species = static_cast<af::Species>((id % rigs) / 2),
                          .stride = values[1], .lift = values[2], .action = values[3],
                          .acting = id % 2 != 0};
     const af::PhysicsSettings s{.friction = values[5], .loadScale = values[6],
-                                .strength = values[7], .assisted = assisted(id), .gravity = values[4]};
+                                .strength = values[7], .assisted = assisted(id), .gravity = values[4],
+                                .movement = kind};
     if (!(values[0] >= .25 && values[0] <= 2) || !af::valid(c) || !af::valid(s)) return false;
     for (auto i = walkPrefix; i < values.size(); i += keyWidth) {
         const auto joint = values[i], step = values[i+1];

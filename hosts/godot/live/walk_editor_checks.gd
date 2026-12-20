@@ -265,11 +265,6 @@ static func verify(s) -> bool:
         pane.finish()
         if pane.visible or not s.pose_preview.is_empty():
             return false
-    s.change_motion(s.Movement.JUMP)
-    s.toggle_walk_editor()
-    if pane.visible or not s.walk_button.disabled:
-        return false
-    s.change_motion(s.Movement.WALK)
     if not s.select_rig(1):
         return false
     print("AF_WALK_EDITOR_OK variants=12")
