@@ -105,3 +105,9 @@ The design references in `docs/physics-animation` are preserved as supplied.
 - Corrected excess pitch in human leaps by averaging the angular momentum over the planned flight, then steering towards it before release. Acceleration feedforward fixed delayed push-off and unstable landings on the crocodile. No guide is applied during free flight.
 - Release and AddressSanitizer passed the physics, flight, preview and matrix suites. The 24 flight cases check support, clearance, COM acceleration, loaded grip, landing and forward displacement. An independent read of 160,446 native CSV rows matched all 36 default clips. Retiming tests exposed two cases that needed more geometric iterations. Increased the cap with early convergence and retained the tolerance.
 - Walks can include pose keys. Jump and leap use their own fixed timing and unkeyed reference. Default flight errors can exceed 20 cm at individual points during the loaded human leap. This is a forward response, not an exact pose match.
+
+## 17. Native Physics Lab
+
+- Built a Win32 desktop host for the shared C++ trial adapter. The default human opens ready to play. All six rigs support target comparison, assisted and unassisted trials, movement choice, loads, disturbances, diagnostics, graph scrubbing and CSV export.
+- Reviewed GDI+ resource lifetimes, value-owned requests, revision checks and the joining background thread. The worker coalesces slider edits and cannot publish a superseded result to the active take.
+- The desktop smoke test passed in Release and AddressSanitizer. It exercises the worker and CSV route and renders all 36 default combinations offscreen. Inspected the human sword leap with planned overlay and force traces.

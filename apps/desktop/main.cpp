@@ -1,0 +1,478 @@
+#include "dashboard.hpp"
+
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+namespace lab {
+namespace fs = std::filesystem;
+using Clock = std::chrono::steady_clock;
+constexpr wchar_t title[] = L"ActionFigure · Physics Lab";
+
+namespace {
+
+void exportClip(HWND window, const Session& session) {
+    if (!session.clip()) return;
+    // Snapshot the approved take before entering the dialog's nested message loop.
+    std::ostringstream buffer;
+    if (!af::writePhysicsCsv(buffer, *session.clip())) {
+        MessageBoxW(window, L"Could not prepare the trial for export.", title, MB_ICONERROR);
+        return;
+    }
+    std::array<wchar_t, MAX_PATH> name{};
+    const auto motion =
+        std::array{L"walk", L"jump", L"leap"}.at(static_cast<std::size_t>(session.trial.physics.movement));
+    const auto suggestion = std::format(L"{}-{}-{}.csv", session.trial.preset().filename, motion,
+                                        session.trial.controls.acting ? L"act" : L"plain");
+    if (suggestion.size() < name.size()) std::copy(suggestion.begin(), suggestion.end(), name.begin());
+    OPENFILENAMEW picker{};
+    picker.lStructSize = sizeof picker;
+    picker.hwndOwner = window;
+    picker.lpstrFilter = L"Physics trial (*.csv)\0*.csv\0";
+    picker.lpstrFile = name.data();
+    picker.nMaxFile = static_cast<DWORD>(name.size());
+    picker.lpstrDefExt = L"csv";
+    picker.Flags = OFN_NOCHANGEDIR | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+    if (!GetSaveFileNameW(&picker)) {
+        if (CommDlgExtendedError())
+            MessageBoxW(window, L"Could not open the selected path. Try a shorter file name.", title,
+                        MB_ICONERROR);
+        return;
+    }
+
+    const auto folder = fs::path(name.data()).parent_path();
+    struct Temporary {
+        std::array<wchar_t, MAX_PATH> path{};
+        bool ownsFile{};
+        ~Temporary() {
+            if (ownsFile) DeleteFileW(path.data());
+        }
+    } temp;
+    bool saved = false;
+    if (GetTempFileNameW(folder.c_str(), L"af", 0, temp.path.data())) {
+        temp.ownsFile = true;
+        std::ofstream file(temp.path.data(), std::ios::binary);
+        file << buffer.view();
+        file.close();
+        if (file &&
+            MoveFileExW(temp.path.data(), name.data(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            temp.ownsFile = false;
+            saved = true;
+        }
+    }
+    if (!saved) MessageBoxW(window, L"Could not save the CSV. Check the output folder.", title, MB_ICONERROR);
+}
+
+class Window final {
+    Dashboard ui_;
+    Worker worker_;
+    std::unique_ptr<gd::Bitmap> buffer_;
+    Hit drag_{};
+    Point previous_{};
+    float scale_{1};
+    Clock::time_point last_{Clock::now()};
+    double cursor_{};
+
+    void revise() {
+        if (auto request = ui_.session.revise()) {
+            worker_.submit(*request);
+            ui_.fit();
+        }
+    }
+
+    void tick(HWND hwnd) {
+        auto& s = ui_.session;
+        if (auto result = worker_.collect(); result && s.accept(std::move(*result))) {
+            ui_.fit();
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        const auto now = Clock::now();
+        const double elapsed = std::chrono::duration<double>(now - last_).count();
+        last_ = now;
+        if (!s.playing || IsIconic(hwnd)) return;
+        cursor_ += std::min(.1, elapsed) * af::steps / s.duration();
+        if (cursor_ >= af::steps) {
+            if (ui_.loop)
+                cursor_ = std::fmod(cursor_, double(af::steps));
+            else {
+                s.playing = false;
+                cursor_ = af::steps;
+            }
+        }
+        s.frame = static_cast<int>(cursor_);
+        InvalidateRect(hwnd, nullptr, FALSE);
+    }
+
+    void seek(int frame) {
+        auto& s = ui_.session;
+        s.playing = false;
+        s.frame = std::clamp(frame, 0, af::steps);
+        cursor_ = s.frame;
+    }
+
+    void activate(HWND hwnd, Action id, int index = 0) {
+        auto& s = ui_.session;
+        auto& t = s.trial;
+        switch (id) {
+        case Action::rig:
+            t.controls.species = static_cast<af::Species>(index);
+            ui_.resetView();
+            revise();
+            break;
+        case Action::movement:
+            t.physics.movement = static_cast<af::Movement>(index);
+            if (!s.walking()) {
+                t.speed = 1;
+                t.physics.gravity = 9.81;
+            }
+            revise();
+            break;
+        case Action::prop:
+            t.controls.acting = !t.controls.acting;
+            revise();
+            break;
+        case Action::assisted:
+        case Action::dynamic: {
+            s.authored = false;
+            const bool enabled = id == Action::assisted;
+            if (enabled != t.physics.assisted) {
+                t.physics.assisted = enabled;
+                revise();
+            }
+            break;
+        }
+        case Action::target:
+            s.authored = true;
+            break;
+        case Action::guide:
+            s.ghost = !s.ghost;
+            break;
+        case Action::forces:
+            s.forces = !s.forces;
+            break;
+        case Action::fit:
+            ui_.resetView();
+            break;
+        case Action::reset: {
+            const auto species = t.controls.species;
+            t = {};
+            t.controls.species = species;
+            s.authored = false;
+            ui_.resetView();
+            seek(6);
+            revise();
+            break;
+        }
+        case Action::exportCsv:
+            s.playing = false;
+            exportClip(hwnd, s);
+            break;
+        case Action::loop:
+            ui_.loop = !ui_.loop;
+            break;
+        case Action::previous:
+            seek(s.frame - 1);
+            break;
+        case Action::next:
+            seek(s.frame + 1);
+            break;
+        case Action::rewind:
+            seek(0);
+            break;
+        case Action::play:
+            if (!s.playing) {
+                if (s.frame == af::steps) seek(0);
+                cursor_ = s.frame;
+                last_ = Clock::now();
+            }
+            s.playing = !s.playing;
+            break;
+        default:
+            break;
+        }
+        InvalidateRect(hwnd, nullptr, FALSE);
+    }
+
+    void move(HWND hwnd, Point p) {
+        const Hit current = ui_.hit(p);
+        const bool hand = current.action != Action::none && current.action != Action::orbit;
+        SetCursor(LoadCursorW(nullptr, hand ? IDC_HAND : IDC_ARROW));
+        if (drag_.action != Action::none) {
+            if (drag_.action == Action::orbit) {
+                ui_.orbit.yaw -= .009 * (p.X - previous_.X);
+                ui_.orbit.pitch = std::clamp(ui_.orbit.pitch + .008 * (p.Y - previous_.Y), .04, 1.55);
+            } else {
+                const double u = std::clamp((p.X - drag_.area.X) / drag_.area.Width, 0.f, 1.f);
+                if (drag_.action == Action::scrub) {
+                    seek(static_cast<int>(std::round(af::steps * u)));
+                } else if (drag_.slider()) {
+                    const double ticks = std::round((drag_.high - drag_.low) * u / drag_.increment);
+                    auto& setting = parameter(ui_.session.trial, drag_.action);
+                    const double value = std::clamp(drag_.low + ticks * drag_.increment, drag_.low, drag_.high);
+                    if (value != setting) {
+                        setting = value;
+                        revise();
+                    }
+                }
+            }
+            previous_ = p;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        if (current.action != ui_.hover.action || current.index != ui_.hover.index) {
+            ui_.hover = current;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+    }
+
+    void repaint(HWND hwnd) {
+        struct PaintCycle {
+            HWND window;
+            PAINTSTRUCT ps{};
+            HDC dc{BeginPaint(window, &ps)};
+            ~PaintCycle() { EndPaint(window, &ps); }
+        } paint{hwnd};
+        RECT r{};
+        GetClientRect(hwnd, &r);
+        if (!paint.dc || r.right < 1 || r.bottom < 1) return;
+        const auto width = static_cast<UINT>(r.right), height = static_cast<UINT>(r.bottom);
+        if (!buffer_ || buffer_->GetWidth() != width || buffer_->GetHeight() != height) {
+            buffer_ = std::make_unique<gd::Bitmap>(r.right, r.bottom, PixelFormat32bppPARGB);
+            if (buffer_->GetLastStatus() != gd::Ok) throw std::bad_alloc();
+        }
+        scale_ = std::min({GetDpiForWindow(hwnd) / 96.f, width / 1080.f, height / 760.f});
+        {
+            gd::Graphics surface(buffer_.get());
+            Paint g(surface, scale_);
+            ui_.paint(g, width / scale_, height / scale_);
+        }
+        gd::Graphics display(paint.dc);
+        display.SetPageUnit(gd::UnitPixel);
+        display.DrawImage(buffer_.get(), 0, 0, static_cast<int>(width), static_cast<int>(height));
+    }
+
+    LRESULT event(HWND hwnd, UINT msg, WPARAM key, LPARAM data) {
+        const auto mouse = [&] { return Point{GET_X_LPARAM(data) / scale_, GET_Y_LPARAM(data) / scale_}; };
+        switch (msg) {
+        case WM_CREATE:
+            revise();
+            return SetTimer(hwnd, 1, 16, nullptr) ? 0 : -1;
+        case WM_DESTROY:
+            KillTimer(hwnd, 1);
+            PostQuitMessage(0);
+            return 0;
+        case WM_NCDESTROY:
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            break;
+        case WM_GETMINMAXINFO: {
+            auto& limits = *reinterpret_cast<MINMAXINFO*>(data);
+            limits.ptMinTrackSize = {860, 640};
+            return 0;
+        }
+        case WM_DPICHANGED: {
+            auto& r = *reinterpret_cast<RECT*>(data);
+            SetWindowPos(hwnd, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            return 0;
+        }
+        case WM_SIZE:
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_PAINT:
+            repaint(hwnd);
+            return 0;
+        case WM_TIMER:
+            tick(hwnd);
+            return 0;
+        case WM_LBUTTONDOWN: {
+            const auto p = mouse();
+            const auto hit = ui_.hit(p);
+            if (hit.slider() || hit.action == Action::orbit || hit.action == Action::scrub) {
+                drag_ = hit;
+                previous_ = p;
+                SetCapture(hwnd);
+                move(hwnd, p);
+            } else
+                activate(hwnd, hit.action, hit.index);
+            return 0;
+        }
+        case WM_MOUSEMOVE:
+            move(hwnd, mouse());
+            return 0;
+        case WM_CAPTURECHANGED:
+            drag_ = {};
+            return 0;
+        case WM_LBUTTONUP:
+            if (GetCapture() == hwnd) {
+                move(hwnd, mouse());
+                ReleaseCapture();
+            }
+            return 0;
+        case WM_MOUSEWHEEL:
+            ui_.orbit.zoom =
+                std::clamp(ui_.orbit.zoom * std::pow(1.12, GET_WHEEL_DELTA_WPARAM(key) / 120.), .25, 5.);
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
+        case WM_KEYDOWN:
+            if (drag_.action != Action::none) return 0;
+            if (key == VK_LEFT)
+                activate(hwnd, Action::previous);
+            else if (key == VK_RIGHT)
+                activate(hwnd, Action::next);
+            else if ((data & (LPARAM{1} << 30)) == 0) {
+                if (key == VK_SPACE) activate(hwnd, Action::play);
+                if (key == VK_HOME) activate(hwnd, Action::rewind);
+                if (key == 'P') activate(hwnd, Action::prop);
+                if (key == 'F') activate(hwnd, Action::fit);
+                if (key == 'G') activate(hwnd, Action::guide);
+                if (key >= '1' && key <= '6') activate(hwnd, Action::rig, static_cast<int>(key - '1'));
+            }
+            return 0;
+        }
+        return DefWindowProcW(hwnd, msg, key, data);
+    }
+
+  public:
+    static LRESULT CALLBACK dispatch(HWND hwnd, UINT msg, WPARAM w, LPARAM l) noexcept {
+        // Borrow the object from the message loop for this window's lifetime.
+        if (msg == WM_NCCREATE) {
+            auto* init = reinterpret_cast<CREATESTRUCTW*>(l);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(init->lpCreateParams));
+        }
+        auto* self = reinterpret_cast<Window*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        try {
+            if (self) return self->event(hwnd, msg, w, l);
+            return DefWindowProcW(hwnd, msg, w, l);
+        } catch (...) {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            PostQuitMessage(2);
+            return msg == WM_CREATE ? -1 : 0;
+        }
+    }
+};
+
+int runWindow(HINSTANCE instance, int show) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    WNDCLASSW cls{};
+    cls.hInstance = instance;
+    cls.lpfnWndProc = Window::dispatch;
+    cls.lpszClassName = L"ActionFigureLab";
+    cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    if (!RegisterClassW(&cls)) return 1;
+    Window state;
+    RECT area{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
+    const int width = std::min<int>(area.right - area.left, MulDiv(1380, GetDpiForSystem(), 96));
+    const int height = std::min<int>(area.bottom - area.top, MulDiv(892, GetDpiForSystem(), 96));
+    const auto hwnd = CreateWindowExW(
+        0, cls.lpszClassName, title, WS_OVERLAPPEDWINDOW, area.left + (area.right - area.left - width) / 2,
+        area.top + (area.bottom - area.top - height) / 2, width, height, nullptr, nullptr, instance, &state);
+    if (!hwnd) return 1;
+    ShowWindow(hwnd, show);
+    MSG msg{};
+    int status;
+    while ((status = GetMessageW(&msg, nullptr, 0, 0)) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    if (IsWindow(hwnd)) DestroyWindow(hwnd);
+    return status < 0 ? 1 : static_cast<int>(msg.wParam);
+}
+
+// Exercise coalescing, stale-result rejection, shutdown and CSV preparation
+// offscreen. Keep the final load distinct from every earlier submission.
+bool checkWorker() {
+    Session s;
+    Worker jobs;
+    for (int i = 0; i < 8; ++i) {
+        s.trial.controls.acting = i == 7;
+        s.trial.kick = .005 * i;
+        const auto request = s.revise();
+        if (!request || s.clip()) return false;
+        jobs.submit(*request);
+    }
+    const auto deadline = Clock::now() + std::chrono::seconds(30);
+    while (Clock::now() < deadline) {
+        if (auto result = jobs.collect()) {
+            if (!s.accept(std::move(*result)) || !s.clip() || s.clip()->propMass <= 0) return false;
+            std::ostringstream csv;
+            return af::writePhysicsCsv(csv, *s.clip()) && !csv.view().empty();
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return false;
+}
+
+// The smoke path uses exactly the same trial transaction and GDI+ drawing
+// code as the interactive application. No HWND or desktop session is needed.
+int smoke(std::wstring_view args) {
+    const auto start = args.find_first_not_of(L" \"\t");
+    fs::path folder;
+    if (start != std::wstring_view::npos) {
+        folder = args.substr(start, args.find_last_not_of(L" \"\t") - start + 1);
+        fs::create_directories(folder);
+    }
+    if (!checkWorker()) return 5;
+    Dashboard ui;
+    gd::Bitmap bitmap(1280, 800, PixelFormat32bppPARGB);
+    const CLSID png{0x557cf406, 0x1a04, 0x11d3, {0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e}};
+    auto& s = ui.session;
+    const auto obsolete = s.revise();
+    if (!obsolete) return 2;
+    s.trial.controls.lift = -1;
+    if (s.revise() || !s.rejected() || s.trial.controls.lift != 1) return 2;
+    int failures = 0;
+    for (int movement = 0; movement < 3; ++movement) {
+        s.trial.physics.movement = static_cast<af::Movement>(movement);
+        for (std::size_t i = 0; i < presets.size(); ++i) {
+            for (bool acting : {false, true}) {
+                s.trial.controls.species = static_cast<af::Species>(i);
+                s.trial.controls.acting = acting;
+                const auto request = s.revise();
+                if (!request || s.accept({obsolete->revision, nullptr})) return 2;
+                if (!s.accept(runTrial(*request)) || !s.clip()) {
+                    std::fprintf(stderr, "Failed movement=%d rig=%zu acting=%d\n", movement, i, int(acting));
+                    ++failures;
+                }
+                s.frame = movement ? af::steps / 2 : acting ? 49 : 6;
+                ui.resetView();
+                ui.fit();
+                {
+                    gd::Graphics surface(&bitmap);
+                    Paint g(surface, 1);
+                    ui.paint(g, 1280, 800);
+                    if (surface.GetLastStatus() != gd::Ok || ui.hit({24, 119}).action != Action::rig ||
+                        ui.hit({110, 700}).action != Action::play)
+                        return 3;
+                }
+                if (!folder.empty()) {
+                    const auto file = std::format(L"{}-{}-{}.png", s.trial.preset().filename,
+                                                  std::array{L"walk", L"jump", L"leap"}.at(movement),
+                                                  acting ? L"act" : L"plain");
+                    if (bitmap.Save((folder / file).c_str(), &png, nullptr) != gd::Ok) return 4;
+                }
+            }
+        }
+    }
+    return failures == 0 ? 0 : 10;
+}
+} // namespace
+} // namespace lab
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR arguments, int show) {
+    const std::wstring_view args(arguments);
+    const bool testing = args == L"--smoke" || args.starts_with(L"--smoke ");
+    try {
+        lab::DrawingRuntime drawing;
+        if (testing) return lab::smoke(args.substr(7));
+        return lab::runWindow(instance, show);
+    } catch (...) {
+        if (!testing)
+            MessageBoxW(nullptr, L"Unable to start Physics Lab. Check available memory.", lab::title,
+                        MB_ICONERROR);
+        return 1;
+    }
+}
