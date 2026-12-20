@@ -121,7 +121,8 @@
     <div class="tabs">
       <button id="motionTab">Motion</button>
       <button id="poseTab">Pose</button>
-      <button id="physicsTab">Physics</button>
+      <button id="physicsTab" aria-controls="trialSetup trialReport">Physics</button>
+      <button id="muscleTab" aria-controls="muscles">Muscles</button>
     </div>
     <section id="motion">
       <h3>Walk settings</h3>
@@ -146,7 +147,7 @@
     <section id="physics" hidden>
       <div class="trialHeader">
         <h3 id="trialHeading">Body trial</h3>
-        <button id="muscleTab" aria-controls="muscles" aria-expanded="false">Muscles</button>
+        <button id="driveShortcut" title="Open muscle-only controls in Physics" hidden>Muscle drive ↗</button>
       </div>
       <div id="trialSetup">
       <select id="movement" aria-label="Trial movement">
@@ -165,6 +166,12 @@
       </div>
       <p id="trialStatus" role="status"></p>
       <div id="muscles" hidden>
+        <p id="muscleMode"></p>
+        <div class="row" id="muscleFiles">
+          <button class="secondary" id="muscleImport" title="Replace only the muscle routes from a profile or take for this rig">Import pulls</button>
+          <button class="secondary" id="muscleExport" title="Export these muscle routes as a reusable .af.json profile">Export pulls</button>
+          <input type="file" id="profileFile" accept=".json" hidden>
+        </div>
         <div id="muscleEmpty">
           <p>Add a pull on top of the current drive. Connect two bones, then raise excitation. Presets start relaxed.</p>
           <button class="primary" id="musclePresets">Load presets</button>
@@ -222,6 +229,28 @@
         <dt>Drive work</dt><dd id="locomotorWork"></dd>
         <dt>Motor work</dt><dd id="motorWork"></dd>
       </dl>
+      <section id="driveMonitor" hidden>
+        <h3>Muscle drive</h3>
+        <select id="drivePoint" aria-label="Inspect joint or grip"></select>
+        <table id="channels" aria-label="Generated muscle drive">
+          <thead><tr><th>Axis</th><th>Activation</th><th>Pull</th></tr></thead>
+          <tbody id="driveRows"></tbody>
+        </table>
+        <p>End activation and mean pull for one solver tick. Axes rotate with the hips and chest.</p>
+        <button id="driveCSV" class="secondary" title="Export 120 sampled solver ticks for this joint">Export joint CSV</button>
+        <h3>First limit</h3>
+        <p id="driveLimit"></p>
+        <button id="seekLimit" class="secondary" title="Select the affected joint at the first timeline sample at or after the limit">Inspect sample</button>
+        <h3>Drive condition</h3>
+        <p id="driveCurrent"></p>
+        <select id="driveChannel" aria-label="Channel to adjust"></select>
+        <div id="conditionControls"></div>
+        <div class="row">
+          <button class="primary" id="applyDrive" title="Replace the current condition and rerun the trial">Apply</button>
+          <button class="secondary" id="resetDrive" title="Restore all channels and a 2 ms response">Reset</button>
+        </div>
+        <p>Apply replaces the previous adjustment. Local capacity multiplies the tension scale for the selected channel or joint.</p>
+      </section>
       <dl id="measures" hidden>
         <dt>Mass with load</dt><dd id="bodyMass"></dd>
         <dt>Floor force</dt><dd id="reaction"></dd>
@@ -287,7 +316,8 @@
   </dl>
   <p>Each rig keeps its edits during the session. Save downloads the active editable take. Export GLB bakes one skeleton loop and any prop socket, without the preview shapes.</p>
   <p>In Motion, strips show planned footfalls. Physics shows loaded pads from the simulated trial. Use Root motion to include travel in the viewport and export. Jump and turning leap need 1× speed and a take without pose keys.</p>
-  <p>In Physics, open Muscles to place a pull between two segments and add a guide. The selected path is pink. Change excitation to see tension, activation and work during playback. Save keeps the editable routes.</p>
+  <p>Open Muscles to place a pull between two segments and add a guide. The selected path is pink. Change excitation to see tension, activation and work during playback. Save keeps the editable routes. Export pulls shares just the routes with Godot, Blender and the desktop editor. Import pulls replaces the routes for this rig and keeps your motion.</p>
+  <p>In Physics, choose Muscles only to inspect the six generated channels at each joint or grip. Adjust local capacity and global response, then choose Apply. Inspect the first limit or export the selected joint’s sampled trace.</p>
   <p>Review compares authored poses at the same cycle step. Capture A, edit B, then accept B or revert to A. The blue ghost includes A’s root motion and prop. Save keeps both versions. Export uses only the current take or trial.</p>
   <p>Protect a pose or one inclusive range of steps from 0 to 119. This locks walk settings and prevents edits that would change the protected curves. Physics can still simulate a different result.</p>
 </dialog>

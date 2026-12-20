@@ -3,10 +3,10 @@
 bl_info = {
     "name": "ActionFigure Studio",
     "author": "ActionFigure",
-    "version": (0, 3, 1),
+    "version": (0, 4, 0),
     "blender": (4, 5, 0),
-    "location": "File > Import > ActionFigure Studio (.glb)",
-    "description": "Bake a standalone ActionFigure clip onto a new editable armature",
+    "location": "3D View > Sidebar > ActionFigure and File > Import",
+    "description": "Author muscle routes and bake ActionFigure clips onto editable armatures",
     "category": "Import-Export",
 }
 
@@ -19,7 +19,7 @@ from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProp
 from bpy_extras.io_utils import ImportHelper
 from mathutils import Matrix, Quaternion
 
-from . import worker
+from . import muscles, worker
 from .reader import read_clip
 
 
@@ -248,6 +248,7 @@ class IMPORT_OT_actionfigure_physics(bpy.types.Operator, ImportHelper):
         self.layout.prop(self, "friction")
         self.layout.prop(self, "push")
         self.layout.prop(self, "muscle_only")
+        self.layout.label(text="Edit routes in Sidebar > ActionFigure")
         if self.muscle_only:
             self.layout.prop(self, "capacity")
         else:
@@ -305,6 +306,7 @@ def _import_menu(self, context):
 
 
 def register():
+    muscles.register()
     bpy.utils.register_class(IMPORT_OT_actionfigure)
     bpy.utils.register_class(IMPORT_OT_actionfigure_worker)
     bpy.utils.register_class(IMPORT_OT_actionfigure_physics)
@@ -316,3 +318,4 @@ def unregister():
     bpy.utils.unregister_class(IMPORT_OT_actionfigure_physics)
     bpy.utils.unregister_class(IMPORT_OT_actionfigure_worker)
     bpy.utils.unregister_class(IMPORT_OT_actionfigure)
+    muscles.unregister()

@@ -272,6 +272,16 @@ bool CompiledMuscles::matches(const BodyModel& model) const noexcept {
     return true;
 }
 
+bool validMuscleProfile(const BodyModel& body, const Pose& pose, const MuscleRig& rig) noexcept {
+    CompiledMuscles compiled;
+    if (!compileMuscles(body, rig, compiled)) return false;
+    for (std::size_t i = 0; i < rig.count; ++i) {
+        auto probe = rig.muscles[i];
+        if (!fitMuscle(body, pose, probe)) return false;
+    }
+    return true;
+}
+
 bool stepMuscles(const CompiledMuscles& model, const PointVectors& position,
                  const PointVectors& velocity, double dt, MuscleState& state,
                  MuscleReport& report, double phase, double phaseStep, bool excite) noexcept {

@@ -8,6 +8,7 @@ import { AnimationMixer, LoopOnce, Vector3 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Core, fresh, restoreVectors, rigs, steps } from '../apps/studio/core.js';
 import { bake } from '../apps/studio/glb.js';
+import { jointTrace } from '../apps/studio/drive.js';
 
 const wasm = readFileSync(new URL('../build/studio.wasm', import.meta.url));
 const exe = process.platform === 'win32' ? 'actionfigure-physics.exe' : 'actionfigure-physics';
@@ -55,6 +56,13 @@ function checkPhysicalFrames({ frames, take, movement, muscleOnly }) {
       if (index) {
         assert.ok(stats.peakTension > 0 && stats.peakTension <= (stats.mass - stats.propMass) * 8 * 9.81);
         assert.ok(stats.peakActivation > 0 && stats.peakActivation <= 1);
+        assert.equal(frame.drive.length, 2 * stats.routes);
+        const activation = frame.drive.filter((_, i) => i % 2 === 0);
+        const tension = frame.drive.filter((_, i) => i % 2 === 1);
+        assert.ok(activation.every((n) => n >= 0 && n <= 1));
+        assert.ok(tension.every((n) => n >= 0));
+        assert.equal(Math.max(...activation), stats.peakActivation);
+        assert.equal(Math.max(...tension), stats.peakTension);
       }
     } else {
       assert.equal(stats.routes, 0);
@@ -172,6 +180,23 @@ for (const { label, take, movement, assisted, muscleOnly = false } of variants) 
     const core = new Core(wasm);
     const trial = core.simulate(take, { movement, assisted, muscleOnly });
     checkPhysicalFrames(trial);
+    if (muscleOnly) {
+      assert.equal(trial.firstLimit, undefined);
+      const point = trial.frames[0].joints.length - Number(!take.acting);
+      const lines = jointTrace(trial, point).trim().split('\n');
+      assert.equal(lines.length, steps + 1);
+      const last = lines.at(-1).split(',').map(Number);
+      assert.deepEqual(last.slice(0, 6), [
+        take.species,
+        movement,
+        Number(take.acting),
+        point,
+        steps,
+        trial.frames[steps].stats.ticks,
+      ]);
+      near(last[6], trial.frames[steps].duration, 'trace duration');
+      assert.deepEqual(last.slice(7), [...trial.frames[steps].drive.slice(-12)]);
+    }
     await checkBake(core, trial);
   });
 }

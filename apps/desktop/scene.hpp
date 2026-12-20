@@ -30,8 +30,7 @@ struct Extent {
     }
     void fit(const Session& session) {
         *this = {};
-        for (int i = 0; i <= af::steps; ++i)
-            include(session.reference(i), 0);
+        for (int i = 0; i <= af::steps; ++i) include(session.reference(i), 0);
         if (const auto* clip = session.clip()) {
             for (std::size_t i = 0; i < clip->frames.size(); ++i)
                 include(clip->frames[i].pose, clip->travel * static_cast<double>(i) / af::steps);
@@ -88,8 +87,8 @@ inline RGB32 tint(std::string_view name) {
     return name.starts_with("Left") ? mint : name.starts_with("Right") ? apricot : lilac;
 }
 
-inline void stickFigure(Paint& g, const af::Pose& pose, const Projection& projection, RGB32 color, float width,
-                        bool dots) {
+inline void stickFigure(Paint& g, const af::Pose& pose, const Projection& projection, RGB32 color,
+                        float width, bool dots) {
     for (std::size_t i = 1; i < pose.count; ++i) {
         const auto& j = pose.joints[i];
         const auto p = projection.project(j.position);
@@ -229,6 +228,34 @@ inline void drawSkeleton(Paint& g, const Projection& project, const af::Pose& po
             g.oval(circle(p, r * .44f), color);
         }
     }
+}
+
+inline void drawRoute(Paint& g, const Projection& projection, const af::Pose& pose, double travel,
+                      const af::Muscle& muscle) {
+    const auto site = [&](af::MuscleAnchor anchor) {
+        const auto& child = pose.joints.at(anchor.joint);
+        const auto parent = pose.joints.at(child.parent).position;
+        return projection.project(parent + (child.position - parent) * anchor.fraction - Vec3{travel, 0, 0});
+    };
+    const auto origin = site(muscle.origin), insertion = site(muscle.insertion);
+    const auto span = [&](Point a, Point b) {
+        g.line(a, b, base, 6);
+        g.line(a, b, gold, 3);
+    };
+    const auto marker = [&](Point p, RGB32 color) {
+        g.oval(circle(p, 5), color);
+        g.ring(circle(p, 5), base, 1.8f);
+    };
+    if (muscle.guide.joint > 0) {
+        const auto guide = site(muscle.guide);
+        span(origin, guide);
+        span(guide, insertion);
+        marker(guide, gold);
+    } else {
+        span(origin, insertion);
+    }
+    marker(origin, mint);
+    marker(insertion, apricot);
 }
 
 inline void drawForce(Paint& g, const Projection& projection, const af::PhysicsFrame& frame, double travel,

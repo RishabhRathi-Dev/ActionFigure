@@ -24,6 +24,8 @@ void capture(const BodySession& session, const Pose& target, PhysicsClip& clip) 
     f.locomotorWork = report.locomotion.work;
     f.saturated = report.locomotion.saturated;
     f.routes = report.locomotion.routes;
+    f.activation = session.state().activation;
+    f.tension = report.locomotion.tension;
     f.maxStretch = report.maxStretch;
     f.trackingError = report.trackingError;
     f.slip = report.slip;
@@ -98,6 +100,8 @@ bool simulate(const Controls& controls, const PhysicsSettings& settings, Physics
         clip.propMass = session.model().propMass;
         clip.frames.clear();
         capture(session, start, clip);
+        DriveLimit firstLimit{};
+        int limitTick{}, limitPads{};
         for (int t = 1; t <= clip.ticks; ++t) {
             if (!cycle.empty()) target = cycle[t];
             else if (t > 1 && !sample(static_cast<double>(t) / clip.ticks, target)) return false;
@@ -112,7 +116,19 @@ bool simulate(const Controls& controls, const PhysicsSettings& settings, Physics
                 }
                 break;
             }
-            if (t % stride == 0) capture(session, target, clip);
+            const auto& report = session.report();
+            if (!limitTick && report.locomotion.limit.reason != DriveBound::none) {
+                firstLimit = report.locomotion.limit;
+                limitTick = t;
+                limitPads = report.contacts;
+            }
+            if (t % stride == 0) {
+                capture(session, target, clip);
+                auto& frame = clip.frames.back();
+                frame.limit = firstLimit;
+                frame.limitTick = limitTick;
+                frame.limitPads = limitPads;
+            }
         }
         if (clip.frames.size() == steps + 1) {
             out = std::move(clip);

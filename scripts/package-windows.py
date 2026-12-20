@@ -19,6 +19,7 @@ def contents(godot):
         yield OUT / name, name
     for name in ("LiveBody.exe", "LiveBody.pck", "af_godot_body.dll"):
         yield godot / name, "Godot/" + name
+    yield ROOT / "third_party/nlohmann/LICENSE.MIT", "Tools/nlohmann-json-LICENSE.MIT"
     yield OUT / "Godot-NOTICES.txt", "Godot/NOTICES.txt"
     yield ROOT / "hosts/godot/playback/quaternion_tracks.gd", "hosts/godot/playback/quaternion_tracks.gd"
     for folder in ("hosts/godot", "hosts/blender", "adapters/worker", "apps/desktop", "apps/audit", "apps/catch"):
@@ -69,6 +70,7 @@ def main():
                 "Open ActionFigure Lab.exe for native Windows physics.\n"
                 "Press Space to play. Try Jump, Leap and the prop buttons. Export trial CSV saves joint data.\n\n"
                 "For bone editing and GLB export open ActionFigure.html offline in Chrome or Edge.\n"
+                "Choose Muscles in Studio or press M in Lab to edit and exchange muscle profiles.\n"
                 "The Physics tab runs full-body trials. Mechanics lab has five interactive experiments.\n"
                 "Drag a bone to pose. Save writes an editable project. Export GLB bakes a clip.\n\n"
                 "ActionFigure.blend opens directly in Blender 4.5. Choose a scene for each example.\n"

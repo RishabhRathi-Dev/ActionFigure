@@ -20,6 +20,10 @@ struct PhysicsFrame {
     // tension in newtons. These are not sums across decimated intervals.
     double peakTension{}, peakActivation{}, motorWork{}, locomotorWork{};
     int saturated{}, routes{};
+    Channels activation{}, tension{};
+    // First deficit to date, including intervals between exported samples.
+    DriveLimit limit{};
+    int limitTick{}, limitPads{};
 };
 
 struct PhysicsClip {

@@ -1,0 +1,167 @@
+#include <af/muscle_profile.hpp>
+#include <af/take.hpp>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <memory>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <vector>
+
+namespace af {
+namespace {
+using Json = nlohmann::json;
+constexpr std::size_t maxBytes = 1048576;
+
+bool reference(Species species, Pose& pose, BodyModel& body) {
+    Take take;
+    return take.replace({species}, {}) && take.evaluate(0, pose) &&
+           compileBody(species, pose, 1, body);
+}
+
+// JSON validates UTF-8. Mirror Studio's 64 UTF-16 unit limit, including pairs.
+bool validName(const std::string& name) {
+    if (name.empty() || name.size() > 192) return false;
+    int units = 0;
+    bool visible = false;
+    for (unsigned char c : name) {
+        if (c < 32 || c == 127) return false;
+        if ((c & 0xc0) != 0x80) units += c >= 0xf0 ? 2 : 1;
+        visible |= c != ' ';
+    }
+    return visible && units <= 64;
+}
+
+bool validate(const MuscleProfile& p) {
+    Pose pose;
+    BodyModel body;
+    if (!reference(p.rig.species, pose, body) || !validMuscleProfile(body, pose, p.rig)) return false;
+    return std::all_of(p.names.begin(), p.names.begin() + p.rig.count, validName);
+}
+
+double number(const Json& value) {
+    if (!value.is_number()) throw std::invalid_argument("Expected number");
+    return value.get<double>();
+}
+
+MuscleAnchor anchor(const Json& value) {
+    const double joint = number(value.at("joint"));
+    if (!(joint >= -1 && joint < max_joints && std::trunc(joint) == joint))
+        throw std::invalid_argument("Invalid joint");
+    return {static_cast<int>(joint), number(value.at("fraction"))};
+}
+
+Json decode(const std::string& text) {
+    std::vector<std::set<std::string>> fields;
+    std::size_t events = 0;
+    return Json::parse(text, [&](int depth, Json::parse_event_t event, Json& parsed) {
+        using Event = Json::parse_event_t;
+        if (depth > 32 || ++events > 65536) throw std::invalid_argument("Profile too complex");
+        if (event == Event::object_start) fields.emplace_back();
+        if (event == Event::object_end) fields.pop_back();
+        if (event == Event::key && !fields.back().insert(parsed.get<std::string>()).second)
+            throw std::invalid_argument("Duplicate field");
+        return true;
+    });
+}
+
+Json encode(MuscleAnchor site) {
+    return {{"joint", site.joint}, {"fraction", site.fraction}};
+}
+} // namespace
+
+bool presetProfile(Species species, MuscleProfile& out, bool anatomical) noexcept try {
+    Pose pose;
+    BodyModel body;
+    MuscleProfile p;
+    if (anatomical || !reference(species, pose, body) || !defaultMuscles(body, pose, p.rig)) return false;
+    for (std::size_t i = 0; i < p.rig.count; ++i) p.names[i] = muscleName(i);
+    out = std::move(p);
+    return true;
+} catch (...) { return false; }
+
+bool loadProfile(const std::filesystem::path& path, Species species, MuscleProfile& out) noexcept try {
+    std::ifstream input(path, std::ios::binary | std::ios::ate);
+    const auto size = input.tellg();
+    if (size <= 0 || size > static_cast<std::streamoff>(maxBytes)) return false;
+    std::string text(static_cast<std::size_t>(size), '\0');
+    if (!input.seekg(0).read(text.data(), static_cast<std::streamsize>(size)) ||
+        input.peek() != std::char_traits<char>::eof() || input.bad()) return false;
+    if (text.find('\0') != text.npos) return false;
+    const auto root = decode(text);
+    const auto& take = root.contains("take") ? root.at("take") : root;
+    const auto& rows = take.at("muscles");
+    if (number(take.at("version")) != 1 || number(take.at("species")) != static_cast<int>(species) ||
+        !rows.is_array() || rows.size() > max_muscles) return false;
+    MuscleProfile p;
+    p.rig.species = species;
+    for (const auto& row : rows) {
+        const auto i = p.rig.count++;
+        p.names[i] = row.at("name").get<std::string>();
+        auto& m = p.rig.muscles[i];
+        m.origin = anchor(row.at("origin"));
+        m.insertion = anchor(row.at("insertion"));
+        m.guide = anchor(row.at("guide"));
+        m.capacity = number(row.at("capacity"));
+        m.excitation = number(row.at("excitation"));
+        m.restLength = number(row.at("restLength"));
+        m.stiffness = number(row.at("stiffness"));
+        m.damping = number(row.at("damping"));
+        m.activationTime = number(row.at("activationTime"));
+        if (row.contains("onset")) m.onset = number(row.at("onset"));
+        if (row.contains("release")) m.release = number(row.at("release"));
+    }
+    if (!validate(p)) return false;
+    out = std::move(p);
+    return true;
+} catch (...) { return false; }
+
+bool writeProfile(std::ostream& output, const MuscleProfile& p) noexcept try {
+    if (!validate(p)) return false;
+    auto rows = Json::array();
+    for (std::size_t i = 0; i < p.rig.count; ++i) {
+        const auto& m = p.rig.muscles[i];
+        rows.push_back({{"name", p.names[i]}, {"origin", encode(m.origin)},
+                        {"insertion", encode(m.insertion)}, {"guide", encode(m.guide)},
+                        {"capacity", m.capacity}, {"excitation", m.excitation},
+                        {"restLength", m.restLength}, {"stiffness", m.stiffness},
+                        {"damping", m.damping}, {"activationTime", m.activationTime},
+                        {"onset", m.onset}, {"release", m.release}});
+    }
+    const Json take{{"version", 1}, {"species", static_cast<int>(p.rig.species)},
+                    {"stride", 1}, {"lift", 1}, {"action", 1}, {"speed", 1},
+                    {"acting", false}, {"travel", true}, {"keys", Json::array()},
+                    {"muscles", std::move(rows)}};
+    return static_cast<bool>(output << take.dump(2) << '\n');
+} catch (...) { return false; }
+
+bool saveProfile(const std::filesystem::path& path, const MuscleProfile& p) noexcept try {
+    std::ostringstream buffer;
+    if (!writeProfile(buffer, p) || path.empty()) return false;
+    const auto bytes = buffer.view();
+    auto temp = path;
+    temp += "." + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".part";
+    // Exclusive creation keeps a collision from truncating an unrelated file.
+#ifdef _WIN32
+    std::FILE* handle{};
+    if (_wfopen_s(&handle, temp.c_str(), L"wbx")) return false;
+#else
+    auto* handle = std::fopen(temp.c_str(), "wbx");
+#endif
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> file(handle, std::fclose);
+    if (!file) return false;
+    const auto written = std::fwrite(bytes.data(), 1, bytes.size(), file.get());
+    std::error_code error;
+    if (std::fclose(file.release()) == 0 && written == bytes.size()) {
+        std::filesystem::rename(temp, path, error);
+        if (!error) return true;
+    }
+    std::filesystem::remove(temp, error);
+    return false;
+} catch (...) { return false; }
+} // namespace af

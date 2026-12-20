@@ -4,6 +4,7 @@ from itertools import count
 import math
 from pathlib import Path
 import subprocess
+from tempfile import TemporaryDirectory
 from threading import Timer
 
 from mathutils import Matrix, Vector
@@ -33,6 +34,7 @@ PHYSICS_RIGS = {
     "giraffe": (40, 850, .4), "elephant": (47, 3200, 28),
 }
 MOVEMENTS = ("walk", "jump", "leap")
+MAX_PROFILE = 1024 * 1024
 _revisions = count(1)
 
 
@@ -245,14 +247,26 @@ def evaluate(path, species, acting, stride, lift, action, travel):
     return bones, times, *_transforms(bones, points)
 
 
+def presets(path, species):
+    if species not in PHYSICS_RIGS:
+        raise ValueError("Unknown rig")
+    document = _run(path, "actionfigure-physics", [species, "--presets"])
+    # The first frame of the unloaded default walk is Studio's reference pose.
+    csv = _run(path, "actionfigure-physics", [species, "walk"])
+    bones, _, samples = _parse_physics(csv, species, False, 1, True)
+    return document, bones, samples[0]
+
+
 def simulate(path, species, movement, acting=False, stride=1, lift=1, action=1, load=1,
-             strength=1, friction=.8, assisted=True, push=(0, 0, 0), muscle_only=False, capacity=1):
+             strength=1, friction=.8, assisted=True, push=(0, 0, 0), muscle_only=False, capacity=1,
+             *, profile=None, condition=None, kick=0):
     if (species not in PHYSICS_RIGS or movement not in MOVEMENTS or
             type(acting) is not bool or type(assisted) is not bool or type(muscle_only) is not bool or
             (assisted and muscle_only) or not 0 <= capacity <= 2 or (not muscle_only and capacity != 1) or
             not .5 <= stride <= 1.2 or not .5 <= lift <= 1.5 or not 0 <= action <= 1 or
             not .1 <= load <= 5 or not 0 <= strength <= 2 or not 0 <= friction <= 2 or
-            len(push) != 3 or not all(abs(v) <= 100 for v in push)):
+            len(push) != 3 or not all(abs(v) <= 100 for v in push) or
+            not -.3 <= kick <= .3 or (kick and any(push))):
         raise ValueError("Invalid physics controls")
     arguments = [species, movement, "--stride", str(stride), "--lift", str(lift),
                  "--strength", str(strength), "--friction", str(friction)]
@@ -262,8 +276,30 @@ def simulate(path, species, movement, acting=False, stride=1, lift=1, action=1, 
         arguments.extend(["--muscles", "--capacity", str(capacity)])
     elif not assisted:
         arguments.append("--unassisted")
+    if condition is not None:
+        point, channel, scale, response = condition
+        if (not muscle_only or type(point) is not int or type(channel) is not int or
+                not 0 <= point < PHYSICS_RIGS[species][0] + int(acting) or not -1 <= channel <= 5 or
+                not 0 <= scale <= 1 or not 1 <= response <= 50 or
+                (point == 0 and (channel != -1 or scale != 1))):
+            raise ValueError("Invalid muscle drive condition")
+        arguments.extend(["--condition", *map(str, condition)])
+    if kick:
+        # Studio's side impulse is expressed per kilogram, including the load.
+        _, mass, prop_mass = PHYSICS_RIGS[species]
+        push = (0, (mass + (prop_mass * load if acting else 0)) * kick, 0)
     if any(push):
         arguments.extend(["--push", *map(str, push)])
-    reply = _run(path, "actionfigure-physics", arguments)
+    if profile is None:
+        reply = _run(path, "actionfigure-physics", arguments)
+    else:
+        if not isinstance(profile, bytes) or not 0 < len(profile) <= MAX_PROFILE:
+            raise ValueError("Invalid muscle profile")
+        # Snapshot the validated editor state. Never let a concurrently edited
+        # file or a path embedded in a scene select the profile for this bake.
+        with TemporaryDirectory(prefix="actionfigure-") as directory:
+            snapshot = Path(directory).resolve() / "muscles.af.json"
+            snapshot.write_bytes(profile)
+            reply = _run(path, "actionfigure-physics", [*arguments, "--profile", str(snapshot)])
     bones, times, points = _parse_physics(reply, species, acting, load, assisted)
     return bones, times, *_transforms(bones, points)

@@ -1,4 +1,4 @@
-#include "dashboard.hpp"
+#include "dialogs.hpp"
 
 #include <chrono>
 #include <cstdio>
@@ -75,11 +75,26 @@ class Window final {
     Clock::time_point last_{Clock::now()};
     double cursor_{};
 
-    void revise() {
-        if (auto request = ui_.session.revise()) {
+    void revise(bool fit = false) {
+        if (auto request = ui_.session.revise(fit)) {
             worker_.submit(*request);
             ui_.fit();
         }
+    }
+
+    void reviseProfile(bool fit = false) {
+        ui_.session.edits.changed = true;
+        revise(fit);
+    }
+
+    void setValue(const Hit& hit, double value) {
+        auto& setting = parameter(ui_.session, hit.action);
+        if (setting == value) return;
+        setting = value;
+        if (hit.editsProfile())
+            reviseProfile(hit.refits());
+        else
+            revise();
     }
 
     void tick(HWND hwnd) {
@@ -110,6 +125,137 @@ class Window final {
         s.playing = false;
         s.frame = std::clamp(frame, 0, af::steps);
         cursor_ = s.frame;
+    }
+
+    void chooseJoint(HWND hwnd, Action id) {
+        auto& s = ui_.session;
+        const auto& pose = s.reference(0);
+        auto& edits = s.edits;
+        std::vector<std::wstring> names;
+        if (id == Action::via) names.emplace_back(L"No guide");
+        if (id == Action::point) names.emplace_back(L"No local change");
+        for (std::size_t i = 1; i < pose.count; ++i) names.push_back(wide(pose.joints[i].name));
+        if (id == Action::point) {
+            auto& c = edits.condition;
+            if (s.trial.controls.acting) names.emplace_back(L"Prop grip");
+            if (auto selected = choose(hwnd, names, c.point)) {
+                if (*selected)
+                    c.point = *selected;
+                else
+                    c = {.responseMs = c.responseMs};
+                revise();
+            }
+            return;
+        }
+        if (!edits.profile.rig.count) return;
+        auto& m = edits.route();
+        auto& site = id == Action::origin ? m.origin : id == Action::insertion ? m.insertion : m.guide;
+        const int offset = id == Action::via ? 0 : 1;
+        if (auto selected = choose(hwnd, names, std::max(0, site.joint - offset))) {
+            const int joint = static_cast<int>(*selected) + offset;
+            site = joint ? af::MuscleAnchor{joint, site.joint > 0 ? site.fraction : .5} : af::MuscleAnchor{};
+            reviseProfile(true);
+        }
+    }
+
+    void edit(HWND hwnd, Action id, int index) {
+        auto& s = ui_.session;
+        auto& edits = s.edits;
+        auto& profile = edits.profile;
+        if ((id == Action::openProfile || id == Action::presets) && edits.changed &&
+            MessageBoxW(hwnd, L"Discard unsaved muscle changes for this rig?", title,
+                        MB_YESNO | MB_DEFBUTTON2) != IDYES)
+            return;
+        switch (id) {
+        case Action::page:
+            ui_.page = static_cast<Page>(index);
+            break;
+        case Action::openProfile:
+            if (auto path = profilePath(hwnd, false, s.trial.preset())) {
+                if (!af::loadProfile(*path, s.trial.controls.species, profile)) {
+                    MessageBoxW(hwnd, L"Check that the profile contains muscles for the selected rig.", title,
+                                MB_ICONERROR);
+                    return;
+                }
+                edits.selected = 0;
+                edits.changed = false;
+                ui_.page = Page::routes;
+                revise();
+            }
+            break;
+        case Action::saveProfile:
+            if (auto path = profilePath(hwnd, true, s.trial.preset())) {
+                if (af::saveProfile(*path, profile))
+                    s.markSaved();
+                else
+                    MessageBoxW(hwnd, L"Could not write this muscle profile.", title, MB_ICONERROR);
+            }
+            break;
+        case Action::presets:
+            if (edits.presetsFor(s.trial.controls.species)) revise();
+            break;
+        case Action::route: {
+            std::vector<std::wstring> names;
+            for (std::size_t i = 0; i < profile.rig.count; ++i)
+                names.push_back(std::format(L"{}  ·  {}", i + 1, wide(profile.names[i])));
+            if (auto selected = choose(hwnd, names, edits.selected)) s.select(*selected);
+            break;
+        }
+        case Action::rename: {
+            auto& name = profile.names.at(edits.selected);
+            if (auto value = TextPrompt::ask(hwnd, L"Muscle name", wide(name))) {
+                if (value->empty() || std::any_of(value->begin(), value->end(),
+                                                  [](unsigned char c) { return c < 32 || c == 127; })) {
+                    MessageBoxW(hwnd, L"Enter a name using up to 64 printable characters.", title,
+                                MB_ICONWARNING);
+                    return;
+                }
+                name = *value;
+                reviseProfile();
+            }
+            break;
+        }
+        case Action::add:
+            if (edits.add()) reviseProfile();
+            break;
+        case Action::remove:
+            edits.remove();
+            reviseProfile();
+            break;
+        case Action::clear:
+            if (MessageBoxW(hwnd, L"Remove all routes for this rig?", title, MB_YESNO | MB_DEFBUTTON2) ==
+                IDYES) {
+                edits.clear();
+                reviseProfile();
+            }
+            break;
+        case Action::fitRest:
+            reviseProfile(true);
+            break;
+        case Action::origin:
+        case Action::via:
+        case Action::insertion:
+        case Action::point:
+            chooseJoint(hwnd, id);
+            break;
+        case Action::channel: {
+            std::vector<std::wstring> names{L"All six channels"};
+            names.insert(names.end(), channelNames.begin(), channelNames.end());
+            auto& channel = edits.condition.channel;
+            if (auto selected = choose(hwnd, names, channel + 1)) {
+                channel = static_cast<int>(*selected) - 1;
+                revise();
+            }
+            break;
+        }
+        case Action::resetDrive:
+            edits.condition = {};
+            s.trial.tensionScale = 1;
+            revise();
+            break;
+        default:
+            break;
+        }
     }
 
     void activate(HWND hwnd, Action id, int index = 0) {
@@ -162,6 +308,7 @@ class Window final {
             const auto species = t.controls.species;
             t = {};
             t.controls.species = species;
+            s.edits.condition = {};
             s.authored = false;
             ui_.resetView();
             seek(6);
@@ -193,6 +340,7 @@ class Window final {
             s.playing = !s.playing;
             break;
         default:
+            edit(hwnd, id, index);
             break;
         }
         InvalidateRect(hwnd, nullptr, FALSE);
@@ -211,19 +359,14 @@ class Window final {
                 if (drag_.action == Action::scrub) {
                     seek(static_cast<int>(std::round(af::steps * u)));
                 } else if (drag_.slider()) {
-                    const double ticks = std::round((drag_.high - drag_.low) * u / drag_.increment);
-                    auto& setting = parameter(ui_.session.trial, drag_.action);
-                    const double value = std::clamp(drag_.low + ticks * drag_.increment, drag_.low, drag_.high);
-                    if (value != setting) {
-                        setting = value;
-                        revise();
-                    }
+                    setValue(drag_, drag_.valueAt(u));
                 }
             }
             previous_ = p;
             InvalidateRect(hwnd, nullptr, FALSE);
         }
-        if (current.action != ui_.hover.action || current.index != ui_.hover.index) {
+        if (current.action != ui_.hover.action || current.index != ui_.hover.index ||
+            current.number != ui_.hover.number) {
             ui_.hover = current;
             InvalidateRect(hwnd, nullptr, FALSE);
         }
@@ -261,6 +404,12 @@ class Window final {
         case WM_CREATE:
             revise();
             return SetTimer(hwnd, 1, 16, nullptr) ? 0 : -1;
+        case WM_CLOSE:
+            if (ui_.session.unsavedProfiles() &&
+                MessageBoxW(hwnd, L"Close and discard unsaved muscle changes across all rigs?", title,
+                            MB_YESNO | MB_DEFBUTTON2) != IDYES)
+                return 0;
+            break;
         case WM_DESTROY:
             KillTimer(hwnd, 1);
             PostQuitMessage(0);
@@ -293,7 +442,12 @@ class Window final {
         case WM_LBUTTONDOWN: {
             const auto p = mouse();
             const auto hit = ui_.hit(p);
-            if (hit.slider() || hit.action == Action::orbit || hit.action == Action::scrub) {
+            if (hit.number) {
+                if (auto next = numberInput(hwnd, hit, parameter(ui_.session, hit.action))) {
+                    setValue(hit, *next);
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
+            } else if (hit.slider() || hit.action == Action::orbit || hit.action == Action::scrub) {
                 drag_ = hit;
                 previous_ = p;
                 SetCapture(hwnd);
@@ -331,6 +485,9 @@ class Window final {
                 if (key == 'P') activate(hwnd, Action::prop);
                 if (key == 'F') activate(hwnd, Action::fit);
                 if (key == 'G') activate(hwnd, Action::guide);
+                if (key == 'M')
+                    activate(hwnd, Action::page,
+                             static_cast<int>(ui_.page == Page::trial ? Page::routes : Page::trial));
                 if (key >= '1' && key <= '6') activate(hwnd, Action::rig, static_cast<int>(key - '1'));
             }
             return 0;
@@ -409,6 +566,106 @@ bool checkWorker() {
     return false;
 }
 
+bool checkEditor(Dashboard& ui, gd::Bitmap& bitmap, const CLSID& png, const fs::path& folder) {
+    auto& s = ui.session;
+    auto& e = s.edits;
+    s.trial = {};
+    s.trial.physics.assisted = false;
+    s.trial.physics.muscleOnly = true;
+    if (!s.revise()) return false;
+    e.clear();
+    if (!s.revise() || !e.add() || !s.revise()) return false;
+    const auto initial = e.route();
+    e.route().insertion = initial.origin;
+    if (s.revise(true) || !s.rejected() || e.route().insertion.joint != initial.insertion.joint) return false;
+    e.route().guide = {2, .5};
+    if (!s.revise(true) || e.route().restLength == initial.restLength) return false;
+    e.route().onset = e.route().release;
+    if (s.revise() || !s.rejected() || e.route().onset != 0) return false;
+    while (e.add()) {
+    }
+    if (e.profile.rig.count != af::max_muscles || !s.revise()) return false;
+    e.remove();
+    if (e.selected != af::max_muscles - 2 || !s.revise() || !e.presetsFor(af::Species::human)) return false;
+
+    const auto render = [&](Page page, const wchar_t* name, Action expected) {
+        ui.page = page;
+        ui.resetView();
+        ui.fit();
+        {
+            gd::Graphics surface(&bitmap);
+            Paint paint(surface, 1);
+            ui.paint(paint, 1280, 800);
+            if (surface.GetLastStatus() != gd::Ok || ui.hit({1070, 157}).action != expected ||
+                ui.hit({1090, 623}).action != Action::openProfile)
+                return false;
+        }
+        if (folder.empty()) return true;
+        fs::create_directories(folder / "editor");
+        return bitmap.Save((folder / "editor" / name).c_str(), &png, nullptr) == gd::Ok;
+    };
+    s.trial.controls.acting = true;
+    s.trial.tensionScale = .45;
+    e.condition.point = 3;
+    auto request = s.revise();
+    s.frame = af::steps;
+    if (!request || !s.accept(runTrial(*request)) || !s.sample() || !s.sample()->limitTick ||
+        !render(Page::drive, L"drive.png", Action::point))
+        return false;
+    s.trial.tensionScale = 1;
+    e.condition = {s.reference(0).count, 4, .85, 4};
+    if (!s.revise()) return false;
+    s.trial.controls.acting = false;
+    if (!s.revise() || e.condition.point || e.condition.channel != -1 || e.condition.scale != 1 ||
+        e.condition.responseMs != 4)
+        return false;
+
+    for (std::size_t i = 0; i < presets.size(); ++i) {
+        s.trial.controls.species = static_cast<af::Species>(i);
+        if (!s.revise() || e.profile.rig.species != s.trial.controls.species || e.route().excitation != 0)
+            return false;
+        e.route().excitation = .1;
+        e.route().onset = .12;
+        e.route().release = .72;
+        e.changed = true;
+        e.condition = {static_cast<std::size_t>(e.route().origin.joint), 0, .95};
+        for (auto movement : {af::Movement::walk, af::Movement::jump, af::Movement::leap}) {
+            s.trial.physics.movement = movement;
+            for (bool acting : {false, true}) {
+                s.trial.controls.acting = acting;
+                request = s.revise();
+                if (!request || request->trial.physics.condition.scale != .95 ||
+                    !s.accept(runTrial(*request)) || !s.clip())
+                    return false;
+                s.frame = af::steps / 2;
+                const auto& frames = s.clip()->frames;
+                const auto& sample = s.sample()->muscles[0];
+                if (frames[6].muscles[0].activation != 0 || !(sample.activation > 0 && sample.tension > 0) ||
+                    !(frames.back().muscles[0].activation < sample.activation) || s.sample()->assistForce ||
+                    s.sample()->motorWork)
+                    return false;
+                if (!i && acting && movement == af::Movement::walk) {
+                    if (!render(Page::routes, L"route.png", Action::route) ||
+                        !render(Page::pull, L"pull.png", Action::route))
+                        return false;
+                    const auto bar = ui.hit({1090, 218});
+                    if (bar.action != Action::excitation || !bar.slider() || bar.valueAt(.5) != .5 ||
+                        !ui.hit({1190, 194}).number)
+                        return false;
+                }
+            }
+        }
+    }
+    s.trial.controls.species = af::Species::human;
+    s.trial.physics.muscleOnly = false;
+    request = s.revise();
+    if (!request || request->trial.physics.condition.point != 0 || e.condition.scale != .95 ||
+        e.route().excitation != .1 || !e.changed)
+        return false;
+    s.markSaved();
+    return !e.changed && s.unsavedProfiles();
+}
+
 // The smoke path uses exactly the same trial transaction and GDI+ drawing
 // code as the interactive application. No HWND or desktop session is needed.
 int smoke(std::wstring_view args) {
@@ -448,7 +705,8 @@ int smoke(std::wstring_view args) {
                 }
                 s.frame = movement ? af::steps / 2 : acting ? 49 : 6;
                 if (s.clip() && (s.sample()->peakTension <= 0 || s.sample()->motorWork != 0 ||
-                                 s.sample()->assistForce != 0 || s.sample()->saturated)) return 5;
+                                 s.sample()->assistForce != 0 || s.sample()->saturated))
+                    return 5;
                 ui.resetView();
                 ui.fit();
                 {
@@ -468,7 +726,8 @@ int smoke(std::wstring_view args) {
             }
         }
     }
-    return failures == 0 ? 0 : 10;
+    if (failures) return 10;
+    return checkEditor(ui, bitmap, png, folder) ? 0 : 11;
 }
 } // namespace
 } // namespace lab

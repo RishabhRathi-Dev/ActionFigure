@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { Core, fresh, rigs } from '../apps/studio/core.js';
+import { Core, defaults, fresh, rigs } from '../apps/studio/core.js';
+import { jointTrace } from '../apps/studio/drive.js';
 
 const wasm = readFileSync(new URL('../build/studio.wasm', import.meta.url));
 
@@ -20,15 +21,69 @@ test('Muscle edits are value owned, bounded and committed atomically', () => {
     { activationTime: NaN },
     { capacity: Infinity },
     { name: ' '.repeat(65) },
+    { name: 'route\n' },
+    { name: '\ud800' },
     { origin: { joint: 2 ** 32 + 1, fraction: 0 } },
     { guide: { joint: 78, fraction: 0.2 } },
     { insertion: data.muscles[0].origin },
+    {
+      origin: { ...data.muscles[0].origin, fraction: 1 },
+      insertion: { ...data.muscles[0].insertion, fraction: 1e-8 },
+    },
   ]) {
     assert.throws(() => core.load({ ...data, species: 1, muscles: [{ ...data.muscles[0], ...invalid }] }));
     assert.deepEqual(core.sample(0.5), before);
   }
   assert.throws(() => core.load({ ...data, muscles: Array(33).fill(data.muscles[0]) }));
   assert.throws(() => core.fitMuscle(0, { ...data.muscles[0], guide: data.muscles[0].origin }));
+});
+
+test('Drive conditions survive JSON, affect a single channel and report limits between samples', () => {
+  const core = new Core(wasm);
+  const condition = { point: 16, channel: 5, scale: 0, responseMs: 2 };
+  const physics = { ...defaults, assisted: false, muscleOnly: true, condition };
+  const data = { ...fresh(), acting: true, physics };
+  const take = core.load(data);
+  assert.deepEqual(core.load(JSON.parse(JSON.stringify(take))), take);
+  const trial = core.simulate(take);
+  const limit = trial.firstLimit;
+  assert.equal(limit.point, condition.point);
+  assert.equal(limit.channel, condition.channel);
+  assert.equal(limit.reason, 1);
+  assert.equal(limit.available, 0);
+  assert.ok(limit.requested > 0 && limit.missed > 0);
+  assert.ok(limit.tick > 0 && limit.tick < trial.frames[0].stats.ticks / 120);
+  assert.ok(trial.frames.slice(1).every((frame) => frame.drive[(condition.point - 1) * 12 + 11] === 0));
+  assert.throws(() => jointTrace(trial, 0));
+  assert.throws(() => jointTrace(trial, 25));
+  const before = core.sample(0);
+  for (const patch of [
+    { point: 0 },
+    { point: 25 },
+    { point: 1.1 },
+    { channel: -2 },
+    { channel: 6 },
+    { channel: '2' },
+    { scale: -1 },
+    { scale: Infinity },
+    { responseMs: 0.9 },
+    { responseMs: 51 },
+  ]) {
+    assert.throws(() =>
+      core.load({ ...data, physics: { ...physics, condition: { ...condition, ...patch } } }),
+    );
+    assert.deepEqual(core.sample(0), before);
+  }
+  const grip = { ...physics, condition: { ...condition, point: 24 } };
+  assert.throws(() => core.load({ ...fresh(), physics: grip }));
+  assert.doesNotThrow(() => core.load({ ...data, physics: grip }));
+  assert.throws(() => core.load({ ...data, physics: { ...defaults, condition } }));
+  const delayed = core.simulate(data, {
+    ...physics,
+    condition: { point: 0, channel: -1, scale: 1, responseMs: 50 },
+  });
+  assert.equal(delayed.firstLimit.reason, 2);
+  assert.notDeepEqual(delayed.frames[1].drive, trial.frames[1].drive);
 });
 
 test('Excitation follows clip phase while activation follows elapsed seconds', () => {

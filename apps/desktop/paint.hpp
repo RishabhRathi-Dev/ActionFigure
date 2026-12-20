@@ -29,6 +29,17 @@ constexpr RGB32 ink = 0xfff0f1fa, soft = 0xffb6b9cc, muted = 0xff9095ac;
 constexpr RGB32 lilac = 0xffb79cff, mint = 0xff63e1cb, apricot = 0xffffac77, gold = 0xfff4cb70;
 constexpr RGB32 focus = 0xff372f50;
 
+inline std::wstring wide(std::string_view utf8) {
+    if (utf8.empty() || utf8.size() > INT_MAX) return {};
+    const int size = static_cast<int>(utf8.size());
+    const int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), size, nullptr, 0);
+    std::wstring text(count, L'\0');
+    if (!count ||
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), size, text.data(), count) != count)
+        return {};
+    return text;
+}
+
 inline Point times(Point p, float n) {
     return {p.X * n, p.Y * n};
 }

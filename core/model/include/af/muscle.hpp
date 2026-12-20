@@ -86,6 +86,9 @@ private:
 [[nodiscard]] std::string_view muscleName(std::size_t index) noexcept;
 [[nodiscard]] bool defaultMuscles(const BodyModel&, const Pose&, MuscleRig&) noexcept;
 [[nodiscard]] bool fitMuscle(const BodyModel&, const Pose&, Muscle&) noexcept;
+// Editor boundary. Reject collapsed spans in the bind pose without changing
+// explicitly authored slack lengths. Runtime compilation needs topology only.
+[[nodiscard]] bool validMuscleProfile(const BodyModel&, const Pose&, const MuscleRig&) noexcept;
 [[nodiscard]] bool compileMuscles(const BodyModel&, const MuscleRig&, CompiledMuscles&) noexcept;
 // dt is in seconds. Phase starts in [0, 1] and advances by phaseStep in (0, 1].
 // A tick may cross the loop seam. Activation history carries across that seam.

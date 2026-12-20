@@ -4,3 +4,4 @@
 *.wasm binary
 /ActionFigure.html -diff linguist-generated=true
 /docs/physics-animation/** -text
+/third_party/** -text linguist-vendored=true

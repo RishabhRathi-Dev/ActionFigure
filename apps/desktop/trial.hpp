@@ -2,6 +2,8 @@
 
 #include <af/csv.hpp>
 #include <af/jump.hpp>
+#include <af/motion.hpp>
+#include <af/muscle_profile.hpp>
 
 #include <algorithm>
 #include <array>
@@ -11,6 +13,7 @@
 #include <mutex>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -41,9 +44,57 @@ struct Trial {
     const Preset& preset() const { return presets.at(index()); }
 };
 
+// Labels and selection are UI state. The worker receives a bounded copy of
+// the validated route data and never borrows an editable profile.
+struct MuscleEdits {
+    af::MuscleProfile profile;
+    af::DriveCondition condition{};
+    std::size_t selected{};
+    bool changed{};
+
+    af::Muscle& route() { return profile.rig.muscles.at(selected); }
+
+    bool presetsFor(af::Species species, bool anatomical = false) {
+        if (!af::presetProfile(species, profile, anatomical)) return false;
+        selected = 0;
+        changed = false;
+        return true;
+    }
+    bool add() {
+        auto& rig = profile.rig;
+        if (rig.count >= af::max_muscles) return false;
+        af::MuscleProfile defaults;
+        if (!rig.count && !af::presetProfile(rig.species, defaults)) return false;
+        auto next = rig.count ? route() : defaults.rig.muscles[0];
+        next.excitation = next.stiffness = next.damping = 0;
+        selected = rig.count++;
+        route() = next;
+        profile.names[selected] = "Muscle " + std::to_string(rig.count);
+        return true;
+    }
+    void remove() {
+        auto& rig = profile.rig;
+        if (selected >= rig.count) return;
+        for (std::size_t i = selected + 1; i < rig.count; ++i) {
+            rig.muscles[i - 1] = rig.muscles[i];
+            profile.names[i - 1] = std::move(profile.names[i]);
+        }
+        rig.muscles[--rig.count] = {};
+        profile.names[rig.count].clear();
+        if (selected && selected == rig.count) --selected;
+    }
+    void clear() {
+        const auto species = profile.rig.species;
+        profile = {};
+        profile.rig.species = species;
+        selected = 0;
+    }
+};
+
 struct Request {
     std::uint64_t revision{};
     Trial trial;
+    af::MuscleRig rig;
 };
 
 struct Result {
@@ -72,7 +123,8 @@ inline Result runTrial(Request request) noexcept {
             t.physics.push = {0, model.totalMass * t.kick, 0};
         }
         auto clip = std::make_unique<af::PhysicsClip>();
-        if (af::simulate(t.controls, t.physics, *clip, {}, t.speed) && clip->frames.size() == af::steps + 1) {
+        if (af::simulate(t.controls, t.physics, *clip, {}, t.speed, &request.rig) &&
+            clip->frames.size() == af::steps + 1) {
             return {request.revision, std::move(clip)};
         }
     } catch (...) {
@@ -138,10 +190,35 @@ class Worker final {
 class Session final {
     std::uint64_t revision_{};
     Trial accepted_;
+    std::array<MuscleEdits, presets.size()> profiles_{};
     bool rejected_{};
     std::vector<af::Pose> reference_, staged_;
     std::unique_ptr<const af::PhysicsClip> clip_;
     bool busy_{};
+
+    bool prepareMuscles(bool fit) {
+        auto& rig = edits.profile.rig;
+        if (rig.species != trial.controls.species || rig.count > af::max_muscles ||
+            (rig.count && edits.selected >= rig.count))
+            return false;
+        af::BodyModel body;
+        af::Pose neutral;
+        // Keep fitted slack lengths independent of the current animation,
+        // prop or frame, using the same neutral reference as Studio.
+        if (!af::sample({rig.species}, neutral) || !af::compileBody(rig.species, neutral, 1, body) ||
+            (fit && (!rig.count || !af::fitMuscle(body, neutral, edits.route()))) ||
+            !af::validMuscleProfile(body, neutral, rig))
+            return false;
+        auto& c = edits.condition;
+        // A removed prop no longer has an incoming grip rod.
+        if (c.point == body.count && !trial.controls.acting) c = {.responseMs = c.responseMs};
+        af::PhysicsSettings test;
+        test.assisted = false;
+        test.muscleOnly = true;
+        test.capacity = trial.tensionScale;
+        test.condition = c;
+        return c.point < body.count + std::size_t(trial.controls.acting) && af::valid(test);
+    }
 
     // Stage all 121 target poses before changing the visible take. This avoids
     // throwing from WM_PAINT if a proposed edit makes a pose unreachable.
@@ -166,26 +243,49 @@ class Session final {
 
   public:
     Trial trial;
+    MuscleEdits edits;
     int frame{6};
     bool authored{};
     bool ghost{true};
     bool forces{true};
     bool playing{};
 
-    std::optional<Request> revise() {
+    Session() {
+        for (std::size_t i = 0; i < profiles_.size(); ++i)
+            if (!profiles_[i].presetsFor(static_cast<af::Species>(i)))
+                throw std::runtime_error("Muscle presets unavailable");
+        edits = profiles_.front();
+    }
+
+    std::optional<Request> revise(bool fit = false) {
         trial.controls.phase = 0;
-        rejected_ = !buildReference();
+        if (trial.index() != accepted_.index() && trial.index() < profiles_.size())
+            edits = profiles_[trial.index()];
+        rejected_ = !buildReference() || !prepareMuscles(fit);
         if (rejected_) {
             if (reference_.empty()) throw std::runtime_error("Default rig unavailable");
             trial = accepted_;
+            edits = profiles_.at(trial.index());
             return std::nullopt;
         }
         staged_.swap(reference_);
         accepted_ = trial;
+        edits.profile.rig.revision = ++revision_;
+        profiles_.at(trial.index()) = edits;
         clip_.reset();
         busy_ = true;
-        return Request{++revision_, trial};
+        Request next{revision_, trial, edits.profile.rig};
+        if (trial.physics.muscleOnly) next.trial.physics.condition = edits.condition;
+        return next;
     }
+
+    void select(std::size_t slot) {
+        if (slot < edits.profile.rig.count) profiles_.at(trial.index()).selected = edits.selected = slot;
+    }
+    bool unsavedProfiles() const {
+        return std::any_of(profiles_.begin(), profiles_.end(), [](const auto& e) { return e.changed; });
+    }
+    void markSaved() { profiles_.at(trial.index()).changed = edits.changed = false; }
 
     bool accept(Result result) {
         if (!busy_ || result.revision != revision_) return false;

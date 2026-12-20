@@ -20,7 +20,7 @@ export function createMuscles({ el, core, take, commit, redraw, notify }) {
   let index = 0;
   let species = -1;
   let joints = [];
-  let open = false;
+  const visible = () => !el('muscles').hidden;
 
   function presets() {
     if (!library.has(species)) library.set(species, core.musclePresets(species));
@@ -117,16 +117,13 @@ export function createMuscles({ el, core, take, commit, redraw, notify }) {
     number(position, (n) => edit({ [key]: { ...routes()[index][key], fraction: n / 100 } }, true));
   }
 
-  el('muscleTab').onclick = () => {
-    open = !open;
-    el('muscleTab').setAttribute('aria-expanded', String(open));
-    el('muscleTab').textContent = open ? '‹ Trial' : 'Muscles';
-    el('trialHeading').textContent = open ? 'Muscles' : 'Body trial';
+  function toggle(open) {
+    el('muscleTab').setAttribute('aria-pressed', open);
+    el('trialHeading').textContent = open ? 'Custom pulls' : 'Body trial';
     el('trialSetup').hidden = el('trialReport').hidden = open;
-    el('muscles').hidden = !open;
+    el('muscles').hidden = el('driveShortcut').hidden = !open;
     refresh(joints);
-    redraw();
-  };
+  }
   el('muscleChoice').onchange = (event) => {
     index = Number(event.target.value);
     refresh(joints);
@@ -165,7 +162,14 @@ export function createMuscles({ el, core, take, commit, redraw, notify }) {
         el(key + 'Joint').replaceChildren(...options);
       }
     }
-    if (!open) return;
+    if (!visible()) return;
+    const drive = take().physics;
+    const mode = drive?.muscleOnly
+      ? 'Muscles only'
+      : drive?.assisted === false
+        ? 'Motors'
+        : 'Motors + stance guide';
+    el('muscleMode').textContent = 'Active drive · ' + mode;
     const list = routes();
     el('muscleEmpty').hidden = list.length > 0;
     el('muscleEditor').hidden = !list.length;
@@ -192,7 +196,7 @@ export function createMuscles({ el, core, take, commit, redraw, notify }) {
   }
 
   function show(frame) {
-    if (!open || !routes()[index]) return null;
+    if (!visible() || !routes()[index]) return null;
     const sample = frame.muscles?.[index];
     const valid = sample?.length > 0;
     el('muscleTension').textContent = valid ? sample.tension.toFixed(2) + ' N' : '—';
@@ -207,5 +211,5 @@ export function createMuscles({ el, core, take, commit, redraw, notify }) {
     return routes()[index];
   }
 
-  return { refresh, show };
+  return { refresh, show, toggle, importProfile: (routes) => replace(routes, 0) };
 }

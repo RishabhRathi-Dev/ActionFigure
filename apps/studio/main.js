@@ -2,7 +2,7 @@ import { TrialPanel } from './trials.js';
 import { createMuscles } from './muscles.js';
 import { createReview } from './review.js';
 import { createBench } from './bench.js';
-import { Core, fresh, rigs, steps, movements } from './core.js';
+import { Core, fresh, rigs, steps, movements, healthyDrive } from './core.js';
 import { bake } from './glb.js';
 import { Viewport } from './viewport.js';
 import { icon, miniature } from './icons.js';
@@ -115,6 +115,9 @@ function start() {
     slider,
     bytes,
     act,
+    download,
+    seek,
+    joints: () => frames[0].joints,
     take: () => state.take,
     change: (options, grouped, run) => commit({ ...state.take, physics: options }, grouped, run),
     publish(result, redraw = true) {
@@ -182,12 +185,19 @@ function start() {
     const reference = review.refresh(physics, frames);
     view.bounds(frames, state.take.travel, reference);
   }
-  function setPanel(isPose, joint = selected, isPhysics = false) {
+  function setPanel(isPose, joint = selected, isPhysics = false, editMuscles = false) {
+    el('inspector').scrollTop = 0;
+    press('physicsTab', isPhysics && !editMuscles);
+    muscles.toggle(isPhysics && editMuscles);
+    // Both inspector tabs share the same trial. Keep its playhead and worker alive.
+    if (physics && isPhysics && trial) {
+      show();
+      return;
+    }
     const switchMode = physics !== isPhysics;
     physics = isPhysics;
     panel.cancel();
     if (switchMode) refreshReview();
-    press('physicsTab', physics);
     el('physics').hidden = !physics;
     el('readout').hidden = physics;
     if (isPose) seek(currentStep());
@@ -291,7 +301,7 @@ function start() {
     if (physics) panel.run();
   }
 
-  function choose(species, loaded, reopenTrial = false) {
+  function choose(species, loaded, preview) {
     ++serial;
     panel.cancel(false);
     state = rigsState[species];
@@ -308,7 +318,8 @@ function start() {
     selected = 1;
     posing = false;
     refresh({ rebuild: true, fit: true, resetCamera: true });
-    setPanel(false, selected, loaded ? reopenTrial : physics);
+    const editing = loaded ? preview === 'muscles' : !el('muscles').hidden;
+    setPanel(false, selected, loaded ? editing || preview === 'physics' : physics, editing);
   }
   function key(change, grouped = false) {
     if (!posing) setPanel(true);
@@ -330,7 +341,14 @@ function start() {
     commit({ ...state.take, keys: state.take.keys.filter((k) => !keyHere(k)) });
   }
   function act(value) {
-    if (value !== state.take.acting) commit({ ...state.take, acting: value });
+    if (value === state.take.acting) return;
+    const next = { ...state.take, acting: value };
+    const condition = next.physics?.condition;
+    if (!value && condition?.point === frames[0].joints.length) {
+      // Dropping the prop removes its incoming rod. Keep the rig-wide response time.
+      next.physics = { ...next.physics, condition: { ...healthyDrive, responseMs: condition.responseMs } };
+    }
+    commit(next);
   }
   function focus() {
     document.body.classList.toggle('focus');
@@ -386,6 +404,14 @@ function start() {
   el('motionTab').onclick = () => setPanel(false);
   el('poseTab').onclick = () => setPanel(true);
   el('physicsTab').onclick = () => setPanel(false, selected, true);
+  el('muscleTab').onclick = () => setPanel(false, selected, true, el('muscles').hidden);
+  el('driveShortcut').onclick = () => {
+    setPanel(false, selected, true);
+    if (!state.take.physics?.muscleOnly) {
+      el('driveMode').value = 'muscles';
+      el('driveMode').onchange();
+    }
+  };
   el('joint').onchange = (e) => setPanel(true, Number(e.target.value));
   el('reset').onclick = () => {
     if (!commit({ ...fresh(state.take.species), review: state.take.review })) return;
@@ -437,8 +463,36 @@ function start() {
 
   const filename = () =>
     rigs[state.take.species][0].toLowerCase() + (state.take.acting ? '-action' : '-walk');
+  el('muscleExport').onclick = () => {
+    const { species, acting, muscles = [] } = state.take;
+    const profile = { ...fresh(species), acting, travel: true, muscles };
+    download(
+      rigs[species][0].toLowerCase() + '-muscles.af.json',
+      new Blob([JSON.stringify(profile, null, 2)], { type: 'application/json' }),
+    );
+  };
+  el('muscleImport').onclick = () => el('profileFile').click();
+  el('profileFile').onchange = async (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    const revision = ++serial;
+    try {
+      if (file.size > 1024 * 1024) throw new Error('Muscle profiles must fit in 1 MiB.');
+      const bytes = await file.arrayBuffer();
+      const parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+      if (revision !== serial) throw new Error('Take changed while importing. Try again.');
+      const source = parsed?.take ?? parsed;
+      if (source?.version !== 1 || source.species !== state.take.species || !Array.isArray(source.muscles))
+        throw new Error('Choose a muscle profile for this rig.');
+      muscles.importProfile(source.muscles);
+    } catch (error) {
+      notify(error instanceof SyntaxError ? 'Invalid profile JSON.' : error.message);
+    }
+  };
   el('save').onclick = () => {
-    const text = JSON.stringify(physics ? { ...state.take, preview: 'physics' } : state.take);
+    const preview = el('muscles').hidden ? 'physics' : 'muscles';
+    const text = JSON.stringify(physics ? { ...state.take, preview } : state.take);
     download(filename() + '.af.json', new Blob([text], { type: 'application/json' }));
     state.saved = JSON.stringify(state.take);
     updateHistory();
@@ -459,7 +513,7 @@ function start() {
       }
       const loaded = review.read(data);
       playback(false);
-      choose(loaded.species, loaded, data.preview === 'physics');
+      choose(loaded.species, loaded, data.preview);
       notify('Take opened. Undo restores the previous take for this rig.');
     } catch (error) {
       notify(error instanceof SyntaxError ? 'Invalid project JSON.' : error.message);

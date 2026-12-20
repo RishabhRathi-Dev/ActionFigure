@@ -10,6 +10,7 @@ export const rigs = [
 ];
 export const steps = 120;
 export const movements = ['Walk', 'Jump', 'Turning leap'];
+export const healthyDrive = Object.freeze({ point: 0, channel: -1, scale: 1, responseMs: 2 });
 export const defaults = {
   movement: 0,
   friction: 0.8,
@@ -117,7 +118,25 @@ export function trialOptions(data) {
     kick > 0.3
   )
     throw new Error('Invalid physics options.');
-  return { movement, friction, load, strength, assisted, kick, muscleOnly, capacity };
+  const options = { movement, friction, load, strength, assisted, kick, muscleOnly, capacity };
+  if (data.condition !== undefined) {
+    const { point, channel, scale, responseMs } = data.condition ?? {};
+    if (
+      !muscleOnly ||
+      !integer(point, 81) ||
+      !(channel === -1 || integer(channel, 6)) ||
+      !Number.isFinite(scale) ||
+      scale < 0 ||
+      scale > 1 ||
+      !Number.isFinite(responseMs) ||
+      responseMs < 1 ||
+      responseMs > 50 ||
+      (point === 0 && (channel !== -1 || scale !== 1))
+    )
+      throw new Error('Invalid muscle drive condition.');
+    options.condition = { point, channel, scale, responseMs };
+  }
+  return options;
 }
 
 export class Core {
@@ -209,6 +228,7 @@ export class Core {
           typeof m.name !== 'string' ||
           !m.name.trim() ||
           m.name.length > 64 ||
+          /[\x00-\x1f\x7f\ud800-\udfff]/u.test(m.name) ||
           !params.every(Number.isFinite) ||
           !api.appendMuscle(...endpoints, ...params)
         )
@@ -216,7 +236,8 @@ export class Core {
         return decodeMuscle(m.name, [...endpoints, ...params]);
       });
     }
-    if (!api.commitEdit(species, stride, lift, action, Number(acting))) reject();
+    if (!api.commitEdit(species, stride, lift, action, Number(acting), physics?.condition?.point ?? 0))
+      reject();
     const take = { version: 1, species, stride, lift, action, speed, acting, travel, keys };
     if (physics) take.physics = physics;
     if (muscles) take.muscles = muscles;
@@ -243,7 +264,10 @@ export class Core {
     }
   }
 
-  #trial(data, { movement, friction, load, strength, assisted, kick, muscleOnly, capacity }) {
+  #trial(
+    data,
+    { movement, friction, load, strength, assisted, kick, muscleOnly, capacity, condition = healthyDrive },
+  ) {
     const take = this.load(data);
     if (movement && (take.keys.length || take.speed !== 1))
       throw new Error('Jumps need 1× speed and a take without pose keys.');
@@ -259,14 +283,29 @@ export class Core {
         take.speed,
         Number(muscleOnly),
         capacity,
+        condition.point,
+        condition.channel,
+        condition.scale,
+        condition.responseMs,
       )
     )
       throw new Error('Trial rejected. Try a smaller adjustment or reset physics.');
+    let firstLimit;
     const frames = Array.from({ length: steps + 1 }, (_, i) => {
       const frame = this.#unpack(api.physicalFrame(i));
       const values = new Float64Array(api.memory.buffer, api.physicalStats(), statNames.length);
       frame.stats = {};
       for (let j = 0; j < statNames.length; j++) frame.stats[statNames[j]] = values[j];
+      if (muscleOnly && i) {
+        const ptr = api.physicalDrive(i);
+        if (!ptr) throw new Error('Missing muscle drive sample.');
+        const sample = new Float64Array(api.memory.buffer, ptr, 8 + 2 * frame.stats.routes);
+        const [tick, point, channel, reason, requested, available, missed, pads] = sample;
+        if (tick && !firstLimit)
+          firstLimit = { tick, point, channel, reason, requested, available, missed, pads };
+        // Copy off the reactor heap before the next export can allocate or reuse it.
+        frame.drive = sample.slice(8);
+      }
       if (take.muscles?.length) {
         const ptr = api.physicalMuscles(i);
         const samples = new Float64Array(api.memory.buffer, ptr, 1 + 6 * take.muscles.length);
@@ -278,7 +317,7 @@ export class Core {
       }
       return frame;
     });
-    return { frames, movement, muscleOnly, take };
+    return { frames, movement, muscleOnly, take, firstLimit };
   }
 
   experiment(kind, value) {

@@ -15,6 +15,7 @@ af::PhysicsClip clip;
 af::MuscleRig stagedRig, activeRig;
 std::array<double, 16> route{};
 std::array<double, 1 + 6 * af::max_muscles> muscleStats{};
+std::array<double, 8 + 12 * (af::max_points - 1)> driveStats{};
 
 bool reference(int species, af::Pose& pose, af::BodyModel& body) {
     if (species < 0 || species > static_cast<int>(af::Species::elephant)) return false;
@@ -86,16 +87,20 @@ AF_EXPORT(appendKey) bool appendKey(int joint, int step, double x, double y, dou
     return true;
 }
 
-AF_EXPORT(commitEdit) bool commitEdit(int species, double stride, double lift, double action, int acting) {
+AF_EXPORT(commitEdit) bool commitEdit(int species, double stride, double lift, double action, int acting,
+                                       unsigned drivePoint) {
     if (overflow || species < 0 || species > static_cast<int>(af::Species::elephant) ||
         (acting != 0 && acting != 1)) return false;
     af::Controls next{static_cast<af::Species>(species), 0, stride, lift, action, acting != 0};
+    if (drivePoint) {
+        af::Pose pose;
+        if (!af::sample(next, pose) || drivePoint >= pose.count + acting) return false;
+    }
     stagedRig.species = next.species;
     if (stagedRig.count) {
         af::Pose pose;
         af::BodyModel body;
-        af::CompiledMuscles routes;
-        if (!reference(species, pose, body) || !af::compileMuscles(body, stagedRig, routes)) return false;
+        if (!reference(species, pose, body) || !af::validMuscleProfile(body, pose, stagedRig)) return false;
     }
     if (!take.replace(next, std::span(staged).first(count))) return false;
     activeRig = stagedRig;
@@ -147,14 +152,16 @@ AF_EXPORT(evaluate) const double* evaluate(double phase) {
 
 AF_EXPORT(simulateBody) bool simulateBody(int movement, double mu, double load, double strength,
                                          int assist, double kick, double speed, int muscleOnly,
-                                         double capacity) {
+                                         double capacity, unsigned point, int channel, double scale,
+                                         double responseMs) {
     clip.frames.clear();
     if (!ready || movement < 0 || movement > static_cast<int>(af::Movement::leap) ||
         (assist != 0 && assist != 1) || (muscleOnly != 0 && muscleOnly != 1) ||
         (!muscleOnly && capacity != 1) || !(kick >= -.3 && kick <= .3)) return false;
     af::PhysicsSettings settings{.friction = mu, .loadScale = load, .strength = strength,
         .assisted = assist != 0, .movement = static_cast<af::Movement>(movement),
-        .muscleOnly = muscleOnly != 0, .capacity = capacity};
+        .muscleOnly = muscleOnly != 0, .capacity = capacity,
+        .condition = {point, channel, scale, responseMs}};
     if (kick != 0) {
         af::BodyModel model;
         if (!take.evaluate(0, frame) || !af::compileBody(controls.species, frame, load, model)) return false;
@@ -192,6 +199,31 @@ AF_EXPORT(physicalMuscles) const double* physicalMuscles(unsigned i) {
         muscleStats[n++] = af::length(m.momentArm);
     }
     return muscleStats.data();
+}
+
+AF_EXPORT(physicalDrive) const double* physicalDrive(unsigned i) {
+    if (i >= clip.frames.size()) return nullptr;
+    const auto& f = clip.frames[i];
+    const auto count = f.pose.count + (f.pose.prop.kind != af::Prop::none);
+    if (count > af::max_points) return nullptr;
+    const auto& limit = f.limit;
+    driveStats[0] = f.limitTick;
+    driveStats[1] = static_cast<double>(limit.point);
+    driveStats[2] = static_cast<double>(limit.channel);
+    driveStats[3] = static_cast<int>(limit.reason);
+    driveStats[4] = limit.requested;
+    driveStats[5] = limit.available;
+    driveStats[6] = limit.missed;
+    driveStats[7] = f.limitPads;
+    // The root has no incoming rod. A held prop adds one grip after the last joint.
+    std::size_t at = 8;
+    for (std::size_t point = 1; point < count; ++point) {
+        for (std::size_t k = 0; k < 6; ++k) {
+            driveStats[at++] = f.activation[point][k];
+            driveStats[at++] = f.tension[point][k];
+        }
+    }
+    return driveStats.data();
 }
 
 AF_EXPORT(physicalStats) const double* physicalStats() {

@@ -1,6 +1,6 @@
 # ActionFigure Physics Lab
 
-Physics Lab is an offline Windows viewer for the six built-in rigs. It runs the C++ trial locally and draws an orbitable skeleton with Win32 and GDI+. Studio remains the editor for projects and custom keyframes.
+Physics Lab is an offline Windows simulation and muscle editor for the six built-in rigs. It runs the C++ trial locally and draws an orbitable skeleton with Win32 and GDI+. Studio handles full projects and custom pose keys.
 
 ## Run a trial
 
@@ -18,6 +18,7 @@ The human opens mid-stride. Press **Space** to play and **P** to add the sword. 
 | --- | --- |
 | 1–6 | Select human, dinosaur, crocodile, cheetah, giraffe or elephant |
 | P | Toggle the rig's prop |
+| M | Open the muscle editor or return to trial settings |
 | Space / Home | Play or pause / return to sample zero |
 | Left / Right | Pause and step one sample |
 | Drag on the timeline | Scrub through all 121 samples |
@@ -27,6 +28,16 @@ The human opens mid-stride. Press **Space** to play and **P** to add the sword. 
 **Target** shows the authored motion. **Assisted** uses a stance guide whose force is reported in the timeline. **Motors** removes the guide. **Muscles** uses only tension actuators and shows the maximum interval tension in newtons. Adjust **Tension scale** to explore loss of control. The motor and tension sliders keep separate values. A rig may slip, fall, or fail the solver's safety checks. A rejected simulation has no CSV export.
 
 Walk speed and gravity are adjustable. Jump and leap use fixed timing at Earth gravity. Lift changes the height, and stride controls forward distance in walks and leaps. The landing of a turning leap differs from its starting pose. Looping replays the same trial from the start. Animal jumps are synthetic stress tests.
+
+## Author a pull
+
+Click **Muscle editor** or press **M**. Each rig starts with relaxed presets. Try **Pull** on the human's left knee. Set excitation to 10%, start to 12% and release to 72%. Play or scrub the take. The shaded interval on the activation graph marks the command window. The tension trace and six readings show the selected route's response. Drag sliders for quick edits or click a displayed value to type a precise number in the indicated units.
+
+- **Route** selects, renames, adds and removes routes, up to 32 per rig. A new route starts relaxed. Place its mint origin and orange insertion along two bones and optionally choose a gold guide. Positions run from 0% at the parent to 100% at the named joint. Changing attachments refits the slack length to the default reference pose. **Refit slack** restores this length after a manual override.
+- **Pull** sets the excitation window, active capacity, response time, slack length, stiffness and damping. Start must precede release. Existing valid settings survive a rejected edit. The activation and tension plots show samples from the simulated trial, including when viewing the target. The moment arm is a magnitude. Work refers to one solver interval.
+- **Drive** controls the generated locomotion cables in **Muscles** mode. Inspect six channels at a joint or attached prop, scale one channel or the whole group, and adjust global capacity and response. The first force limit through the selected sample shows the solver tick, route, loaded pad count, limiting factor and force shortfall. Removing a prop clears any local change to its grip. Authored pulls remain active across drive modes.
+
+Switching rigs keeps each rig's changes in memory. **Reset trial** preserves the authored routes. **Load presets** restores relaxed routes. **Save profile** writes the current rig’s muscle layer as a standalone `.af.json` file. Use a separate file from your Studio project. **Load profile** reads the muscle layer from a profile or project for the selected rig. Motion, drive settings, pose keys and playback state stay local to the trial.
 
 ## Read the measurements
 
@@ -42,4 +53,4 @@ Walk speed and gravity are adjustable. Jump and leap use fixed timing at Earth g
 ctest --preset native -R '^desktop$'
 ```
 
-The test renders all 36 rig, motion and prop combinations in `build/native/native-views`. It also checks rapid resubmission, invalid edits, stale results and CSV preparation. To run without saving images, invoke the executable with `--smoke` and omit the output folder.
+The test renders all 36 rig, motion and prop combinations in `build/native/native-views` and the three editor panels in its `editor` subdirectory. It runs the full matrix with assisted motion, generated muscle drive and an excited route with local channel scaling. It checks timing, grip removal, route limits, refitting, rejected edits, per-rig state, rapid resubmission, stale results and CSV preparation. To run without saving images, invoke the executable with `--smoke` and omit the output folder.

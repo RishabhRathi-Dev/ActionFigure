@@ -60,6 +60,20 @@ try {
   await capture('start');
   assert.equal(await page.locator('#fatal').isVisible(), false, await text('fatal'));
   assert.equal(await text('takeName'), 'Human / Walk cycle');
+  assert.equal(await page.locator('#muscleTab').isVisible(), true);
+  await click('muscleTab');
+  await page.locator('#trialStatus[data-state="ready"]').waitFor();
+  assert.equal(await text('musclePresets'), 'Load 9 presets');
+  await click('driveShortcut');
+  await page.locator('#driveMonitor').waitFor();
+  assert.equal(await value('driveMode'), 'muscles');
+  await click('undo');
+  await click('motionTab');
+  // Restore the authored walk's initial frame and camera before the
+  // coordinate-based drag. An asynchronous physical preview can refit both.
+  await page.goto(studioURL);
+  await page.locator('#rig5').waitFor();
+  await capture('pose-start');
   // Drag the near upper arm in the default projection.
   await page.mouse.move(662, 320);
   assert.equal(await text('hover'), 'Right elbow');
@@ -150,6 +164,43 @@ try {
   assert.equal(await value('capacity'), '0.2');
   assert.deepEqual(await download('export'), limitedClip);
   await capture('drive');
+  assert.match(await text('driveLimit'), /Capacity/);
+  await click('seekLimit');
+  assert.equal(await text('step'), '001');
+  assert.equal(await value('drivePoint'), '16');
+  assert.equal(await page.locator('#driveRows tr').count(), 6);
+  const driveTrace = (await download('driveCSV')).toString().trim().split('\n');
+  assert.equal(driveTrace.length, 121);
+  assert.equal(driveTrace[1].split(',')[3], '16');
+  await page.locator('#drivePoint').selectOption({ label: 'Sword grip' });
+  await page.locator('#driveChannel').selectOption('3');
+  await page.locator('#localCapacity').fill('0.3');
+  await page.locator('#globalResponse').fill('4');
+  await click('applyDrive');
+  await ready();
+  const conditioned = await download('save');
+  assert.deepEqual(JSON.parse(conditioned).physics.condition, {
+    point: 24,
+    channel: 3,
+    scale: 0.3,
+    responseMs: 4,
+  });
+  await page.locator('#drivePoint').scrollIntoViewIfNeeded();
+  await capture('condition');
+  await click('walk');
+  await ready();
+  assert.equal(JSON.parse(await download('save')).physics.condition.point, 0);
+  assert.equal(await value('globalResponse'), '4');
+  await page
+    .locator('#file')
+    .setInputFiles({ name: 'drive.af.json', mimeType: 'application/json', buffer: conditioned });
+  await page.waitForFunction(() => document.querySelector('#drivePoint')?.value === '24');
+  await ready();
+  assert.equal(await value('driveChannel'), '3');
+  assert.equal(await value('localCapacity'), '0.3');
+  await click('resetDrive');
+  await ready();
+  assert.equal(await value('globalResponse'), '2');
   await click('clearTrial');
   await ready();
   assert.equal(await value('driveMode'), 'guided');
@@ -246,6 +297,27 @@ try {
   await ready();
   const edited = await download('save');
   const muscles = JSON.parse(edited).muscles;
+  const profile = JSON.parse(await download('muscleExport'));
+  assert.deepEqual(profile.muscles, muscles);
+  assert.deepEqual(profile.keys, []);
+  assert.equal(profile.physics, undefined);
+  await click('muscleClear');
+  await ready();
+  const importProfile = (take) =>
+    page.locator('#profileFile').setInputFiles({
+      name: 'muscles.af.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(take)),
+    });
+  await importProfile({ ...profile, species: 1 });
+  await page.waitForFunction(() =>
+    document.querySelector('#notice').textContent.includes('profile for this rig'),
+  );
+  assert.equal(await page.locator('#muscleEmpty').isVisible(), true);
+  await importProfile({ take: { ...profile, speed: 2, acting: false } });
+  await page.locator('#muscleChoice').waitFor();
+  await ready();
+  assert.deepEqual(JSON.parse(await download('save')), JSON.parse(edited));
   assert.equal(muscles[0].name, 'Front flexor');
   assert.equal(muscles[0].capacity, 10);
   assert.equal(muscles[0].onset, 0.2);

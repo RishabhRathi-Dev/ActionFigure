@@ -1,4 +1,5 @@
 import { defaults, movements, restoreVectors } from './core.js';
+import { createDriveMonitor } from './drive.js';
 
 // One worker per request. A disposed job cannot publish into a newer take.
 export class TrialPanel {
@@ -9,14 +10,18 @@ export class TrialPanel {
   #publish;
   #take;
   #el;
+  #monitor;
+  #joints;
 
-  constructor({ el, slider, bytes, publish, take, act, change }) {
+  constructor({ el, slider, bytes, publish, take, act, change, download, seek, joints }) {
     this.#bytes = bytes;
     this.#publish = publish;
     this.#take = take;
     this.#change = (patch, grouped = false, run = true) =>
       change({ ...defaults, ...take().physics, ...patch }, grouped, run);
     this.#el = el;
+    this.#joints = joints;
+    this.#monitor = createDriveMonitor({ el, slider, download, seek, change: this.#change });
     for (const [name, label, min, max, step, unit] of [
       ['friction', 'Floor friction', 0, 2, 0.05, ''],
       ['load', 'Prop mass', 0.1, 5, 0.1, '×'],
@@ -47,11 +52,16 @@ export class TrialPanel {
     el('loaded').onchange = () => act(el('loaded').checked);
     el('driveMode').onchange = () => {
       const mode = el('driveMode').value;
-      this.#change({ assisted: mode === 'guided', muscleOnly: mode === 'muscles', capacity: 1 });
+      this.#change({
+        assisted: mode === 'guided',
+        muscleOnly: mode === 'muscles',
+        capacity: 1,
+        condition: undefined,
+      });
     };
     el('runTrial').onclick = () => this.run();
     el('clearTrial').onclick = () => {
-      this.#change(defaults);
+      this.#change({ ...defaults, condition: undefined });
     };
   }
 
@@ -63,6 +73,7 @@ export class TrialPanel {
       URL.revokeObjectURL(this.#job.url);
       this.#job = undefined;
     }
+    this.#monitor.clear();
     this.#publish(null, redraw);
     this.#status('Showing the authored walk.');
     this.#el('measures').hidden = true;
@@ -96,10 +107,12 @@ export class TrialPanel {
       const complete = ({ trial, error }) => {
         if (this.#job?.worker !== worker) return;
         this.cancel();
+        if (options.muscleOnly) this.#monitor.bind(take, this.#joints());
         if (!trial) {
           this.#status(error || 'Unable to run physics. Showing the authored walk.', 'failed');
           return;
         }
+        if (trial.muscleOnly) this.#monitor.complete(trial);
         this.#publish(restoreVectors(trial));
         el('measures').hidden = false;
         el('driveReadout').hidden = !trial.muscleOnly;
@@ -127,6 +140,7 @@ export class TrialPanel {
           : 'Body contact';
     this.#status(movements[movement] + ' · ' + contact, 'ready');
     if (this.#take().physics?.muscleOnly) {
+      this.#monitor.show(frame);
       const { peakTension, peakActivation, saturated, routes, locomotorWork, motorWork } = frame.stats;
       el('peakTension').textContent = peakTension.toFixed(1) + ' N';
       el('peakActivation').textContent = (peakActivation * 100).toFixed(1) + '%';

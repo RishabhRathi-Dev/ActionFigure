@@ -33,6 +33,14 @@
 
 Use **←** and **→** to step, **Home** for the beginning, **K** to key a selected bone, **Delete** to remove its current key, **Ctrl+Z** and **Ctrl+Y** for history, and **V** to focus the viewport. Use **?** for help.
 
+## Move a muscle rig between editors
+
+Choose the same skeleton in each editor. Open **Muscles** in the web inspector, press **M** in Windows Lab, select **Custom muscles** in Godot, or open **ActionFigure** in Blender’s 3D View sidebar. In Blender select the local `actionfigure-physics.exe` and load the rig presets first.
+
+Each editor can exchange the named muscle routes through a version 1 `.af.json` file. Studio, Godot and Lab import only the muscle layer through their profile controls. Blender also restores supported trial controls. Save it separately from your complete take. The files store up to 32 routes, attachment fractions, force parameters, activation and timing. To weaken the built-in drive at one joint, select **Muscles only** and edit the drive condition. That setting belongs to the physical trial.
+
+A live Godot session advances on every physics tick and supports multiple strides, timed pushes and release events. The offline previews and Blender bakes sample one motion at 121 times. The first missed drive force in a preview includes the intervening solver ticks. Studio also edits keyed poses and exports GLBs. The Blender add-on creates independent Actions.
+
 ## Review and protect a take
 
 In **Review**, capture A before editing B in Motion or Pose. Enable the ghost to compare at the same cycle phase. The panel reports joint differences in millimetres and marks changed steps. Protect a single pose or a contiguous range of authored steps 0–119. The editor can add matching boundary keys or reject a change that shifts protected poses. Accept B to record approval, or revert to A. Save preserves both revisions and the protected span. GLB export uses the current motion only.
@@ -45,7 +53,7 @@ In **Review**, capture A before editing B in Motion or Pose. Enable the ghost to
 4. Scrub to see actual loaded feet, tracking error, guide effort, floor load and slip. **Save** preserves the editable take and trial settings. **Open** re-simulates a saved trial. **Export GLB** writes the displayed result. The native Lab exports world-space point data as CSV.
 5. Try **Mechanics lab** in Studio for the two-palm catch, latched door, loaded arm, strap and wind experiments. Select a parameter, click a chart to compare channels at one instant, then export the trace.
 
-In **Physics → Muscles**, load presets or add a route. Origin, optional guide and insertion are located along bone segments. Change excitation and set Start and Release in percent in Muscle settings. Response sets the time constant in milliseconds. The preview shows the selected path, interval tension, activation, length, rate, moment arm and work. A routing guide redirects a cable internally. The separate balance guide applies an external torque.
+Open the **Muscles** tab in the Studio inspector to load presets or add a route. Origin, optional guide and insertion are located along bone segments. Change excitation and set Start and Release in percent in Muscle settings. Response sets the time constant in milliseconds. The preview shows the selected path, interval tension, activation, length, rate, moment arm and work. A routing guide redirects a cable internally. The separate balance guide applies an external torque.
 
 The authored walk uses two-link inverse kinematics. The simulator advances a point mass at every joint with fixed-length links, a payload at the prop midpoint and frictional contact against a level floor. Free walking replans stance, body shift and biped yaw before simulation. Free jumps and turning leaps plan the torso and foot loads together, then use actual floor contact for takeoff and braking. Godot continues the final stance for half a second and shows center of mass drift and speed. Each preview attempt keeps a fixed rate of at least 240 Hz. A failed numerical trial may restart at a finer rate up to 2,000 Hz. Rejected results are never exported. The exported 121 samples can miss force peaks between frames. Disable looping to inspect the end of a nonperiodic action.
 
@@ -53,7 +61,7 @@ These are animation fixtures. Masses and jump heights are illustrative. The mode
 
 ## Native tools
 
-Use a C++20 compiler and CMake 3.23 or later. On Windows use a Visual Studio x64 developer shell with the C++ AddressSanitizer component. Start in the repository root.
+Use a C++20 compiler and CMake 3.23 or later. On Windows use a Visual Studio x64 developer shell with the C++ AddressSanitizer component. Start in the repository root. Native profile I/O uses the vendored [nlohmann/json v3.11.3](third_party/nlohmann/LICENSE.MIT) header.
 
 ```powershell
 cmake --preset native
@@ -69,6 +77,8 @@ With a Visual Studio generator the executables are in `build/native/Release`. Wi
 ```powershell
 ./build/native/Release/actionfigure.exe human act --frames 120 --travel > sword.csv
 ./build/native/Release/actionfigure-arm.exe --friction 0.08 --substeps 2
+./build/native/Release/actionfigure-physics.exe human --presets > human.af.json
+./build/native/Release/actionfigure-physics.exe human walk --muscles --profile human.af.json --condition 5 -1 0.8 2 > pull.csv
 ./build/native/Release/actionfigure-physics.exe human leap --prop > leap.csv
 ./build/native/Release/actionfigure-physics.exe elephant walk --prop --load 2 > tree.csv
 ./build/native/Release/actionfigure-physics.exe --matrix > matrix.csv

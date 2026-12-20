@@ -162,6 +162,7 @@ aside {
 #inspector {
   border-left: 1px solid var(--edge);
   padding-inline: 20px;
+  container-type: inline-size;
 }
 h2 {
   justify-content: space-between;
@@ -923,15 +924,96 @@ dialog dl {
 .trialHeader h3 {
   margin: 0;
 }
-#muscleTab {
+#inspector .tabs {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  grid-template-columns: 1fr auto 1fr 1fr;
+  box-shadow: 0 -6px 0 6px var(--surface);
+}
+#inspector .tabs button {
+  font-size: 12px;
+}
+#muscleTab:not([aria-pressed='true']) {
+  color: #ffc1d0;
+}
+@container (max-width: 216px) {
+  #inspector .tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+#driveShortcut {
   color: #f6b1c4;
   background: #382933;
   font-size: 12px;
   min-height: 28px;
   padding-inline: 8px;
 }
-#muscleTab:hover {
+#driveShortcut:hover {
   background: #513242;
+}
+#driveMonitor select {
+  width: 100%;
+  border-radius: 6px;
+  background: var(--raised);
+  padding: 8px 5px;
+  border: 1px solid #444655;
+  margin-bottom: 10px;
+}
+#driveMonitor h3:not(:first-child) {
+  margin-top: 18px;
+}
+#driveMonitor button {
+  flex: 1;
+  font-size: 12px;
+}
+#driveCSV,
+#seekLimit {
+  width: 100%;
+}
+#driveLimit {
+  white-space: pre-line;
+}
+#driveCurrent {
+  color: var(--violet);
+}
+#channels {
+  width: 100%;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+#channels th {
+  font-weight: 500;
+  color: var(--muted);
+}
+#channels :is(th, td):first-child {
+  text-align: left;
+}
+#channels td {
+  padding-block: 4px;
+}
+#channels td:nth-child(2) {
+  color: var(--mint);
+  background: linear-gradient(to right, currentColor var(--amount), #434552 var(--amount)) bottom / 100% 2px
+    no-repeat;
+}
+#driveRows [data-reduced='true'] td {
+  color: var(--gold);
+}
+@container (max-width: 188px) {
+  #channels {
+    font-size: 11px;
+  }
+}
+#muscleFiles {
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+#muscleFiles button {
+  flex: 1;
+  padding-inline: 5px;
+  font-size: 12px;
 }
 #musclePath,
 #ghost {

@@ -41,6 +41,16 @@ Each command starts one process without a shell. Blender waits for the response 
 
 The add-on checks the local executable name, runs one bounded process without a shell and validates the complete CSV before creating the armature. It verifies timing, hierarchy, masses, finite measurements, contacts and grip. The CSV stores the prop midpoint. The importer reconstructs the full bone from the grip through that point. For a force or slip report, keep the CSV from the command-line tool. The Action contains the baked motion. Importing a GLB never launches either executable.
 
+## Author and bake muscles
+
+1. In the 3D Viewport press **N** and open **ActionFigure → Muscle Editor**. Choose your trusted `actionfigure-physics.exe` in the path field, select a rig and click **Load Rig Presets**. This replaces the scene's routes with the native presets and samples the unloaded reference pose. The executable path lasts for this add-on session.
+2. Select a route. **Add** copies its geometry with excitation and passive forces reset. **Remove** deletes the selected route and **Clear** removes all authored routes. Profiles support up to 32 routes. Choose the origin and insertion segments by name. Enable **Via guide** to bend the route around an intermediate point. Each position runs from 0 at the parent to 1 at the child.
+3. Click **Fit Slack to Rig** after geometry edits to set the rest length from the unloaded reference pose. Adjust force, excitation and its onset and release as cycle fractions. For example, set excitation to 0.05, onset to 0.2 and release to 0.7. Response is in seconds. Stiffness and damping act on the stretched route.
+4. In **Physics Trial**, choose a motion, prop and drive. **Muscles only** uses generated locomotor actuators alongside your authored routes. **Tension scale** affects the generated actuators. **Drive response** sets their response in milliseconds. Choose a nonzero **Weaken segment** number to see the segment name, then select a channel and remaining force fraction. Zero leaves all segments at full local strength. Aggressive changes can cause a fall.
+5. In Object Mode click **Bake Muscle Trial** to run the editor settings through native physics. Each bake creates a separate armature and Action at the playhead. **File → Import → ActionFigure Physics Trial** remains an independent shortcut using its own controls.
+
+Use **Save As** to write a separate `.af.json` profile and **Open** to read a profile or Studio take for the loaded rig. Profiles include muscle routes, motion and physics controls. Pose keys and playback speed stay in Studio, so keep your original take and save the profile under a new name. Blender uses single precision for editable numbers. The editor rejects invalid profiles before replacing the current selection. Saving a Blender scene preserves its editor settings.
+
 ## What transfers
 
 The add-on reads Studio's animation-only GLB format. Each named segment becomes a bone from the parent joint to its endpoint. The pelvis is a short root control. A held prop becomes a bone at the grip with the exported direction and length. The first pose defines the rest pose.
@@ -75,3 +85,11 @@ blender --background --factory-startup --disable-autoexec --python-exit-code 1 -
 ```
 
 The test checks evaluated head and tail positions at every exported key across both import routes, including the prop tip. GLB imports also check bone roll. The physics importer rejects a guided response for an unassisted request. A deliberate malformed physics response produces an expected error report and leaves the scene unchanged.
+
+Run the editor tests against the packaged add-on and the native physics executable.
+
+```powershell
+blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python hosts/blender/test_muscles.py -- build/native/Release/actionfigure-physics.exe
+```
+
+These tests compare fitted lengths with the native presets, round-trip a timed three-point route and exercise local weakening on six rigs walking, jumping and leaping with and without props. They also cover both motor modes, temporary profile cleanup and deliberate invalid inputs that produce expected error reports.
