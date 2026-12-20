@@ -1,4 +1,5 @@
 #include <af/simulation.hpp>
+#include <af/contact_pair.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -69,9 +70,8 @@ struct Shelf {
         const double n = dot(normal, free) + gapRate;
         if (n >= 0) return Reaction{0, 0, Support::separated};
         const double t = dot(tangent, free);
-        const double determinant = nn * tt - nt * nt;
-        const double pn = (nt * t - tt * n) / determinant;
-        const double pt = (nt * n - nn * t) / determinant;
+        const auto [status, pn, pt] = solveContactPair(nn, nt, tt, -n, -t, 1e-9);
+        if (status != PairStatus::unique) return std::nullopt;
         if (pn >= 0 && std::abs(pt) <= friction * pn) {
             return Reaction{pn, pt, Support::sticking};
         }

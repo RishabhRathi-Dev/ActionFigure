@@ -1,4 +1,5 @@
 #include <af/catch.hpp>
+#include <af/contact_pair.hpp>
 
 #include <cmath>
 #include <iostream>
@@ -65,6 +66,12 @@ CatchTrial solve(CatchState s = {}, const CatchModel& m = {}, double dt = tick) 
 }
 
 void simultaneous() {
+    const auto narrow = solve({}, {.arm = {-.0005, .0005}});
+    for (std::size_t i = 0; i < 2; ++i) {
+        near(narrow.impactImpulse[i], 3, "narrow grip impact");
+        near(narrow.intervals[0].support[i], 14.715, "narrow grip support");
+    }
+
     const auto trial = solve();
     check(trial.count == 1, "split simultaneous hit");
     const auto& hit = trial.intervals.front();
@@ -174,6 +181,31 @@ void branches() {
     near(solve(boundary.end, {.gravity = 0}).impactImpulse[0], 0, "repeated endpoint impact");
 }
 
+void hardConstraints() {
+    using enum PairStatus;
+    const auto solved = solveContactPair(2, -1, 2, 0, 3, 1e-12);
+    check(solved.status == unique && solved.first == 1 && solved.second == 2, "independent contacts");
+    for (double unit : {1e-8, 1., 1e8}) {
+        const auto same = solveContactPair(unit, unit, unit, 2, 2, 1e-12);
+        check(same.status == redundant && !same.first && !same.second, "duplicate row invented loads");
+        check(solveContactPair(unit, unit, unit, 2, 3, 1e-12).status == incompatible, "conflicting rows");
+        check(solveContactPair(unit, -unit, unit, -2, 2, 1e-12).status == redundant, "opposite rows");
+        check(solveContactPair(unit, -unit, unit, 2, 2, 1e-12).status == incompatible, "opposite targets");
+    }
+    check(solveContactPair(9, 3, 1, 3, 1, 0).status == redundant, "scaled rows");
+    check(solveContactPair(1, 3, 9, 1, 3, 0).status == redundant, "swapped rows");
+    check(solveContactPair(1, 1, 1, 1, 1 + 1e-9, 1e-8).status == redundant, "row tolerance");
+    check(solveContactPair(1, std::nextafter(1., 0.), 1, 1, 2, 1e-9).status == unresolved, "near-singular");
+    check(solveContactPair(1, -1 + 0x1p-27, 1, 1, 0, 1e-10).status == unresolved,
+          "rounded dot hid a contact error");
+    check(solveContactPair(0x1p-250, 0x1p-250, 0x1p-250, 0, 0x1p-900, 0).status == incompatible,
+          "tiny target conflict");
+    check(solveContactPair(1, 2, 1, 1, 1, 0).status == invalid, "indefinite contact response");
+    check(solveContactPair(0, 0, 1, 1, 1, 0).status == invalid, "zero mobility");
+    check(solveContactPair(1, 0, 1, 1, 1, -1).status == invalid, "negative tolerance");
+    check(solveContactPair(1, 0, 1, NAN, 1, 1e-9).status == invalid, "nonfinite target");
+}
+
 void rejection() {
     const double nan = std::numeric_limits<double>::quiet_NaN();
     check(!trialCatch({}, {}, nan), "nonfinite duration");
@@ -193,6 +225,7 @@ void rejection() {
 } // namespace
 
 int main() try {
+    hardConstraints();
     simultaneous();
     staggered();
     finiteHands();

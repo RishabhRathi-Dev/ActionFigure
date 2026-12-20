@@ -1,4 +1,5 @@
 #include <af/catch.hpp>
+#include <af/contact_pair.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -62,10 +63,11 @@ struct Response {
         };
         if (accept(0, 0)) return true;
         if (eligible[0] && eligible[1]) {
-            const double det = a * d - b * b;
-            if (!(det > 0)) return false;
-            if (accept((b * free[1] - d * free[0]) / det,
-                       (b * free[0] - a * free[1]) / det)) return true;
+            const auto pair = solveContactPair(a, b, d, -free[0], -free[1], speedTolerance);
+            if (pair.status == PairStatus::unique && accept(pair.first, pair.second)) return true;
+            if (pair.status == PairStatus::invalid) return false;
+            // Failure of the two-row equality need not invalidate a
+            // one-palm solution. Recheck both inequalities below.
         }
         return (eligible[0] && accept(-free[0] / a, 0)) ||
                (eligible[1] && accept(0, -free[1] / d));
