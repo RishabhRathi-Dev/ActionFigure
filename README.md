@@ -14,6 +14,21 @@
 
 **Windows Physics Lab** is also available as `ActionFigure Lab.exe` or `build/native/Release/actionfigure-lab.exe` in a Release checkout. [Lab](apps/desktop/README.md) compares physical motion to the target, lets you change the load or kick and exports a contact trace.
 
+## Move a physical project between editors
+
+Start with `Projects/human-leap-prop.af.json` in the extracted Windows package or `out/Projects/human-leap-prop.af.json` in this checkout. There are 36 editable projects, one for each combination of rig, motion and prop. **Project** loads the whole physical take. **Profile** loads only its custom muscle layer.
+
+| Editor | Open or save a physical project | What to expect |
+| --- | --- | --- |
+| Godot Muscle Studio | **Project** menu or **Ctrl+Shift+O** and **Ctrl+Shift+S** | Live replay starts at tick zero using the bundled motion, drive and profile. Use **Save take** for a playhead, timed impulses or release. |
+| Web Studio | **Open** and **Save** | Edit pose keys and the motion. Choose **Physics** for simulation. Comparison history and protected poses belong to Studio. |
+| Windows Lab | **Ctrl+O** and **Ctrl+S** | Inspect, adjust and replay physics. Lab keeps imported pose keys and restores per-motion drafts. Use **R** for root motion. |
+| Blender | **ActionFigure → Open Project** and **Save Project As** | Select the local physics executable first. Edit walk keys and timing, then bake a separate Action. |
+
+All four support the six bundled skeletons, prop selection, walks, jumps, turning leaps, the three drive modes, local drive conditions, muscle routes and one to five continuous muscle-driven strides. Godot live needs the bundled stride, lift, gesture, speed, gravity, friction, load and strength. It rejects unrepresentable edits before replacing the current take. The live solver uses its own tick grid and landing hold. Use an offline bake for exact sampled playback.
+
+Studio, Lab and Blender can replay the same keyed walk and change its speed and gravity. Jump and leap require no walk keys, 1× speed and 9.81 m/s² gravity. A lateral kick in m/s is converted to impulse using total mass, including the scaled prop. Save copies of Studio reviews separately. Lab warns before flattening a reviewed physical take. Blender and Godot reject protected projects.
+
 ## Make a take
 
 1. Press **Space** to play the default human walk. Drag empty space to orbit, right-drag to pan, and scroll to zoom. **F** reframes the rig.
@@ -45,7 +60,7 @@ The profile saves the applied force in newtons. Reopening the estimator starts f
 
 Choose the same skeleton in each editor. Open **Muscles** in the web inspector, press **M** in Windows Lab, select **Custom muscles** in Godot, or open **ActionFigure** in Blender’s 3D View sidebar. In Blender select the local `actionfigure-physics.exe` and load the rig presets first.
 
-Each editor can exchange the named muscle routes through a version 1 `.af.json` file. Studio, Godot and Lab import only the muscle layer through their profile controls. Blender also restores supported trial controls. Save it separately from your complete take. The files store up to 32 routes, attachment fractions, force parameters, activation and timing. To weaken the built-in drive at one joint, select **Muscles only** and edit the drive condition. That setting belongs to the physical trial.
+Each editor can exchange the named muscle routes through a version 1 `.af.json` file. Use **Open project** in Blender when restoring trial controls. Save it separately from your complete take. The files store up to 32 routes, attachment fractions, force parameters, activation and timing. To weaken the built-in drive at one joint, select **Muscles only** and edit the drive condition. That setting belongs to the physical trial.
 
 Choose **Walk** and **Muscles only** for one to five strides. The solver keeps momentum, pressure on the floor and activation history across stride boundaries. A timed muscle repeats each stride. The preview kick occurs once at a quarter of the full run. In Godot you can time individual impulses and release a prop during flight. Offline previews and Blender bakes use 120 sample intervals per stride. The first missed drive force in a preview includes the intervening solver ticks. Studio also edits keyed poses and exports GLBs. The Blender add-on creates independent Actions.
 
@@ -91,6 +106,8 @@ With a Visual Studio generator the executables are in `build/native/Release`. Wi
 ```powershell
 ./build/native/Release/actionfigure.exe human act --frames 120 --travel > sword.csv
 ./build/native/Release/actionfigure-arm.exe --friction 0.08 --substeps 2
+./build/native/Release/actionfigure-physics.exe --project out/Projects/human-leap-prop.af.json --bake > baked.csv
+./build/native/Release/actionfigure-physics.exe --project out/Projects/human-leap-prop.af.json --trace 5 > ankle.csv
 ./build/native/Release/actionfigure-physics.exe human --presets --anatomy > human.af.json
 ./build/native/Release/actionfigure-physics.exe --estimate 0.106 0.1 60 300000
 ./build/native/Release/actionfigure-physics.exe human walk --muscles --profile human.af.json --condition 5 -1 0.8 2 > pull.csv

@@ -159,6 +159,19 @@ try {
   await click('physicsTab');
   await ready();
   assert.match(await text('takeName'), /Walk · Physics/);
+  const gravity = page.locator('#gravity');
+  assert.equal(await value('gravity'), '9.81');
+  await gravity.fill('9.5');
+  await click('runTrial');
+  await ready();
+  assert.equal(JSON.parse(await download('save')).physics.gravity, 9.5);
+  await page.locator('#movement').selectOption('1');
+  await ready();
+  assert.equal(await value('gravity'), '9.81');
+  assert.equal(await gravity.isDisabled(), true);
+  await page.locator('#movement').selectOption('0');
+  await ready();
+  assert.equal(await gravity.isEnabled(), true);
   const drive = page.locator('#driveMode');
   assert.equal(await value('driveMode'), 'guided');
   const cycles = page.locator('#walkCycles');
@@ -196,7 +209,23 @@ try {
   assert.equal(await text('step'), '060');
   assert.equal(await text('intervalCount'), '120');
   await click('addKey');
-  assert.equal(JSON.parse(await download('save')).keys[0].step, 60);
+  const keyed = JSON.parse(await download('save'));
+  assert.equal(keyed.keys[0].step, 60);
+  await click('physicsTab');
+  await page.locator('#movement').selectOption('1');
+  await click('save');
+  assert.match(await text('notice'), /Save from Pose/);
+  await click('poseTab');
+  const draft = JSON.parse(await download('save'));
+  assert.equal(draft.preview, undefined);
+  await page.locator('#file').setInputFiles({
+    name: 'invalid.af.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ ...draft, preview: 'physics' })),
+  });
+  await page.waitForFunction(() => document.querySelector('#notice').textContent.includes('Jumps need'));
+  assert.deepEqual(JSON.parse(await download('save')), draft);
+  await click('undo');
   await click('undo');
   await click('physicsTab');
   await ready();

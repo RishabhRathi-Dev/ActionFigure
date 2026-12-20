@@ -1,7 +1,7 @@
 #include <af/muscle_profile.hpp>
 #include <af/take.hpp>
 #include <af/anatomy.hpp>
-#include <nlohmann/json.hpp>
+#include "codec.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -15,8 +15,7 @@
 #include <vector>
 
 namespace af {
-namespace {
-using Json = nlohmann::json;
+namespace files {
 constexpr std::size_t maxBytes = 1048576;
 
 bool reference(Species species, Pose& pose, BodyModel& body) {
@@ -38,7 +37,7 @@ bool validName(const std::string& name) {
     return visible && units <= 64;
 }
 
-bool validate(const MuscleProfile& p) {
+bool validProfile(const MuscleProfile& p) {
     Pose pose;
     BodyModel body;
     if (!reference(p.rig.species, pose, body) || !validMuscleProfile(body, pose, p.rig)) return false;
@@ -74,9 +73,10 @@ Json decode(const std::string& text) {
 Json encode(MuscleAnchor site) {
     return {{"joint", site.joint}, {"fraction", site.fraction}};
 }
-} // namespace
+} // namespace files
 
 namespace {
+using namespace files;
 bool makePreset(Species species, MuscleProfile& out, AnatomicalProfile* preset) {
     Pose pose;
     BodyModel body;
@@ -100,16 +100,22 @@ bool presetProfile(Species species, MuscleProfile& out, bool anatomical) noexcep
     return makePreset(species, out, anatomical ? &preset : nullptr);
 } catch (...) { return false; }
 
-bool loadProfile(const std::filesystem::path& path, Species species, MuscleProfile& out) noexcept try {
+files::Json files::read(const std::filesystem::path& path) {
     std::ifstream input(path, std::ios::binary | std::ios::ate);
     const auto size = input.tellg();
-    if (size <= 0 || size > static_cast<std::streamoff>(maxBytes)) return false;
+    if (size <= 0 || size > static_cast<std::streamoff>(maxBytes)) return {};
     std::string text(static_cast<std::size_t>(size), '\0');
     if (!input.seekg(0).read(text.data(), static_cast<std::streamsize>(size)) ||
-        input.peek() != std::char_traits<char>::eof() || input.bad()) return false;
-    if (text.find('\0') != text.npos) return false;
-    const auto root = decode(text);
-    const auto& take = root.contains("take") ? root.at("take") : root;
+        input.peek() != std::char_traits<char>::eof() || input.bad() || text.find('\0') != text.npos) return {};
+    return decode(text);
+}
+
+bool loadProfile(const std::filesystem::path& path, Species species, MuscleProfile& out) noexcept try {
+    const auto root = files::read(path);
+    return files::readProfile(root.contains("take") ? root.at("take") : root, species, out);
+} catch (...) { return false; }
+
+bool files::readProfile(const Json& take, Species species, MuscleProfile& out) {
     const auto& rows = take.at("muscles");
     if (number(take.at("version")) != 1 || number(take.at("species")) != static_cast<int>(species) ||
         !rows.is_array() || rows.size() > max_muscles) return false;
@@ -131,14 +137,12 @@ bool loadProfile(const std::filesystem::path& path, Species species, MuscleProfi
         if (row.contains("onset")) m.onset = number(row.at("onset"));
         if (row.contains("release")) m.release = number(row.at("release"));
     }
-    if (!validate(p)) return false;
+    if (!validProfile(p)) return false;
     out = std::move(p);
     return true;
-} catch (...) { return false; }
+}
 
-namespace {
-bool write(std::ostream& output, const MuscleProfile& p, const AnatomicalProfile* estimates) {
-    if (!validate(p)) return false;
+files::Json files::routes(const MuscleProfile& p) {
     auto rows = Json::array();
     for (std::size_t i = 0; i < p.rig.count; ++i) {
         const auto& m = p.rig.muscles[i];
@@ -149,10 +153,16 @@ bool write(std::ostream& output, const MuscleProfile& p, const AnatomicalProfile
                         {"damping", m.damping}, {"activationTime", m.activationTime},
                         {"onset", m.onset}, {"release", m.release}});
     }
+    return rows;
+}
+
+namespace {
+bool write(std::ostream& output, const MuscleProfile& p, const AnatomicalProfile* estimates) {
+    if (!validProfile(p)) return false;
     Json take{{"version", 1}, {"species", static_cast<int>(p.rig.species)},
                     {"stride", 1}, {"lift", 1}, {"action", 1}, {"speed", 1},
                     {"acting", false}, {"travel", true}, {"keys", Json::array()},
-                    {"muscles", std::move(rows)}};
+                    {"muscles", routes(p)}};
     if (estimates) {
         auto parameters = Json::array();
         for (std::size_t i = 0; i < p.rig.count; ++i) {
@@ -179,8 +189,11 @@ bool writePresets(std::ostream& output, Species species, bool anatomical) noexce
 
 bool saveProfile(const std::filesystem::path& path, const MuscleProfile& p) noexcept try {
     std::ostringstream buffer;
-    if (!writeProfile(buffer, p) || path.empty()) return false;
-    const auto bytes = buffer.view();
+    return writeProfile(buffer, p) && files::publish(path, buffer.view());
+} catch (...) { return false; }
+
+bool files::publish(const std::filesystem::path& path, std::string_view bytes) {
+    if (path.empty() || bytes.empty() || bytes.size() > maxBytes) return false;
     auto temp = path;
     temp += "." + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".part";
     // Exclusive creation keeps a collision from truncating an unrelated file.
@@ -200,5 +213,5 @@ bool saveProfile(const std::filesystem::path& path, const MuscleProfile& p) noex
     }
     std::filesystem::remove(temp, error);
     return false;
-} catch (...) { return false; }
+}
 } // namespace af

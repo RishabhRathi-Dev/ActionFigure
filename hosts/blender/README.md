@@ -41,6 +41,16 @@ Each command starts one process without a shell. Blender waits for the response 
 
 The add-on checks the local executable name, runs one bounded process without a shell and validates the complete CSV before creating the armature. It verifies timing, hierarchy, masses, finite measurements, contacts and grip. The CSV stores the prop midpoint. The importer reconstructs the full bone from the grip through that point. For a force or slip report, keep the CSV from the command-line tool. The Action contains the baked motion. Importing a GLB never launches either executable.
 
+## Open, edit and save a physical project
+
+1. Install add-on 0.8.0 and choose the matching trusted local `actionfigure-physics.exe` in **3D Viewport → N → ActionFigure → Muscle Editor**. Click **Open Project** and choose a Studio or Lab version 1 `.af.json` file. Try `Walks/human-prop.af.json`. The editor selects the rig and loads its trial, muscles and pose keys. An authored walk without physics starts with guided motors and uses an empty route list if the file has no muscles.
+2. For walks, expand **Walk Pose Keys**. Click **Add**, pick a joint, choose a step from 0 to 119 and edit additive X, Y and Z angles in degrees. The pivot is the parent joint. Pelvis turns the whole figure. A single key affects the entire loop. More keys interpolate within the loop. Use one key per joint and step, up to 256 keys. Changing rigs by loading new presets clears the previous rig’s keys.
+3. In **Physics Trial**, set **Speed** between 0.25× and 2× and choose **Gravity** from 0 to 30 m/s². Turn **Root motion** off to subtract planned forward travel from the baked positions. The physical simulation and sampled forces stay the same. Jumps and turning leaps use 1× speed, 9.81 m/s² gravity and no walk keys. Switching to either motion keeps the walk overrides until you return to Walk or click **Clear Keys and Reset Speed + Gravity**.
+4. Click **Bake Muscle Trial** in Object Mode to add a new Action. **Refresh Drive** uses the same complete project for a selected joint. Each command submits a temporary, bounded copy to the local physics program. The copy is removed when the worker finishes.
+5. Click **Save Project As** in **Muscle Editor** to reopen your editable project in Studio or Lab. This stores the sidebar settings. Edits you make directly to baked Blender animation curves stay in the Blender scene.
+
+Save a separate copy before replacing the scene’s settings. Studio review history and protected poses stay in Studio. To keep an approved revision intact, the add-on rejects projects containing review data. Godot’s live `.aftake.json` recordings use a separate format.
+
 ## Author and bake muscles
 
 1. In the 3D Viewport press **N** and open **ActionFigure → Muscle Editor**. Choose your trusted `actionfigure-physics.exe` in the path field, select a rig and click **Load Rig Presets**. This replaces the scene's routes with the native presets and samples the unloaded reference pose. The executable path lasts for this add-on session.
@@ -51,7 +61,7 @@ The add-on checks the local executable name, runs one bounded process without a 
 
 For a continuous walk, select **Muscles only**, choose **Walk** and set **Walk cycles** to 1–5. Each additional stride adds 120 keys without resetting activation or velocity. The kick applies once at 25% of the whole run. You can also load a matching project from `Walks/`. The worker allows up to 4 MiB per requested cycle, bounded again by the rig's point count and the maximum CSV row size.
 
-Use **Save As** to write a separate `.af.json` profile and **Open** to read a profile or Studio take for the loaded rig. Profiles include muscle routes, motion and physics controls. Pose keys and playback speed stay in Studio, so keep your original take and save the profile under a new name. Blender uses single precision for editable numbers. The editor rejects invalid profiles before replacing the current selection. Saving a Blender scene preserves its editor settings.
+**Open Profile for This Rig** retains the same-rig workflow for a muscle profile or Studio take. It restores supplied controls and pose keys, with defaults for missing controls. **Save Project As** also supplies a compatible muscle array for other editors’ profile importers. Blender stores editable values in single precision. The add-on preserves imported double precision for controls that keep their original displayed value. Invalid profiles leave the current settings intact. Saving a Blender scene preserves its editor settings.
 
 ### Estimate muscle force
 
@@ -108,6 +118,9 @@ Run the editor tests against the packaged add-on and the native physics executab
 
 ```powershell
 blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python hosts/blender/test_muscles.py -- build/native/Release/actionfigure-physics.exe
+blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python hosts/blender/test_projects.py -- build/native/Release/actionfigure-physics.exe
 ```
 
-These tests compare fitted lengths with the native presets, round-trip a timed three-point route, exercise local weakening and check the force estimator. They bake and sample 36 edited, 36 anatomical and 12 five-cycle trials on all six rigs with and without props. They also check both motor modes, drive CSV export, stale and malformed sample rejection, temporary profile cleanup and deliberate invalid inputs that produce expected error reports.
+The muscle tests compare fitted lengths with the native presets, round-trip a timed three-point route, exercise local weakening and check the force estimator. They bake and sample 36 edited, 36 anatomical and 12 five-cycle trials on all six rigs with and without props. They also check both motor modes, drive CSV export, stale and malformed sample rejection, temporary file cleanup and deliberate invalid inputs that produce expected error reports.
+
+The project tests add 12 keyed and retimed walks with non-default gravity and a local drive condition. They compare the saved values, sampled traces and every baked endpoint against the original project. Both test scripts accept an optional path to a different add-on ZIP after the executable path.

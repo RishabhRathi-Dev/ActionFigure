@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, mkdtempSync, unlinkSync, rmdirSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { validateBytes } from 'gltf-validator';
@@ -207,10 +207,14 @@ for (const { label, take, movement, assisted, muscleOnly = false } of variants) 
 
 // CSV is world space, forward-left-up in metres. WASM joint positions are
 // treadmill-relative and Y-up. Its COM statistics remain in native axes.
-function checkNative({ frames, take, movement }, args) {
+function checkNative({ frames, take, movement }, args, world = true) {
   // The nonlinear launch projection is sensitive to roundoff in finite
   // differences. Compare its output in metres and newtons per kilogram.
-  const freeJump = movement !== 0 && (args.includes('--unassisted') || args.includes('--muscles'));
+  const freeJump =
+    movement !== 0 &&
+    (args.includes('--unassisted') ||
+      args.includes('--muscles') ||
+      (args.includes('--project') && take.physics?.assisted === false));
   const metres = freeJump ? 1e-6 : 1e-8;
   const text = execFileSync(cli, args, { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
   const lines = text.trimEnd().split(/\r?\n/);
@@ -249,7 +253,7 @@ function checkNative({ frames, take, movement }, args) {
       assert.equal(+sample, index);
       const joint = frame.joints[i];
       const prop = frame.prop;
-      const expected = position(joint ?? frame.joints[prop.joint], frame, index, true, frames.length - 1);
+      const expected = position(joint ?? frame.joints[prop.joint], frame, index, world, frames.length - 1);
       if (!joint) expected.addScaledVector(prop.axis, prop.length / 2);
       assert.equal(label, joint?.name ?? 'Prop centre');
       assert.equal(+parent, joint?.parent ?? prop.joint);
@@ -265,14 +269,16 @@ function checkNative({ frames, take, movement }, args) {
       near(+seconds, (index * frame.duration) / (frames.length - 1), 'time');
       near(+mass, s.mass, 'total mass');
       near(+propMass, s.propMass, 'load');
-      near(+cx, s.x, 'COM forward', metres);
+      near(+cx, s.x - (world ? 0 : (frame.travel * index) / (frames.length - 1)), 'COM forward', metres);
       near(+cy, s.y, 'COM lateral', metres);
       near(+cz, s.z, 'COM vertical', metres);
       near(+force, s.force, 'ground load', freeJump ? 1e-4 * s.mass : 1e-5);
       near(+guide, s.guide, 'guide force', 1e-5);
       near(+error, s.error, 'tracking error', metres);
       near(+stretch, s.stretch, 'rod stretch');
-      near(+slip, s.slip, 'pad slip');
+      // The new calibrated and kicked launches include transient contacts.
+      // Allow one micrometre per second only for those project imports.
+      near(+slip, s.slip, 'pad slip', freeJump && args.includes('--project') ? 1e-6 : 1e-8);
       if (!touching) assert.equal(+contacts, frame.joints.filter((j) => j.planted).length);
     }
   }
@@ -291,6 +297,88 @@ test(
       } catch (error) {
         throw new Error(`${label} parity failed`, { cause: error });
       }
+    }
+  },
+);
+
+test(
+  'Portable physical projects replay authored keys, speed, gravity and treadmill in the native worker',
+  { skip: !cli },
+  () => {
+    const folder = mkdtempSync('build/portable-');
+    const path = folder + '/Rig 力.af.json';
+    const core = new Core(wasm);
+    try {
+      for (const { take, movement } of matrix) {
+        core.load(take);
+        const head = core.sample(0).joints.findIndex((joint) => joint.name === 'Head');
+        assert.ok(head > 0);
+        const project = {
+          ...take,
+          speed: movement ? 1 : 0.9,
+          travel: movement !== 0,
+          keys: movement
+            ? []
+            : [
+                { joint: head, step: 40, degrees: [0, 1, 0] },
+                { joint: head, step: 75, degrees: [-0.25, 0.25, 0.5] },
+              ],
+          muscles: core.anatomy(take.species).muscles,
+          physics: {
+            ...defaults,
+            movement,
+            load: 1.05,
+            kick: 0.005,
+            gravity: movement ? 9.81 : 9.75,
+            assisted: false,
+            muscleOnly: true,
+            cycles: movement ? 1 : 2,
+            condition: { point: 5, channel: 4, scale: 0.95, responseMs: 1.95 },
+          },
+        };
+        const trial = core.simulate(project);
+        writeFileSync(path, JSON.stringify(trial.take));
+        checkNative(trial, ['--project', path, '--bake'], project.travel);
+        if (!project.travel) checkNative(trial, ['--project', path]);
+        const trace = execFileSync(cli, ['--project', path, '--trace', '5'], { encoding: 'utf8' })
+          .trim()
+          .split(/\r?\n/);
+        const reference = jointTrace(trial, 5).trim().split(/\r?\n/);
+        assert.equal(trace.length, reference.length);
+        assert.equal(trace[0], reference[0]);
+        for (let i = 1; i < trace.length; ++i) {
+          const a = trace[i].split(',').map(Number),
+            b = reference[i].split(',').map(Number);
+          assert.deepEqual(a.slice(0, 6), b.slice(0, 6));
+          near(a[6], b[6], 'time', 1e-12);
+          for (let k = 7; k < 19; ++k)
+            near(a[k], b[k], 'project channel', k % 2 ? 2e-6 : 1e-4 * trial.frames[0].stats.mass);
+        }
+      }
+      for (const patch of [
+        { acting: 1 },
+        { version: 1.2 },
+        { travel: null },
+        { speed: 0 },
+        { species: 6 },
+        { physics: { ...defaults, gravity: 30.01 } },
+        { physics: { ...defaults, movement: 1, gravity: 8 } },
+        { physics: { ...defaults, muscleOnly: 1 } },
+        { physics: { ...defaults, kick: true } },
+        { physics: { ...defaults, cycles: 1.5 } },
+        { physics: { ...defaults, condition: { point: 0, channel: -1, scale: 1, responseMs: 2 } } },
+        { keys: [{ joint: 1, step: 0, degrees: [0, 0, 180.01] }] },
+      ]) {
+        const data = { ...fresh(), ...patch };
+        assert.throws(() => core.load(data));
+        writeFileSync(path, JSON.stringify(data));
+        const result = spawnSync(cli, ['--project', path], { encoding: 'utf8' });
+        assert.equal(result.status, 2);
+        assert.equal(result.stdout, '');
+      }
+    } finally {
+      if (existsSync(path)) unlinkSync(path);
+      rmdirSync(folder);
     }
   },
 );
@@ -492,7 +580,7 @@ test('reducing installed tension limits recruitment and survives a project round
   const project = core.load({ ...take, physics });
   const limited = core.simulate(project);
   const reloaded = core.load(JSON.parse(JSON.stringify(project)));
-  assert.deepEqual(reloaded.physics, physics);
+  assert.deepEqual(reloaded.physics, { ...physics, gravity: 9.81 });
   assert.deepEqual(core.simulate(reloaded), limited);
   assert.ok(limited.frames.some(({ stats }) => stats.saturated > 0));
   assert.ok(limited.frames.every(({ stats }) => stats.peakTension <= 0.2 * 8 * 9.81 * 75 + 1e-8));
@@ -571,6 +659,11 @@ test('invalid physics requests and stale bakes cannot corrupt a completed trial'
     { kick: 0.31 },
   ])
     assert.throws(() => core.simulate(take, bad));
+  for (const preview of ['muscles', 'physics']) {
+    const draft = { ...take, speed: 0.8, physics: { ...defaults, movement: 1 } };
+    assert.throws(() => core.load({ ...draft, preview }), /Jumps need/);
+    assert.equal(core.load(draft).speed, 0.8);
+  }
   assert.throws(() => core.simulate({ ...take, speed: 0.8 }, { movement: 1 }));
   assert.throws(() =>
     core.simulate({ ...take, keys: [{ joint: 2, step: 1, degrees: [0, 0, 0] }] }, { movement: 2 }),
@@ -598,6 +691,8 @@ test('physics project inputs are checked before replacing a loaded revision', ()
     [],
     {},
     { ...data.physics, strength: 2.2 },
+    { ...data.physics, gravity: 0 },
+    ...[-1, 30.01, NaN, '9.81', null].map((gravity) => ({ ...data.physics, movement: 0, gravity })),
     { ...data.physics, kick: NaN },
     { ...data.physics, muscleOnly: true },
     { ...data.physics, muscleOnly: true, assisted: false, capacity: null },

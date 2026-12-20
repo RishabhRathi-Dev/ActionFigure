@@ -33,6 +33,9 @@ def contents(godot):
         yield OUT / "Takes" / name, "Takes/" + name
     for rig in RIGS:
         for suffix in ("", "-prop"):
+            for action in ("walk", "jump", "leap"):
+                project = f"Projects/{rig}-{action}{suffix}.af.json"
+                yield OUT / project, project
             for extension in (".af.json", ".glb"):
                 walk = f"Walks/{rig}{suffix}{extension}"
                 yield OUT / walk, walk
@@ -65,6 +68,8 @@ def main():
             bundle.writestr("START HERE.txt", (
                 "Extract the entire archive. Open Godot/LiveBody.exe for Muscle Studio.\n"
                 "Use 1 to 6 for the rigs, P for the prop, and Space for playback.\n"
+                "Projects contains 36 editable walks, jumps and turning leaps for all four editors.\n"
+                "In Godot choose Project > Open project for .af.json or Open take for .aftake.json.\n"
                 "Choose Muscles only to try up to five continuous walk cycles in any editor.\n"
                 "Walks contains 12 five-stride GLBs and editable projects. Open a project in Studio or Blender.\n"
                 "In Drive monitor, choose a joint. Export CSV saves the trace of all six channels.\n"

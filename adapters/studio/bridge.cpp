@@ -168,13 +168,13 @@ AF_EXPORT(evaluate) const double* evaluate(double phase) {
 AF_EXPORT(simulateBody) bool simulateBody(int movement, double mu, double load, double strength,
                                          int assist, double kick, double speed, int muscleOnly,
                                          double capacity, unsigned point, int channel, double scale,
-                                         double responseMs, int cycles) {
+                                         double responseMs, int cycles, double gravity) {
     clip.frames.clear();
     if (!ready || movement < 0 || movement > static_cast<int>(af::Movement::leap) ||
         (assist != 0 && assist != 1) || (muscleOnly != 0 && muscleOnly != 1) ||
         (!muscleOnly && capacity != 1) || !(kick >= -.3 && kick <= .3)) return false;
     af::PhysicsSettings settings{.friction = mu, .loadScale = load, .strength = strength,
-        .assisted = assist != 0, .movement = static_cast<af::Movement>(movement),
+        .assisted = assist != 0, .gravity = gravity, .movement = static_cast<af::Movement>(movement),
         .muscleOnly = muscleOnly != 0, .capacity = capacity,
         .condition = {point, channel, scale, responseMs}};
     if (kick != 0) {

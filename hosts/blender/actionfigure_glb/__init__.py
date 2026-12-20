@@ -3,7 +3,7 @@
 bl_info = {
     "name": "ActionFigure Studio",
     "author": "ActionFigure",
-    "version": (0, 7, 0),
+    "version": (0, 8, 0),
     "blender": (4, 5, 0),
     "location": "3D View > Sidebar > ActionFigure and File > Import",
     "description": "Author muscle routes and bake ActionFigure clips onto editable armatures",

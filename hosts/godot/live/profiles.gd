@@ -6,7 +6,7 @@ const COEFFICIENTS := ["capacity", "excitation", "restLength", "stiffness", "dam
                        "activationTime", "onset", "release"]
 
 
-static func encode(species: int, names: PackedStringArray, values: PackedFloat64Array, prop := false) -> String:
+static func document(species: int, names: PackedStringArray, values: PackedFloat64Array, prop := false) -> Dictionary:
     var muscles := []
     for i in range(names.size()):
         var row := {"name": names[i]}
@@ -18,9 +18,12 @@ static func encode(species: int, names: PackedStringArray, values: PackedFloat64
             row[key] = values[offset]
             offset += 1
         muscles.append(row)
-    return JSON.stringify({"version": 1, "species": species, "muscles": muscles, "stride": 1,
-                           "lift": 1, "action": 1, "speed": 1, "acting": prop, "travel": true,
-                           "keys": []}, "  ", true, true)
+    return {"version": 1, "species": species, "muscles": muscles, "stride": 1,
+            "lift": 1, "action": 1, "speed": 1, "acting": prop, "travel": true, "keys": []}
+
+
+static func encode(species: int, names: PackedStringArray, values: PackedFloat64Array, prop := false) -> String:
+    return JSON.stringify(document(species, names, values, prop), "  ", true, true)
 
 
 static func numeric(x: Variant) -> bool:
@@ -37,7 +40,6 @@ static func has_nul_escape(text: String) -> bool:
 # Native set_profile checks the full model before any state is replaced.
 static func decode(text: String, species: int) -> Dictionary:
     var empty := {}
-    var names := PackedStringArray()
     var source := JSON.new()
     if has_nul_escape(text) or source.parse(text) != OK:
         return empty
@@ -46,12 +48,18 @@ static func decode(text: String, species: int) -> Dictionary:
         return empty
     if parsed.has("take") and parsed.take is Dictionary:
         parsed = parsed.take
+    return from_document(parsed, species)
+
+
+static func from_document(parsed: Dictionary, species: int) -> Dictionary:
+    var empty := {}
     if not numeric(parsed.get("species")) or parsed.species != species:
         return empty
     if not numeric(parsed.get("version")) or parsed.version != 1 or not parsed.get("muscles") is Array:
         return empty
     if parsed.muscles.size() > 32:
         return empty
+    var names := PackedStringArray()
     var result := PackedFloat64Array()
     for row in parsed.muscles:
         if not row is Dictionary or not row.get("name") is String or not valid_name(row.name):
@@ -87,31 +95,41 @@ static func valid_name(title: String) -> bool:
 
 
 static func read(path: String, species: int) -> Dictionary:
+    return decode(read_text(path, 1048576), species)
+
+
+static func read_text(path: String, limit: int) -> String:
     var file := FileAccess.open(path, FileAccess.READ)
     if not file:
-        return {}
+        return ""
     var size := file.get_length()
-    if size <= 0 or size > 1048576:
-        return {}
+    if size <= 0 or size > limit:
+        return ""
     var raw := file.get_buffer(size)
     if raw.size() != size or file.get_length() != size:
-        return {}
+        return ""
     var text := raw.get_string_from_utf8()
     if text.to_utf8_buffer() != raw:
-        return {}
-    return decode(text, species)
+        return ""
+    return text
 
 
 static func write(path: String, species: int, names: PackedStringArray, values: PackedFloat64Array, prop: bool) -> bool:
+    return write_text(path, encode(species, names, values, prop))
+
+
+static func write_text(path: String, text: String) -> bool:
+    if path.is_empty() or text.is_empty():
+        return false
     var temp := path + "." + str(Time.get_ticks_usec()) + ".part"
     if FileAccess.file_exists(temp):
         return false
     var file := FileAccess.open(temp, FileAccess.WRITE)
     if not file:
         return false
-    var ok := file.store_string(encode(species, names, values, prop))
+    var ok := file.store_string(text)
     file.flush()
-    ok = ok and file.get_error() == OK
+    ok = ok and file.get_error() == OK and file.get_length() == text.to_utf8_buffer().size()
     file.close()
     if ok and DirAccess.rename_absolute(temp, path) == OK:
         return true

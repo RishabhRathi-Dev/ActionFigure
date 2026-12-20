@@ -169,22 +169,21 @@ def trial(state, movement, prop, *, calibrated=False, cycles=1):
     original = worker._run
     snapshots = []
 
-    def inspect(path, program, arguments):
-        snapshot = Path(arguments[arguments.index("--profile") + 1])
-        require(json.loads(snapshot.read_bytes()) == muscles._snapshot(state), "Wrong native profile")
+    def inspect(path, program, arguments, **kwargs):
+        snapshot = Path(arguments[arguments.index("--project") + 1])
+        data = json.loads(snapshot.read_bytes())
+        require(data == muscles._snapshot(state), "Wrong native project")
         snapshots.append(snapshot)
-        require("--muscles" in arguments, "Muscle-only drive missing")
-        if cycles > 1:
-            require(arguments.count("--cycles") == 1 and arguments[arguments.index("--cycles") + 1] == str(cycles),
-                    "Wrong cycle count passed to native physics")
-        else:
-            require("--cycles" not in arguments, "Single cycles changed the command line")
+        settings = data["physics"]
+        require(arguments[-1] == "--bake" and settings["muscleOnly"], "Muscle-only bake missing")
+        require(settings.get("cycles", 1) == cycles and kwargs.get("bake") == (state.species, prop, cycles),
+                "Wrong cycle count or response limit")
         if calibrated:
-            require("--condition" not in arguments, "Unexpected local condition in anatomy trial")
+            require("condition" not in settings, "Unexpected local condition in anatomy trial")
         else:
-            i = arguments.index("--condition")
-            require(arguments[i+1:i+3] == ["4", "2"], "Missing local conditioning")
-        return original(path, program, arguments)
+            c = settings["condition"]
+            require((c["point"], c["channel"]) == (4, 2), "Missing local conditioning")
+        return original(path, program, arguments, **kwargs)
 
     with patch.object(worker, "_run", side_effect=inspect):
         require("FINISHED" in bpy.ops.actionfigure.bake(), "Muscle bake failed")
@@ -221,7 +220,7 @@ def monitor(state):
     replies = []
 
     def inspect(path, program, arguments):
-        snapshot = Path(arguments[arguments.index("--profile") + 1])
+        snapshot = Path(arguments[arguments.index("--project") + 1])
         require(json.loads(snapshot.read_bytes()) == muscles._snapshot(state), "Trace ignored profile edits")
         require(arguments[arguments.index("--trace") + 1] == str(point), "Wrong drive point")
         replies.append(original(path, program, arguments))

@@ -3,6 +3,7 @@ extends "res://kit.gd"
 const Stage = preload("res://stage.gd")
 const DrivePanel = preload("res://drive_panel.gd")
 const Profiles = preload("res://profiles.gd")
+const Projects = preload("res://projects.gd")
 const Takes = preload("res://takes.gd")
 const Trace = preload("res://trace.gd")
 const RIGS := ["Human", "Dinosaur", "Crocodile", "Cheetah", "Giraffe", "Elephant"]
@@ -11,9 +12,9 @@ const INTRO := "Drag to orbit   ·   Wheel to zoom   ·   F to fit"
 const STRIDE := Profiles.STRIDE
 enum Movement { WALK, JUMP, LEAP }
 enum Drive { MUSCLES, MOTORS, GUIDED }
-# Motion file groups indexed by Movement. Each contains twelve rig/prop pairs.
-const ASSISTED_GROUPS := [0, 2, 3]
-const UNASSISTED_GROUPS := [1, 4, 5]
+enum Document { PROFILE, LIVE, PROJECT }
+const ASSISTED_GROUPS := Projects.ASSISTED_GROUPS
+const UNASSISTED_GROUPS := Projects.UNASSISTED_GROUPS
 
 var baseline: AFBody
 var test: AFBody
@@ -95,7 +96,11 @@ var controls := {}
 var readings := {}
 var live_values: Array[Label] = []
 var dialog := FileDialog.new()
-var live_file := false
+var document := Document.PROFILE
+# Studio's root-motion export preference does not change the live camera.
+var project_travel := {}
+var project_menu := MenuButton.new()
+enum ProjectItem { OPEN, SAVE, TRAVEL }
 
 
 func _ready() -> void:
@@ -132,10 +137,26 @@ func draw_shell() -> void:
     mark.color = LILAC
     add_child(mark)
     label("ActionFigure", 60, 20, 180, 23)
-    label("Muscle Studio", 258, 21, 175, 18, MUTED)
+    project_menu.text = "Project   ▾"
+    project_menu.flat = false
+    project_menu.tooltip_text = "Share the motion, rig and muscle settings with Studio, Lab or Blender."
+    style_button(project_menu)
+    place(project_menu, 258, 16, 122, 38)
+    var popup := project_menu.get_popup()
+    var skin := surface(TILE, LINE)
+    skin.set_content_margin_all(8)
+    popup.add_theme_stylebox_override("panel", skin)
+    popup.add_theme_stylebox_override("hover", surface(ACTIVE))
+    popup.add_theme_color_override("font_hover_color", LILAC)
+    popup.add_theme_constant_override("v_separation", 12)
+    popup.add_item("Open project…", ProjectItem.OPEN, KEY_MASK_CTRL | KEY_MASK_SHIFT | KEY_O)
+    popup.add_item("Save project…", ProjectItem.SAVE, KEY_MASK_CTRL | KEY_MASK_SHIFT | KEY_S)
+    popup.add_check_item("Export root motion", ProjectItem.TRAVEL)
+    popup.set_item_tooltip(ProjectItem.TRAVEL, "Use forward travel in Studio and Blender exports. The live camera follows the rig.")
+    popup.id_pressed.connect(project_action)
     mode_text = label("", 400, 21, 340, 14, TEAL)
-    button("Open take", 749, 16, 116, 38, open_file.bind(false, true))
-    button("Save take", 876, 16, 116, 38, open_file.bind(true, true))
+    button("Open take", 749, 16, 116, 38, open_file.bind(false, Document.LIVE))
+    button("Save take", 876, 16, 116, 38, open_file.bind(true, Document.LIVE))
     button("Open profile", 1003, 16, 130, 38, open_file.bind(false))
     button("Save profile", 1144, 16, 130, 38, open_file.bind(true))
     button("Reset rig", 1285, 16, 132, 38, reset_profile)
@@ -458,6 +479,7 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive, resize_wa
         movement = (Movement.WALK if not jumping else (Movement.JUMP if group % 2 == 0 else Movement.LEAP))
         motion_menu.select(movement)
         profiles[index] = {"values": record["values"].duplicate(), "names": record.names.duplicate()}
+        project_travel[index] = record.get("travel", true)
     elif profiles.has(index) and not b.set_profile(profiles[index]["values"]):
         notice("This profile is incompatible with the selected rig.", true)
         return false
@@ -476,6 +498,7 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive, resize_wa
     remaining = 0.0
     initial_height = start_height
     variant = id
+    project_menu.get_popup().set_item_checked(ProjectItem.TRAVEL, project_travel.get(index, true))
     bind_monitor(same_rig and record.is_empty())
     if muscles and not record.is_empty() and test.get_condition() != PackedFloat64Array(Takes.DEFAULT_CONDITION):
         show_monitor(true)
@@ -809,22 +832,70 @@ func save_trace(path: String) -> void:
         notice("Exported %d intervals for %s." % [test.get_steps(), monitor.joints[joint]])
 
 
-func open_file(save: bool, take := false) -> void:
-    live_file = take
+func project_action(item: int) -> void:
+    match item:
+        ProjectItem.OPEN, ProjectItem.SAVE:
+            open_file(item == ProjectItem.SAVE, Document.PROJECT)
+        ProjectItem.TRAVEL:
+            var index := variant >> 1
+            project_travel[index] = not project_travel.get(index, true)
+            project_menu.get_popup().set_item_checked(item, project_travel[index])
+            notice("Studio and Blender exports will use " + ("forward travel." if project_travel[index] else "in-place motion."))
+
+
+func open_file(save: bool, kind := Document.PROFILE) -> void:
+    if kind == Document.PROJECT and save and (drop_at_apex or not impulses.is_empty()):
+        notice(Projects.LIVE_ONLY, true)
+        return
+    document = kind
     playing = false
     play.text = "Play"
     dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE if save else FileDialog.FILE_MODE_OPEN_FILE
     dialog.title = "Save muscles" if save else "Open muscles or Studio take"
     dialog.current_file = RIGS[variant >> 1].to_lower() + "-muscles.af.json" if save else ""
-    if take:
+    if kind == Document.LIVE:
         dialog.title = "Save live take" if save else "Open live take"
         dialog.current_file = RIGS[variant >> 1].to_lower() + ".aftake.json" if save else ""
+    elif kind == Document.PROJECT:
+        dialog.title = "Save Studio project" if save else "Open Studio project"
+        dialog.current_file = RIGS[variant >> 1].to_lower() + "-project.af.json" if save else ""
     dialog.popup_centered_ratio(0.7)
 
 
+func import_project(data: Dictionary) -> bool:
+    if data.has("error"):
+        notice(data.error, true)
+        return false
+    if data.is_empty() or not select_rig(data.id % 12, data):
+        notice("Project rejected. Check muscle attachments and the drive condition.", true)
+        return false
+    notice("Project opened at tick zero. Press Space to play.")
+    return true
+
+
+func save_project(path: String) -> bool:
+    if not impulses.is_empty() or drop_at_apex:
+        notice(Projects.LIVE_ONLY, true)
+        return false
+    if not path.to_lower().ends_with(".af.json"):
+        notice("Save the project with the .af.json extension.", true)
+        return false
+    var text := Projects.encode(test, names, impulses, drop_at_apex, project_travel.get(variant >> 1, true))
+    var ok := Profiles.write_text(path, text)
+    notice("Saved Studio project." if ok else "Could not save this project. Try Save take.", not ok)
+    return ok
+
+
 func file_chosen(path: String) -> void:
-    if live_file:
-        live_file = false
+    var kind := document
+    document = Document.PROFILE
+    if kind == Document.PROJECT:
+        if dialog.file_mode == FileDialog.FILE_MODE_SAVE_FILE:
+            save_project(path)
+        else:
+            import_project(Projects.read(path))
+        return
+    if kind == Document.LIVE:
         if dialog.file_mode == FileDialog.FILE_MODE_SAVE_FILE:
             var text := Takes.encode(test.get_motion_id(), current, test, names, impulses, drop_at_apex)
             var saved := Takes.write(path, text)
@@ -915,7 +986,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
         KEY_SPACE: toggle_play()
         KEY_O, KEY_S:
             if event.ctrl_pressed:
-                open_file(event.keycode == KEY_S, true)
+                open_file(event.keycode == KEY_S, Document.PROJECT if event.shift_pressed else Document.LIVE)
         KEY_P: toggle_prop()
         KEY_F: fit_camera()
         KEY_LEFT: step(-1)
@@ -1189,6 +1260,8 @@ func run_ui_checks() -> void:
     # Exercise the same rig picker, authoring commands and rendering callbacks
     # as the windowed project in a headless process.
     playing = false
+    if not preload("res://project_checks.gd").verify(self):
+        return fatal("Studio project exchange")
     if not check_anatomy():
         return fatal("Anatomical calibration on variant %d, motion %d, tick %d" % [variant, movement, current])
     if not check_transactions():
@@ -1800,7 +1873,7 @@ func check_takes(muscles: bool) -> bool:
 func check_saved_takes(folder: String) -> bool:
     for rig in range(RIGS.size()):
         var path := folder.path_join(RIGS[rig].to_lower() + ".aftake.json")
-        live_file = true
+        document = Document.LIVE
         dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
         file_chosen(path)
         if test.get_motion_id() != 61 + 2 * rig or not drop_at_apex or current != 0 or playing:
@@ -1811,7 +1884,7 @@ func check_saved_takes(folder: String) -> bool:
             return false
         refresh()
     var path := folder.path_join("human-ankle.aftake.json")
-    live_file = true
+    document = Document.LIVE
     file_chosen(path)
     if test.get_motion_id() != 13 or current != 141 or not monitor.visible or playing:
         return false

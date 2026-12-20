@@ -4,7 +4,7 @@
 #include <af/csv.hpp>
 #include <af/jump.hpp>
 #include <af/motion.hpp>
-#include <af/muscle_profile.hpp>
+#include <af/project.hpp>
 
 #include <algorithm>
 #include <array>
@@ -43,10 +43,36 @@ struct Trial {
     double tensionScale{1};
     double kick{}; // change in lateral momentum divided by total mass (m/s)
     int walkCycles{1};
+    bool travel{};
+    bool changed{};
+    std::vector<af::Key> keys;
     bool canRepeat() const noexcept { return physics.movement == af::Movement::walk && physics.muscleOnly; }
     int cycles() const noexcept { return canRepeat() ? walkCycles : 1; }
     std::size_t index() const { return static_cast<std::size_t>(controls.species); }
     const Preset& preset() const { return presets.at(index()); }
+
+    af::Project project(const af::MuscleProfile& profile, af::DriveCondition condition) const {
+        auto settings = physics;
+        settings.capacity = settings.muscleOnly ? tensionScale : 1;
+        settings.condition = settings.muscleOnly ? condition : af::DriveCondition{};
+        return {controls, settings, profile, keys, speed, kick, cycles(), travel};
+    }
+
+    static Trial from(const af::Project& project) {
+        Trial t;
+        t.controls = project.controls;
+        t.physics = project.physics;
+        t.speed = project.speed;
+        t.tensionScale = project.physics.capacity;
+        // These are edited separately so switching drives keeps the user's values.
+        t.physics.capacity = 1;
+        t.physics.condition = {};
+        t.kick = project.kick;
+        t.walkCycles = project.cycles;
+        t.travel = project.travel;
+        t.keys = project.keys;
+        return t;
+    }
 };
 
 // Labels and selection are UI state. The worker receives a bounded copy of
@@ -130,8 +156,7 @@ struct CapacityEstimate {
 
 struct Request {
     std::uint64_t revision{};
-    Trial trial;
-    af::MuscleRig rig;
+    af::Project project;
 };
 
 struct Result {
@@ -141,28 +166,11 @@ struct Result {
 
 // Keep solver inputs private. Neither trial execution nor the worker has
 // access to the editor state, window handle, or a previously published take.
-inline Result runTrial(Request request) noexcept {
-    auto& t = request.trial;
-    if (t.physics.muscleOnly) {
-        t.physics.capacity = t.tensionScale;
-        t.physics.strength = 1;
-    }
+inline Result runTrial(const Request& request) noexcept {
     try {
-        if (t.kick != 0) {
-            af::Take take;
-            af::Pose initial;
-            af::BodyModel model;
-            const bool valid = t.physics.movement == af::Movement::walk
-                                   ? take.replace(t.controls, {}) && take.evaluate(0, initial)
-                                   : af::jumpTarget(t.controls, t.physics, initial);
-            if (!valid || !af::compileBody(t.controls.species, initial, t.physics.loadScale, model))
-                return {request.revision, nullptr};
-            t.physics.push = {0, model.totalMass * t.kick, 0};
-        }
         auto clip = std::make_unique<af::PhysicsClip>();
-        if (af::simulate(t.controls, t.physics, *clip, {}, t.speed, &request.rig, t.cycles()) &&
-            clip->cycles == t.cycles() &&
-            clip->frames.size() == static_cast<std::size_t>(af::steps * t.cycles() + 1)) {
+        if (af::simulateProject(request.project, *clip) && clip->cycles == request.project.cycles &&
+            clip->frames.size() == static_cast<std::size_t>(af::steps * clip->cycles + 1)) {
             return {request.revision, std::move(clip)};
         }
     } catch (...) {
@@ -187,7 +195,7 @@ class Worker final {
         for (;;) {
             pending_.wait(lock, [this] { return closed_ || queued_; });
             if (closed_) return;
-            const Request request = *queued_;
+            const Request request = std::move(*queued_);
             queued_.reset();
             lock.unlock();
             auto result = runTrial(request);
@@ -212,7 +220,7 @@ class Worker final {
         {
             std::lock_guard lock(mutex_);
             ready_.reset();
-            queued_ = next;
+            queued_ = std::move(next);
         }
         pending_.notify_one();
     }
@@ -229,6 +237,20 @@ class Session final {
     std::uint64_t revision_{};
     Trial accepted_;
     std::array<MuscleEdits, presets.size()> profiles_{};
+    struct Draft {
+        Trial settings;
+        af::DriveCondition condition;
+    };
+    using Motions = std::array<std::optional<Draft>, 3>;
+    std::array<Motions, presets.size()> drafts_{};
+    std::array<af::Movement, presets.size()> latest_{};
+    // An import owns an independent candidate while the worker runs.
+    // A failed import cannot alter an accepted preview or another rig's edits.
+    struct Opening {
+        Trial trial;
+        MuscleEdits edits;
+    };
+    std::optional<Opening> opening_;
     bool rejected_{};
     std::vector<af::Pose> reference_, staged_;
     std::unique_ptr<const af::PhysicsClip> clip_;
@@ -237,6 +259,42 @@ class Session final {
     // Inspection is independent of the local reduction. This UI selection
     // never enters either the solver request or a saved muscle profile.
     std::size_t monitored_{};
+
+    // Hold exactly one last good state across coalesced slider changes. Heavy
+    // pose and simulation arrays move between owners without a deep copy.
+    struct Retained {
+        Trial trial;
+        decltype(profiles_) profiles;
+        decltype(drafts_) drafts;
+        decltype(latest_) latest;
+        CapacityEstimate estimate;
+        std::vector<af::Pose> reference;
+        std::unique_ptr<const af::PhysicsClip> clip;
+        std::size_t monitored;
+        int frame;
+    };
+    std::unique_ptr<Retained> retained_;
+
+    void retain() {
+        if (!clip_) return;
+        retained_ = std::make_unique<Retained>(accepted_, profiles_, drafts_, latest_, estimate,
+                                               std::move(reference_), std::move(clip_), monitored_, frame);
+    }
+
+    void restore() {
+        auto prior = std::move(retained_);
+        accepted_ = std::move(prior->trial);
+        profiles_ = std::move(prior->profiles);
+        drafts_ = std::move(prior->drafts);
+        latest_ = prior->latest;
+        estimate = prior->estimate;
+        reference_ = std::move(prior->reference);
+        clip_ = std::move(prior->clip);
+        monitored_ = prior->monitored;
+        trial = accepted_;
+        edits = profiles_.at(trial.index());
+        seek(prior->frame);
+    }
 
     bool validMonitor(std::size_t point) const noexcept {
         if (!point || reference_.empty()) return false;
@@ -273,23 +331,63 @@ class Session final {
 
     // Stage all 121 target poses before changing the visible take. This avoids
     // throwing from WM_PAINT if a proposed edit makes a pose unreachable.
-    bool buildReference() {
+    bool buildReference(const Trial& candidate) {
         af::Take take;
-        if (walking() && !take.replace(trial.controls, {})) return false;
+        const bool walk = candidate.physics.movement == af::Movement::walk;
+        if (walk ? !take.replace(candidate.controls, candidate.keys) : !candidate.keys.empty()) return false;
         staged_.resize(af::steps + 1);
         for (int i = 0; i <= af::steps; ++i) {
             auto& pose = staged_[i];
-            auto control = trial.controls;
+            auto control = candidate.controls;
             control.phase = double(i) / af::steps;
-            if (walking()) {
+            if (walk) {
                 if (!take.evaluate(control.phase, pose)) return false;
             } else {
-                if (!af::jumpTarget(control, trial.physics, pose)) return false;
+                if (!af::jumpTarget(control, candidate.physics, pose)) return false;
                 for (std::size_t j = 0; j < pose.count; ++j)
                     pose.joints[j].position.x -= control.phase * pose.travel;
             }
         }
         return true;
+    }
+
+    std::optional<Draft>& slot(af::Species rig, af::Movement motion) {
+        return drafts_.at(static_cast<std::size_t>(rig)).at(static_cast<std::size_t>(motion));
+    }
+
+    // Each motion keeps its own keys, retiming and control values. The
+    // authored muscles remain shared across all motions of a given species.
+    void publishInputs(bool opened) {
+        const bool rigChanged = trial.index() != accepted_.index();
+        const auto& prior = profiles_.at(accepted_.index());
+        const bool switched = rigChanged || trial.physics.movement != accepted_.physics.movement;
+        if (switched && (retained_ || !reference_.empty()))
+            slot(accepted_.controls.species, accepted_.physics.movement) = Draft{accepted_, prior.condition};
+        slot(trial.controls.species, trial.physics.movement).reset();
+        latest_.at(trial.index()) = trial.physics.movement;
+        staged_.swap(reference_);
+        if (opened || rigChanged || !validMonitor(monitored_)) {
+            const auto& pose = reference_.front();
+            monitored_ = 1;
+            for (std::size_t i = 1; i < pose.count; ++i) {
+                if (pose.joints[i].name == "Left ankle") {
+                    monitored_ = i;
+                    break;
+                }
+            }
+        }
+        if (opened || rigChanged || edits.selected != prior.selected ||
+            edits.profile.rig.count != prior.profile.rig.count ||
+            (edits.profile.rig.count &&
+             edits.profile.names.at(edits.selected) != prior.profile.names.at(prior.selected)))
+            estimate.reset(edits);
+        accepted_ = trial;
+        if (frame > lastFrame()) {
+            frame = localFrame(frame);
+            cursor_ = frame;
+        }
+        edits.profile.rig.revision = revision_;
+        profiles_.at(trial.index()) = edits;
     }
 
   public:
@@ -310,12 +408,15 @@ class Session final {
         estimate.reset(edits);
     }
 
-    std::optional<Request> revise(bool fit = false) {
+    std::optional<Request> revise(bool fit = false, bool changed = false,
+                                  std::optional<af::DriveCondition> condition = {}) {
+        if (opening_) return std::nullopt;
         trial.controls.phase = 0;
         if (!trial.canRepeat()) trial.walkCycles = 1;
         if (trial.index() != accepted_.index() && trial.index() < profiles_.size())
             edits = profiles_[trial.index()];
-        rejected_ = trial.walkCycles < 1 || trial.walkCycles > af::max_walk_cycles || !buildReference() ||
+        if (condition) edits.condition = *condition;
+        rejected_ = trial.walkCycles < 1 || trial.walkCycles > af::max_walk_cycles || !buildReference(trial) ||
                     !prepareMuscles(fit);
         if (rejected_) {
             if (reference_.empty()) throw std::runtime_error("Default rig unavailable");
@@ -323,51 +424,112 @@ class Session final {
             edits = profiles_.at(trial.index());
             return std::nullopt;
         }
-        staged_.swap(reference_);
-        if (trial.index() != accepted_.index() || !validMonitor(monitored_)) {
-            const auto& pose = reference_.front();
-            monitored_ = 1;
-            for (std::size_t i = 1; i < pose.count; ++i) {
-                if (pose.joints[i].name == "Left ankle") {
-                    monitored_ = i;
-                    break;
-                }
-            }
-        }
-        const auto& prior = profiles_.at(accepted_.index());
-        if (trial.index() != accepted_.index() || edits.selected != prior.selected ||
-            edits.profile.rig.count != prior.profile.rig.count ||
-            (edits.profile.rig.count &&
-             edits.profile.names.at(edits.selected) != prior.profile.names.at(prior.selected)))
-            estimate.reset(edits);
-        accepted_ = trial;
-        if (frame > lastFrame()) {
-            frame = localFrame(frame);
-            cursor_ = frame;
-        }
-        edits.profile.rig.revision = ++revision_;
-        profiles_.at(trial.index()) = edits;
-        clip_.reset();
+        retain();
+        trial.changed |= changed;
+        ++revision_;
+        publishInputs(false);
         busy_ = true;
-        Request next{revision_, trial, edits.profile.rig};
-        if (trial.physics.muscleOnly) next.trial.physics.condition = edits.condition;
-        return next;
+        return Request{revision_, project()};
     }
 
-    void select(std::size_t slot) {
-        if (slot >= edits.profile.rig.count || slot == edits.selected) return;
-        profiles_.at(trial.index()).selected = edits.selected = slot;
+    af::Project project() const { return trial.project(edits.profile, edits.condition); }
+
+    bool wouldReplaceEdits(const af::Project& candidate) {
+        const auto species = candidate.controls.species;
+        const auto movement = candidate.physics.movement;
+        if (profiles_.at(static_cast<std::size_t>(species)).changed) return true;
+        if (species == trial.controls.species && movement == trial.physics.movement) return trial.changed;
+        const auto& draft = slot(species, movement);
+        return draft && draft->settings.changed;
+    }
+
+    bool opening() const noexcept { return opening_.has_value(); }
+
+    std::optional<Request> open(af::Project candidate) {
+        if (busy_ || candidate.keys.size() > af::max_keys || candidate.controls.species > af::Species::elephant ||
+            candidate.physics.movement > af::Movement::leap || candidate.cycles < 1 ||
+            candidate.cycles > af::max_walk_cycles) return std::nullopt;
+        auto next = Trial::from(candidate);
+        if (!buildReference(next)) return std::nullopt;
+        opening_.emplace(Opening{std::move(next), {candidate.profile, candidate.physics.condition}});
+        busy_ = true;
+        return Request{++revision_, std::move(candidate)};
+    }
+
+    std::optional<Request> switchTrial(af::Species rig, std::optional<af::Movement> motion = {}) {
+        const bool sameRig = rig == trial.controls.species;
+        const auto next = motion.value_or(latest_.at(static_cast<std::size_t>(rig)));
+        if (opening_ || (sameRig && next == trial.physics.movement)) return std::nullopt;
+        const auto& draft = slot(rig, next);
+        if (draft) {
+            trial = draft->settings;
+            return revise(false, false, draft->condition);
+        }
+        if (!sameRig) {
+            trial = {};
+            trial.controls.species = rig;
+        }
+        trial.physics.movement = next;
+        trial.keys.clear();
+        trial.changed = false;
+        if (!walking()) {
+            trial.speed = 1;
+            trial.physics.gravity = 9.81;
+        }
+        return revise();
+    }
+
+    void toggleTravel() noexcept {
+        if (opening_) return;
+        accepted_.travel = trial.travel = !trial.travel;
+        accepted_.changed = trial.changed = true;
+    }
+
+    void select(std::size_t index) {
+        if (index >= edits.profile.rig.count || index == edits.selected) return;
+        profiles_.at(trial.index()).selected = edits.selected = index;
         estimate.reset(edits);
+    }
+    bool unsavedProjects() const {
+        if (trial.changed || unsavedProfiles()) return true;
+        for (const auto& rig : drafts_)
+            for (const auto& draft : rig)
+                if (draft && draft->settings.changed) return true;
+        return false;
     }
     bool unsavedProfiles() const {
         return std::any_of(profiles_.begin(), profiles_.end(), [](const auto& e) { return e.changed; });
     }
     void markSaved() { profiles_.at(trial.index()).changed = edits.changed = false; }
 
+    bool saveProject(const std::filesystem::path& path) {
+        if (!clip_ || busy_ || !af::saveProject(path, project())) return false;
+        markSaved();
+        accepted_.changed = trial.changed = false;
+        return true;
+    }
+
     bool accept(Result result) {
         if (!busy_ || result.revision != revision_) return false;
-        clip_ = std::move(result.clip);
         busy_ = false;
+        if (opening_) {
+            auto pending = std::move(*opening_);
+            opening_.reset();
+            rejected_ = !result.clip;
+            if (rejected_) return true;
+            trial = std::move(pending.trial);
+            edits = std::move(pending.edits);
+            seek(0);
+            authored = false;
+            publishInputs(true);
+        }
+        if (retained_ && !result.clip) {
+            rejected_ = true;
+            restore();
+            return true;
+        }
+        retained_.reset();
+        clip_ = std::move(result.clip);
         return true;
     }
 
@@ -385,6 +547,11 @@ class Session final {
         return clip_ ? clip_->duration : reference(0).duration * trial.cycles() / trial.speed;
     }
     double travel() const { return clip_ ? clip_->travel : reference(0).travel * trial.cycles(); }
+
+    // Physical samples include forward travel. The target repeats its
+    // treadmill pose, so it needs the opposite offset in world view.
+    double trialOffset(int i) const { return trial.travel ? 0 : travel() * i / lastFrame(); }
+    double targetOffset(int i) const { return trial.travel ? -travel() * i / lastFrame() : 0; }
 
     std::size_t monitorPoint() const noexcept { return monitored_; }
     bool monitor(std::size_t point) noexcept {

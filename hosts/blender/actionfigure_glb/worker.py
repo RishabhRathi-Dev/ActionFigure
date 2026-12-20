@@ -64,12 +64,16 @@ def _physics_limit(species, acting, cycles):
     return min(MAX_REPLY * cycles, rows * (MAX_PHYSICS_ROW + 2))
 
 
-def _run(path, program, arguments, text=""):
+def _run(path, program, arguments, text="", *, bake=None):
     if program not in ("actionfigure-worker", "actionfigure-physics"):
         raise ValueError("Unknown ActionFigure program")
     limit = MAX_REPLY
     if program == "actionfigure-physics" and "--trace" in arguments:
         limit = min(MAX_REPLY, MAX_TRACE)
+    elif bake is not None:
+        if program != "actionfigure-physics" or arguments[0] != "--project" or arguments[-1] != "--bake":
+            raise ValueError("Invalid project bake request")
+        limit = _physics_limit(*bake)
     elif (program == "actionfigure-physics" and len(arguments) >= 5 and arguments[1] == "walk"
             and "--muscles" in arguments and "--cycles" in arguments):
         index = arguments.index("--cycles") + 1
@@ -372,6 +376,31 @@ def _parse_trace(reply, species, movement, acting, point, cycles, capacity, cond
                 raise ValueError("Invalid drive trace activation or tension")
         samples.append(DriveSample(tick, seconds, channels))
     return DriveTrace(tuple(samples), "\r\n".join(lines).encode("ascii"))
+
+
+def project(path, payload, species, acting, physics, trace_point=None):
+    """Send a validated, bounded copy of the editor's complete take to the native preview."""
+    if (not isinstance(payload, bytes) or not 0 < len(payload) <= MAX_PROFILE or
+            type(acting) is not bool or species not in PHYSICS_RIGS):
+        raise ValueError("Invalid physics project")
+    cycles = physics.get("cycles", 1)
+    _check_cycles(cycles)
+    if trace_point is not None and (not physics["muscleOnly"] or type(trace_point) is not int or
+                                    not 1 <= trace_point < PHYSICS_RIGS[species][0] + int(acting)):
+        raise ValueError("Select an active joint or grip in Muscles only mode")
+    with TemporaryDirectory(prefix="actionfigure-") as directory:
+        snapshot = Path(directory).resolve() / "project.af.json"
+        snapshot.write_bytes(payload)
+        arguments = ["--project", str(snapshot)]
+        if trace_point is not None:
+            reply = _run(path, "actionfigure-physics", [*arguments, "--trace", str(trace_point)])
+            c = physics.get("condition")
+            condition = (c["point"], c["channel"], c["scale"], c["responseMs"]) if c else None
+            return _parse_trace(reply, species, MOVEMENTS[physics["movement"]], acting, trace_point,
+                                cycles, physics["capacity"], condition)
+        reply = _run(path, "actionfigure-physics", [*arguments, "--bake"], bake=(species, acting, cycles))
+    bones, times, points = _parse_physics(reply, species, acting, physics["load"], physics["assisted"], cycles)
+    return bones, times, *_transforms(bones, points)
 
 
 def simulate(path, species, movement, acting=False, stride=1, lift=1, action=1, load=1,

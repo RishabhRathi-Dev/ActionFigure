@@ -30,10 +30,10 @@ struct Extent {
     }
     void fit(const Session& session) {
         *this = {};
-        for (int i = 0; i <= af::steps; ++i) include(session.reference(i), 0);
-        if (const auto* clip = session.clip()) {
-            for (std::size_t i = 0; i < clip->frames.size(); ++i)
-                include(clip->frames[i].pose, clip->travel * static_cast<double>(i) / session.lastFrame());
+        const auto* clip = session.clip();
+        for (int i = 0; i <= session.lastFrame(); ++i) {
+            include(session.reference(i), session.targetOffset(i));
+            if (clip) include(clip->frames.at(i).pose, session.trialOffset(i));
         }
     }
 };
@@ -74,11 +74,12 @@ class Projection {
     void grid(Paint& g, double travel) const {
         const double cell = size(.25) < 22 ? .5 : .25;
         const double shift = std::fmod(travel, 5 * cell);
+        const double centerX = std::round(origin_.x / (5 * cell)) * (5 * cell);
         for (int i = -30; i <= 30; ++i) {
             const auto color = i % 5 ? 0x18a0a7c4 : 0x32b5bcd9;
-            const double x = i * cell - shift, y = i * cell;
+            const double x = centerX + i * cell - shift, y = i * cell;
             g.line(project({x, -30 * cell, 0}), project({x, 30 * cell, 0}), color);
-            g.line(project({-30 * cell, y, 0}), project({30 * cell, y, 0}), color);
+            g.line(project({centerX - 30 * cell, y, 0}), project({centerX + 30 * cell, y, 0}), color);
         }
     }
 };
@@ -88,17 +89,18 @@ inline RGB32 tint(std::string_view name) {
 }
 
 inline void stickFigure(Paint& g, const af::Pose& pose, const Projection& projection, RGB32 color,
-                        float width, bool dots) {
+                        float width, bool dots, double travel = 0) {
+    const auto project = [&](Vec3 p) { return projection.project(p - Vec3{travel, 0, 0}); };
     for (std::size_t i = 1; i < pose.count; ++i) {
         const auto& j = pose.joints[i];
-        const auto p = projection.project(j.position);
-        g.line(projection.project(pose.joints.at(j.parent).position), p, color, width);
+        const auto p = project(j.position);
+        g.line(project(pose.joints.at(j.parent).position), p, color, width);
         if (dots) g.oval(circle(p, width * 1.02f), color);
     }
     if (pose.prop.kind != af::Prop::none) {
         const auto& prop = pose.prop;
         const Vec3 p = pose.joints.at(prop.joint).position;
-        g.line(projection.project(p), projection.project(p + prop.axis * prop.length), color, width);
+        g.line(project(p), project(p + prop.axis * prop.length), color, width);
     }
 }
 

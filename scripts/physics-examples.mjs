@@ -8,6 +8,8 @@ const directory = 'out/PhysicsExamples';
 mkdirSync(directory, { recursive: true });
 const anatomyFolder = 'out/Anatomy';
 mkdirSync(anatomyFolder, { recursive: true });
+const projects = 'out/Projects';
+mkdirSync(projects, { recursive: true });
 let count = 0;
 for (const [species, [label]] of rigs.entries()) {
   const { muscles } = core.anatomy(species);
@@ -29,9 +31,19 @@ for (const [species, [label]] of rigs.entries()) {
       const muscleOnly = drive === 'muscle' || calibrated;
       const name = assisted ? motion : motion === 'walk' ? drive : drive + '-' + motion;
       for (const acting of [false, true]) {
-        const take = { ...(calibrated ? saved : fresh(species)), acting, travel: true };
+        const take = {
+          ...(calibrated ? saved : fresh(species)),
+          acting,
+          travel: true,
+          physics: { ...defaults, movement, assisted, muscleOnly },
+        };
         const path = directory + '/' + label.toLowerCase() + '-' + name + (acting ? '-prop' : '') + '.glb';
-        const trial = core.simulate(take, { movement, assisted, muscleOnly });
+        const trial = core.simulate(take);
+        if (calibrated) {
+          const file =
+            projects + '/' + label.toLowerCase() + '-' + motion + (acting ? '-prop' : '') + '.af.json';
+          writeFileSync(file, JSON.stringify({ ...trial.take, preview: 'physics' }, null, 2) + '\n');
+        }
         if (
           muscleOnly &&
           trial.frames

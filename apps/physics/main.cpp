@@ -1,4 +1,5 @@
 #include <af/csv.hpp>
+#include <af/project.hpp>
 #include <af/anatomy.hpp>
 #include <af/muscle_profile.hpp>
 #include <af/preview.hpp>
@@ -22,6 +23,7 @@ using Text = std::string_view;
 
 constexpr Text help =
     "Usage: actionfigure-physics --matrix [--muscles]\n"
+    "       actionfigure-physics --project take.af.json [--trace point | --bake]\n"
     "       actionfigure-physics <species> --presets [--anatomy]\n"
     "       actionfigure-physics --estimate mass_kg fibre_m pennation_deg stress_Pa\n"
     "       actionfigure-physics <species> walk|jump|leap [--prop] [--unassisted | --muscles [--capacity 0..2]]\n"
@@ -29,6 +31,7 @@ constexpr Text help =
     "         [--stride 0.5..1.2] [--lift 0.5..1.5] [--action 0..1] [--load 0.1..5]\n"
     "         [--strength 0..2] [--friction 0..2] [--push x y z]\n"
     "Species: human, dinosaur, crocodile, cheetah, giraffe, elephant\n"
+    "Project CSV is in world coordinates. --bake follows the project root motion setting.\n"
     "Use --prop with --action and --load. A push applies an impulse in N s at 25%.\n"
     "Use --muscles --trace point to write a joint or grip drive CSV (1-based, root excluded).\n"
     "Writes world-space particle CSV to stdout. --matrix instead writes measured\n"
@@ -193,6 +196,38 @@ int main(int argc, char** argv) try {
     if (argc == 2 && Text{argv[1]} == "--help") {
         std::cout << help;
         return std::cout.flush() ? 0 : 1;
+    }
+    if (argc >= 2 && Text{argv[1]} == "--project") {
+        Project p;
+        std::size_t trace{};
+        const bool bake = argc == 4 && Text{argv[3]} == "--bake";
+        const bool monitor = argc == 5 && Text{argv[3]} == "--trace" && integer(argv[4], trace) &&
+                             trace > 0 && trace < max_points;
+        if ((!bake && !monitor && argc != 3) || !loadProject(native[2], p) ||
+            (monitor && !p.physics.muscleOnly)) {
+            std::cerr << "Invalid physical project or unsupported project options.\n";
+            return 2;
+        }
+        PhysicsClip clip;
+        if (!simulateProject(p, clip)) {
+            std::cerr << "Project simulation rejected.\n";
+            return 1;
+        }
+        if (bake && !p.travel) {
+            const double count = static_cast<double>(clip.frames.size() - 1);
+            for (std::size_t step = 0; step < clip.frames.size(); ++step) {
+                auto& f = clip.frames[step];
+                const double shift = clip.travel * static_cast<double>(step) / count;
+                f.com.x -= shift;
+                for (std::size_t j = 0; j < f.pose.count; ++j) f.pose.joints[j].position.x -= shift;
+            }
+        }
+        if (monitor && trace >= clip.frames.front().pose.count + p.controls.acting) {
+            std::cerr << "Requested joint or grip is unavailable.\n";
+            return 2;
+        }
+        const bool ok = monitor ? writeDriveCsv(std::cout, clip, trace) : writePhysicsCsv(std::cout, clip);
+        return ok && std::cout.flush() ? 0 : 1;
     }
     if (argc == 6 && Text{argv[1]} == "--estimate") {
         MuscleArchitecture a;

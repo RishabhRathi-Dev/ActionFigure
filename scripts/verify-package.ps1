@@ -21,6 +21,7 @@ if ($LASTEXITCODE -ne 0 -or $live -notmatch 'AF_WALKS_OK variants=24 steps=9040'
 $ui = & $game --headless --quit-after 600 --fixed-fps 250 --log-file "$folder/ui.log" -- --expect-release --exercise-ui "--profiles-dir=$profiles" "--takes-dir=$takes" | Out-String
 if ($LASTEXITCODE -ne 0 -or $ui -notmatch 'AF_PROFILES_OK variants=6 steps=2260' -or
     $ui -notmatch 'AF_ANATOMY_OK variants=36 regions=89 steps=16484 ' -or
+    $ui -notmatch 'AF_PROJECTS_OK variants=108 cycles=5' -or
     $ui -notmatch 'AF_EDIT_ROLLBACK_OK variants=12' -or
     $ui -notmatch 'AF_CONTINUOUS_OK variants=12 cycles=5 ticks=22600' -or
     $ui -notmatch 'AF_TRACE_OK variants=36' -or
@@ -66,6 +67,13 @@ if (@(Get-ChildItem -LiteralPath "$folder/PhysicsExamples" -File -Filter '*.glb'
 }
 foreach ($rig in 'human', 'dinosaur', 'crocodile', 'cheetah', 'giraffe', 'elephant') {
     foreach ($suffix in '', '-prop') {
+        foreach ($motion in 'walk', 'jump', 'leap') {
+            $example = Join-Path $folder "Projects/$rig-$motion$suffix.af.json"
+            $rows = & "$folder/Tools/actionfigure-physics.exe" --project $example --trace 5
+            if ($LASTEXITCODE -ne 0 -or $rows.Count -ne 121) {
+                throw "Project replay failed for $rig-$motion$suffix"
+            }
+        }
         $walk = Join-Path $folder "Walks/$rig$suffix"
         $take = Get-Content -LiteralPath "$walk.af.json" -Raw | ConvertFrom-Json
         if ($take.physics.cycles -ne 5 -or $take.acting -ne [bool]$suffix -or

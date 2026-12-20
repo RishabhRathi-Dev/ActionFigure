@@ -1,0 +1,134 @@
+#include <af/project.hpp>
+#include <chrono>
+#include <fstream>
+#include <iostream>
+#include <limits>
+#include <sstream>
+#include <stdexcept>
+
+namespace {
+using namespace af;
+namespace fs = std::filesystem;
+
+void require(bool ok, const char* message) {
+    if (!ok) throw std::runtime_error(message);
+}
+
+struct Scratch {
+    fs::path path = fs::current_path() / ("ActionFigure-project-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    Scratch() {
+        path += u8"-力.af.json";
+        require(!fs::exists(path), "scratch collision");
+    }
+    ~Scratch() {
+        std::error_code ec;
+        fs::remove(path, ec);
+    }
+    Scratch(const Scratch&) = delete;
+    Scratch& operator=(const Scratch&) = delete;
+};
+
+std::string encode(const Project& p) {
+    std::ostringstream buffer;
+    require(writeProject(buffer, p), "project encoding failed");
+    return buffer.str();
+}
+
+void roundtrip(const fs::path& path, Species species, bool acting, Movement movement) {
+    Project p;
+    p.controls = {.species = species, .acting = acting};
+    p.physics = {.loadScale = 1.05, .assisted = false, .movement = movement, .muscleOnly = true};
+    p.physics.condition = {5, 4, .95, 1.95};
+    p.travel = !acting;
+    p.kick = .005;
+    require(presetProfile(species, p.profile, true), "missing anatomy");
+    if (movement == Movement::walk) {
+        p.speed = .9;
+        p.physics.gravity = 9.75;
+        p.cycles = 2;
+        Take original;
+        Pose pose;
+        require(original.replace(p.controls, {}) && original.evaluate(0, pose), "bind");
+        int head = -1;
+        for (std::size_t i = 0; i < pose.count; ++i)
+            if (pose.joints[i].name == "Head") head = static_cast<int>(i);
+        require(head > 0, "head");
+        p.keys = {{head, 40, {0, 1., 0}}, {head, 75, {-.25, .25, .5}}};
+    }
+    const auto saved = encode(p);
+    require(saveProject(path, p), "save failed");
+    Project loaded;
+    require(loadProject(path, loaded) && encode(loaded) == saved, "changed project");
+    PhysicsClip replay, expected;
+    require(simulateProject(loaded, replay), "replay failed");
+    auto s = p.physics;
+    s.push.y = p.kick * replay.mass;
+    require(simulate(p.controls, s, expected, p.keys, p.speed, &p.profile.rig, p.cycles), "reference failed");
+    require(replay.frames.size() == expected.frames.size() && replay.ticks == expected.ticks &&
+            replay.duration == expected.duration && replay.travel == expected.travel, "time or travel changed");
+    for (std::size_t i = 0; i < expected.frames.size(); ++i) {
+        const auto& a = replay.frames[i];
+        const auto& b = expected.frames[i];
+        require(a.activation == b.activation && a.tension == b.tension && a.contacts == b.contacts &&
+                length(a.com - b.com) == 0 && a.limitTick == b.limitTick && a.pose.count == b.pose.count &&
+                a.assistForce == 0 && a.motorWork == 0, "physical history changed");
+        for (std::size_t j = 0; j < b.pose.count; ++j)
+            require(length(a.pose.joints[j].position - b.pose.joints[j].position) == 0, "lost pose");
+        if (acting) require(length(a.pose.prop.axis - b.pose.prop.axis) == 0, "lost grip");
+    }
+}
+
+void invalid(const fs::path& path) {
+    Project p;
+    p.controls.acting = true;
+    p.keys = {{1, 3, {1, 0, 0}}};
+    require(saveProject(path, p), "initial save");
+    const auto original = encode(p);
+    Project loaded;
+    require(loadProject(path, loaded), "initial read");
+    PhysicsClip clip;
+    require(simulateProject(loaded, clip), "initial trial");
+    const auto* storage = clip.frames.data();
+    const auto bad = [&](auto& field, auto value) {
+        const auto saved = field;
+        field = value;
+        require(!saveProject(path, p) && loadProject(path, loaded) && encode(loaded) == original,
+                "invalid save replaced existing file");
+        require(!simulateProject(p, clip) && storage == clip.frames.data(), "failed replay replaced clip");
+        field = saved;
+    };
+    bad(p.speed, 0.);
+    bad(p.cycles, 2);
+    bad(p.physics.movement, Movement::leap);
+    bad(p.physics.push.x, 1.);
+    bad(p.profile.rig.species, Species::giraffe);
+    bad(p.physics.gravity, std::numeric_limits<double>::quiet_NaN());
+    bad(p.keys[0].step, steps);
+    bad(p.kick, -.301);
+    bad(p.keys, std::vector<Key>{p.keys[0], p.keys[0]});
+    for (const auto& corrupt : {std::string("{}"), original + "tail", original + char(0),
+                               "{\"speed\":1," + original.substr(1), std::string(1048577, ' '),
+                               std::string(60, '[') + original + std::string(60, ']')}) {
+        std::ofstream file(path, std::ios::binary | std::ios::trunc);
+        file << corrupt;
+        file.close();
+        require(file.good() && !loadProject(path, loaded) && encode(loaded) == original, "bad project accepted");
+    }
+}
+} // namespace
+
+int main() try {
+    Scratch scratch;
+    for (auto species : {Species::human, Species::dinosaur, Species::crocodile,
+                         Species::cheetah, Species::giraffe, Species::elephant})
+        for (bool acting : {false, true})
+            for (auto movement : {Movement::walk, Movement::jump, Movement::leap})
+                roundtrip(scratch.path, species, acting, movement);
+    invalid(scratch.path);
+    std::cout << "36 calibrated project round-trips and failure checks passed\n";
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

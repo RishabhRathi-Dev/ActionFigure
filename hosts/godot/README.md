@@ -84,6 +84,16 @@ Open `build/godot-player/live-release/LiveBody.exe` with its sibling `LiveBody.p
 - On an unassisted jump or leap the lilac timeline strip marks the landing hold. The solver keeps running for at least half a second with the final target fixed. The display tracks center of mass drift since the start of the hold, current speed and loss of foot support. Try a chest impulse during the hold or scrub back to inspect the landing.
 - **Kick left** or **Kick right** applies a lateral impulse of 0.05 m/s times the loaded mass at the next tick. Scrubbing and looping replay the recorded events. **Clear impulse** removes them all. Changing the rig, prop, motion or balance mode also clears events.
 
+### Exchange a physical project
+
+Use **Project → Open project** (Ctrl+Shift+O) and choose a version 1 `.af.json` from Studio, Windows Lab or Blender. Try `Walks/human-prop.af.json` in the Windows package. The five-stride sword walk opens paused at tick zero. Press **Space** to play. Change a muscle or a drive setting, then use **Project → Save project** (Ctrl+Shift+S) to save a separate copy for another editor. **Export root motion** preserves the project's forward travel preference for Studio and Blender. The live camera follows the body in either case.
+
+The live project reader chooses the rig, prop, motion, drive, tension scale, local condition, response, cycles and custom muscles. A missing physics block starts a guided walk. A missing or empty muscle array clears the authored pulls. The built-in movement controller remains active. Projects use the receiving editor’s solver clock. Godot adds a landing hold to unassisted jumps and leaps.
+
+Godot's bundled live targets require 1× stride, lift, action, speed, load and strength, 0.8 floor friction and Earth gravity. To open a project live, remove pose keys and set the offline kick to zero. A message identifies incompatible controls. Keep comparisons and protected poses in Studio. Use **Save take** for the exact live playhead, timed impulses and prop release. A project export with these events is refused. Use **Open profile** to bring in only the muscles of the currently selected species.
+
+The project exchange check covers 108 rig, prop, motion and drive combinations, including all 12 five-stride muscle walks. Look for `AF_PROJECTS_OK variants=108 cycles=5` in both UI logs.
+
 ### Edit and share muscles
 
 Choose a route, then raise excitation to see activation, tension and step work. **Show route** draws the cable and its attachments. The fraction runs from a bone's parent to the named joint. Changing an anchor or the optional guide refits the resting length in the unloaded neutral pose. Studio, Lab and Blender use this same pose. The measured length can differ at tick zero when balance or a prop changes posture. Explicit resting lengths survive opening a saved profile. **Parameters** edits the name, capacity, resting length, stiffness, damping and activation time. **+** copies the route with zero excitation. **−** removes it. Each rig can have 0–32 custom muscles in addition to the built-in locomotion routes. **Reset** restores a named preset. **Refit** on a custom route fits its length and clears excitation. **Reset rig** restores the species defaults.

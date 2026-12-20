@@ -55,6 +55,9 @@ function Invoke-LiveTrial {
     if ($ui -and -not ($lines -match '^AF_ANATOMY_OK variants=36 regions=89 steps=16484 ')) {
         throw "Calibration matrix failed"
     }
+    if ($ui -and -not ($lines -match '^AF_PROJECTS_OK variants=108 cycles=5$')) {
+        throw "$Label failed Studio project exchange. See $log"
+    }
     if ($ui -and -not ($lines -match '^AF_EDIT_ROLLBACK_OK variants=12$')) {
         throw "$Label failed live edit rollback. See $log"
     }

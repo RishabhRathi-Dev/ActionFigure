@@ -23,6 +23,9 @@ enum class Action {
     forces,
     fit,
     reset,
+    openProject,
+    saveProject,
+    travel,
     exportCsv,
     exportJointCsv,
     firstLimit,
@@ -37,6 +40,7 @@ enum class Action {
     stride,
     lift,
     strength,
+    driveStrength,
     friction,
     load,
     kick,
@@ -120,6 +124,8 @@ inline double& parameter(Session& s, Action control) {
         return trial.controls.lift;
     case Action::strength:
         return trial.physics.muscleOnly ? trial.tensionScale : trial.physics.strength;
+    case Action::driveStrength:
+        return trial.physics.strength;
     case Action::friction:
         return trial.physics.friction;
     case Action::load:
@@ -219,7 +225,15 @@ class Dashboard {
         g.oval(circle({42, 22}, 4), ink);
         g.label(L"ActionFigure", {54, 0, 141, top}, 20, ink, true);
         g.line({193, 18}, {193, 42}, rule);
-        g.label(L"Physics Lab", {211, 0, 135, top}, 15, soft);
+        const bool compact = width_ < 1320;
+        if (!compact) g.label(L"Physics Lab", {211, 0, 135, top}, 15, soft);
+        const float x = compact ? 203.f : 690.f;
+        const bool changed = session.trial.changed || session.edits.changed;
+        button(g, Action::openProject, {x, 13, compact ? 66.f : 99.f, 34},
+               compact ? L"Open" : L"Open project", false, 0, !session.busy());
+        button(g, Action::saveProject, {x + (compact ? 72.f : 106.f), 13, compact ? 72.f : 99.f, 34},
+               compact ? (changed ? L"Save •" : L"Save") : (changed ? L"Save project •" : L"Save project"),
+               changed, 0, session.clip() && !session.busy());
         button(g, Action::page, {356, 13, 128, 34},
                session.edits.changed ? L"Muscle editor •" : L"Muscle editor", page != Page::trial,
                static_cast<int>(page == Page::trial ? Page::routes : Page::trial));
@@ -229,7 +243,8 @@ class Dashboard {
             button(g, Action::cycles, {541 + 26.f * (i - 1), 15, 23, 30}, std::to_wstring(i),
                    canRepeat && i == session.trial.cycles(), i, canRepeat);
         const auto* clip = session.clip();
-        const auto status = session.rejected() ? L"Edit rejected"
+        const auto status = session.opening()  ? L"Opening project"
+                            : session.rejected() ? L"Edit rejected"
                             : session.busy()   ? L"Computing trial"
                             : clip             ? L"Trial ready"
                                                : L"Trial rejected";
@@ -431,8 +446,10 @@ class Dashboard {
             editor(g, x, w);
             return;
         }
-        g.label(L"Trial settings", {x, top + 6, w, 37}, 16, ink, true);
-        const float spacing = std::clamp((height_ - top - footer - 139) / 8, 46.f, 67.f);
+        g.label(L"Trial settings", {x, top + 6, 110, 37}, 16, ink, true);
+        button(g, Action::travel, {x + w - 99, top + 9, 99, 30}, L"Root motion", t.travel);
+        const int rows = t.physics.muscleOnly ? 9 : 8;
+        const float spacing = std::clamp((height_ - top - footer - 125) / rows, 46.f, 67.f);
         float y = top + 48;
         slider(g, Action::speed, x, y, w, L"Speed", .25, 2, .05, L"×", session.walking());
         slider(g, Action::stride, x, y += spacing, w, L"Stride", .5, 1.2, .01, L"×",
@@ -441,8 +458,9 @@ class Dashboard {
         y += spacing;
         g.line({x, y}, {x + w, y}, rule);
         slider(g, Action::friction, x, y += 13, w, L"Floor friction", 0, 2, .01);
-        slider(g, Action::strength, x, y += spacing, w,
-               t.physics.muscleOnly ? L"Tension scale" : L"Motor strength", 0, 2, .01, L"×");
+        slider(g, Action::driveStrength, x, y += spacing, w, L"Drive strength", 0, 2, .01, L"×");
+        if (t.physics.muscleOnly)
+            slider(g, Action::strength, x, y += spacing, w, L"Tension scale", 0, 2, .01, L"×");
         slider(g, Action::gravity, x, y += spacing, w, L"Gravity", 0, 30, .01, L" m/s²", session.walking());
         slider(g, Action::load, x, y += spacing, w, L"Prop mass", .1, 5, .05, L"×", t.controls.acting);
         slider(g, Action::kick, x, y += spacing, w, L"Lateral kick", -.3, .3, .01, L" m/s");
@@ -522,18 +540,19 @@ class Dashboard {
         const Projection projection(bounds_, orbit, stage);
         const auto& ref = session.reference(session.frame);
         const auto* f = session.sample();
-        const double dx = session.travel() * session.phase();
+        const double dx = session.trialOffset(session.frame);
+        const double target = session.targetOffset(session.frame);
         projection.grid(g, dx);
         if (!f || session.authored) {
-            drawSkeleton(g, projection, ref, 0, session.trial.controls.species);
+            drawSkeleton(g, projection, ref, target, session.trial.controls.species);
         } else {
-            if (session.ghost) stickFigure(g, ref, projection, 0xb4c4a4ff, 2.2f, false);
+            if (session.ghost) stickFigure(g, ref, projection, 0xb4c4a4ff, 2.2f, false, target);
             drawSkeleton(g, projection, f->pose, dx, session.trial.controls.species);
             if (session.forces) drawForce(g, projection, *f, dx, session.clip()->mass);
         }
         if (showingRoute()) {
             const bool simulated = f && !session.authored;
-            drawRoute(g, projection, simulated ? f->pose : ref, simulated ? dx : 0, session.edits.route());
+            drawRoute(g, projection, simulated ? f->pose : ref, simulated ? dx : target, session.edits.route());
         }
         const float start = left + 16, end = view.GetRight() - 16;
         button(g, Action::target, {start, top + 15, 73, 31}, L"Target", session.authored);
@@ -670,6 +689,15 @@ class Dashboard {
         }
         for (int i = af::steps; i < end; i += af::steps)
             g.line({tx(i), y + 34}, {tx(i), y + 130}, 0x90b79cff, 1.2f);
+        if (!session.trial.keys.empty()) {
+            std::array<bool, af::steps> keyed{};
+            for (const auto& key : session.trial.keys) keyed.at(key.step) = true;
+            for (int i = 0; i < end; ++i) {
+                if (!keyed[i % af::steps]) continue;
+                const auto cx = tx(i);
+                g.polygon({{cx, y + 130}, {cx - 4, y + 135}, {cx, y + 140}, {cx + 4, y + 135}}, lilac);
+            }
+        }
         if (session.trial.kick != 0) g.line({tx(end / 4), y + 34}, {tx(end / 4), y + 130}, gold, 1.4f);
         const float current = tx(session.frame);
         g.line({current, y + 37}, {current, y + 131}, ink, 1.8f);

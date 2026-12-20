@@ -15,6 +15,7 @@ export const healthyDrive = Object.freeze({ point: 0, channel: -1, scale: 1, res
 export const defaults = {
   movement: 0,
   friction: 0.8,
+  gravity: 9.81,
   load: 1,
   strength: 1,
   assisted: true,
@@ -95,6 +96,11 @@ function decodeMuscle(name, d) {
   };
 }
 
+export function validateTiming(take, movement = take.physics?.movement) {
+  if (movement && (take.keys.length || take.speed !== 1))
+    throw new Error('Jumps need 1× speed and a take without pose keys.');
+}
+
 export function validCycles(cycles, movement, muscleOnly) {
   return (
     cycles === 1 ||
@@ -116,6 +122,7 @@ export function trialOptions(data) {
     muscleOnly = false,
     capacity = 1,
     cycles = 1,
+    gravity = defaults.gravity,
   } = data;
   if (
     !integer(movement, movements.length) ||
@@ -124,7 +131,10 @@ export function trialOptions(data) {
     typeof muscleOnly !== 'boolean' ||
     (assisted && muscleOnly) ||
     (!muscleOnly && capacity !== 1) ||
-    ![friction, load, strength, kick, capacity].every(Number.isFinite) ||
+    ![friction, load, strength, kick, capacity, gravity].every(Number.isFinite) ||
+    gravity < 0 ||
+    gravity > 30 ||
+    (movement !== 0 && gravity !== defaults.gravity) ||
     capacity < 0 ||
     capacity > 2 ||
     friction < 0 ||
@@ -137,7 +147,7 @@ export function trialOptions(data) {
     kick > 0.3
   )
     throw new Error('Invalid physics options.');
-  const options = { movement, friction, load, strength, assisted, kick, muscleOnly, capacity };
+  const options = { movement, friction, load, strength, assisted, kick, muscleOnly, capacity, gravity };
   if (cycles > 1) options.cycles = cycles;
   if (data.condition !== undefined) {
     const { point, channel, scale, responseMs } = data.condition ?? {};
@@ -232,6 +242,10 @@ export class Core {
 
     const { species, stride, lift, action, speed, acting, travel } = data;
     const physics = data.physics === undefined ? undefined : trialOptions(data.physics);
+    if (data.preview !== undefined) {
+      if (!['physics', 'muscles'].includes(data.preview)) reject();
+      validateTiming(data);
+    }
     const api = this.#api;
     api.beginEdit();
     const keys = Array.from(data.keys, (k) => {
@@ -313,13 +327,13 @@ export class Core {
       kick,
       muscleOnly,
       capacity,
+      gravity,
       condition = healthyDrive,
       cycles = 1,
     },
   ) {
     const take = this.load(data);
-    if (movement && (take.keys.length || take.speed !== 1))
-      throw new Error('Jumps need 1× speed and a take without pose keys.');
+    validateTiming(take, movement);
     const api = this.#api;
     if (
       !api.simulateBody(
@@ -337,6 +351,7 @@ export class Core {
         condition.scale,
         condition.responseMs,
         cycles,
+        gravity,
       )
     )
       throw new Error('Trial rejected. Try a smaller adjustment or reset physics.');

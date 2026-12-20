@@ -1,6 +1,6 @@
 # ActionFigure Physics Lab
 
-Physics Lab is an offline Windows simulation and muscle editor for the six built-in rigs. It runs the C++ trial locally and draws an orbitable skeleton with Win32 and GDI+. Studio handles full projects and custom pose keys.
+Physics Lab is an offline Windows simulation and muscle editor for the six built-in rigs. It runs the C++ trial locally and draws an orbitable skeleton with Win32 and GDI+. Lab opens and saves Studio physical projects. Studio provides the tools for editing individual pose keys and managing review history.
 
 ## Run a trial
 
@@ -12,22 +12,32 @@ cmake --build --preset native --target actionfigure-lab
 ./build/native/Release/actionfigure-lab.exe
 ```
 
-The human opens mid-stride. Press **Space** to play and **P** to add the sword. Try a small lateral kick, then switch between **Assisted**, **Motors** and **Muscles** to see how the rig responds. A new simulation runs whenever you change a trial setting. While it runs, the viewport shows the planned pose. **Reset trial** restores the selected rig's default walk.
+The human opens mid-stride. Press **Space** to play and **P** to add the sword. Try a small lateral kick, then switch between **Assisted**, **Motors** and **Muscles** to see how the rig responds. A new simulation runs whenever you change a trial setting. While it runs, the viewport shows the planned pose. **Reset trial** restores defaults for the current rig and movement. Resetting a keyed walk asks before clearing its keys.
 
 | Control | Action |
 | --- | --- |
 | 1–6 | Select human, dinosaur, crocodile, cheetah, giraffe or elephant |
 | P | Toggle the rig's prop |
 | M | Open the muscle editor or return to trial settings |
+| Ctrl+O / Ctrl+S | Open a Studio project / save the active physical take |
+| R | Toggle root motion |
 | Space / Home | Play or pause / return to sample zero |
 | Left / Right | Pause and step one sample |
 | Drag on the timeline | Scrub through the whole trial, up to 601 samples |
 | Drag in the viewport / scroll | Orbit / zoom |
 | F / G | Reset the camera / toggle the reference overlay |
 
-**Target** shows the authored motion. **Assisted** uses a stance guide whose force is reported in the timeline. **Motors** removes the guide. **Muscles** uses only tension actuators and shows the maximum interval tension in newtons. Adjust **Tension scale** to explore loss of control. The motor and tension sliders keep separate values. A rig may slip, fall, or fail the solver's safety checks. A rejected simulation has no CSV export.
+**Target** shows the authored motion. **Assisted** uses a stance guide whose force is reported in the timeline. **Motors** removes the guide. **Muscles** uses only tension actuators and shows the maximum interval tension in newtons. Adjust **Tension scale** to explore loss of control. **Drive strength** changes the requested motion correction in all drive modes. **Tension scale** changes the installed muscle force independently. A rig may slip, fall, or fail the solver's safety checks. A rejected change restores the most recent successful trial and its export data.
 
 Walk speed and gravity are adjustable. Jump and leap use fixed timing at Earth gravity. Lift changes the height, and stride controls forward distance in walks and leaps. The landing of a turning leap differs from its starting pose. Looping replays the same trial from the start. Animal jumps are synthetic stress tests.
+
+## Exchange a physical project
+
+Use **Open project** or **Ctrl+O** and choose a Studio `.af.json` file. In compact windows the buttons read **Open** and **Save**. Lab selects the incoming rig and simulates a new take in its background worker. The current preview stays visible until the simulation succeeds. If the file contains Studio review history, Lab warns before loading the current physical take. Use a new filename to keep the original review data.
+
+**Save project** or **Ctrl+S** writes the current physical take for Studio, including the rig, movement, prop, pose keys, root motion, speed, stride, lift, gesture, muscle routes, gravity, load, friction, strength, capacity, drive condition, kick and cycle count. A dot marks unsaved changes. Saving requires a successful simulation. Studio's review history and Godot's live events have separate formats. Use **Save profile** in the muscle editor for just the current muscle layer.
+
+Lab remembers trial controls and pose keys for each rig and movement while the window is open. Muscle routes are shared across movements of the same rig. Imported walk keys appear as lilac diamonds on each stride. Use **Root motion** to show the whole world-space path, or turn it off to keep the camera centered on the walk. This also controls the saved Studio travel option. CSV exports always use world coordinates.
 
 ## Run a continuous walk
 
@@ -67,7 +77,7 @@ To see a limit, try the human walk with a sword and set **All capacities** to 0.
 - The force and activation plots scale independently to their peaks over the whole run. **Floor** reads the vertical reaction in newtons. **Assist** sums the magnitudes of the guide forces. Pad strips show loaded feet in mint for left and orange for right.
 - **Max drift** measures the greatest point error against the target at the current sample. **Stretch** measures the greatest absolute link length error. **Foot slip** reports the fastest loaded pad.
 - A lateral kick applies one impulse at the quarter mark. Multiply the slider value in m/s by the total mass including the prop to obtain the impulse in N·s.
-- **Export trial CSV** writes the simulated points and measurements in world coordinates. The viewport compensates for forward travel to keep the rig in view. The CSV retains that travel.
+- **Export trial CSV** writes the simulated points and measurements in world coordinates. With **Root motion** off, the viewport compensates for forward travel to keep the rig in view. The CSV retains that travel.
 
 ## Offscreen checks
 
@@ -75,4 +85,4 @@ To see a limit, try the human walk with a sword and set **All capacities** to 0.
 ctest --preset native -R '^desktop$'
 ```
 
-The test renders all 36 rig, motion and prop combinations in `build/native/native-views` and the four editor panels in its `editor` subdirectory. It runs the full matrix with assisted motion, generated muscle drive, an excited route with local channel scaling and an anatomical profile with a changed knee capacity. It checks timing, grip removal, route limits, refitting, rejected edits, per-rig state, rapid resubmission and stale results. Export checks cover joint and grip rows, first-limit navigation and preservation of the previous file when replacement fails. Five-cycle trials cover all six rigs with and without props, including scrubbing and playback across seams. The `editor/cycles.png` view shows a five-cycle muscle trace. To run without saving images, invoke the executable with `--smoke` and omit the output folder.
+The test renders all 36 rig, motion and prop combinations in `build/native/native-views` and the four editor panels in its `editor` subdirectory. It runs the full matrix with assisted motion, generated muscle drive, an excited route with local channel scaling and an anatomical profile with a changed knee capacity. It checks timing, grip removal, route limits, refitting, rejected edits, per-rig state, rapid resubmission and stale results. Export checks cover joint and grip rows, first-limit navigation and preservation of the previous file when replacement fails. Five-cycle trials cover all six rigs with and without props, including scrubbing and playback across seams. A separate matrix opens and saves 36 physical projects. A keyed three-cycle trial checks rig and motion switches, stale results, malformed files and rollback after a rejected simulation. The `editor/project.png` view shows world travel and pose keys. The `editor/cycles.png` view shows a five-cycle muscle trace. To run without saving images, invoke the executable with `--smoke` and omit the output folder.

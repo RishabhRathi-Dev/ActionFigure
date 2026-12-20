@@ -20,12 +20,14 @@ export class TrialPanel {
     this.#change = (patch, grouped = false, run = true) => {
       const options = { ...defaults, ...take().physics, ...patch };
       if (options.movement !== 0 || !options.muscleOnly) delete options.cycles;
+      if (options.movement !== 0) options.gravity = defaults.gravity;
       return change(options, grouped, run);
     };
     this.#el = el;
     this.#joints = joints;
     this.#monitor = createDriveMonitor({ el, slider, download, seek, change: this.#change });
     for (const [name, label, min, max, step, unit] of [
+      ['gravity', 'Gravity', 0, 30, 0.01, ' m/s²'],
       ['friction', 'Floor friction', 0, 2, 0.05, ''],
       ['load', 'Prop mass', 0.1, 5, 0.1, '×'],
       ['strength', 'Drive strength', 0, 2, 0.05, '×'],
@@ -107,6 +109,7 @@ export class TrialPanel {
     el('driveMode').value = options.muscleOnly ? 'muscles' : options.assisted ? 'guided' : 'motors';
     el('capacity').closest('label').hidden = !options.muscleOnly;
     el('load').disabled = !take.acting;
+    el('gravity').disabled = options.movement !== 0;
     for (const [key, set] of Object.entries(this.#setters)) set(options[key]);
     this.#status('Simulating…', 'running');
     el('runTrial').disabled = true;

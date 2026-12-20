@@ -27,7 +27,7 @@ class TemporaryFile final {
 
   public:
     explicit TemporaryFile(const fs::path& folder)
-        : ownsFile_(GetTempFileNameW(folder.c_str(), L"af", 0, path_.data()) != 0) {}
+        : ownsFile_(!folder.empty() && GetTempFileNameW(folder.c_str(), L"af", 0, path_.data()) != 0) {}
     TemporaryFile(const TemporaryFile&) = delete;
     TemporaryFile& operator=(const TemporaryFile&) = delete;
     ~TemporaryFile() {
@@ -103,9 +103,9 @@ class Window final {
     float scale_{1};
     Clock::time_point last_{Clock::now()};
 
-    void revise(bool fit = false) {
-        if (auto request = ui_.session.revise(fit)) {
-            worker_.submit(*request);
+    void revise(bool fit = false, bool changed = true) {
+        if (auto request = ui_.session.revise(fit, changed)) {
+            worker_.submit(std::move(*request));
             ui_.fit();
         }
     }
@@ -126,16 +126,60 @@ class Window final {
             revise();
     }
 
+    void exchangeProject(HWND hwnd, bool save) {
+        auto& s = ui_.session;
+        if (s.busy() || (save && !s.clip())) return;
+        const auto path = documentPath(hwnd, save, s.trial.preset(), Document::project);
+        if (!path) return;
+        if (save) {
+            if (!s.saveProject(*path))
+                MessageBoxW(hwnd, L"Could not write this project. Check the folder and file permissions.",
+                            title, MB_ICONERROR);
+            return;
+        }
+        af::Project next;
+        if (!af::loadProject(*path, next)) {
+            MessageBoxW(hwnd, L"Choose a valid Studio .af.json file. Jumps require 1× speed, Earth gravity "
+                               "and no pose keys.", title, MB_ICONERROR);
+            return;
+        }
+        if (next.reviewed &&
+            MessageBoxW(hwnd, L"This file includes Studio review history. Lab can edit the current physical "
+                              "take only. Save to a different file to keep that history. Continue?", title,
+                        MB_YESNO | MB_DEFBUTTON2) != IDYES) return;
+        if (s.wouldReplaceEdits(next) &&
+            MessageBoxW(hwnd, L"Replace unsaved trial settings or shared muscles for the incoming rig?", title,
+                        MB_YESNO | MB_DEFBUTTON2) != IDYES) return;
+        if (auto request = s.open(std::move(next)))
+            worker_.submit(std::move(*request));
+        else
+            MessageBoxW(hwnd, L"Cannot prepare this project's poses. Previous trial retained.", title,
+                        MB_ICONERROR);
+    }
+
     void tick(HWND hwnd) {
         auto& s = ui_.session;
+        const bool opening = s.opening();
         if (auto result = worker_.collect(); result && s.accept(std::move(*result))) {
+            if (opening) {
+                if (s.rejected()) {
+                    MessageBoxW(hwnd, L"Simulation failed. The previous project is unchanged.", title,
+                                MB_ICONWARNING);
+                } else {
+                    ui_.page = Page::trial;
+                    ui_.resetView();
+                }
+            }
             ui_.fit();
+            if (s.rejected() && GetCapture() == hwnd) ReleaseCapture();
             InvalidateRect(hwnd, nullptr, FALSE);
+            // Refresh hit targets immediately if the visible rig or panel changed.
+            if (opening || s.rejected()) UpdateWindow(hwnd);
         }
         const auto now = Clock::now();
         const double elapsed = std::chrono::duration<double>(now - last_).count();
         last_ = now;
-        if (!s.playing || IsIconic(hwnd)) return;
+        if (opening || !s.playing || IsIconic(hwnd) || !IsWindowEnabled(hwnd)) return;
         s.advance(elapsed, ui_.loop);
         InvalidateRect(hwnd, nullptr, FALSE);
     }
@@ -190,7 +234,7 @@ class Window final {
             ui_.page = static_cast<Page>(index);
             break;
         case Action::openProfile:
-            if (auto path = profilePath(hwnd, false, s.trial.preset())) {
+            if (auto path = documentPath(hwnd, false, s.trial.preset(), Document::profile)) {
                 if (!af::loadProfile(*path, s.trial.controls.species, profile)) {
                     MessageBoxW(hwnd, L"Check that the profile contains muscles for the selected rig.", title,
                                 MB_ICONERROR);
@@ -204,7 +248,7 @@ class Window final {
             }
             break;
         case Action::saveProfile:
-            if (auto path = profilePath(hwnd, true, s.trial.preset())) {
+            if (auto path = documentPath(hwnd, true, s.trial.preset(), Document::profile)) {
                 if (af::saveProfile(*path, profile))
                     s.markSaved();
                 else
@@ -294,19 +338,26 @@ class Window final {
         auto& s = ui_.session;
         auto& t = s.trial;
         switch (id) {
+        case Action::openProject:
+        case Action::saveProject:
+            exchangeProject(hwnd, id == Action::saveProject);
+            break;
+        case Action::travel:
+            s.toggleTravel();
+            ui_.fit();
+            break;
         case Action::rig:
-            t.controls.species = static_cast<af::Species>(index);
-            ui_.resetView();
-            revise();
-            break;
-        case Action::movement:
-            t.physics.movement = static_cast<af::Movement>(index);
-            if (!s.walking()) {
-                t.speed = 1;
-                t.physics.gravity = 9.81;
+        case Action::movement: {
+            auto request = id == Action::rig
+                               ? s.switchTrial(static_cast<af::Species>(index))
+                               : s.switchTrial(t.controls.species, static_cast<af::Movement>(index));
+            if (request) {
+                worker_.submit(std::move(*request));
+                if (id == Action::rig) ui_.resetView();
+                ui_.fit();
             }
-            revise();
             break;
+        }
         case Action::prop:
             t.controls.acting = !t.controls.acting;
             revise();
@@ -343,14 +394,19 @@ class Window final {
             ui_.resetView();
             break;
         case Action::reset: {
+            if (!t.keys.empty() &&
+                MessageBoxW(hwnd, L"Reset the trial and clear its pose keys?", title,
+                            MB_YESNO | MB_DEFBUTTON2) != IDYES) return;
             const auto species = t.controls.species;
+            const auto motion = t.physics.movement;
             t = {};
             t.controls.species = species;
+            t.physics.movement = motion;
             s.edits.condition = {};
             s.authored = false;
             ui_.resetView();
-            s.seek(6);
             revise();
+            s.seek(6);
             break;
         }
         case Action::exportCsv:
@@ -440,11 +496,11 @@ class Window final {
         const auto mouse = [&] { return Point{GET_X_LPARAM(data) / scale_, GET_Y_LPARAM(data) / scale_}; };
         switch (msg) {
         case WM_CREATE:
-            revise();
+            revise(false, false);
             return SetTimer(hwnd, 1, 16, nullptr) ? 0 : -1;
         case WM_CLOSE:
-            if (ui_.session.unsavedProfiles() &&
-                MessageBoxW(hwnd, L"Close and discard unsaved muscle changes across all rigs?", title,
+            if (ui_.session.unsavedProjects() &&
+                MessageBoxW(hwnd, L"Close and discard unsaved trial or muscle changes across all rigs?", title,
                             MB_YESNO | MB_DEFBUTTON2) != IDYES)
                 return 0;
             break;
@@ -478,6 +534,7 @@ class Window final {
             tick(hwnd);
             return 0;
         case WM_LBUTTONDOWN: {
+            if (ui_.session.opening()) return 0;
             const auto p = mouse();
             const auto hit = ui_.hit(p);
             if (hit.number) {
@@ -512,7 +569,14 @@ class Window final {
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         case WM_KEYDOWN:
-            if (drag_.action != Action::none) return 0;
+            if (drag_.action != Action::none || ui_.session.opening()) return 0;
+            if (GetKeyState(VK_CONTROL) & 0x8000) {
+                if ((data & (LPARAM{1} << 30)) == 0) {
+                    if (key == 'O') activate(hwnd, Action::openProject);
+                    if (key == 'S') activate(hwnd, Action::saveProject);
+                }
+                return 0;
+            }
             if (key == VK_LEFT)
                 activate(hwnd, Action::previous);
             else if (key == VK_RIGHT)
@@ -521,6 +585,7 @@ class Window final {
                 if (key == VK_SPACE) activate(hwnd, Action::play);
                 if (key == VK_HOME) activate(hwnd, Action::rewind);
                 if (key == 'P') activate(hwnd, Action::prop);
+                if (key == 'R') activate(hwnd, Action::travel);
                 if (key == 'F') activate(hwnd, Action::fit);
                 if (key == 'G') activate(hwnd, Action::guide);
                 if (key == 'M')
@@ -623,6 +688,125 @@ bool checkWorker() {
     return false;
 }
 
+std::string projectText(const af::Project& project) {
+    std::ostringstream json;
+    if (!af::writeProject(json, project)) return {};
+    return std::move(json).str();
+}
+
+bool checkProjects(const fs::path& folder, const CLSID& png) {
+    Dashboard ui;
+    auto& s = ui.session;
+    TemporaryFile file(folder);
+    const auto run = [&](const std::optional<Request>& request) {
+        return request && s.accept(runTrial(*request)) && !s.rejected() && s.clip();
+    };
+    if (!run(s.revise()) || (!folder.empty() && !file.path())) return false;
+    for (std::size_t i = 0; i < presets.size(); ++i) {
+        af::Project p;
+        p.controls.species = static_cast<af::Species>(i);
+        p.physics.assisted = false;
+        p.physics.muscleOnly = true;
+        p.physics.condition = {5, 2, .95, 2};
+        p.physics.capacity = 1.05;
+        p.physics.strength = 1.01;
+        p.kick = .005;
+        if (!af::presetProfile(p.controls.species, p.profile, true)) return false;
+        for (auto motion : {af::Movement::walk, af::Movement::jump, af::Movement::leap}) {
+            p.physics.movement = motion;
+            for (bool prop : {false, true}) {
+                p.controls.acting = prop;
+                p.travel = !prop;
+                const auto expected = projectText(p);
+                af::Project incoming = p;
+                if (!folder.empty() && (!af::saveProject(file.path(), p) ||
+                                        !af::loadProject(file.path(), incoming))) return false;
+                const auto before = s.clip();
+                const auto request = s.open(std::move(incoming));
+                if (!request || !s.opening() || before != s.clip() || s.revise() ||
+                    s.accept({request->revision - 1, nullptr}) || !s.opening() ||
+                    (!folder.empty() && s.saveProject(file.path())) || !run(request) ||
+                    s.opening() || s.frame || s.playing || expected.empty() ||
+                    projectText(s.project()) != expected || s.clip()->species != p.controls.species ||
+                    s.clip()->movement != motion || (s.clip()->propMass > 0) != prop ||
+                    std::abs(s.trialOffset(s.lastFrame()) - (prop ? s.travel() : 0)) > 1e-12 ||
+                    std::abs(s.targetOffset(s.lastFrame()) - (prop ? 0 : -s.travel())) > 1e-12) return false;
+                if (!folder.empty() && (!s.saveProject(file.path()) ||
+                                        !af::loadProject(file.path(), incoming) ||
+                                        projectText(incoming) != expected)) return false;
+            }
+        }
+    }
+
+    // A timed, keyed sword walk must survive a jump, a rig change and
+    // a return to this slot. Each loaded setting remains independent.
+    af::Project keyed;
+    keyed.controls.acting = true;
+    keyed.keys = {{20, 40, {0, 2, 0}}, {20, 90, {0, -3, 0}}};
+    keyed.speed = .75;
+    keyed.physics.assisted = false;
+    keyed.physics.muscleOnly = true;
+    keyed.physics.gravity = 9.75;
+    keyed.physics.condition = {24, -1, .97, 2};
+    keyed.cycles = 3;
+    keyed.travel = true;
+    if (!af::presetProfile(af::Species::human, keyed.profile, true) || !run(s.open(keyed))) return false;
+    const auto expected = projectText(keyed);
+    const auto endpoint = s.clip()->frames.back().com;
+    af::Take target;
+    af::Pose pose;
+    if (!target.replace(keyed.controls, keyed.keys) || !target.evaluate(40. / af::steps, pose) ||
+        af::length(pose.joints[20].position - s.reference(40).joints[20].position) > 1e-12 ||
+        std::abs(s.duration() - pose.duration * 3 / .75) > 1e-12) return false;
+    if (!run(s.switchTrial(af::Species::human, af::Movement::jump)) || !s.trial.keys.empty() ||
+        s.trial.speed != 1 || s.trial.physics.gravity != 9.81 || !run(s.switchTrial(af::Species::giraffe)) ||
+        !run(s.switchTrial(af::Species::human)) || !run(s.switchTrial(af::Species::human, af::Movement::walk)) ||
+        projectText(s.project()) != expected || af::length(s.clip()->frames.back().com - endpoint) != 0)
+        return false;
+    s.seek(260);
+    // Exercise the larger header and world-space viewport with repeated keys.
+    ui.fit();
+    gd::Bitmap bitmap(1440, 900, PixelFormat32bppPARGB);
+    {
+        gd::Graphics surface(&bitmap);
+        Paint paint(surface, 1);
+        ui.paint(paint, 1440, 900);
+        if (surface.GetLastStatus() != gd::Ok || ui.hit({710, 27}).action != Action::openProject ||
+            ui.hit({855, 27}).action != Action::saveProject ||
+            ui.hit({1330, 84}).action != Action::travel) return false;
+    }
+    if (!folder.empty()) {
+        fs::create_directories(folder / "editor");
+        if (bitmap.Save((folder / "editor/project.png").c_str(), &png, nullptr) != gd::Ok) return false;
+    }
+    const auto* prior = s.clip();
+    s.toggleTravel();
+    if (!s.wouldReplaceEdits(keyed) || !s.unsavedProjects() || s.clip() != prior) return false;
+    const auto accepted = projectText(s.project());
+    auto invalid = keyed;
+    invalid.keys[0].joint = -1;
+    if (s.open(invalid) || s.clip() != prior || s.opening()) return false;
+    if (!folder.empty()) {
+        af::Project ignored;
+        if (!saveCsv(file.path(), "{") || af::loadProject(file.path(), ignored)) return false;
+    }
+    // Roll the entire human upside down. The authored pose is legal, but
+    // beginning a dynamic solve with a buried head must fail.
+    invalid.keys = {{0, 0, {180, 0, 0}}};
+    const auto bad = s.open(invalid);
+    if (!bad || !s.accept(runTrial(*bad)) || !s.rejected() || s.clip() != prior ||
+        s.frame != 260 || projectText(s.project()) != accepted) return false;
+    s.trial.kick = .03;
+    const auto stale = s.revise();
+    s.trial.keys = invalid.keys;
+    const auto latest = s.revise();
+    if (!stale || !latest || s.accept({stale->revision, nullptr}) || !s.accept(runTrial(*latest)) ||
+        !s.rejected() || s.clip() != prior || s.frame != 260 || projectText(s.project()) != accepted)
+        return false;
+    if (!folder.empty() && (!s.saveProject(file.path()) || s.wouldReplaceEdits(keyed))) return false;
+    return true;
+}
+
 bool checkCalibration(Dashboard& ui, const auto& render) {
     auto& s = ui.session;
     auto& e = s.edits;
@@ -658,7 +842,7 @@ bool checkCalibration(Dashboard& ui, const auto& render) {
             for (bool acting : {false, true}) {
                 s.trial.controls.acting = acting;
                 const auto request = s.revise();
-                if (!request || request->rig.muscles[0].capacity != e.route().capacity ||
+                if (!request || request->project.profile.rig.muscles[0].capacity != e.route().capacity ||
                     !s.accept(runTrial(*request)) || !s.clip() || (s.clip()->propMass > 0) != acting)
                     return false;
                 if (!s.canExportJoint() || !s.monitorPoint()) return false;
@@ -902,7 +1086,7 @@ bool checkEditor(Dashboard& ui, gd::Bitmap& bitmap, const CLSID& png, const fs::
             for (bool acting : {false, true}) {
                 s.trial.controls.acting = acting;
                 request = s.revise();
-                if (!request || request->trial.physics.condition.scale != .95 ||
+                if (!request || request->project.physics.condition.scale != .95 ||
                     !s.accept(runTrial(*request)) || !s.clip() || !checkJointReport(s))
                     return false;
                 s.frame = af::steps / 2;
@@ -928,7 +1112,7 @@ bool checkEditor(Dashboard& ui, gd::Bitmap& bitmap, const CLSID& png, const fs::
     s.trial.controls.species = af::Species::human;
     s.trial.physics.muscleOnly = false;
     request = s.revise();
-    if (!request || request->trial.physics.condition.point != 0 || e.condition.scale != .95 ||
+    if (!request || request->project.physics.condition.point != 0 || e.condition.scale != .95 ||
         e.route().excitation != .1 || !e.changed)
         return false;
     s.markSaved();
@@ -948,6 +1132,7 @@ int smoke(std::wstring_view args) {
     Dashboard ui;
     gd::Bitmap bitmap(1280, 800, PixelFormat32bppPARGB);
     const CLSID png{0x557cf406, 0x1a04, 0x11d3, {0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e}};
+    if (!checkProjects(folder, png)) return 12;
     auto& s = ui.session;
     const auto obsolete = s.revise();
     if (!obsolete) return 2;
@@ -983,7 +1168,10 @@ int smoke(std::wstring_view args) {
                     Paint g(surface, 1);
                     ui.paint(g, 1280, 800);
                     if (surface.GetLastStatus() != gd::Ok || ui.hit({24, 119}).action != Action::rig ||
-                        ui.hit({110, 700}).action != Action::play)
+                        ui.hit({110, 700}).action != Action::play ||
+                        ui.hit({223, 30}).action != Action::openProject ||
+                        ui.hit({293, 30}).action != Action::saveProject ||
+                        ui.hit({1200, 83}).action != Action::travel)
                         return 3;
                 }
                 if (!folder.empty()) {

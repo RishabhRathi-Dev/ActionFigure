@@ -123,15 +123,20 @@ inline std::optional<std::size_t> choose(HWND parent, const std::vector<std::wst
     return static_cast<std::size_t>(id - 1);
 }
 
-inline std::optional<std::filesystem::path> profilePath(HWND parent, bool save, const Preset& preset) {
+enum class Document { profile, project };
+
+inline std::optional<std::filesystem::path> documentPath(HWND parent, bool save, const Preset& preset,
+                                                         Document kind) {
     std::array<wchar_t, MAX_PATH> name{};
-    const auto suggestion = std::format(L"{}-muscles.af.json", preset.filename);
+    const bool full = kind == Document::project;
+    const auto suggestion = std::format(L"{}-{}.af.json", preset.filename, full ? L"trial" : L"muscles");
     if (save && suggestion.size() < name.size())
         std::copy(suggestion.begin(), suggestion.end(), name.begin());
     OPENFILENAMEW picker{};
     picker.lStructSize = sizeof picker;
     picker.hwndOwner = parent;
-    picker.lpstrTitle = save ? L"Save muscle profile only" : L"Load muscle profile for this rig";
+    picker.lpstrTitle = full ? (save ? L"Save physical project" : L"Open Studio project")
+                               : (save ? L"Save muscle profile only" : L"Load muscle profile for this rig");
     picker.lpstrFilter = L"ActionFigure (*.json, *.af)\0*.json;*.af\0";
     picker.lpstrFile = name.data();
     picker.nMaxFile = static_cast<DWORD>(name.size());

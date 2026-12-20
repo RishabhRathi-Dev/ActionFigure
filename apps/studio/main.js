@@ -2,7 +2,7 @@ import { TrialPanel } from './trials.js';
 import { createMuscles } from './muscles.js';
 import { createReview } from './review.js';
 import { createBench } from './bench.js';
-import { Core, fresh, rigs, steps, movements, healthyDrive } from './core.js';
+import { Core, fresh, rigs, steps, movements, healthyDrive, validateTiming } from './core.js';
 import { bake } from './glb.js';
 import { Viewport } from './viewport.js';
 import { icon, miniature } from './icons.js';
@@ -496,6 +496,13 @@ function start() {
     }
   };
   el('save').onclick = () => {
+    if (physics) {
+      try {
+        validateTiming(state.take);
+      } catch (error) {
+        return notify(error.message + ' Save from Pose to keep this draft.');
+      }
+    }
     const preview = el('muscles').hidden ? 'physics' : 'muscles';
     const text = JSON.stringify(physics ? { ...state.take, preview } : state.take);
     download(filename() + '.af.json', new Blob([text], { type: 'application/json' }));
