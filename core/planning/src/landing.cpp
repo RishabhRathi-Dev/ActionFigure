@@ -343,17 +343,8 @@ bool balanceJump(const BodyModel& model, double dt, double gravity, std::span<Po
     // lighter torso fast enough to saturate the grip drive. Keep support
     // closer to the middle of the foot, penalize shear in the projection
     // and leave more knee flexion to accommodate the turn.
-    bool compactTurn = false;
-    if (turningHuman && model.custom) {
-        int wrists = 0;
-        const auto& start = world.front();
-        if (start.count > start.joints.size()) return false;
-        for (std::size_t i = 0; i < start.count; ++i) {
-            const auto role = sourceName(model.species, start, i);
-            if (role == "Left wrist" || role == "Right wrist") ++wrists;
-        }
-        compactTurn = wrists < 2;
-    }
+    if (world.front().count > world.front().joints.size()) return false;
+    const bool compactTurn = turningHuman && jump_detail::compactHuman(model, world.front());
     const auto solve = [&](double crouch, bool compact = false, double soleCenter = .5) {
         path.assign(world.size(), Sample{});
         Stance stance;

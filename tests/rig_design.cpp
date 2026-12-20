@@ -105,10 +105,47 @@ void longestLink(Species species) {
     require(!compileBody(species, pose, 1, model), "link over ten metres");
 }
 
+// Reconstruct the airborne centre from every particle including the prop.
+void checkHeavyArc(Controls c, const PhysicsSettings& settings) {
+    constexpr std::array apex{.18, .18, .045, .18, .20, .12};
+    const double height = c.design->size * c.lift * apex.at(static_cast<std::size_t>(c.species));
+    const double duration = (7 * driveTimeScale + 2) * std::sqrt(2 * height / settings.gravity);
+    BodyModel model;
+    Vec3 origin{}, previous{}, previousStep{};
+    int airborne = 0;
+    for (int step = 0; step <= 120; ++step) {
+        c.phase = step / 120.;
+        Pose pose;
+        require(jumpTarget(c, settings, pose) && std::abs(pose.duration - duration) < 1e-12,
+                "heavy feet jump planning or timing");
+        if (!step) require(compileBody(c.species, pose, 1, model), "heavy feet binding");
+        PointVectors positions{};
+        require(bodyTargets(model, pose, positions), "heavy feet geometry");
+        Vec3 com{};
+        for (std::size_t i = 0; i < model.count; ++i)
+            com = com + positions[i] * model.points[i].mass;
+        com = com / model.totalMass;
+        if (!step) origin = com;
+        if (c.phase <= launchPhase || c.phase >= 1 - launchPhase) continue;
+        const double dt = (c.phase - .5) * duration;
+        const double z = height - .5 * settings.gravity * dt * dt;
+        require(std::abs(com.z - origin.z - z) < 1e-10 && std::abs(com.y - origin.y) < 1e-10,
+                "heavy feet ballistic COM");
+        if (airborne >= 2) require(std::abs(com.x - previous.x - previousStep.x) < 1e-10,
+                                   "heavy feet airborne thrust");
+        if (step == 60 || settings.movement == Movement::jump)
+            require(std::abs(com.x - origin.x - .5 * pose.travel) < 1e-10, "heavy feet airborne travel");
+        previousStep = com - previous;
+        previous = com;
+        ++airborne;
+    }
+}
+
 void checkHeavyMotion(const Controls& controls, PhysicsSettings settings, Movement movement) {
     settings.movement = movement;
     const bool walking = movement == Movement::walk;
     const int cycles = walking ? 5 : 1;
+    if (!walking) checkHeavyArc(controls, settings);
     PhysicsClip clip;
     require(simulate(controls, settings, clip, {}, 1, nullptr, cycles), "heavy feet simulation");
     require(clip.frames.size() == static_cast<std::size_t>(120 * cycles + 1), "heavy feet frames");
@@ -132,7 +169,8 @@ void checkHeavyMotion(const Controls& controls, PhysicsSettings settings, Moveme
     Pose planned;
     require(walking ? sample(controls, planned) : jumpTarget(controls, settings, planned),
             "heavy feet travel planning");
-    require(clip.travel == cycles * planned.travel && planned.travel > .05 &&
+    const double minTravel = .05 * std::min(controls.lift, 1 / controls.lift);
+    require(clip.travel == cycles * planned.travel && planned.travel > minTravel &&
             std::abs(last.com.x - first.com.x - clip.travel) < .03, "heavy feet forward travel");
     if (movement == Movement::leap) {
         const auto heading = [](const Pose& pose) {
@@ -149,7 +187,6 @@ void checkHeavyMotion(const Controls& controls, PhysicsSettings settings, Moveme
 // planner, including the ballistic arc between takeoff and landing.
 void heavyFeet(Species species) {
     constexpr std::array mass{3., 10., 4., 1., 21., 65.};
-    constexpr std::array apex{.18, .18, .045, .18, .20, .12};
     const auto index = static_cast<std::size_t>(species);
     auto rig = scaffold(species);
     for (auto& b : rig.bones) b.mass = mass.at(index);
@@ -164,32 +201,66 @@ void heavyFeet(Species species) {
     settings.muscleOnly = true;
     for (const bool loaded : {false, true}) {
         c.acting = loaded;
-        BodyModel model;
-        Vec3 origin{};
-        for (int step = 0; step <= 120; ++step) {
-            c.phase = step / 120.;
-            Pose pose;
-            require(jumpTarget(c, settings, pose), "heavy feet jump planning");
-            if (!step) require(compileBody(species, pose, 1, model), "heavy feet binding");
-            PointVectors positions{};
-            require(bodyTargets(model, pose, positions), "heavy feet geometry");
-            Vec3 com{};
-            for (std::size_t i = 0; i < model.count; ++i)
-                com = com + positions[i] * model.points[i].mass;
-            com = com / model.totalMass;
-            if (!step) origin = com;
-            if (c.phase > launchPhase && c.phase < 1 - launchPhase) {
-                const double dt = (c.phase - .5) * pose.duration;
-                const double z = rig.size * apex.at(index) - .5 * settings.gravity * dt * dt;
-                require(length(com - origin - Vec3{0, 0, z}) < 1e-10, "heavy feet ballistic COM");
-            }
-        }
-        c.phase = 0;
         for (auto movement : {Movement::walk, Movement::jump, Movement::leap})
             checkHeavyMotion(c, settings, movement);
         auto extended = c;
         extended.stride = 1.2;
         checkHeavyMotion(extended, settings, Movement::leap);
+        for (double lift : {.5, 1.5}) {
+            extended.lift = lift;
+            checkHeavyMotion(extended, settings, Movement::jump);
+            checkHeavyMotion(extended, settings, Movement::leap);
+        }
+    }
+}
+
+void fullCheetahTurn() {
+    Controls c{Species::cheetah};
+    auto rig = original(c.species);
+    for (auto& bone : rig.bones) bone.mass = 1;
+    rig.size = 1.05;
+    rig.grip = static_cast<int>(rig.bones.size());
+    rig.bones.push_back({"Crest", 2, -1, {.15, 0, .18}, .018, .5});
+    c.design = std::make_shared<const RigDesign>(rig);
+    PhysicsSettings settings;
+    settings.assisted = false;
+    settings.muscleOnly = true;
+    for (bool loaded : {false, true}) {
+        c.acting = loaded;
+        for (double stride : {1., 1.2}) {
+            c.stride = stride;
+            checkHeavyMotion(c, settings, Movement::leap);
+        }
+    }
+}
+
+void shortHumanTurn() {
+    Controls c{Species::human};
+    auto rig = scaffold(c.species);
+    rig.size = .95;
+    rig.grip = static_cast<int>(rig.bones.size());
+    rig.bones.push_back({"Fin", 2, -1, {.05, 0, .08}, .01, .05});
+    c.design = std::make_shared<const RigDesign>(rig);
+    Pose neutral;
+    AnatomicalProfile anatomy;
+    require(sample(c, neutral) && anatomicalMuscles(c.species, neutral, anatomy), "compact anatomy");
+    PhysicsSettings settings;
+    settings.movement = Movement::leap;
+    c.lift = .5;
+    for (int drive : {0, 1, 2}) for (bool loaded : {false, true}) {
+        settings.assisted = drive == 0;
+        settings.muscleOnly = drive == 2;
+        c.acting = loaded;
+        for (double stride : {1., 1.2}) {
+            c.stride = stride;
+            PhysicsClip clip;
+            require(simulate(c, settings, clip, {}, 1, &anatomy.rig), "compact low turn");
+            require(std::abs(clip.travel - .62 * rig.size * c.lift) < 1e-10,
+                    "compact low turn distance");
+            for (const auto& frame : clip.frames)
+                require(frame.trackingError < .003 && frame.slip < .02 && !frame.limitTick,
+                        "compact low turn grip or tracking");
+        }
     }
 }
 
@@ -337,6 +408,8 @@ int main() try {
     }
     editAndFit();
     bareHumanWalk();
+    shortHumanTurn();
+    fullCheetahTurn();
     for (int s = 0; s < 6; ++s)
         for (bool compact : {false, true}) exercise(static_cast<Species>(s), compact);
     return 0;

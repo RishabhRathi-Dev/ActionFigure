@@ -44,12 +44,17 @@ struct Path {
 // Integrate a nonnegative normal force in body weights. During propulsion
 // N/(mg) = 1 - 3r^2 + 2r^3 + A sin^2(pi r). Its integral sets takeoff speed
 // and its second integral sets crouch depth. Reverse the curve for landing.
-Path trajectory(double phase, double apex) noexcept {
+Path trajectory(double phase, double apex, double driveScale) noexcept {
     const double v = std::sqrt(2 * g * apex);
     const double flight = 2 * v / g;
-    const double drive = driveTimeScale * v / g;
-    const double lower = 2.5 * drive;
-    const double release = lower + drive;
+    // Shorten propulsion when a heavy stance would need to fold beyond
+    // its reach. Give that time to lowering so release, duration and
+    // airborne motion stay fixed. Reintegrate the force below at this
+    // drive duration to retain the exact takeoff speed and COM height.
+    const double nominal = driveTimeScale * v / g;
+    const double drive = nominal * driveScale;
+    const double lower = 2.5 * nominal + (nominal - drive);
+    const double release = 2.5 * nominal + nominal;
     const double duration = 2 * release + flight;
     const double t = phase * duration;
     const bool landing = phase > .5;
@@ -107,7 +112,8 @@ struct Stance {
     }
 };
 
-bool prepare(const BodyModel& model, const Style& style, Pose& pose, Stance& stance) noexcept {
+bool prepare(const BodyModel& model, const Style& style, double inset,
+             Pose& pose, Stance& stance) noexcept {
     const Vec3 shift{0, -pose.joints[0].position.y, -style.reserve * model.size};
     const bool croc = model.species == Species::crocodile;
     const Vec3 pelvis = pose.joints[0].position + shift;
@@ -136,8 +142,9 @@ bool prepare(const BodyModel& model, const Style& style, Pose& pose, Stance& sta
         const double rake = front ? style.frontRake : style.rearRake;
         const double ankle = model.points[i].rest;
         const double track = mount.position.y + (croc ? .15 * model.size * side : 0);
-        const Vec3 pad{mount.position.x + ankle * std::sin(rake), track, 0};
-        pose.joints[i-1].position = {mount.position.x, track, ankle * std::cos(rake)};
+        const double x = mount.position.x + (front ? -inset : inset) * model.size;
+        const Vec3 pad{x + ankle * std::sin(rake), track, 0};
+        pose.joints[i-1].position = {x, track, ankle * std::cos(rake)};
         pose.joints[i].position = pad;
         pose.joints[i+1].position = pad + Vec3{std::cos(.05), 0, std::sin(.05)} * model.points[i+1].rest;
         for (std::size_t j = i - 2; j <= i + 1; ++j) stance.distal[j] = true;
@@ -169,19 +176,31 @@ bool jumpTarget(const Controls& controls, const PhysicsSettings& settings, Pose&
     Pose pose;
     BodyModel model;
     Stance stance;
-    if (!sample(stand, pose) || !compileBody(stand.species, pose, settings.loadScale, model) ||
-        !prepare(model, style, pose, stance)) return false;
-
-    const Path path = trajectory(controls.phase, style.apex * controls.lift * model.size);
     const bool leap = settings.movement == Movement::leap;
+    const auto mass = planning_detail::supportMass(controls.species, controls.design);
+    const double lowArc = mass.blend * std::max(0., 1 - controls.lift);
+    // In a short crocodile turn, bring the heavy pads closer to the
+    // trunk centre (up to 12 cm at unit scale) to reduce yaw excursion.
+    const double inset = leap && controls.species == Species::crocodile ? .24 * lowArc : 0;
+    if (!sample(stand, pose) || !compileBody(stand.species, pose, settings.loadScale, model) ||
+        !prepare(model, style, inset, pose, stance)) return false;
+
+    // The lift range limits this factor to [2/3, 1]. At full blend,
+    // v * drive stays constant above nominal lift, capping crouch depth.
+    const double driveScale = 1 / (1 + mass.blend * std::max(0., controls.lift - 1));
+    const Path path = trajectory(controls.phase, style.apex * controls.lift * model.size, driveScale);
     pose.duration = path.duration;
     // Keep the full turn and ballistic height. With heavy legs, leave
     // fore-aft reserve to brake over two short soles or to keep a four-
     // foot landing in reach even at the largest stride setting (1.2).
     // Report the effective distance to launch planning, preview and export.
-    const auto mass = planning_detail::supportMass(controls.species, controls.design);
     const auto reserve = stance.count == 2 ? mass.stride : 1 / (1 + .2 * mass.blend);
-    pose.travel = leap ? style.travel * controls.stride * model.size * mass.stride * reserve : 0;
+    // Flight time squared scales with lift. Shorter arcs and briefer
+    // drives need less travel to bound the required horizontal force.
+    double stride = controls.stride * mass.stride * reserve * (1 - lowArc) * driveScale;
+    if (leap && jump_detail::compactHuman(model, pose))
+        stride = std::min({stride, controls.lift, 1.});
+    pose.travel = leap ? style.travel * stride * model.size : 0;
     const double angle = leap ? jump_detail::turn : 0;
     const Yaw bodyYaw{angle * path.progress}, padYaw{angle * path.padProgress};
     const Vec3 origin = centre(model, pose);
