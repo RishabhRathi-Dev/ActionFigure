@@ -62,6 +62,15 @@ function Invoke-LiveTrial {
     if ($ui -and -not ($lines -match '^AF_HELP_OK topics=10$')) {
         throw "$Label failed Help navigation or playback isolation. See $log"
     }
+    if ($ui -and -not ($lines -match '^AF_DESIGNER_OK bases=6$')) {
+        throw "Rig designer checks failed in $Label"
+    }
+    if ($ui -and -not ($lines -match '^AF_CUSTOM_BAKES_OK variants=12 frames=1452$')) {
+        throw "$Label failed custom rig playback. See $log"
+    }
+    if ($ui -and -not ($lines -match '^AF_CUSTOM_LIVE_OK variants=12 flights=24$')) {
+        throw "$Label failed custom rig simulation, editing or replay. See $log"
+    }
     if ($ui -and -not ($lines -match '^AF_STAGE_OK binds=36 meshes=2 peak_nodes=\d+$')) {
         throw "$Label failed repeated rig switching. See $log"
     }

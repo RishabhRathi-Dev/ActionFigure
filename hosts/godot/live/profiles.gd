@@ -24,7 +24,8 @@ static func document(species: int, names: PackedStringArray, values: PackedFloat
             "lift": 1, "action": 1, "speed": 1, "acting": prop, "travel": true, "keys": []}
 
 
-static func encode(species: int, names: PackedStringArray, values: PackedFloat64Array, prop := false) -> String:
+static func encode(species: int, names: PackedStringArray, values: PackedFloat64Array,
+                   prop := false, design: Dictionary = {}) -> String:
     if species < 0 or species > 5 or names.size() > 32 or values.size() != names.size() * STRIDE:
         return ""
     for title in names:
@@ -37,7 +38,10 @@ static func encode(species: int, names: PackedStringArray, values: PackedFloat64
         # Match AFBody's joint index domain before the integer conversion.
         if i % STRIDE in [0, 2, 4] and (value < -1 or value >= 80 or floor(value) != value):
             return ""
-    return ExactJson.format_document(document(species, names, values, prop), AFWalkCompiler.new())
+    var project := document(species, names, values, prop)
+    if not design.is_empty():
+        project.design = design
+    return ExactJson.format_document(project, AFWalkCompiler.new())
 
 
 static func numeric(x: Variant) -> bool:
@@ -46,17 +50,19 @@ static func numeric(x: Variant) -> bool:
 
 # Accept a local preset or the muscle array in a Studio take for this rig.
 # Native set_profile checks the full model before any state is replaced.
-static func decode(text: String, species: int) -> Dictionary:
+static func decode(text: String, species: int, design: Dictionary = {}) -> Dictionary:
     # A review wrapper can include numeric data outside the muscle array.
     # Even one-digit numbers require a separator in a valid document.
     var parsed := ExactJson.parse_document(text, MAX_BYTES, MAX_BYTES >> 1)
     if parsed.has("take") and parsed.take is Dictionary:
         parsed = parsed.take
-    return from_document(parsed, species)
+    return from_document(parsed, species, design)
 
 
-static func from_document(parsed: Dictionary, species: int) -> Dictionary:
+static func from_document(parsed: Dictionary, species: int, design: Dictionary = {}) -> Dictionary:
     var empty := {}
+    if parsed.has("design") != (not design.is_empty()) or parsed.get("design", {}) != design:
+        return empty
     if not numeric(parsed.get("species")) or parsed.species != species:
         return empty
     if not numeric(parsed.get("version")) or parsed.version != 1 or not parsed.get("muscles") is Array:
@@ -98,8 +104,8 @@ static func valid_name(title: String) -> bool:
     return true
 
 
-static func read(path: String, species: int) -> Dictionary:
-    return decode(read_text(path, MAX_BYTES), species)
+static func read(path: String, species: int, design: Dictionary = {}) -> Dictionary:
+    return decode(read_text(path, MAX_BYTES), species, design)
 
 
 static func read_text(path: String, limit: int) -> String:
@@ -118,8 +124,9 @@ static func read_text(path: String, limit: int) -> String:
     return text
 
 
-static func write(path: String, species: int, names: PackedStringArray, values: PackedFloat64Array, prop: bool) -> bool:
-    return write_text(path, encode(species, names, values, prop))
+static func write(path: String, species: int, names: PackedStringArray, values: PackedFloat64Array,
+                  prop: bool, design: Dictionary = {}) -> bool:
+    return write_text(path, encode(species, names, values, prop, design))
 
 
 static func write_text(path: String, text: String) -> bool:

@@ -2,8 +2,10 @@
 
 #include <af/balance.hpp>
 #include <af/glb.hpp>
+#include <af/model.hpp>
 #include <af/project.hpp>
 #include <af/jump.hpp>
+#include <af/motion.hpp>
 #include <af/take.hpp>
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/core/class_db.hpp>
@@ -17,13 +19,32 @@
 #include <cstring>
 #include <filesystem>
 #include <limits>
+#include <memory>
 #include <span>
+#include <sstream>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
 using namespace godot;
 static_assert(af::steps == motion::walkIntervals && af::max_keys == motion::maxKeys);
+
+// The portable project supplies the immutable skeleton. The editable recipe
+// supplies the current motion, so both the loaded and unloaded version can
+// use the same design without rewriting a document for every draft change.
+bool readDesign(std::int64_t id, const String& text, af::RigPtr& out) {
+    constexpr std::int64_t maxBytes = 256 * 1024;
+    if (id < 0 || id >= motion::variants || text.is_empty() || text.length() > maxBytes) return false;
+    const auto utf8 = text.utf8();
+    if (utf8.length() <= 0 || utf8.length() > maxBytes) return false;
+    const std::string_view json(utf8.get_data(), static_cast<std::size_t>(utf8.length()));
+    af::Project project;
+    if (!af::decodeProject(json, project) || project.reviewed || !project.controls.design ||
+        project.controls.species != static_cast<af::Species>((id % motion::rigs) / 2)) return false;
+    out = std::move(project.controls.design);
+    return true;
+}
 
 // One owned authoring request. Draft previews and compiled walks use
 // identical input validation, including the selected skeleton's key range.
@@ -32,13 +53,15 @@ struct WalkInput {
     af::PhysicsSettings settings;
     af::Take take;
 
-    bool load(std::int64_t index, const PackedFloat64Array& values) {
+    bool load(std::int64_t index, const PackedFloat64Array& values, const af::RigPtr& design = {}) {
         if (index < 0 || index >= 2 * motion::rigs ||
             values.size() < static_cast<std::int64_t>(motion::walkPrefix) ||
             values.size() > static_cast<std::int64_t>(motion::maxRecipe)) return false;
         const std::span recipe(values.ptr(), static_cast<std::size_t>(values.size()));
-        if (!motion::readRecipe(static_cast<std::size_t>(index), recipe, af::max_joints,
-                                controls, settings)) return false;
+        const auto countLimit = design ? design->bones.size() : af::max_joints;
+        if (!motion::readRecipe(static_cast<std::size_t>(index), recipe, countLimit, controls, settings))
+            return false;
+        controls.design = design;
         std::array<af::Key, af::max_keys> keys{};
         std::size_t count = 0;
         for (auto i = motion::walkPrefix; i < recipe.size(); i += motion::keyWidth) {
@@ -49,10 +72,12 @@ struct WalkInput {
     }
 
     bool draft(std::int64_t index, const PackedFloat64Array& values,
-               std::int64_t step, af::Pose& pose) {
+               std::int64_t step, af::Pose& pose, const String& project) {
         // The editor works on the authored treadmill pose before stance
         // planning. Step zero is also the closing pose of a stride.
-        return step >= 0 && step < af::steps && load(index, values) &&
+        af::RigPtr design;
+        return step >= 0 && step < af::steps && (project.is_empty() || readDesign(index, project, design)) &&
+               load(index, values, design) &&
                take.evaluate(static_cast<double>(step) / af::steps, pose);
     }
 };
@@ -108,13 +133,16 @@ PackedByteArray encode(std::uint32_t id, std::span<const double> recipe, unsigne
                        std::span<const af::Pose> goals, const af::PhysicsSettings& settings) {
     const auto& first = goals.front();
     const auto& launch = settings.launch;
-    const motion::Header header{launch ? motion::airVersion : motion::walkVersion, id,
+    const auto& design = first.design;
+    const auto version = design ? motion::designVersion : launch ? motion::airVersion : motion::walkVersion;
+    const motion::Header header{version, id,
                                 static_cast<std::uint32_t>(goals.size()-1),
                                 static_cast<std::uint32_t>(first.count)};
     const motion::WalkMeta meta{first.duration, first.travel, static_cast<double>(recipe.size()),
                                 static_cast<double>(refinement)};
     const auto size = sizeof(header) + sizeof(meta) + recipe.size_bytes() +
                       (launch ? sizeof(motion::Record) : 0) +
+                      (design ? motion::designBytes(first.count) : 0) +
                       goals.size() * (first.count + 1) * sizeof(motion::Record);
     PackedByteArray bytes;
     if (bytes.resize(static_cast<std::int64_t>(size)) != 0) return {};
@@ -130,6 +158,30 @@ PackedByteArray encode(std::uint32_t id, std::span<const double> recipe, unsigne
         const auto& m = launch->momentum;
         const motion::Record record{m.x, m.y, m.z, launch->time};
         append(record.data(), sizeof(record));
+    }
+    if (design) {
+        motion::RigHeader block;
+        if (design->bones.size() != first.count || design->name.size() > block.name.size()) return {};
+        std::memcpy(block.name.data(), design->name.data(), design->name.size());
+        block.length = static_cast<std::uint32_t>(design->name.size());
+        block.grip = design->grip;
+        block.size = design->size;
+        append(&block, sizeof(block));
+        for (const auto& b : design->bones) {
+            motion::RigBone bone;
+            if (b.name.size() > bone.name.size()) return {};
+            std::memcpy(bone.name.data(), b.name.data(), b.name.size());
+            bone.length = static_cast<std::uint32_t>(b.name.size());
+            bone.parent = b.parent;
+            bone.source = b.source;
+            bone.x = b.offset.x;
+            bone.y = b.offset.y;
+            bone.z = b.offset.z;
+            bone.radius = b.radius;
+            bone.mass = b.mass;
+            bone.scale = b.scale;
+            append(&bone, sizeof(bone));
+        }
     }
     for (const auto& frame : goals) {
         if (frame.count != first.count) return {};
@@ -152,8 +204,15 @@ protected:
         ClassDB::bind_method(D_METHOD("parse_number", "text"), &AFWalkCompiler::parse_number);
         ClassDB::bind_method(D_METHOD("format_number", "value"), &AFWalkCompiler::format_number);
         ClassDB::bind_method(D_METHOD("bake_project", "text", "absolute_path"), &AFWalkCompiler::bake_project);
-        ClassDB::bind_method(D_METHOD("angles", "id", "recipe", "joint", "step"), &AFWalkCompiler::angles);
-        ClassDB::bind_method(D_METHOD("pose_walk", "id", "recipe", "step"), &AFWalkCompiler::pose_walk);
+        ClassDB::bind_method(D_METHOD("preview_design", "text"), &AFWalkCompiler::preview_design);
+        ClassDB::bind_method(D_METHOD("design_template", "species"), &AFWalkCompiler::design_template);
+        ClassDB::bind_method(D_METHOD("source_role", "species", "source"), &AFWalkCompiler::source_role);
+        ClassDB::bind_method(D_METHOD("angles", "id", "recipe", "joint", "step", "project_text"),
+                             &AFWalkCompiler::angles, DEFVAL(String{}));
+        ClassDB::bind_method(D_METHOD("pose_walk", "id", "recipe", "step", "project_text"),
+                             &AFWalkCompiler::pose_walk, DEFVAL(String{}));
+        ClassDB::bind_method(D_METHOD("compile_designed", "id", "recipe", "refinement", "project_text"),
+                             &AFWalkCompiler::compile_designed);
         ClassDB::bind_method(D_METHOD("compile_walk", "id", "recipe", "refinement"),
                              &AFWalkCompiler::compile_walk, DEFVAL(0));
         ClassDB::bind_method(D_METHOD("compile_air", "id", "recipe", "refinement"),
@@ -188,6 +247,53 @@ public:
         return result.ec == std::errc{} ? String::utf8(token) : String{};
     }
 
+    std::int64_t source_role(std::int64_t species, std::int64_t source) const noexcept {
+        if (species < 0 || species >= motion::rigs / 2 || source < 0 || source >= 80) return 0;
+        const auto s = static_cast<af::Species>(species);
+        const auto joint = static_cast<int>(source);
+        return af::refittedSource(s, joint) ? 2 : af::requiredSource(s, joint) ? 1 : 0;
+    }
+
+    String design_template(std::int64_t species) const try {
+        if (species < 0 || species >= motion::rigs / 2) return {};
+        af::Project project;
+        project.controls.species = project.profile.rig.species = static_cast<af::Species>(species);
+        project.physics.assisted = false;
+        project.physics.muscleOnly = true;
+        af::RigDesign design;
+        if (!af::describeRig(project.controls.species, design)) return {};
+        project.controls.design = std::make_shared<const af::RigDesign>(std::move(design));
+        std::ostringstream stream;
+        if (!af::writeProject(stream, project)) return {};
+        const auto text = stream.view();
+        return String::utf8(text.data(), static_cast<std::int64_t>(text.size()));
+    } catch (...) {
+        return {};
+    }
+
+    // Offline solve with custom topology, directly into the baked viewer.
+    // No temporary file is published and no live body state is modified.
+    PackedByteArray preview_design(const String& text) const try {
+        constexpr std::int64_t maxBytes = 256 * 1024;
+        if (text.is_empty() || text.length() > maxBytes) return {};
+        const auto utf8 = text.utf8();
+        if (utf8.length() <= 0 || utf8.length() > maxBytes) return {};
+        const std::string_view json(utf8.get_data(), static_cast<std::size_t>(utf8.length()));
+        af::Project project;
+        af::PhysicsClip clip;
+        std::ostringstream stream(std::ios::binary);
+        if (!af::decodeProject(json, project) || project.reviewed || !project.controls.design ||
+            !af::simulateProject(project, clip) || !af::writeGlb(stream, clip, project.travel)) return {};
+        const auto bytes = stream.view();
+        PackedByteArray result;
+        if (bytes.empty() || bytes.size() > 2 * 1024 * 1024 ||
+            result.resize(static_cast<std::int64_t>(bytes.size())) != 0) return {};
+        std::memcpy(result.ptrw(), bytes.data(), bytes.size());
+        return result;
+    } catch (...) {
+        return {};
+    }
+
     // Bake the portable project using the same clock and atomic file
     // publication as the batch tool. Neither live body is advanced here.
     bool bake_project(const String& text, const String& absolute_path) const try {
@@ -212,10 +318,10 @@ public:
     }
 
     PackedFloat64Array angles(std::int64_t index, const PackedFloat64Array& values,
-                              std::int64_t joint, std::int64_t step) const try {
+                              std::int64_t joint, std::int64_t step, const String& project) const try {
         WalkInput walk;
         af::Pose pose;
-        if (joint < 0 || !walk.draft(index, values, step, pose) ||
+        if (joint < 0 || !walk.draft(index, values, step, pose, project) ||
             static_cast<std::size_t>(joint) >= pose.count) return {};
         const auto a = walk.take.angles(static_cast<int>(joint), static_cast<double>(step) / af::steps);
         return {a.x, a.y, a.z};
@@ -224,14 +330,14 @@ public:
     }
 
     PackedVector3Array pose_walk(std::int64_t index, const PackedFloat64Array& values,
-                                 std::int64_t step) const try {
+                                 std::int64_t step, const String& project) const try {
         WalkInput walk;
         af::Pose pose;
         af::BodyModel model;
         af::PointVectors points{};
         // bodyTargets includes the prop's centre at half its length from
         // the grip, matching the order of AFBody.get_positions().
-        if (!walk.draft(index, values, step, pose) ||
+        if (!walk.draft(index, values, step, pose, project) ||
             !af::compileBody(walk.controls.species, pose, walk.settings.loadScale, model) ||
             !af::bodyTargets(model, pose, points)) return {};
         PackedVector3Array result;
@@ -248,34 +354,50 @@ public:
 
     PackedByteArray compile_walk(std::int64_t index, const PackedFloat64Array& values,
                                  std::int64_t refinement) const try {
-        WalkInput walk;
-        if (refinement < 0 || refinement > motion::maxRefinement || !walk.load(index, values)) return {};
-        const std::span recipe(values.ptr(), static_cast<std::size_t>(values.size()));
-        const auto id = static_cast<std::uint32_t>(index);
-        const auto level = static_cast<unsigned>(refinement);
-        std::vector<af::Pose> goals;
-        if (!planWalk(walk, recipe[0], level, goals)) return {};
-        return encode(id, recipe, level, goals, walk.settings);
+        if (index < 0 || index >= 2 * motion::rigs) return {};
+        return compile(index, values, refinement, {});
     } catch (...) {
         return {};
     }
 
     PackedByteArray compile_air(std::int64_t index, const PackedFloat64Array& values,
                                 std::int64_t refinement) const try {
-        if (index < 2 * motion::rigs || index >= motion::variants ||
-            refinement < 0 || refinement > motion::maxRefinement ||
-            values.size() != static_cast<std::int64_t>(motion::walkPrefix)) return {};
-        const std::span recipe(values.ptr(), motion::walkPrefix);
-        const auto id = static_cast<std::uint32_t>(index);
-        const auto level = static_cast<unsigned>(refinement);
-        af::Controls input;
-        af::PhysicsSettings settings;
-        std::vector<af::Pose> goals;
-        if (!motion::readRecipe(id, recipe, af::max_joints, input, settings) ||
-            !planAir(input, settings, level, goals) || !settings.launch) return {};
-        return encode(id, recipe, level, goals, settings);
+        if (index < 2 * motion::rigs || index >= motion::variants) return {};
+        return compile(index, values, refinement, {});
     } catch (...) {
         return {};
+    }
+
+    PackedByteArray compile_designed(std::int64_t index, const PackedFloat64Array& values,
+                                     std::int64_t refinement, const String& project) const try {
+        af::RigPtr design;
+        if (!readDesign(index, project, design)) return {};
+        return compile(index, values, refinement, design);
+    } catch (...) {
+        return {};
+    }
+
+private:
+    static PackedByteArray compile(std::int64_t index, const PackedFloat64Array& values,
+                                   std::int64_t refinement, const af::RigPtr& design) {
+        if (refinement < 0 || refinement > motion::maxRefinement ||
+            values.size() < static_cast<std::int64_t>(motion::walkPrefix) ||
+            values.size() > static_cast<std::int64_t>(motion::maxRecipe)) return {};
+        const std::span recipe(values.ptr(), static_cast<std::size_t>(values.size()));
+        const auto id = static_cast<std::uint32_t>(index);
+        const auto level = static_cast<unsigned>(refinement);
+        std::vector<af::Pose> goals;
+        if (motion::movement(id) == af::Movement::walk) {
+            WalkInput walk;
+            if (!walk.load(index, values, design) || !planWalk(walk, recipe[0], level, goals)) return {};
+            return encode(id, recipe, level, goals, walk.settings);
+        }
+        af::Controls input;
+        af::PhysicsSettings settings;
+        if (!motion::readRecipe(id, recipe, af::max_joints, input, settings)) return {};
+        input.design = design;
+        if (!planAir(input, settings, level, goals) || !settings.launch) return {};
+        return encode(id, recipe, level, goals, settings);
     }
 };
 

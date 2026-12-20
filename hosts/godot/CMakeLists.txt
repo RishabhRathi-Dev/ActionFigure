@@ -57,7 +57,7 @@ if(AF_BUILD_AUTHORING AND AF_BUILD_RUNTIME)
         PREFIX "")
     set(scene_files project.godot body.gdextension compiler.gdextension live.gd live.tscn export_presets.cfg
                     walks.gd walk_checks.gd walk_editor.gd walk_editor_checks.gd air_checks.gd
-                    anatomy.gd checks.gd kit.gd help_panel.gd help_checks.gd
+                    anatomy.gd checks.gd kit.gd help_panel.gd help_checks.gd rig_designer.gd
                     exact_json.gd profiles.gd projects.gd project_checks.gd
                     baked_clip.gd baked_view.gd baked_checks.gd release_check.gd studio.gd stage.gd takes.gd
                     body_batch.gd ensemble.gd correction.gd elastic.gd locomotion.gd drive_panel.gd trace.gd)

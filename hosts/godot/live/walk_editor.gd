@@ -14,6 +14,7 @@ const FIELDS := ["Speed", "Stride", "Foot lift", "Prop action", "Gravity", "Floo
 const UNITS := ["×", "×", "×", "×", "m/s²", "", "×", "×"]
 
 var compiler := AFWalkCompiler.new()
+var project_text := ""
 var id := 0
 var recipe := PackedFloat64Array()
 var draft := PackedFloat64Array()
@@ -117,7 +118,8 @@ func finish() -> void:
     closed.emit()
 
 
-func bind(body: AFBody, tick: int, keep_joint := false) -> void:
+func bind(body: AFBody, tick: int, keep_joint := false, design_text := "") -> void:
+    project_text = design_text
     var was_flight := flight
     id = body.get_motion_id()
     flight = id >= 24
@@ -141,7 +143,7 @@ func bind(body: AFBody, tick: int, keep_joint := false) -> void:
     for title in labels:
         joint.add_item(title)
     if not keep_joint or channel >= labels.size():
-        channel = maxi(0, labels.find("Head"))
+        channel = maxi(0, body.get_roles().find("Head"))
         if recipe.size() > HEADER:
             channel = int(recipe[HEADER])
     step = local_step(tick, body.get_action_steps())
@@ -201,7 +203,7 @@ func restore() -> void:
     var index := key_offset()
     selected_key.select(0 if index < 0 else 1 + (index - HEADER) / WIDTH)
     if not flight:
-        angles = compiler.angles(id, recipe, channel, step)
+        angles = compiler.angles(id, recipe, channel, step, project_text)
         if angles.size() != 3:
             rejected()
             return
@@ -268,7 +270,7 @@ func change_angle(value: float, axis: int) -> void:
         draft[offset + i + 2] = angles[i]
     changed = draft != recipe
     update_buttons()
-    previewed.emit(compiler.pose_walk(id, draft, step) if changed else PackedVector3Array())
+    previewed.emit(compiler.pose_walk(id, draft, step, project_text) if changed else PackedVector3Array())
 
 
 func change_setting(value: float, index: int) -> void:

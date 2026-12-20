@@ -55,6 +55,7 @@ var editor := ConfirmationDialog.new()
 var estimate_button: Button
 var estimator := preload("res://anatomy.gd").new()
 var anatomy_prompt := ConfirmationDialog.new()
+var designer := preload("res://rig_designer.gd").new()
 var name_input := LineEdit.new()
 var parameter_inputs := {}
 var values := PackedFloat64Array()
@@ -100,6 +101,10 @@ var live_values: Array[Label] = []
 var dialog := FileDialog.new()
 var document := Document.PROFILE
 # Studio's root-motion export preference does not change the live camera.
+# Reserve a private range for the open design and its two flight settings.
+# A template can have the same species but completely different joint IDs.
+const CUSTOM_SLOT := -18
+var design_text := ""
 var project_travel := {}
 var walk_recipes := {}
 var walk_kicks := {}
@@ -108,7 +113,7 @@ var walk_editor := preload("res://walk_editor.gd").new()
 var walk_button: Button
 var pose_preview := PackedVector3Array()
 var project_menu := MenuButton.new()
-enum ProjectItem { OPEN, SAVE, TRAVEL, BAKED, EXPORT }
+enum ProjectItem { OPEN, SAVE, TRAVEL, BAKED, EXPORT, CREATE, EDIT }
 const BakedView = preload("res://baked_view.gd")
 var baked_view: BakedView
 var guide := HelpPanel.new()
@@ -169,6 +174,9 @@ func draw_shell() -> void:
     popup.add_check_item("Export root motion", ProjectItem.TRAVEL)
     popup.add_item("Open baked GLB…", ProjectItem.BAKED)
     popup.add_item("Export baked GLB…", ProjectItem.EXPORT)
+    popup.add_item("Create rig…", ProjectItem.CREATE)
+    popup.add_item("Edit rig…", ProjectItem.EDIT)
+    popup.set_item_disabled(ProjectItem.EDIT, true)
     popup.set_item_tooltip(ProjectItem.EXPORT, "Solve the portable project at 120 sample intervals per stride. Live impulses and releases require Save take.")
     popup.set_item_tooltip(ProjectItem.TRAVEL, "Use forward travel in project and GLB exports. The live camera follows the rig.")
     popup.id_pressed.connect(project_action)
@@ -186,6 +194,7 @@ func draw_shell() -> void:
     reference_view.gui_input.connect(operate_camera)
     trial_view.gui_input.connect(operate_camera)
     rig_title = label("", 258, 88, 280, 18)
+    rig_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
     motion_menu = choice(546, 85, 200, change_motion)
     for title in ["Walk", "Jump", "Turning leap"]:
         motion_menu.add_item(title)
@@ -236,6 +245,7 @@ func draw_shell() -> void:
     anatomy_prompt.get_ok_button().text = "Replace routes"
     anatomy_prompt.confirmed.connect(load_anatomy)
     add_child(anatomy_prompt)
+    add_child(designer)
     walk_editor.hide()
     place(walk_editor, 1098, 72, 342, 828)
     walk_editor.submitted.connect(apply_walk)
@@ -356,8 +366,16 @@ func fatal(reason: String) -> void:
         get_tree().quit(1)
 
 
+func rig_slot() -> int:
+    return (variant >> 1) if design_text.is_empty() else CUSTOM_SLOT
+
+
+func rig_name() -> String:
+    return RIGS[variant >> 1] if design_text.is_empty() else test.get_design_name()
+
+
 func pick(id: int) -> void:
-    select_rig(2 * id + variant % 2)
+    select_rig(2 * id + variant % 2, {}, drive, false, true)
 
 
 func toggle_prop() -> void:
@@ -444,8 +462,18 @@ func set_timeline(span: int) -> void:
     slider_time.set_block_signals(false)
 
 
-func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive, resize_walk := false) -> bool:
+func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive,
+                resize_walk := false, use_template := false) -> bool:
     var index := id >> 1
+    var next_design: String = record.get("design_text", "")
+    if not use_template and (record.is_empty() or resize_walk) and (variant >> 1) == index:
+        next_design = design_text
+    var slot := index if next_design.is_empty() else CUSTOM_SLOT
+    # A project also stores motion settings, keys and presentation flags.
+    # Only a change in rig identity invalidates other actions in its slot.
+    var changing_design := next_design != design_text
+    if changing_design and not next_design.is_empty() and not design_text.is_empty() and (variant >> 1) == index:
+        changing_design = Projects.design_from(next_design) != Projects.design_from(design_text)
     var group: int = ASSISTED_GROUPS[movement] if mode == Drive.GUIDED else UNASSISTED_GROUPS[movement]
     if not record.is_empty():
         if record.id % 12 != id:
@@ -455,10 +483,10 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive, resize_wa
     var jumping := group >= 2
     var guided := mode == Drive.GUIDED
     var muscles := mode == Drive.MUSCLES
-    var scale_factor: float = record.get("capacity", capacity) if muscles else 1.0
+    var scale_factor: float = record.get("capacity", 1.0 if changing_design else capacity) if muscles else 1.0
     var clip := id + RIGS.size() * 2 * group
-    var span: int = record.get("cycles", cycles if muscles and not jumping else 1)
-    var same_rig := test != null and variant >> 1 == index and drive == Drive.MUSCLES and muscles
+    var span: int = record.get("cycles", cycles if muscles and not jumping and not changing_design else 1)
+    var same_rig := test != null and not changing_design and (variant >> 1) == index and drive == Drive.MUSCLES and muscles
     var inherit := same_rig and record.is_empty()
     var condition: PackedFloat64Array = record.get("condition", PackedFloat64Array(Takes.DEFAULT_CONDITION))
     if inherit:
@@ -467,20 +495,22 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive, resize_wa
     var kick: float = record.get("kick", 0.0)
     if record.is_empty():
         if jumping:
-            var air: Dictionary = air_settings.get(index + movement * RIGS.size(), {})
+            var air: Dictionary = air_settings.get(slot + movement * RIGS.size(), {})
             recipe = air.get("recipe", PackedFloat64Array())
             kick = air.get("kick", 0.0)
         else:
-            recipe = walk_recipes.get(index, PackedFloat64Array())
-            kick = walk_kicks.get(index, 0.0)
-    var previous: Dictionary = profiles.get(index, {})
+            recipe = walk_recipes.get(slot, PackedFloat64Array())
+            kick = walk_kicks.get(slot, 0.0)
+    if not next_design.is_empty() and recipe.is_empty():
+        recipe = PackedFloat64Array(Projects.DEFAULT_WALK)
+    var previous: Dictionary = profiles.get(slot, {})
     var profile: Variant = record.get("values", previous.get("values"))
     # A scheduled kick has no absolute tick to preserve. If no manual
     # impulses are recorded, allow the new run to select a stable grid.
     var resample: bool = resize_walk and kick != 0 and record.impulses.is_empty()
     var level: int = -1 if resample else record.get("refinement", -1)
     var pair := Walks.prepare(clip, recipe, level, muscles,
-                             scale_factor, span, condition, profile, inherit, kick)
+                             scale_factor, span, condition, profile, inherit, kick, next_design)
     if pair.is_empty():
         notice("Motion unavailable. Previous take retained.", true)
         return false
@@ -524,9 +554,18 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive, resize_wa
             return true
         movement = (Movement.WALK if not jumping else (Movement.JUMP if group % 2 == 0 else Movement.LEAP))
         motion_menu.select(movement)
-        profiles[index] = {"values": record["values"].duplicate(), "names": record.names.duplicate()}
-        project_travel[index] = record.get("travel", true)
-    remember_settings(index, recipe, kick)
+        # Reopening a recording of the current design replaces just that
+        # action. A different design cannot inherit any cached joint IDs.
+        if slot == CUSTOM_SLOT and changing_design:
+            walk_recipes.erase(slot)
+            walk_kicks.erase(slot)
+            for flight in [Movement.JUMP, Movement.LEAP]:
+                air_settings.erase(slot + flight * RIGS.size())
+        profiles[slot] = {"values": record["values"].duplicate(), "names": record.names.duplicate()}
+        project_travel[slot] = record.get("travel", true)
+    design_text = next_design
+    project_menu.get_popup().set_item_disabled(ProjectItem.EDIT, design_text.is_empty())
+    remember_settings(slot, recipe, kick)
     if not record.is_empty():
         playing = false
         play.text = "Replay" if record.tick == b.get_steps() else "Play"
@@ -542,7 +581,7 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive, resize_wa
     remaining = 0.0
     initial_height = start_height
     variant = id
-    project_menu.get_popup().set_item_checked(ProjectItem.TRAVEL, project_travel.get(index, true))
+    project_menu.get_popup().set_item_checked(ProjectItem.TRAVEL, project_travel.get(slot, true))
     bind_monitor(same_rig and record.is_empty())
     if muscles and not record.is_empty() and test.get_condition() != PackedFloat64Array(Takes.DEFAULT_CONDITION):
         show_monitor(true)
@@ -564,7 +603,7 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive, resize_wa
     update_drop()
     var labels := test.get_labels()
     presets = pair.presets
-    names = profiles[index].names if profiles.has(index) else presets.duplicate()
+    names = profiles[slot].names if profiles.has(slot) else presets.duplicate()
     update_names()
     for i in range(3):
         anchors[i].clear()
@@ -580,11 +619,12 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive, resize_wa
                 break
     choose_muscle(selected)
     for i in range(rig_cards.size()):
-        accent(rig_cards[i], i == index)
+        accent(rig_cards[i], i == index and design_text.is_empty())
     var prop: String = PROPS[index].get_slice(" ", 0) if jumping else PROPS[index]
     prop_button.text = ("✓   " if acting else "+   ") + prop
     accent(prop_button, acting)
-    rig_title.text = RIGS[index] + ("   /   " + prop if acting else "")
+    rig_title.text = rig_name() + ("   /   " + prop if acting else "")
+    rig_title.tooltip_text = rig_title.text if design_text.is_empty() else "Custom rig · " + rig_title.text
     var binding := baseline if baseline else (test if released.is_empty() else test.fork_start(capacity))
     trial_view.bind_rig(binding, index, acting)
     reference_view.bind_rig(binding, index, acting)
@@ -620,7 +660,7 @@ func sync_walk_editor(keep_joint := false) -> void:
     if keys:
         walk_button.text = "Edit walk   ·   %d keys" % keys
     if walk_editor.visible:
-        walk_editor.bind(test, current, keep_joint)
+        walk_editor.bind(test, current, keep_joint, design_text)
     dirty = true
 
 
@@ -674,12 +714,12 @@ func apply_walk(input: PackedFloat64Array, key: int, kick: float) -> void:
         return walk_editor.rejected()
     if key >= 0 and movement != Movement.WALK:
         return walk_editor.rejected()
-    var plain := kick == 0 and input == PackedFloat64Array(Projects.DEFAULT_WALK)
+    var plain := design_text.is_empty() and kick == 0 and input == PackedFloat64Array(Projects.DEFAULT_WALK)
     var recipe := PackedFloat64Array() if plain else input
     var muscles := drive == Drive.MUSCLES
     var condition := test.get_condition() if muscles else PackedFloat64Array(Takes.DEFAULT_CONDITION)
     var pair := Walks.prepare(test.get_motion_id(), recipe, -1, muscles,
-                              capacity, cycles, condition, values, false, kick)
+                              capacity, cycles, condition, values, false, kick, design_text)
     if pair.is_empty():
         return walk_editor.rejected()
     var a: AFBody = pair.reference
@@ -717,7 +757,7 @@ func apply_walk(input: PackedFloat64Array, key: int, kick: float) -> void:
     baseline = a
     test = b
     released = packet
-    remember_settings(variant >> 1, recipe, kick)
+    remember_settings(rig_slot(), recipe, kick)
     defaults = pair.defaults
     values = b.get_profile()
     impulses = events
@@ -823,7 +863,7 @@ func commit_profile(profile: PackedFloat64Array, titles: PackedStringArray = nam
 func publish_profile(titles: PackedStringArray) -> void:
     values = test.get_profile()
     names = titles.duplicate()
-    profiles[variant >> 1] = {"values": values.duplicate(), "names": names.duplicate()}
+    profiles[rig_slot()] = {"values": values.duplicate(), "names": names.duplicate()}
     if routes.item_count != names.size() or names.is_empty() or routes.disabled:
         update_names()
     else:
@@ -875,7 +915,7 @@ func reset_profile() -> void:
     impulses.clear()
     bind_monitor(true)
     publish_profile(presets)
-    profiles.erase(variant >> 1)
+    profiles.erase(rig_slot())
 
 
 func add_route() -> void:
@@ -883,6 +923,9 @@ func add_route() -> void:
         return
     var row := STRIDE * selected
     var extra := defaults.slice(0, STRIDE) if names.is_empty() else values.slice(row, row + STRIDE)
+    if extra.size() != STRIDE:
+        notice("Load a matching muscle profile to start this rig.", true)
+        return
     extra[7] = 0
     var titles := names.duplicate()
     titles.append("Custom %d" % (names.size() + 1))
@@ -908,7 +951,7 @@ func confirm_anatomy() -> void:
     anatomy_prompt.dialog_text = ("Replace the current routes with %d estimated groups for %s?\n" +
         "The left knee starts with a 1%% pull at 18–55%% of the motion.\n" +
         "These example capacities apply to custom muscles. The balance drive stays unchanged.") % [
-        profile.names.size(), RIGS[variant >> 1]]
+        profile.names.size(), rig_name()]
     anatomy_prompt.popup_centered()
 
 
@@ -1022,6 +1065,20 @@ func save_trace(path: String) -> void:
 
 func project_action(item: int) -> void:
     match item:
+        ProjectItem.CREATE, ProjectItem.EDIT:
+            if baked_view or designer.visible:
+                return
+            var draft := ""
+            if item == ProjectItem.EDIT:
+                if design_text.is_empty() or not portable_ready():
+                    return
+                draft = Projects.encode(test, names, impulses, drop_at_apex, project_travel.get(rig_slot(), true), design_text)
+                if draft.is_empty():
+                    notice("Finish editing the take before changing this rig.", true)
+                    return
+            playing = false
+            play.text = "Play"
+            designer.present(variant >> 1, draft)
         ProjectItem.BAKED:
             open_file(false, Document.BAKED)
         ProjectItem.EXPORT:
@@ -1029,7 +1086,7 @@ func project_action(item: int) -> void:
         ProjectItem.OPEN, ProjectItem.SAVE:
             open_file(item == ProjectItem.SAVE, Document.PROJECT)
         ProjectItem.TRAVEL:
-            var index := variant >> 1
+            var index := rig_slot()
             project_travel[index] = not project_travel.get(index, true)
             project_menu.get_popup().set_item_checked(item, project_travel[index])
             notice("Project and GLB exports will use " + ("forward travel." if project_travel[index] else "in-place motion."))
@@ -1064,7 +1121,11 @@ func import_project(data: Dictionary) -> bool:
     if data.has("error"):
         notice(data.error, true)
         return false
-    if data.is_empty() or not select_rig(data.id % 12, data):
+    if baked_view:
+        return false
+    if not data.has("id") or not select_rig(data.id % 12, data):
+        if data.has("design_text"):
+            return preview_design(data.design_text)
         notice("Project rejected. Check muscle attachments and the drive condition.", true)
         return false
     var recipe := test.get_motion_recipe()
@@ -1075,6 +1136,15 @@ func import_project(data: Dictionary) -> bool:
     else:
         notice("Live walk   ·   %d keys   ·   %.3f× speed   ·   Space to play" % [int((recipe.size() - 8) / 5), recipe[0]])
     return true
+
+
+func preview_design(text: String) -> bool:
+    var clip := BakedView.Clip.new()
+    if baked_view or not clip.decode(AFWalkCompiler.new().preview_design(text)) or not clip.custom:
+        notice("Custom rig rejected. Check its bones, muscles and motion in Studio.", true)
+        return false
+    clip.title = "Live unavailable · Baked preview · " + clip.title
+    return show_bake(clip)
 
 
 func portable_ready() -> bool:
@@ -1096,7 +1166,7 @@ func export_bake(path: String) -> bool:
     if not path.is_absolute_path() or not path.to_lower().ends_with(".glb"):
         notice("Choose a file with the .glb extension.", true)
         return false
-    var text := Projects.encode(test, names, impulses, drop_at_apex, project_travel.get(variant >> 1, true))
+    var text := Projects.encode(test, names, impulses, drop_at_apex, project_travel.get(rig_slot(), true), design_text)
     var ok := not text.is_empty() and AFWalkCompiler.new().bake_project(text, ProjectSettings.globalize_path(path))
     if ok:
         notice("Project baked to GLB. Choose Open baked GLB to view it.")
@@ -1111,7 +1181,7 @@ func save_project(path: String) -> bool:
     if not path.to_lower().ends_with(".af.json"):
         notice("Save the project with the .af.json extension.", true)
         return false
-    var text := Projects.encode(test, names, impulses, drop_at_apex, project_travel.get(variant >> 1, true))
+    var text := Projects.encode(test, names, impulses, drop_at_apex, project_travel.get(rig_slot(), true), design_text)
     var ok := Profiles.write_text(path, text)
     notice("Saved Studio project." if ok else "Could not save this project. Try Save take.", not ok)
     return ok
@@ -1121,6 +1191,10 @@ func open_bake(path: String) -> bool:
     var clip := BakedView.Clip.new()
     if baked_view or not clip.read(path):
         return false
+    return show_bake(clip)
+
+
+func show_bake(clip: BakedView.Clip) -> bool:
     playing = false
     play.text = "Play"
     project_menu.set_disable_shortcuts(true)
@@ -1140,6 +1214,11 @@ func close_bake() -> void:
     project_menu.set_disable_shortcuts(false)
 
 
+func encode_take() -> String:
+    return Takes.encode(test.get_motion_id(), current, test, names, impulses, drop_at_apex,
+                        design_text, project_travel.get(rig_slot(), true))
+
+
 func file_chosen(path: String) -> void:
     var kind := document
     document = Document.PROFILE
@@ -1157,8 +1236,7 @@ func file_chosen(path: String) -> void:
         return
     if kind == Document.LIVE:
         if dialog.file_mode == FileDialog.FILE_MODE_SAVE_FILE:
-            var text := Takes.encode(test.get_motion_id(), current, test, names, impulses, drop_at_apex)
-            var saved := Takes.write(path, text)
+            var saved := Takes.write(path, encode_take())
             notice("Saved live take." if saved else "Could not save the live take.", not saved)
         else:
             var data := Takes.read(path)
@@ -1166,10 +1244,10 @@ func file_chosen(path: String) -> void:
             notice("Restored live take." if ok else "Incompatible or invalid take. No changes applied.", not ok)
         return
     if dialog.file_mode == FileDialog.FILE_MODE_SAVE_FILE:
-        var ok := Profiles.write(path, variant >> 1, names, values, bool(variant % 2))
+        var ok := Profiles.write(path, variant >> 1, names, values, bool(variant % 2), Projects.design_from(design_text))
         notice("Saved muscle profile." if ok else "Could not save the profile.", not ok)
         return
-    var imported := Profiles.read(path, variant >> 1)
+    var imported := Profiles.read(path, variant >> 1, Projects.design_from(design_text))
     if imported.is_empty():
         notice("Choose a matching rig and a JSON file containing its muscles.", true)
     elif commit_profile(imported["values"], imported.names):
@@ -1271,7 +1349,7 @@ func close_help() -> void:
 
 
 func _input(event: InputEvent) -> void:
-    if not event is InputEventKey:
+    if designer.visible or not event is InputEventKey:
         return
     # Intercept shortcuts before menus, focused spin boxes and playback.
     if guide.visible:
@@ -1284,7 +1362,7 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
-    if guide.visible or dialog.visible or trace_dialog.visible or editor.visible or estimator.visible or anatomy_prompt.visible:
+    if designer.visible or guide.visible or dialog.visible or trace_dialog.visible or editor.visible or estimator.visible or anatomy_prompt.visible:
         return
     if not event is InputEventKey or not event.pressed or event.echo:
         return
@@ -1563,10 +1641,14 @@ func refresh() -> void:
         mode_text.tooltip_text = ""
         mode_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
     mode_text.add_theme_color_override("font_color", AMBER if refinement > 0 else TEAL)
+    if not design_text.is_empty():
+        trial_view.frame_points(pose_preview if preview else actual,
+                                reference if comparison else PackedVector3Array())
     if comparison and baseline:
         reference_view.pose(reference, distance, PackedFloat64Array())
-        if not released.is_empty():
+        if not released.is_empty() or not design_text.is_empty():
             reference_view.camera.size = trial_view.camera.size
+            reference_view.camera.far = trial_view.camera.far
             reference_view.camera.transform = trial_view.camera.transform
     var max_error := 0.0
     # A dropped prop no longer has a matching point in the edited body.
@@ -1585,7 +1667,9 @@ func refresh() -> void:
             var scheduled := "Project kick  ·  %d" % (test.get_steps() / 4)
             info.text = scheduled + ("   /   " + info.text if hit_tick >= 0 else "")
         if cycles > 1:
-            var cycle := ceili(float(maxi(current, 1)) / test.get_action_steps())
+            # A seam is step zero of the next stride. The last sample
+            # remains on the final stride, as in Studio and Physics Lab.
+            var cycle := mini(cycles, 1 + current / test.get_action_steps())
             info.text = "Cycle %d / %d   ·   %s" % [cycle, cycles, info.text]
     elif current > test.get_action_steps():
         var support := "Hold" if test.is_standing() else "Off feet"
@@ -1668,6 +1752,11 @@ func run_ui_checks() -> void:
             references = arg.trim_prefix("--samples-dir=")
     if not preload("res://help_checks.gd").verify(self, bakes):
         return fatal("Help navigation or modal input")
+    if not designer.verify():
+        return fatal("Create and edit rig")
+    if not preload("res://baked_checks.gd").custom_projects(self):
+        return fatal("Custom rig playback")
+    await get_tree().process_frame
     if not bakes.is_empty() and not preload("res://baked_checks.gd").verify(self, bakes, references):
         return fatal("Baked playback")
     await get_tree().process_frame
@@ -2086,6 +2175,15 @@ func check_continuous() -> bool:
         if not commit_profile(edited) or test.get_steps() != 5 * stride:
             return false
         impulses[4 * stride + 1] = Vector3(0, 0, test.get_mass() * 0.005)
+        if id == 0:
+            if not replay(stride - 1):
+                return false
+            refresh()
+            if not info.text.begins_with("Cycle 1 / 5") or not advance():
+                return false
+            refresh()
+            if not info.text.begins_with("Cycle 2 / 5"):
+                return false
         if not replay(test.get_steps()):
             return false
         refresh()

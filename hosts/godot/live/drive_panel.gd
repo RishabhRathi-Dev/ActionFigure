@@ -91,7 +91,7 @@ func bind(body: AFBody, prop: String, keep_joint: bool) -> void:
     if condition[0] > 0:
         selected = int(condition[0]) - 1
     if selected < 0 or selected >= joint.item_count:
-        selected = maxi(0, joints.find("Left ankle") - 1)
+        selected = maxi(0, body.get_roles().find("Left ankle") - 1)
     joint.select(selected)
     var zone := "No local reduction"
     if condition[0] > 0:

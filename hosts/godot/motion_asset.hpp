@@ -8,8 +8,11 @@
 #include <cmath>
 #include <cstring>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <span>
+#include <string>
+#include <utility>
 
 namespace motion {
 static_assert(std::size(bind) == rigs && std::size(plans) == variants);
@@ -18,6 +21,7 @@ class Asset final {
     godot::PackedByteArray bytes_; // copy-on-write owner independent of the caller
     std::size_t id_{};
     af::Pose start_{};
+    std::shared_ptr<const af::Pose> neutral_; // custom designs only, shared with checkpoint branches
     af::PhysicsSettings settings_{};
     unsigned steps_{}, refinement_{};
     std::size_t recipeSize_{};
@@ -32,17 +36,62 @@ class Asset final {
         if (settings_.movement != af::Movement::walk) settings_.launch = plans[id].launch;
     }
 
-    std::size_t frameOffset() const noexcept {
+    std::size_t inputEnd() const noexcept {
         if (!recipeSize_) return sizeof(Header);
         return recipeOffset + recipeSize_ * sizeof(double) +
                (settings_.movement == af::Movement::walk ? 0 : sizeof(Record));
+    }
+
+    std::size_t frameOffset() const noexcept {
+        return inputEnd() + (neutral_ ? designBytes(start_.count) : 0);
+    }
+
+    static bool readLabel(const Label& label, std::uint32_t length, std::string& name) {
+        if (!length || length > label.size() ||
+            !std::all_of(label.begin() + length, label.end(), [](char c) { return c == 0; })) return false;
+        name.assign(label.data(), length);
+        return true;
+    }
+
+    bool readDesign(std::size_t count) {
+        if (!count || count > af::max_joints ||
+            bytes_.size() < static_cast<std::int64_t>(inputEnd() + designBytes(count))) return false;
+        const auto* cursor = bytes_.ptr() + inputEnd();
+        RigHeader header;
+        std::memcpy(&header, cursor, sizeof(header));
+        cursor += sizeof(header);
+        af::RigDesign design;
+        if (!readLabel(header.name, header.length, design.name)) return false;
+        design.grip = header.grip;
+        design.size = header.size;
+        design.bones.reserve(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            RigBone bone;
+            std::memcpy(&bone, cursor, sizeof(bone));
+            cursor += sizeof(bone);
+            auto& b = design.bones.emplace_back();
+            if (bone.reserved || !readLabel(bone.name, bone.length, b.name)) return false;
+            b.parent = bone.parent;
+            b.source = bone.source;
+            b.offset = {bone.x, bone.y, bone.z};
+            b.mass = bone.mass;
+            b.radius = bone.radius;
+            b.scale = bone.scale;
+        }
+        auto rig = std::make_shared<const af::RigDesign>(std::move(design));
+        af::Pose unloaded;
+        const auto slot = id_ % rigs;
+        if (!af::bindDesign(species(), rig, bind[slot - slot % 2], unloaded) ||
+            !af::bindDesign(species(), rig, bind[slot], start_)) return false;
+        neutral_ = std::make_shared<const af::Pose>(std::move(unloaded));
+        return true;
     }
 
     // Lift scales the ballistic height. Duration and time to takeoff
     // therefore scale with its square root, up to floating point rounding.
     bool readLaunch(double lift, double duration) {
         Record launch{};
-        std::memcpy(launch.data(), bytes_.ptr() + frameOffset() - sizeof(launch), sizeof(launch));
+        std::memcpy(launch.data(), bytes_.ptr() + inputEnd() - sizeof(launch), sizeof(launch));
         const auto& base = plans[id_];
         const double scale = std::sqrt(lift);
         constexpr double tolerance = 16 * std::numeric_limits<double>::epsilon();
@@ -52,9 +101,9 @@ class Asset final {
         return af::valid(settings_);
     }
 
-    bool readInputs(std::uint32_t format) {
+    bool readInputs(std::uint32_t format, std::size_t joints) {
         const bool walking = settings_.movement == af::Movement::walk;
-        if ((format == walkVersion) != walking ||
+        if ((format != designVersion && (format == walkVersion) != walking) ||
             bytes_.size() < static_cast<std::int64_t>(recipeOffset)) return false;
         WalkMeta meta{};
         std::memcpy(meta.data(), bytes_.ptr() + sizeof(Header), sizeof(meta));
@@ -64,13 +113,15 @@ class Asset final {
             return false;
         recipeSize_ = static_cast<std::size_t>(count);
         refinement_ = static_cast<unsigned>(refinement);
-        if (bytes_.size() < static_cast<std::int64_t>(frameOffset())) return false;
+        if (bytes_.size() < static_cast<std::int64_t>(inputEnd())) return false;
+        if (format == designVersion && !readDesign(joints)) return false;
         std::array<double, maxRecipe> recipe{};
         std::memcpy(recipe.data(), bytes_.ptr() + recipeOffset, recipeSize_ * sizeof(double));
         af::Controls controls;
+        const double size = start_.design ? start_.design->size : 1;
         if (!readRecipe(id_, std::span(recipe).first(recipeSize_), start_.count, controls, settings_) ||
-            travel != start_.travel * controls.stride) return false;
-        if (walking ? duration != start_.duration / recipe[0] : !readLaunch(controls.lift, duration))
+            travel != plans[id_].travel * controls.stride * size) return false;
+        if (walking ? duration != start_.duration / recipe[0] : !readLaunch(controls.lift * size, duration))
             return false;
         steps_ = sampleSteps(duration, refinement_);
         if (!steps_ || steps_ > maxWalkSteps) return false;
@@ -92,7 +143,7 @@ public:
     }
     // Adjacent entries share a skeleton. Fit the same neutral, unloaded
     // posture even when the selected action starts with a prop in hand.
-    const af::Pose& neutral() const noexcept { return bind[2 * (id_ % rigs / 2)]; }
+    const af::Pose& neutral() const noexcept { return neutral_ ? *neutral_ : bind[2 * (id_ % rigs / 2)]; }
     bool matches(const godot::PackedByteArray& other) const noexcept {
         return bytes_.size() == other.size() &&
                std::memcmp(bytes_.ptr(), other.ptr(), static_cast<std::size_t>(bytes_.size())) == 0;
@@ -128,18 +179,19 @@ public:
         return true;
     }
 
-    static std::optional<Asset> open(std::int64_t index, const godot::PackedByteArray& bytes) {
+    static std::optional<Asset> open(std::int64_t index, const godot::PackedByteArray& bytes) try {
         if (index < 0 || index >= std::ssize(plans) ||
             bytes.size() < static_cast<std::int64_t>(sizeof(Header))) return std::nullopt;
         const auto id = static_cast<std::size_t>(index);
-        const auto& pose = bind[id % rigs];
         Header header{};
         std::memcpy(header.data(), bytes.ptr(), sizeof(header));
-        if (header[1] != id || header[3] != pose.count) return std::nullopt;
+        if (header[1] != id || (header[0] != designVersion && header[3] != bind[id % rigs].count))
+            return std::nullopt;
         Asset candidate(id, bytes);
-        if (header[0] == walkVersion || header[0] == airVersion) {
-            if (!candidate.readInputs(header[0])) return std::nullopt;
+        if (header[0] == walkVersion || header[0] == airVersion || header[0] == designVersion) {
+            if (!candidate.readInputs(header[0], header[3])) return std::nullopt;
         } else if (header[0] != version) return std::nullopt;
+        const auto& pose = candidate.start();
         const auto steps = candidate.steps();
         const auto size = candidate.frameOffset() + (steps + 1) * (pose.count + 1) * sizeof(Record);
         if (!steps || header[2] != steps || bytes.size() != static_cast<std::int64_t>(size))
@@ -158,13 +210,15 @@ public:
             if (t == 0) first = points;
             for (std::size_t i = 0; i < model.count; ++i) {
                 if (t && af::length(points[i] - previous[i]) > 200 * candidate.dt()) return std::nullopt;
-                if (header[0] == walkVersion && t == steps &&
+                if (movement(id) == af::Movement::walk && t == steps &&
                     af::length(points[i] - first[i] - af::Vec3{frame.travel, 0, 0}) > 1e-7)
                     return std::nullopt;
             }
             previous = points;
         }
         return candidate;
+    } catch (...) {
+        return std::nullopt;
     }
 };
 } // namespace motion

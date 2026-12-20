@@ -176,26 +176,31 @@ static func _slow_compare(s, loaded: bool) -> bool:
     return s.cycles == 1
 
 
-static func verify(s, root: String) -> bool:
+static func _compare_walks(s, root: String, custom: bool) -> bool:
     var peak := 0.0
     var frames := 0
     var ticks := 0
+    var samples := 0
     for variant in range(12):
         var name: String = Clip.RIGS[variant >> 1].to_lower() + ("-prop" if variant % 2 else "")
-        var stem := root.path_join("KeyedWalks/" + name)
+        var stem := root.path_join(name)
         var clip := Clip.new()
         var data := Projects.read(stem + ".af.json")
-        if not clip.read(stem + ".glb") or not s.import_project(data) or s.variant != variant:
+        if not clip.read(stem + ".glb") or not s.import_project(data) or s.baked_view or s.variant != variant:
             push_error("Live project load failed for " + name)
             return false
         var body: AFBody = s.test
         var n := body.get_action_steps()
+        if clip.custom != custom or clip.labels != body.get_labels() or clip.times.size() != 121:
+            return false
         if n % 120 or body.get_walk_recipe() != data.recipe or body.get_tick() != 0:
             return false
         if absf(n * body.get_dt() - clip.times[-1]) > 0.000001:
             return false
-        var encoded := Projects.encode(body, s.names, {}, false)
+        var encoded := Projects.encode(body, s.names, {}, false, data.travel, s.design_text)
         if encoded.is_empty() or Projects.decode(encoded).get("recipe") != data.recipe:
+            return false
+        if custom and Projects.design_from(encoded) != Projects.design_from(s.design_text):
             return false
         for t in range(n + 1):
             if t and not s.advance():
@@ -206,17 +211,37 @@ static func verify(s, root: String) -> bool:
             var points := body.get_positions()
             if points.size() != expected.size():
                 return false
+            # In-place GLBs omit planned travel. Keep simulated drift and
+            # restore just the prescribed root displacement for comparison.
+            var offset := Vector3.ZERO if data.travel else Vector3(body.get_travel() * t / n, 0, 0)
             for j in range(points.size()):
-                peak = maxf(peak, points[j].distance_to(expected[j]))
+                peak = maxf(peak, points[j].distance_to(expected[j] + offset))
+            samples += points.size()
             if peak > 0.00001 or body.get_measurements()[2] != 0 or body.get_drive()[7] != 0:
                 push_error("%s tick %d live drift %.9f" % [name, t, peak])
                 return false
             frames += 1
         ticks += n
+        if custom:
+            continue
         for check in [_guards, _record, _switches]:
             if not check.call(s):
                 push_error("%s failed %s" % [name, check.get_method()])
                 return false
+    if custom:
+        print("AF_CUSTOM_COMPARE_OK variants=12 frames=%d ticks=%d points=%d max_error_m=%.9f" % [
+            frames, ticks, samples, peak])
+    else:
+        print("AF_LIVE_KEYS_OK variants=12 frames=%d ticks=%d max_error_m=%.9f" % [frames, ticks, peak])
+    return frames == 1452
+
+
+static func verify(s, root: String) -> bool:
+    var custom := root.path_join("Custom")
+    if DirAccess.dir_exists_absolute(custom) and not _compare_walks(s, custom, true):
+        return false
+    if not _compare_walks(s, root.path_join("KeyedWalks"), false):
+        return false
     for loaded in [false, true]:
         if not _slow_compare(s, loaded):
             push_error("Slow crocodile comparison failed, loaded=%s" % loaded)
@@ -226,7 +251,4 @@ static func verify(s, root: String) -> bool:
     s.walk_recipes.clear()
     s.walk_kicks.clear()
     s.project_travel.clear()
-    if not s.select_rig(1, {}, s.Drive.MUSCLES):
-        return false
-    print("AF_LIVE_KEYS_OK variants=12 frames=%d ticks=%d max_error_m=%.9f" % [frames, ticks, peak])
-    return frames == 1452
+    return s.select_rig(1, {}, s.Drive.MUSCLES)

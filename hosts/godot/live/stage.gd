@@ -1,5 +1,7 @@
 extends SubViewportContainer
 
+const BakedClip = preload("res://baked_clip.gd")
+
 # Draw the actual simulated points. The camera follows the planned forward
 # travel, so drift relative to the ground and the reference remains visible.
 const HEIGHT := [2.1, 2.8, 1.35, 1.75, 5.15, 4.1]
@@ -29,6 +31,7 @@ var prop: Array[MeshInstance3D] = []
 var species := 0
 var show_load := false
 var released: MeshInstance3D
+var size_scale := 1.0
 var height_m := 2.1
 var width_m := 1.6
 var focus := Vector3.ZERO
@@ -104,6 +107,48 @@ func update_camera() -> void:
     camera.look_at(aim)
 
 
+# Expand the template framing only when an endpoint would be cut off.
+# Use one projected envelope for both simulations so their offsets survive
+# framing. Apply the user's zoom after fitting, allowing deliberate crops.
+func frame_points(points: PackedVector3Array, reference := PackedVector3Array()) -> void:
+    if points.is_empty():
+        return
+    var basis := camera.basis
+    var low := Vector2(INF, INF)
+    var high := -low
+    var retreat := 0.0
+    var depth := 0.0
+    for sample in [points, reference]:
+        for i in range(sample.size()):
+            var p: Vector3 = sample[i]
+            var radius := 0.0
+            if i < radii.size():
+                radius = radii[i] * 1.18
+            elif show_load:
+                p = 2 * p - sample[parents[i]]
+            var local := basis.transposed() * (p - camera.position)
+            var xy := Vector2(local.x, local.y)
+            low = low.min(xy - Vector2.ONE * radius)
+            high = high.max(xy + Vector2.ONE * radius)
+            retreat = maxf(retreat, local.z + radius + 1.0)
+            depth = maxf(depth, -local.z + radius)
+    if show_load and released.visible:
+        var local := basis.transposed() * (released.position - camera.position)
+        var xy := Vector2(local.x, local.y)
+        low = low.min(xy - Vector2.ONE * released.scale.x)
+        high = high.max(xy + Vector2.ONE * released.scale.x)
+        retreat = maxf(retreat, local.z + released.scale.x + 1.0)
+        depth = maxf(depth, -local.z + released.scale.x)
+    var aspect := maxf(0.1, size.x / maxf(1, size.y))
+    var span := high - low
+    var height := maxf(camera.size * zoom, 1.14 * maxf(span.x / aspect, span.y))
+    var margin := Vector2(aspect, 1) * (height * 0.45)
+    var shift := (low + margin).min(Vector2.ZERO) + (high - margin).max(Vector2.ZERO)
+    camera.position += basis.x * shift.x + basis.y * shift.y + basis.z * retreat
+    camera.far = maxf(4000.0, depth + retreat + 1.0)
+    camera.size = height / zoom
+
+
 func shape(color: Color, ball := false, overlay := false) -> MeshInstance3D:
     var item: MeshInstance3D
     if shape_count == rig.get_child_count():
@@ -129,6 +174,18 @@ func bind_rig(body: AFBody, index: int, load_prop: bool) -> void:
     parents = body.get_parents()
     radii = body.get_radii()
     labels = body.get_labels()
+    build_layout(index, load_prop, body.get_roles(), body.get_design_size())
+
+
+func bind_bake(clip: BakedClip) -> void:
+    parents = clip.parents
+    radii = clip.radii
+    labels = clip.labels
+    build_layout(clip.species, clip.loaded, clip.roles, clip.size_scale)
+
+
+func build_layout(index: int, load_prop: bool, roles: PackedStringArray, scale_factor: float) -> void:
+    size_scale = scale_factor
     species = index
     show_load = load_prop
     released = null
@@ -141,15 +198,15 @@ func bind_rig(body: AFBody, index: int, load_prop: bool) -> void:
     prop.clear()
     for i in range(labels.size()):
         var color := LILAC
-        if labels[i].begins_with("Left"):
+        if roles[i].begins_with("Left"):
             color = TEAL
-        elif labels[i].begins_with("Right"):
+        elif roles[i].begins_with("Right"):
             color = PEACH
         var node := shape(color, true)
-        node.scale = Vector3.ONE * radii[i] * (1.18 if labels[i] == "Head" else 0.82)
+        node.scale = Vector3.ONE * radii[i] * (1.18 if roles[i] == "Head" else 0.82)
         nodes.append(node)
         links.append(shape(Color("d7ddf1")))
-        if labels[i].ends_with("foot") or labels[i].ends_with("paw"):
+        if roles[i].ends_with("foot") or roles[i].ends_with("paw"):
             var pad := shape(color, true)
             pad.scale = Vector3(2.3, 0.12, 1.6) * radii[i]
             pads[i] = pad
@@ -177,6 +234,8 @@ func bind_rig(body: AFBody, index: int, load_prop: bool) -> void:
             5:
                 prop = [shape(Color("bc8055")), shape(Color("83d889"), true)]
 
+    height_m *= size_scale
+    width_m *= size_scale
     for i in range(shape_count, rig.get_child_count()):
         (rig.get_child(i) as MeshInstance3D).visible = false
 
@@ -232,7 +291,7 @@ func draw_release(packet: PackedFloat64Array, elapsed: float) -> void:
 
 func pose(points: PackedVector3Array, distance: float, route: PackedFloat64Array,
           packet := PackedFloat64Array(), elapsed := 0.0) -> void:
-    focus = Vector3(distance + MID_X[species], height_m * 0.46, 0)
+    focus = Vector3(distance + MID_X[species] * size_scale, height_m * 0.46, 0)
     for i in range(nodes.size()):
         nodes[i].position = points[i]
         if i > 0:

@@ -12,6 +12,11 @@ const MAX_FRAMES := 601
 var rig: AFBody
 var species := -1
 var loaded := false
+var custom := false
+var size_scale := 1.0
+var radii := PackedFloat64Array()
+var labels := PackedStringArray()
+var roles := PackedStringArray()
 var parents := PackedInt32Array()
 var times := PackedFloat32Array()
 var offsets: Array[PackedVector3Array] = []
@@ -56,8 +61,65 @@ static func _array(doc: Dictionary, binary: PackedByteArray, index: int, width: 
     return values
 
 
-func _bind(nodes: Array, name: String) -> bool:
-    species = RIGS.find(name.get_slice(" · ", 0))
+# A GLB supplies only the rendering information for a custom skeleton.
+# Retain driver roles separately from the artist's freely renamed labels.
+func _custom_binding(meta: Dictionary) -> bool:
+    var basis := rig.get_labels()
+    var original := rig.get_parents()
+    var count := labels.size()
+    if count > 80 or not Projects._index(meta.get("grip"), 0, count - 1):
+        return false
+    if not Profiles.numeric(meta.get("size")) or meta["size"] < 0.5 or meta["size"] > 2:
+        return false
+    size_scale = meta["size"]
+    for key in ["radii", "sources"]:
+        if not meta.get(key) is Array or meta[key].size() != count:
+            return false
+    var required := {0: true, 1: true, 2: true}
+    var refitted := {}
+    for i in range(basis.size()):
+        if basis[i].ends_with("foot") or basis[i].ends_with("paw"):
+            for j in range(i - 3, i + 2):
+                required[j] = true
+                if j != i - 3:
+                    refitted[j] = true
+    var mapped := {}
+    var minimum := 0
+    for i in range(count):
+        if not Projects._index(meta.sources[i], -1, basis.size() - 1):
+            return false
+        if not Profiles.numeric(meta.radii[i]) or meta.radii[i] < 0.001 or meta.radii[i] > 2:
+            return false
+        var source := int(meta.sources[i])
+        if source == -1:
+            if i == 0 or refitted.has(int(meta.sources[parents[i]])):
+                return false
+            minimum = basis.size()
+            roles.append("")
+        else:
+            if source < minimum or parents[i] != mapped.get(original[source], -1 if source == 0 else -2):
+                return false
+            required.erase(source)
+            mapped[source] = i
+            minimum = source + 1
+            roles.append(basis[source])
+        radii.append(meta.radii[i] * size_scale)
+    var grip := int(meta.grip)
+    return required.is_empty() and not refitted.has(int(meta.sources[grip])) and (not loaded or parents[-1] == grip)
+
+
+func _bind(nodes: Array, name: String, asset: Dictionary) -> bool:
+    var extra: Variant = asset.get("extras", {})
+    if not extra is Dictionary:
+        return false
+    custom = extra.has("actionFigureRig")
+    var meta: Variant = extra.get("actionFigureRig", {})
+    if custom:
+        if not meta is Dictionary or not Projects._index(meta.get("species"), 0, RIGS.size() - 1):
+            return false
+        species = int(meta.species)
+    else:
+        species = RIGS.find(name.get_slice(" · ", 0))
     if species < 0 or not nodes[-1] is Dictionary or not nodes[-1].get("name") is String:
         return false
     loaded = nodes[-1].name == "Prop " + PROPS[species]
@@ -65,26 +127,26 @@ func _bind(nodes: Array, name: String) -> bool:
     rig = AFBody.new()
     if not rig.load_motion(id, FileAccess.get_file_as_bytes("res://%d.afmotion" % id), true):
         return false
-    parents = rig.get_parents()
-    var names := rig.get_labels()
+    var expected := rig.get_parents()
     if loaded:
-        names.append("Prop " + PROPS[species])
-        var extra: Variant = nodes[-1].get("extras")
-        if not extra is Dictionary or not Profiles.numeric(extra.get("length")):
+        var socket: Variant = nodes[-1].get("extras")
+        if not socket is Dictionary or not Profiles.numeric(socket.get("length")):
             return false
-        prop_length = extra.length
+        prop_length = socket.length
         var points := rig.get_positions()
-        var length := 2 * points[-1].distance_to(points[parents[-1]])
+        var length := 2 * points[-1].distance_to(points[expected[-1]])
         if absf(prop_length - length) > 0.00001:
             return false
-    if names.size() != nodes.size() or parents.size() != nodes.size():
-        return false
-    var edges := 0
-    var seen := {}
+    parents.resize(nodes.size())
+    parents.fill(-1)
     for i in range(nodes.size()):
         var node: Variant = nodes[i]
-        if not node is Dictionary or not node.get("name") is String or node.name != names[i]:
+        if not node is Dictionary or not node.get("name") is String or (i > 0 and parents[i] < 0):
             return false
+        if not loaded or i < nodes.size() - 1:
+            if node.name.is_empty() or node.name.to_utf8_buffer().size() > 48 or labels.has(node.name):
+                return false
+            labels.append(node.name)
         for key in ["matrix", "scale", "skin", "mesh", "extensions"]:
             if node.has(key):
                 return false
@@ -92,11 +154,14 @@ func _bind(nodes: Array, name: String) -> bool:
         if not children is Array or children.size() >= nodes.size():
             return false
         for child in children:
-            if not Projects._index(child, i + 1, nodes.size() - 1) or parents[int(child)] != i or seen.has(int(child)):
+            if not Projects._index(child, i + 1, nodes.size() - 1) or parents[int(child)] != -1:
                 return false
-            seen[int(child)] = true
-            edges += 1
-    return edges == nodes.size() - 1
+            parents[int(child)] = i
+    if custom:
+        return _custom_binding(meta)
+    roles = rig.get_labels()
+    radii = rig.get_radii()
+    return labels == roles and parents == expected
 
 
 func _tracks(doc: Dictionary, binary: PackedByteArray) -> bool:
@@ -204,7 +269,7 @@ func decode(bytes: PackedByteArray) -> bool:
     if not doc.animations[0].get("name") is String or doc.animations[0].name.length() > 128:
         return false
     title = doc.animations[0].name
-    return _bind(doc.nodes, title) and _tracks(doc, bytes.slice(split + 8))
+    return _bind(doc.nodes, title, doc.asset) and _tracks(doc, bytes.slice(split + 8))
 
 
 func read(path: String) -> bool:

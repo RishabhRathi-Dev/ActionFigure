@@ -94,6 +94,9 @@ protected:
         ClassDB::bind_method(D_METHOD("set_profile", "values"), &AFBody::set_profile);
         ClassDB::bind_method(D_METHOD("muscle_sample", "index"), &AFBody::muscle_sample);
         ClassDB::bind_method(D_METHOD("get_labels"), &AFBody::get_labels);
+        ClassDB::bind_method(D_METHOD("get_roles"), &AFBody::get_roles);
+        ClassDB::bind_method(D_METHOD("get_design_name"), &AFBody::get_design_name);
+        ClassDB::bind_method(D_METHOD("get_design_size"), &AFBody::get_design_size);
         ClassDB::bind_method(D_METHOD("get_parents"), &AFBody::get_parents);
         ClassDB::bind_method(D_METHOD("get_radii"), &AFBody::get_radii);
         ClassDB::bind_method(D_METHOD("get_travel"), &AFBody::get_travel);
@@ -244,7 +247,9 @@ public:
     PackedStringArray get_muscle_names() const {
         PackedStringArray names;
         for (std::size_t i = 0; i < muscles_.count; ++i) {
-            const auto label = af::muscleName(i);
+            const auto label = motion_ && motion_->start().design
+                ? af::muscleName(muscles_.muscles[i], motion_->neutral(), motion_->species())
+                : af::muscleName(i);
             names.push_back(String::utf8(label.data(), static_cast<std::int64_t>(label.size())));
         }
         return names;
@@ -359,6 +364,25 @@ public:
             result.push_back(String::utf8(name.data(), static_cast<std::int64_t>(name.size())));
         }
         return result;
+    }
+    PackedStringArray get_roles() const {
+        PackedStringArray result;
+        if (!motion_) return result;
+        const auto& pose = motion_->start();
+        for (std::size_t i = 0; i < pose.count; ++i) {
+            const auto role = af::sourceName(motion_->species(), pose, i);
+            result.push_back(role.empty() ? String{} :
+                String::utf8(role.data(), static_cast<std::int64_t>(role.size())));
+        }
+        return result;
+    }
+    String get_design_name() const {
+        if (!motion_ || !motion_->start().design) return {};
+        const auto& name = motion_->start().design->name;
+        return String::utf8(name.data(), static_cast<std::int64_t>(name.size()));
+    }
+    double get_design_size() const {
+        return motion_ && motion_->start().design ? motion_->start().design->size : 1.;
     }
     PackedInt32Array get_parents() const {
         PackedInt32Array result;

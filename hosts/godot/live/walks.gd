@@ -20,14 +20,14 @@ static func trial(body: AFBody, events: Dictionary = {}) -> bool:
 # Preserve the recipe, full-strength defaults, cycle count and duration.
 # Resample only the reference, never a saved tick or scheduled impulse.
 static func alternate_reference(edited: AFBody, recipe: PackedFloat64Array,
-                                muscles: bool, cycles: int) -> AFBody:
+                                muscles: bool, cycles: int, design_text := "") -> AFBody:
     var id := edited.get_motion_id()
     if id >= 24 or recipe.is_empty():
         return null
     for level in range(MAX_REFINEMENT + 1):
         if level == edited.get_refinement():
             continue
-        var bytes := Takes.motion_asset(id, recipe, level)
+        var bytes := Takes.motion_asset(id, recipe, level, design_text)
         var candidate := AFBody.new()
         if bytes.is_empty() or not candidate.load_motion(id, bytes, Takes._assisted(id), muscles):
             continue
@@ -66,7 +66,7 @@ static func advance_reference(body: AFBody, tick: int, steps: int) -> bool:
 static func prepare(id: int, recipe: PackedFloat64Array, refinement: int,
                     muscles: bool, capacity: float, cycles: int,
                     condition: PackedFloat64Array, profile: Variant,
-                    removing_grip: bool, kick := 0.0) -> Dictionary:
+                    removing_grip: bool, kick := 0.0, design_text := "") -> Dictionary:
     var custom := not recipe.is_empty()
     if id < 0 or id >= Takes.VARIANTS:
         return {}
@@ -80,7 +80,7 @@ static func prepare(id: int, recipe: PackedFloat64Array, refinement: int,
     var first := maxi(0, refinement)
     var last := MAX_REFINEMENT if refinement == -1 else refinement
     for level in range(first, last + 1):
-        var bytes := Takes.motion_asset(id, recipe, level)
+        var bytes := Takes.motion_asset(id, recipe, level, design_text)
         if bytes.is_empty():
             return {}
         var a := AFBody.new()
@@ -106,6 +106,6 @@ static func prepare(id: int, recipe: PackedFloat64Array, refinement: int,
         # must not change the accepted trajectory or block its replay.
         var presets := a.get_muscle_names()
         if custom and not trial(a):
-            a = alternate_reference(b, recipe, muscles, cycles)
+            a = alternate_reference(b, recipe, muscles, cycles, design_text)
         return {"reference": a, "edited": b, "defaults": defaults, "presets": presets}
     return {}

@@ -10,6 +10,8 @@ const ExactJson = preload("res://exact_json.gd")
 # It is independent of tick-indexed live impulses in N·s.
 # V7 is for custom jumps and leaps only. It requires a single action and
 # stores its kick (including zero) at one quarter of the pre-hold action.
+# V8 adds a design project for any compiled action, including zero kick.
+# The current export preference may differ from that of the original design.
 # Save inputs only. The simulator reconstructs drive history and limits.
 const Profiles = preload("res://profiles.gd")
 const FORMAT := "ActionFigure.LiveTake"
@@ -20,6 +22,7 @@ const WALK_VERSION := 4
 const RECIPE_VERSION := 5
 const KICK_VERSION := 6
 const AIR_VERSION := 7
+const DESIGN_VERSION := 8
 const RECIPE_HEADER := 8
 const KEY_WIDTH := 5
 const MAX_KEYS := 256
@@ -78,9 +81,13 @@ static func _valid_hex(value: Variant, doubles: int) -> bool:
     return true
 
 
-static func motion_asset(id: int, recipe: PackedFloat64Array, refinement: int) -> PackedByteArray:
+static func motion_asset(id: int, recipe: PackedFloat64Array, refinement: int, design_text := "") -> PackedByteArray:
     if id < 0 or id >= VARIANTS or refinement < 0 or refinement > MAX_REFINEMENT:
         return PackedByteArray()
+    if not design_text.is_empty():
+        if recipe.is_empty() or (id >= 24 and not valid_air_recipe(recipe)):
+            return PackedByteArray()
+        return AFWalkCompiler.new().compile_designed(id, recipe, refinement, design_text)
     if recipe.is_empty():
         return FileAccess.get_file_as_bytes("res://%d.afmotion" % id)
     if id < 24:
@@ -92,8 +99,8 @@ static func motion_asset(id: int, recipe: PackedFloat64Array, refinement: int) -
 
 # A body can be supplied by another host. Verify that the saved inputs
 # actually reproduce its asset before accepting a project or live take.
-static func verified_asset(body: AFBody, recipe: PackedFloat64Array) -> PackedByteArray:
-    var bytes := motion_asset(body.get_motion_id(), recipe, body.get_refinement())
+static func verified_asset(body: AFBody, recipe: PackedFloat64Array, design_text := "") -> PackedByteArray:
+    var bytes := motion_asset(body.get_motion_id(), recipe, body.get_refinement(), design_text)
     return bytes if body.matches_motion(bytes) else PackedByteArray()
 
 
@@ -109,7 +116,7 @@ static func _decode_recipe(encoded: Variant) -> PackedFloat64Array:
 
 
 static func encode(id: int, tick: int, body: AFBody, names: PackedStringArray,
-                   impulses: Dictionary, drop_at_apex: bool) -> String:
+                   impulses: Dictionary, drop_at_apex: bool, design_text := "", travel := true) -> String:
     if not is_instance_valid(body) or id < 0 or id >= VARIANTS or body.get_motion_id() != id:
         return ""
     var steps := body.get_steps()
@@ -141,7 +148,7 @@ static func encode(id: int, tick: int, body: AFBody, names: PackedStringArray,
     var kick := body.get_project_kick()
     if not valid_kick(kick) or (kick != 0 and recipe.is_empty()):
         return ""
-    var digest := _digest(verified_asset(body, recipe))
+    var digest := _digest(verified_asset(body, recipe, design_text))
     if digest.is_empty():
         return ""
     # Profile values retain all 64 bits in the same little-endian format
@@ -176,9 +183,13 @@ static func encode(id: int, tick: int, body: AFBody, names: PackedStringArray,
             record.version = RECIPE_VERSION
             record.recipe_f64le = recipe.to_byte_array().hex_encode()
             record.refinement = body.get_refinement()
-            if id >= 24 or kick != 0:
+            if id >= 24 or kick != 0 or not design_text.is_empty():
                 record.version = AIR_VERSION if id >= 24 else KICK_VERSION
                 record.kick_f64le = PackedFloat64Array([kick]).to_byte_array().hex_encode()
+            if not design_text.is_empty():
+                record.version = DESIGN_VERSION
+                record.design_text = design_text
+                record.travel = travel
     var text := JSON.stringify(record, "  ", true, true)
     # Godot rounds some tiny numbers to zero even in full-precision mode.
     # Refuse a lossy export instead of silently replaying a different kick.
@@ -198,7 +209,7 @@ static func decode(text: String) -> Dictionary:
     var data: Dictionary = source.data
     if not data.has_all(FIELDS) or not data.format is String or data.format != FORMAT:
         return {}
-    if not _index(data.version, MOTOR_VERSION, AIR_VERSION):
+    if not _index(data.version, MOTOR_VERSION, DESIGN_VERSION):
         return {}
     var version := int(data.version)
     var custom := version >= RECIPE_VERSION
@@ -207,6 +218,14 @@ static func decode(text: String) -> Dictionary:
     var adjusted := version >= CONDITION_VERSION
     var continuous := version >= WALK_VERSION
     var field_count := FIELDS.size() + (MUSCLE_FIELDS.size() if has_drive else 0)
+    var design_text := ""
+    if version == DESIGN_VERSION:
+        if not data.get("design_text") is String or data.design_text.is_empty():
+            return {}
+        if not data.get("travel") is bool:
+            return {}
+        design_text = data.design_text
+        field_count += 2
     if version >= KICK_VERSION:
         if not _valid_hex(data.get("kick_f64le"), 1):
             return {}
@@ -263,15 +282,17 @@ static func decode(text: String) -> Dictionary:
     var refinement := 0
     if custom:
         # Never interpret a V5/6 walk as a V7 flight or the reverse.
-        if (id >= 24) != (version == AIR_VERSION) or not _index(data.refinement, 0, MAX_REFINEMENT):
+        if version != DESIGN_VERSION and (id >= 24) != (version == AIR_VERSION):
             return {}
-        if version == AIR_VERSION and (cycles != 1 or not _valid_hex(data.recipe_f64le, RECIPE_HEADER)):
+        if not _index(data.refinement, 0, MAX_REFINEMENT):
+            return {}
+        if id >= 24 and (cycles != 1 or not _valid_hex(data.recipe_f64le, RECIPE_HEADER)):
             return {}
         refinement = int(data.refinement)
         recipe = _decode_recipe(data.recipe_f64le)
         if recipe.is_empty():
             return {}
-    var asset := motion_asset(id, recipe, refinement)
+    var asset := motion_asset(id, recipe, refinement, design_text)
     var body := AFBody.new()
     if asset.is_empty() or data.motion_sha256 != _digest(asset):
         return {}
@@ -330,6 +351,9 @@ static func decode(text: String) -> Dictionary:
     var record := {"id": id, "tick": int(data.tick), "names": names, "values": values,
                    "muscle_only": muscle_only, "capacity": capacity, "condition": condition, "cycles": cycles,
                    "impulses": events, "drop_at_apex": data.drop_at_apex}
+    if version == DESIGN_VERSION:
+        record.design_text = design_text
+        record.travel = data.travel
     if custom:
         record.recipe = recipe
         record.refinement = refinement

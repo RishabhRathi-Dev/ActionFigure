@@ -49,15 +49,17 @@ const PAGES := [
         ["Check recovery", "Compare foot contact, height and forward speed through the last stride. A rig can regain its gait off the original path. If it falls, try a smaller kick or a lighter prop."],
     ]],
     ["Projects & takes", "Choose what to save", [
-        ["Edit in another host", "Use [b]Project → Save project[/b] for a portable [b].af.json[/b] with motion, custom muscles and physics settings. Open it in Studio, Lab, Blender or Godot at tick zero."],
+        ["Edit in another host", "Use [b]Project → Save project[/b] for a portable [b].af.json[/b] with motion, custom muscles and physics settings."],
+        ["Build a custom rig", "[b]Project → Create rig[/b] starts a new walk. Choose a base, select the chest and use [b]Add child[/b]. Set its offsets and prop grip. Use [b]Edit rig[/b] to adjust a saved design."],
+        ["Test a design", "[b]Open project[/b] loads a custom [b].af.json[/b]. Try [b]Compare[/b], press [b]P[/b] for the prop or edit a muscle. Save before using [b]1–6[/b] to switch back to a template."],
         ["Keep a live replay", "[b]Save take[/b] stores a Godot [b].aftake.json[/b] including the playhead, recorded impulses and release. Use [b]Open take[/b] with the matching player version."],
-        ["Reuse muscle routes", "[b]Save profile[/b] writes just the muscle setup. Choose the same species before using [b]Open profile[/b]. This also reads the muscle layer of a portable project."],
+        ["Reuse muscle routes", "[b]Save profile[/b] keeps the muscle routes and any custom skeleton. Use [b]Open profile[/b] on the same rig. It can also read the muscles in a project."],
         ["If export is blocked", "Apply or revert any motion draft. Save a live take before clearing manual impulses and turning off the release. Scheduled kicks can stay in the project."],
     ]],
     ["Baked playback", "Review a finished GLB", [
         ["Bake from the live editor", "Choose [b]Project → Export baked GLB[/b]. This solves the portable project offline. Save the [b].af.json[/b] as well if you want to edit settings later."],
         ["Pick a travel mode", "Before export, check [b]Project → Export root motion[/b] for forward travel. Uncheck it to subtract planned forward travel. Physical drift remains."],
-        ["Open the clip", "Choose [b]Project → Open baked GLB[/b] and select an ActionFigure export. This view plays saved animation without running the live simulation."],
+        ["Open the clip", "Choose [b]Project → Open baked GLB[/b] for an ActionFigure export. Custom rigs keep their added bones, grip and proportions. Open their [b].af.json[/b] project for live physics. A [b]Live unavailable[/b] preview plays a bake while keeping your previous take intact."],
         ["Inspect and return", "Press [b]Space[/b] to play or pause. Step with [b]←[/b] and [b]→[/b], or use [b]Home[/b] and [b]End[/b]. Press [b]F[/b] to fit. Choose [b]Back to live[/b] or press [b]Esc[/b] in the viewer to return."],
     ]],
     ["Shortcuts & fixes", "Controls and common fixes", [

@@ -19,14 +19,14 @@ var points := PackedVector3Array()
 func _ready() -> void:
     mouse_filter = Control.MOUSE_FILTER_STOP
     panel(0, 0, 1440, 900)
-    label("BAKED PLAYBACK", 28, 23, 175, 15, TEAL)
+    label("CUSTOM RIG  ·  BAKED" if clip.custom else "BAKED PLAYBACK", 28, 23, 175, 15, TEAL)
     label(clip.title, 214, 23, 782, 21)
     button("Fit camera", 1008, 17, 116, 40, fit_camera)
     button("Back to live", 1132, 17, 142, 40, close)
     help_button = button("Help   ·   F1", 1282, 17, 135, 40, help_requested.emit)
     place(stage, 20, 74, 1400, 695)
     stage.gui_input.connect(orbit)
-    stage.bind_rig(clip.rig, clip.species, clip.loaded)
+    stage.bind_bake(clip)
     fit_camera()
     button("Start", 28, 798, 74, 40, seek.bind(0.0))
     button("‹", 112, 798, 46, 40, step.bind(-1))
@@ -71,28 +71,11 @@ func orbit(event: InputEvent) -> void:
 func reframe() -> void:
     if points.is_empty():
         return
-    var x: float = points[0].x - clip.offsets[0][0].x + stage.MID_X[clip.species]
+    var x: float = points[0].x - clip.offsets[0][0].x + stage.MID_X[clip.species] * clip.size_scale
     var z := points[0].z - clip.offsets[0][0].z
     stage.focus = Vector3(x, stage.height_m * 0.46, z)
     stage.update_camera()
-    var basis := stage.camera.basis
-    var low := Vector2(INF, INF)
-    var high := -low
-    for i in range(points.size()):
-        var p := points[i]
-        if clip.loaded and i == points.size() - 1:
-            p = 2 * p - points[clip.parents[i]]
-        var projected := Vector2(basis.x.dot(p - stage.focus), basis.y.dot(p - stage.focus))
-        low = low.min(projected)
-        high = high.max(projected)
-    var aspect := stage.size.x / maxf(1, stage.size.y)
-    var span := high - low
-    var height := maxf(stage.camera.size * stage.zoom, 1.14 * maxf(span.x / aspect, span.y))
-    var margin := Vector2(aspect, 1) * (height * 0.45)
-    var shift := (low + margin).min(Vector2.ZERO) + (high - margin).max(Vector2.ZERO)
-    stage.focus += basis.x * shift.x + basis.y * shift.y
-    stage.update_camera()
-    stage.camera.size = height / stage.zoom
+    stage.frame_points(points)
 
 
 func seek(seconds: float) -> void:

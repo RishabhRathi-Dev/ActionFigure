@@ -1,6 +1,196 @@
 extends RefCounted
 
 const Clip = preload("res://baked_clip.gd")
+const Projects = preload("res://projects.gd")
+const Profiles = preload("res://profiles.gd")
+const Takes = preload("res://takes.gd")
+
+
+# Use only the required body and support chains, rename their drivers and
+# attach an extra keyed branch carrying the prop. Neither its name nor its
+# insertion index exists on the stock rig.
+static func custom_projects(s) -> bool:
+    for id in range(12):
+        var live: AFBody = s.test
+        var history := live.get_history()
+        var body := AFBody.new()
+        if not body.load_motion(id, FileAccess.get_file_as_bytes("res://%d.afmotion" % id), true):
+            return false
+        var species := id >> 1
+        var loaded := bool(id % 2)
+        var data := Profiles.document(species, PackedStringArray(), PackedFloat64Array(), loaded)
+        var bones := []
+        var parents := body.get_parents()
+        var radii := body.get_radii()
+        var mapped := {-1: -1}
+        var template := Projects.design_from(AFWalkCompiler.new().design_template(species))
+        if template.is_empty():
+            return false
+        for source in range(17 if species < 2 else 23):
+            if species < 2 and source >= 8 and source < 12:
+                continue
+            mapped[source] = bones.size()
+            bones.append({"source": source, "parent": mapped[parents[source]], "name": "Bone %d" % source,
+                          "mass": template.bones[source].mass, "radius": radii[source],
+                          "scale": 1, "offset": [0, 0, 0]})
+        var tip := bones.size()
+        bones.append({"source": -1, "parent": 2, "name": "Mât", "mass": 0.5, "radius": 0.018,
+                      "scale": 1, "offset": [0.15, 0, 0.18]})
+        data.design = {"name": "Custom %d" % id, "grip": tip, "size": 1.05, "bones": bones}
+        data.keys = [{"joint": tip, "step": 0, "degrees": [0, 0, 0]},
+                     {"joint": tip, "step": 50, "degrees": [0, 8, 0]}]
+        var text := JSON.stringify(data, "", false, true)
+        if not Profiles.decode(text, species).is_empty() or not s.preview_design(text):
+            return false
+        var view = s.baked_view
+        if not view or not view.clip.custom or view.clip.loaded != loaded or view.clip.species != species:
+            return false
+        view.seek(view.clip.times[60])
+        if view.clip.labels[-1] != "Mât" or view.stage.labels != view.clip.labels or view.clip.times.size() != 121:
+            return false
+        if view.stage.pads.size() != (2 if species < 2 else 4) or view.points.size() != tip + 1 + int(loaded):
+            return false
+        if absf(view.stage.radii[tip] - 0.018 * 1.05) > 1e-7 or view.clip.parents[tip] != 2:
+            return false
+        if loaded and view.clip.parents[-1] != tip:
+            return false
+        view.close()
+        bones[tip].parent = tip
+        if s.import_project(Projects.decode(JSON.stringify(data))) or s.baked_view or s.test != live:
+            return false
+        if s.test.get_history() != history:
+            return false
+        if not _live_design(s, text, id, tip):
+            push_error("Custom live rig failed for variant %d" % id)
+            return false
+    print("AF_CUSTOM_BAKES_OK variants=12 frames=1452")
+    print("AF_CUSTOM_LIVE_OK variants=12 flights=24")
+    s.movement = s.Movement.WALK
+    return s.select_rig(1, {}, s.Drive.MUSCLES, false, true)
+
+
+static func _live_design(s, text: String, id: int, tip: int) -> bool:
+    var species := id >> 1
+    var design := Projects.design_from(text)
+    if not s.import_project(Projects.decode(text)) or s.baked_view or not s.baseline or s.variant != id:
+        return false
+    var edited: AFBody = s.test
+    var ref: AFBody = s.baseline
+    if ref == edited or edited.get_design_name() != design.name or ref.get_design_name() != design.name:
+        return false
+    if edited.get_labels()[-1] != "Mât" or edited.get_roles()[-1] != "" or edited.get_parents()[tip] != 2:
+        return false
+    if id % 2 and edited.get_parents()[-1] != tip:
+        return false
+    if s.trial_view.pads.size() != (2 if species < 2 else 4) or s.trial_view.labels != edited.get_labels():
+        return false
+    if s.reference_view.labels != ref.get_labels() or not s.replay(edited.get_steps()):
+        return false
+    s.refresh()
+    s.compare()
+    s.compare()
+    if not s.reference_view.visible or s.current != s.baseline.get_steps():
+        return false
+    # A long branch can extend far outside the movement template. Preview
+    # such a pose and ensure both views retain a common projection.
+    s.pose_preview = edited.get_positions()
+    s.pose_preview[tip] += Vector3(0, 4.5, 0)
+    s.fit_camera()
+    s.refresh()
+    var camera: Camera3D = s.trial_view.camera
+    var bounds := Rect2(Vector2.ZERO, Vector2(s.trial_view.viewport.size))
+    if camera.transform != s.reference_view.camera.transform or camera.size != s.reference_view.camera.size:
+        return false
+    for points in [s.pose_preview, ref.get_positions()]:
+        for point in points:
+            if not bounds.has_point(camera.unproject_position(point)):
+                return false
+    s.pose_preview.clear()
+    s.toggle_walk_editor()
+    var pane = s.walk_editor
+    pane.choose_joint(tip)
+    pane.boxes[1].value = 0.25
+    if s.pose_preview.size() != tip + 1 + id % 2:
+        return false
+    pane.apply.pressed.emit()
+    s.toggle_walk_editor()
+    if s.test.get_walk_recipe()[11] != 0.25:
+        return false
+    s.toggle_prop()
+    if s.variant != (id ^ 1) or s.test.get_design_name() != design.name:
+        return false
+    s.toggle_prop()
+    if s.variant != id or not s.replay(0):
+        return false
+    s.load_anatomy()
+    if s.names.is_empty() or s.test.get_labels() != edited.get_labels():
+        return false
+    var profile := Profiles.encode(species, s.names, s.values, bool(id % 2), design)
+    var other := design.duplicate(true)
+    other.bones[tip].parent = 1
+    if Profiles.decode(profile, species, design).is_empty() or not Profiles.decode(profile, species, other).is_empty():
+        return false
+    var saved := Projects.encode(s.test, s.names, {}, false, false, s.design_text)
+    if Projects.design_from(saved) != design or not s.import_project(Projects.decode(saved)) or s.baked_view:
+        return false
+    if s.project_travel[s.rig_slot()] or s.names.is_empty() or s.test.get_walk_recipe()[11] != 0.25:
+        return false
+    s.change_drive(s.Drive.MUSCLES)
+    if s.drive != s.Drive.MUSCLES or s.monitor.joints[tip] != "Mât" or not s.replay(3):
+        return false
+    s.apply_condition(tip, 0, 0.9, 2)
+    if s.test.get_condition()[0] != tip or s.baseline.get_condition()[0] != 0:
+        return false
+    var events := {1: Vector3(0.0, 0.0, 0.01)}
+    s.impulses = events
+    if not s.replay(10) or not _take_round_trip(s, id):
+        return false
+    for movement in [s.Movement.JUMP, s.Movement.LEAP]:
+        s.change_motion(movement)
+        if s.movement != movement or s.test.get_design_name() != design.name or not s.baseline:
+            return false
+        if not s.replay(s.test.get_steps()) or not _take_round_trip(s, id):
+            return false
+        s.refresh()
+    # A second portable project can describe the same skeleton but a
+    # different action. Its document bytes are not a rig identifier.
+    var flight := Projects.encode(s.test, s.names, {}, false, false, s.design_text)
+    if flight.is_empty() or flight == saved or not s.import_project(Projects.decode(flight)) or s.baked_view:
+        return false
+    s.change_motion(s.Movement.WALK)
+    var walk: PackedFloat64Array = s.test.get_walk_recipe()
+    if s.movement != s.Movement.WALK or walk.size() < 12 or walk[11] != 0.25:
+        return false
+    s.pick(species)
+    return (s.design_text.is_empty() and s.test.get_design_name().is_empty()
+        and s.test.get_walk_recipe().is_empty() and s.test.get_condition()[0] == 0
+        and s.test.get_labels()[-1] != "Mât" and s.names == s.presets)
+
+
+static func _take_round_trip(s, id: int) -> bool:
+    var body: AFBody = s.test
+    var text: String = s.encode_take()
+    var record := Takes.decode(text)
+    if record.is_empty() or record.id != body.get_motion_id() or record.tick != s.current or record.travel:
+        return false
+    # Restoring a flight on this same rig must preserve its keyed walk.
+    if not s.select_rig(id, record) or s.test.get_history() != body.get_history():
+        return false
+    if s.project_travel[s.rig_slot()] or s.project_menu.get_popup().is_item_checked(s.ProjectItem.TRAVEL):
+        return false
+    # A menu change after opening a design overrides the original project's preference.
+    s.project_action(s.ProjectItem.TRAVEL)
+    var switched := Takes.decode(s.encode_take())
+    s.project_action(s.ProjectItem.TRAVEL)
+    if switched.is_empty() or not switched.travel:
+        return false
+    var invalid: Dictionary = JSON.parse_string(text)
+    invalid.travel = 0
+    if not Takes.decode(JSON.stringify(invalid, "", false, true)).is_empty():
+        return false
+    invalid.travel = false
+    invalid.design_text = invalid.design_text.replace("Mât", "Tip")
+    return Takes.decode(JSON.stringify(invalid, "", false, true)).is_empty()
 
 
 # Export into a unique local test file. Both root motion choices must

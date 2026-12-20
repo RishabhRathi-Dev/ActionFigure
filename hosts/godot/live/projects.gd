@@ -11,7 +11,7 @@ const KEYS := ["version", "species", "stride", "lift", "action", "acting", "spee
 const OPTIONS := ["movement", "friction", "load", "strength", "kick", "assisted"]
 const MAX_BYTES := 256 * 1024
 # The remaining fields cover project controls, physics and drive condition.
-const MAX_NUMBERS := 32 + Profiles.STRIDE * Takes.MAX_ROUTES + Takes.KEY_WIDTH * Takes.MAX_KEYS
+const MAX_NUMBERS := 32 + Profiles.STRIDE * Takes.MAX_ROUTES + Takes.KEY_WIDTH * Takes.MAX_KEYS + 80 * 8
 # AFM2 walks and AFM3 flights share the first eight controls. Only walks
 # append joint, stride step and three additive rotations in degrees.
 const DEFAULT_WALK := [1.0, 1.0, 1.0, 1.0, 9.81, 0.8, 1.0, 1.0]
@@ -89,13 +89,15 @@ static func decode(text: String) -> Dictionary:
         return {"error": "Use Open take to restore a recorded live take."}
     if data.has("review"):
         return {"error": "Use Studio for projects with comparison or protected poses."}
-    if not data.has_all(KEYS) or not _only(data, KEYS + ["muscles", "physics", "preview"]):
+    if not data.has_all(KEYS) or not _only(data, KEYS + ["muscles", "physics", "preview", "design"]):
         return {"error": INVALID}
     if not _index(data.version, 1, 1) or not _index(data.species, 0, 5):
         return {"error": INVALID}
     if not data.acting is bool or not data.travel is bool or not data.keys is Array:
         return {"error": INVALID}
     if data.has("preview") and data.preview not in ["muscles", "physics"]:
+        return {"error": INVALID}
+    if data.has("design") and (not data.design is Dictionary or data.design.is_empty()):
         return {"error": INVALID}
     var p: Variant = data.get("physics", {"movement": 0, "assisted": true, "friction": 0.8,
                                           "load": 1, "strength": 1, "kick": 0})
@@ -137,7 +139,7 @@ static func decode(text: String) -> Dictionary:
     var species := int(data.species)
     if not data.has("muscles"):
         data.muscles = []
-    var profile := Profiles.from_document(data, species)
+    var profile := Profiles.from_document(data, species, data.get("design", {}))
     if profile.is_empty():
         return {"error": "Invalid muscle routes or settings."}
     var groups := ASSISTED_GROUPS if p.assisted else UNASSISTED_GROUPS
@@ -147,7 +149,11 @@ static func decode(text: String) -> Dictionary:
     var record := {"id": id, "tick": 0, "names": profile.names, "values": profile["values"],
                    "muscle_only": muscles, "capacity": float(capacity), "condition": condition,
                    "cycles": int(cycles), "travel": data.travel, "impulses": {}, "drop_at_apex": false}
-    if custom:
+    if data.has("design"):
+        # The native compiler validates the original unrounded document.
+        # Custom bodies always need compilation, even at default settings.
+        record.design_text = text
+    if custom or data.has("design"):
         record.recipe = recipe
     if kick != 0:
         record.kick = kick
@@ -163,18 +169,29 @@ static func _matches(expected: PackedFloat64Array, actual: PackedFloat64Array) -
     return true
 
 
+static func design_from(text: String) -> Dictionary:
+    if text.is_empty():
+        return {}
+    var data := ExactJson.parse_document(text, MAX_BYTES, MAX_NUMBERS)
+    return data.design if data.get("design") is Dictionary else {}
+
+
 static func encode(body: AFBody, names: PackedStringArray, events: Dictionary, drop: bool,
-                   travel := true) -> String:
+                   travel := true, design_text := "") -> String:
     if not is_instance_valid(body) or drop or not events.is_empty():
         return ""
     var id := body.get_motion_id()
     var recipe := body.get_motion_recipe()
-    if id < 0 or id >= Takes.VARIANTS or Takes.verified_asset(body, recipe).is_empty():
+    if id < 0 or id >= Takes.VARIANTS or Takes.verified_asset(body, recipe, design_text).is_empty():
         return ""
     var values := body.get_profile()
     if names.size() * Profiles.STRIDE != values.size():
         return ""
     var take := Profiles.document((id % 12) >> 1, names, values, id % 2 == 1)
+    if not design_text.is_empty():
+        take.design = design_from(design_text)
+        if take.design.is_empty():
+            return ""
     var group := int(id / 12)
     var assisted := group in ASSISTED_GROUPS
     var movement := ASSISTED_GROUPS.find(group) if assisted else UNASSISTED_GROUPS.find(group)

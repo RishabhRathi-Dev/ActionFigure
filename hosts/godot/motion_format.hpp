@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <limits>
 #include <span>
+#include <type_traits>
 
 namespace motion {
 // Little-endian IEEE-754 samples for the Windows x64 host. Header fields
@@ -25,6 +26,29 @@ constexpr std::uint32_t walkVersion = 0x324d4641; // AFM2
 // AFM3 reuses this layout for jumps and leaps. Follow the eight controls
 // with a launch record (angular momentum x, y, z and time) before frame 0.
 constexpr std::uint32_t airVersion = 0x334d4641; // AFM3
+// AFM4 uses the same recipe and optional launch, followed by one RigHeader
+// and exactly Header[3] RigBone records before the first frame. The runtime
+// rebinds its own neutral template, so files cannot redefine driver roles.
+constexpr std::uint32_t designVersion = 0x344d4641; // AFM4
+using Label = std::array<char, 48>; // UTF-8 bytes, zero-padded
+struct RigHeader {
+    Label name{};
+    std::uint32_t length{};
+    std::int32_t grip{};
+    double size{};
+};
+struct RigBone {
+    Label name{};
+    std::uint32_t length{};
+    std::int32_t parent{}, source{};
+    std::uint32_t reserved{};
+    double x{}, y{}, z{}, radius{}, mass{}, scale{};
+};
+static_assert(std::is_trivially_copyable_v<RigHeader> && sizeof(RigHeader) == 64 &&
+              std::is_trivially_copyable_v<RigBone> && sizeof(RigBone) == 112);
+constexpr std::size_t designBytes(std::size_t count) noexcept {
+    return sizeof(RigHeader) + count * sizeof(RigBone);
+}
 using WalkMeta = std::array<double, 4>; // duration, travel, recipe size in doubles, refinement
 static_assert(sizeof(WalkMeta) == 32);
 constexpr std::size_t walkPrefix = 8, keyWidth = 5, maxKeys = 256;
