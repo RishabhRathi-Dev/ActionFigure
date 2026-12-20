@@ -92,11 +92,20 @@ The application retains edits per species for this session. **Save profile** wri
 
 Select **Muscles only** and open **Drive monitor**. Pick a joint or the grip. The six bars show activation at the end of the selected interval. Tensions are averages over that interval. The axes move with the body.
 
-1. Try the human sword walk. Choose **Left ankle** and **All six**, lower **Local capacity** to 8%, and press **Apply**. Compare the edited side with the full-strength reference.
+1. Try the human sword walk. Choose **Left ankle** and **All six**, lower **Local capacity** to 12%, and press **Apply**. Compare the edited side with the full-strength reference.
 2. Increase **Global response time** to 10 ms and apply again. This slows both activation and relaxation. Click the tick beside **First limit** to inspect the first missed request. The readout includes the channel, time, supporting pad count, equivalent force required to make the deadline and installed force.
 3. **Reset** restores the 2 ms response and full local capacity. The main **Tension scale** is independent. **Custom muscles** edits the separate authored paths.
 
 Local capacity changes one joint group or one pulling direction at a time. Applying a different condition replaces the old one. A **Capacity** limit means the static request exceeded the fully active cable's force in that direction. A **Response time** limit can arise when activation builds too slowly or the antagonist is still relaxing. If several channels bind on the first tick, the monitor chooses the largest shortfall in mean axis force. The diagnosis applies to the selected allocation. A different posture or distribution of tension might still work.
+
+### Save the selected joint's trace
+
+Open **Drive monitor**, select the desired joint and click **Export CSV** above the viewport. This resimulates the edited take on a separate body. It includes chest events, the selected drive condition, custom muscles, any planned release and the landing hold. Export requires a complete accepted run and foot support at the end. Use the first-limit control if the character falls. Export leaves the comparison and playhead intact.
+
+- Each row covers one solver interval. The tick and time in seconds refer to its end. Activation is the endpoint value. Each force in newtons is a mean over the interval. The joint index is the original non-root particle index, with the grip particle last on a loaded motion.
+- The columns before the six activation and tension pairs describe the whole body. The floor column is the vertical reaction. Generated drive work, motor work, guide work and chest impulse work are in joules. Custom muscle work is outside the generated drive column. Saturation counts cover all installed routes.
+- A release flag marks the last interval under load. If you selected the grip, subsequent channel fields are empty. A zero would indicate an attached, unloaded channel.
+- Keep the live take to reproduce the experiment. The numeric trace is for analysis.
 
 ### Muscle-only host API
 
@@ -112,7 +121,7 @@ The custom route inspector estimates work using the initial length rate. The ful
 
 ### Save or reopen a live take
 
-Use **Save take** (Ctrl+S) to record the motion, rig, load, balance mode, muscle routes, playhead, timed chest impulses and planned release. **Open take** (Ctrl+O) restores it paused on the saved step. Press Space to continue. Each packaged example in `Takes` opens with an active muscle selected and a midair impulse and release scheduled. Generate the examples from the six profiles with the command above, after running `node scripts/profile-examples.mjs` at the repository root.
+Use **Save take** (Ctrl+S) to record the motion, rig, load, balance mode, muscle routes, playhead, timed chest impulses and planned release. **Open take** (Ctrl+O) restores it paused on the saved step. Press Space to continue. Six examples in `Takes` open with an active muscle selected and a midair impulse and release scheduled. The seventh, `human-ankle.aftake.json`, opens the monitor on a weakened ankle during a sword walk. The matching CSV covers all 270 ticks. Generate the examples from the six profiles with the command above, after running `node scripts/profile-examples.mjs` at the repository root.
 
 Version 1 replays motor-driven takes. Version 2 records muscle-only takes and exact tension scale. Version 3 also preserves a local weakness or edited time constant. The versioned `.aftake.json` format identifies a bundled motion by ID and SHA-256. Muscle values retain their binary64 representation. The reader checks the clock, bindings, ordered events and ranges, then re-simulates on a separate pair of bodies before replacing the displayed take. Future impulses can still cause a live step rejection. Regenerating a motion can invalidate older takes. Exact replay is tested within a matching build. Keep a GLB for playback independent of the solver.
 
@@ -122,7 +131,7 @@ Enable **Drop at apex** on any unassisted jump or leap carrying a prop. During t
 
 For a game host, call `AFBody.drop_prop()` once during clear flight. It returns eight doubles in Godot coordinates. They are mass in kg, position XYZ in metres, velocity XYZ in m/s and a suggested sphere radius in metres. An empty result leaves the rig unchanged. The runtime removes the prop from the active point arrays while retaining the current tick, pose, velocities and muscle history. Restore the host object alongside any rig checkpoint to avoid duplicating a payload.
 
-The separate `--exercise-release` test transfers all 12 airborne loads to GodotPhysics3D at 250 Hz. Only Godot advances the loose spheres and resolves their floor contacts. The character keeps its own solver floor. The test checks the observed impulse against the change in momentum, allowing the measured one-tick reporting delay. The Windows run showed a maximum initial overlap of 26.158 mm and a settled error of 0.101 mm. No center crossed the plane. These figures apply to the dedicated test world with the penetration and contact recycling settings in [release_check.gd](live/release_check.gd).
+The separate `--exercise-release` test transfers all 12 airborne loads once with free motors and once with muscle drive to GodotPhysics3D at 250 Hz. Only Godot advances the loose spheres and resolves their floor contacts. The character keeps its own solver floor. The test checks the observed impulse against the change in momentum, allowing the measured one-tick reporting delay. The Windows run showed a maximum initial overlap of 26.158 mm and a settled error of 0.101 mm. No center crossed the plane. These figures apply to the dedicated test world with the penetration and contact recycling settings in [release_check.gd](live/release_check.gd).
 
 The solver can reject a step after a disturbance or route edit. The app pauses and restores the last valid pair of states. Clear impulses, reduce excitation or reset the rig. The controller does not provide general fall recovery or two-way contact with other Godot bodies.
 
@@ -158,12 +167,13 @@ These timings cover one assisted rig against the solver's floor. They exclude dr
 
 ### Coupling, corrections and crowd workload
 
-Run the following in an extracted Windows package to repeat the three headless checks. The normal verification script also runs them in the project and the exported game.
+Run the following in an extracted Windows package to repeat the headless checks on motor-driven and muscle-driven sessions. The normal verification script also runs them in the project and the exported game.
 
 ```powershell
 ./Godot/LiveBody.exe --headless --fixed-fps 250 --quit-after 600 --log-file "$PWD/extension-results.log" -- --expect-release --exercise-extensions
 ```
 
 - **Independent sessions** exercise two copies of all 36 unassisted motions. A 250 Hz host clock dispatches every due interval for 600 frames. Finished takes restart with their original state on the next due interval. The test checks work, impulses, guide, final support and exact agreement between copies. CPU timing includes serial dispatch and measurement reads. The report counts frames above 4 ms. This workload excludes rendering and inter-character collision.
+- **Continuous walking** covers five strides starting with the saved initial secant. Each subsequent stride carries the previous velocity and activation state into the next one. This additional test uses muscle drive only.
 - **Delayed inputs** compare two local sessions per motion. One misses a chest impulse, restores its pre-event checkpoint on arrival 12 ticks later and replays through the current tick. A speculative release is held until confirmation. The test rejects stale and duplicate inputs and compares full states and measurements with the uninterrupted peer. This exercises local correction logic only. It makes no claim about transport, remote clocks or cross-machine determinism.
 - **Elastic pairs** connect a loaded rig to an empty one. A light spring joins the two chest points during the second half of the action. Both solvers receive equal and opposite impulses. An independent control for each body shows the response to the connection. The fixture measures the energy discrepancy, peak load, displacement and hold drift. This is a single spring interaction on parallel tracks.

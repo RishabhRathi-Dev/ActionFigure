@@ -2,6 +2,7 @@ extends SceneTree
 
 const Profiles = preload("res://profiles.gd")
 const Takes = preload("res://takes.gd")
+const Trace = preload("res://trace.gd")
 const RIGS := ["human", "dinosaur", "crocodile", "cheetah", "giraffe", "elephant"]
 
 
@@ -34,5 +35,22 @@ func _initialize() -> void:
             push_error("Could not save %s" % rig)
             quit(1)
             return
-    print("AF_EXAMPLES_OK takes=%d" % RIGS.size())
+    if not ankle_example(folder):
+        push_error("Could not reproduce the weak ankle example")
+        quit(1)
+        return
+    print("AF_EXAMPLES_OK takes=%d traces=1" % (RIGS.size() + 1))
     quit(0)
+
+
+func ankle_example(folder: String) -> bool:
+    var body := AFBody.new()
+    if not body.load_motion(13, FileAccess.get_file_as_bytes("res://13.afmotion"), false, true):
+        return false
+    var ankle := body.get_labels().find("Left ankle")
+    if ankle <= 0 or not body.set_condition(ankle, -1, .12, 2.0):
+        return false
+    var text := Takes.encode(13, 141, body, body.get_muscle_names(), {}, false)
+    var csv := Trace.generate(body, ankle, {}, false)
+    return not csv.is_empty() and Takes.write(folder.path_join("human-ankle.aftake.json"), text) \
+        and Trace.write(folder.path_join("human-ankle.csv"), csv)

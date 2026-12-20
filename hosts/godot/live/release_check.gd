@@ -5,12 +5,13 @@ extends Node
 const G := 9.81
 const RATE := 250
 const LOAD_KG := [1.2, 5.0, 1.2, 0.65, 0.4, 28.0]
-const CASES := 12
+const CASES := 24
 
 
 class Payload extends RigidBody3D:
     var rig := AFBody.new()
     var variant: int
+    var muscles := false
     var ground: RID
     var radius: float
     var initial_velocity: Vector3
@@ -89,6 +90,8 @@ class Payload extends RigidBody3D:
             if not rig.advance(rig.get_tick() + 1, Vector3.ZERO):
                 return false
             var m := rig.get_measurements()
+            if muscles and (m[10] != 0 or rig.get_drive()[2] <= 0):
+                return false
             if m[2] != 0 or m[11] != 0 or m[6] > 1e-7 or absf(m[7]) > 1e-8:
                 return false
             if rig.get_tick() >= rig.get_action_steps() and not rig.is_standing():
@@ -123,8 +126,10 @@ func _ready() -> void:
     material.bounce = 0
     ground.physics_material_override = material
     add_child(ground)
-    for id in range(49, 72, 2):
+    for i in range(CASES):
+        var id := 49 + 2 * (i % 12)
         var item := Payload.new()
+        item.muscles = i >= 12
         item.variant = id
         if not handoff(item):
             item.free()
@@ -152,11 +157,13 @@ func _ready() -> void:
 func handoff(item: Payload) -> bool:
     var id := item.variant
     var rig := item.rig
-    if not rig.load_motion(id, FileAccess.get_file_as_bytes("res://%d.afmotion" % id), false):
+    if not rig.load_motion(id, FileAccess.get_file_as_bytes("res://%d.afmotion" % id), false, item.muscles):
         return false
     var apex := rig.get_action_steps() >> 1
     for tick in range(1, apex + 1):
         if not rig.advance(tick, Vector3.ZERO):
+            return false
+        if item.muscles and (rig.get_measurements()[10] != 0 or rig.get_drive()[2] <= 0):
             return false
     if rig.get_measurements()[1] != 0:
         return false
@@ -164,7 +171,10 @@ func handoff(item: Payload) -> bool:
     var count := rig.get_positions().size()
     var start := 7 + rig.get_muscle_names().size()
     var total_mass := rig.get_mass()
+    var routes := rig.get_routes()
     var packet := rig.drop_prop()
+    if item.muscles and (routes.size() != (count-1) * 12 or routes != rig.get_routes()):
+        return false
     if packet.size() != 8 or packet[0] != LOAD_KG[(id % 12) >> 1] or packet[7] <= 0 or packet[2] <= packet[7]:
         return false
     for value in packet:
@@ -208,6 +218,7 @@ func handoff(item: Payload) -> bool:
 
 func _physics_process(_delta: float) -> void:
     var complete := 0
+    var muscle_contacts := 0
     var max_overlap := 0.0
     var min_clearance := INF
     var max_error := 0.0
@@ -223,10 +234,11 @@ func _physics_process(_delta: float) -> void:
         if item.settled >= 20 and item.impact > item.mass and item.rig.get_tick() == item.rig.get_steps():
             max_settled_depth = maxf(max_settled_depth, absf(item.position.y - item.radius))
             complete += 1
+            muscle_contacts += int(item.muscles)
         elif item.ticks > 550:
             return fail("No settled contact or landing, variant %d" % item.variant)
     if complete == CASES:
-        print("AF_RELEASE_OK variants=%d contacts=%d max_overlap_mm=%.3f min_center_mm=%.3f settled_mm=%.3f impulse_error_ns_kg=%.8f" %
-              [payloads.size(), complete, max_overlap * 1000, min_clearance * 1000, max_settled_depth * 1000, max_error])
+        print("AF_RELEASE_OK variants=%d contacts=%d muscle_only=%d max_overlap_mm=%.3f min_center_mm=%.3f settled_mm=%.3f impulse_error_ns_kg=%.8f" %
+              [payloads.size(), complete, muscle_contacts, max_overlap * 1000, min_clearance * 1000, max_settled_depth * 1000, max_error])
         set_physics_process(false)
         get_tree().quit()

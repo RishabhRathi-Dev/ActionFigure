@@ -53,10 +53,13 @@ func _ready() -> void:
             return fail("expected Windows release")
     if "--exercise-extensions" in OS.get_cmdline_user_args():
         set_physics_process(false)
-        for probe in ["ensemble", "correction", "elastic", "locomotion"]:
+        for probe in ["ensemble", "correction", "elastic"]:
             var script := load("res://%s.gd" % probe)
-            if not script or not script.new().verify():
-                return fail(probe)
+            for muscles in [false, true]:
+                if not script or not script.new().verify(muscles):
+                    return fail(probe + (" muscles" if muscles else " motors"))
+        if not load("res://locomotion.gd").new().verify():
+            return fail("locomotion")
         get_tree().quit()
         return
     if "--exercise-release" in OS.get_cmdline_user_args():

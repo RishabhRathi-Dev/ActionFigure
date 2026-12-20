@@ -9,7 +9,7 @@ const BUDGET_US := 4000
 const SUBJECTS := 36
 
 
-func verify() -> bool:
+func verify(muscle_only: bool) -> bool:
     var bodies: Array[AFBody] = []
     var ticks := PackedInt64Array()
     var costs := PackedInt64Array()
@@ -23,12 +23,14 @@ func verify() -> bool:
         var k := i % SUBJECTS
         var id := (12 if k < 12 else 36) + k
         var body := AFBody.new()
-        if not body.load_motion(id, FileAccess.get_file_as_bytes("res://%d.afmotion" % id), false):
+        if not body.load_motion(id, FileAccess.get_file_as_bytes("res://%d.afmotion" % id), false, muscle_only):
             return false
         bodies.append(body)
         ticks.append(0)
         points += body.get_positions().size()
         muscles += body.get_muscle_names().size()
+        if muscle_only:
+            muscles += 6 * (body.get_positions().size() - 1)
     var load_us := Time.get_ticks_usec() - started
     for frame in range(1, FRAMES + 1):
         var before := Time.get_ticks_usec()
@@ -43,6 +45,8 @@ func verify() -> bool:
                 if not body.advance(body.get_tick() + 1, Vector3.ZERO):
                     return false
                 var m := body.get_measurements()
+                if muscle_only and (m[10] != 0 or body.get_drive()[2] <= 0):
+                    return false
                 if m[2] != 0 or m[11] != 0 or m[6] > 1e-7 or absf(m[7]) > 1e-8:
                     return false
                 if body.get_tick() == body.get_steps() and not body.is_standing():
@@ -59,13 +63,16 @@ func verify() -> bool:
         var b := bodies[i + SUBJECTS]
         if ticks[i] < a.get_steps() or a.get_history() != b.get_history():
             return false
+        if a.get_routes() != b.get_routes() or a.get_drive() != b.get_drive():
+            return false
         if a.get_tick() != 1 + ((ticks[i] - 1) % a.get_steps()):
             return false
     if peak_error > 1e-6:
         return false
     var first := costs[0]
     costs.sort()
-    var report := "AF_ENSEMBLE_OK bodies=%d frames=%d steps=%d points=%d muscles=%d" % [
+    var tag := "AF_MUSCLE_ENSEMBLE_OK" if muscle_only else "AF_ENSEMBLE_OK"
+    var report := tag + " bodies=%d frames=%d steps=%d points=%d muscles=%d" % [
         bodies.size(), FRAMES, steps, points, muscles]
     report += " load_us=%d first_us=%d" % [load_us, first]
     for p in [50, 95, 99, 100]:

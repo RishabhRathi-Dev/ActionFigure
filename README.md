@@ -1,6 +1,8 @@
 # ActionFigure
 
-**Start with [Godot Muscle Studio](hosts/godot/README.md#muscle-studio).** Extract the full Windows package and run `Godot/LiveBody.exe`. Keep the PCK and DLL beside it. The human starts walking with a sword, using **Muscles only**. Change **Tension scale** to compare the edited rig against a full-strength reference. Open **Drive monitor** to inspect individual pulls, weaken a joint or slow activation, then click the first limiting tick to inspect it. **Motors** and **Motors + guide** remain available in the Drive menu. Drag to orbit, scroll to zoom and press **F** to fit. **Space** pauses playback, **1–6** select a rig and **P** toggles the prop. Use the motion menu to jump or perform a turning leap.
+**Start with [Godot Muscle Studio](hosts/godot/README.md#muscle-studio).** Extract the full Windows package and run `Godot/LiveBody.exe`. Keep the PCK and DLL beside it. The human starts walking with a sword, using **Muscles only**. Change **Tension scale** to compare the edited rig against a full-strength reference. Open **Drive monitor** to inspect individual pulls, weaken a joint or slow activation, then click the first limiting tick to inspect it. **Export CSV** saves the selected joint’s activation and tension at every physics tick. **Motors** and **Motors + guide** remain available in the Drive menu. Drag to orbit, scroll to zoom and press **F** to fit. **Space** pauses playback, **1–6** select a rig and **P** toggles the prop. Use the motion menu to jump or perform a turning leap.
+
+**Inspect a weak ankle.** Open `Takes/human-ankle.aftake.json` to compare a sword walk at 12% left ankle capacity with the full-strength reference. Click **Tick 28** to find the first limit. `Takes/human-ankle.csv` includes the six channels for all 270 ticks.
 
 **Open a recorded take.** Choose **Open take**, select `Takes/human.aftake.json` from the package and press **Space**. Compare the sword carrier with a second run that receives a chest impulse and releases the load. **Save take** preserves the playhead, rig, motion, impulses, release and muscle settings.
 
@@ -113,6 +115,6 @@ python scripts/package-windows.py --godot build/godot-ninja/live-release
 ./scripts/verify-package.ps1
 ```
 
-Generated archives, checksums and examples go under `out/` and stay out of source control. The package includes the Godot editor, six editable profiles, six Godot takes, native Physics Lab, offline Studio, seven command-line tools, Blender files, 12 authored GLBs and 108 physical GLBs.
+Generated archives, checksums and examples go under `out/` and stay out of source control. The package includes the Godot editor, six editable profiles, seven Godot takes and a drive trace, native Physics Lab, offline Studio, seven command-line tools, Blender files, 12 authored GLBs and 108 physical GLBs.
 
 See [PROGRESS.md](PROGRESS.md) for review findings and measured results. The [original design](docs/physics-animation/README.md) remains separate from the implementation record.

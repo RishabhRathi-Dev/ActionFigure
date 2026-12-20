@@ -46,7 +46,7 @@ if(AF_BUILD_AUTHORING AND AF_BUILD_RUNTIME)
         PREFIX "")
     set(scene_files project.godot body.gdextension live.gd live.tscn export_presets.cfg
                     checks.gd kit.gd profiles.gd release_check.gd studio.gd stage.gd takes.gd
-                    ensemble.gd correction.gd elastic.gd locomotion.gd drive_panel.gd)
+                    ensemble.gd correction.gd elastic.gd locomotion.gd drive_panel.gd trace.gd)
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/live")
     add_custom_target(af_godot_scene
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${scene_files} "${CMAKE_CURRENT_BINARY_DIR}/live"

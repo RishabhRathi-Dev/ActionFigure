@@ -31,6 +31,9 @@ function Invoke-LiveTrial {
     if ($Options -contains '--exercise-extensions') {
         if ($code -ne 0 -or -not ($lines -match '^AF_ENSEMBLE_OK bodies=72 frames=600 ') -or
             -not ($lines -match '^AF_CORRECTION_OK variants=36 delay=12 ') -or
+            -not ($lines -match '^AF_MUSCLE_ENSEMBLE_OK bodies=72 frames=600 steps=46176 ') -or
+            -not ($lines -match '^AF_MUSCLE_CORRECTION_OK variants=36 delay=12 replayed=612 compared=16052 duplicates=36 releases=12 ') -or
+            -not ($lines -match '^AF_MUSCLE_ELASTIC_OK pairs=18 ticks=8242 ') -or
             -not ($lines -match '^AF_LOCOMOTION_OK variants=36 cycles=5 ') -or
             -not ($lines -match '^AF_ELASTIC_OK pairs=18 ')) {
             throw "$Label failed an extension check. See $log"
@@ -38,7 +41,7 @@ function Invoke-LiveTrial {
         return
     }
     if ($Options -contains '--exercise-release') {
-        if ($code -ne 0 -or -not ($lines -match '^AF_RELEASE_OK variants=12 contacts=12 ')) {
+        if ($code -ne 0 -or -not ($lines -match '^AF_RELEASE_OK variants=24 contacts=24 muscle_only=12 ')) {
             throw "$Label failed a host-owned contact. See $log"
         }
         return
@@ -49,6 +52,9 @@ function Invoke-LiveTrial {
     $walks = @($lines | Select-String '^AF_WALKS_OK variants=24 steps=9040$')
     $flight = @($lines | Select-String '^AF_FLIGHT_OK variants=48 steps=17280 ')
     $landing = @($lines | Select-String '^AF_LANDING_OK variants=24 steps=[1-9][0-9]* ')
+    if ($ui -and -not ($lines -match '^AF_TRACE_OK variants=36')) {
+        throw "$Label failed the muscle CSV export. See $log"
+    }
     if ($ui -and -not ($lines -match '^AF_CONDITION_OK variants=36')) {
         throw "$Label failed the drive monitor. See $log"
     }
@@ -58,7 +64,7 @@ function Invoke-LiveTrial {
     if ($ui -and -not ($lines -match '^AF_TAKES_OK variants=72 steps=29644$')) {
         throw "$Label did not replay all 72 saved motions. See $log"
     }
-    if ($ui -and $Takes -and -not ($lines -match '^AF_EXAMPLE_TAKES_OK variants=6$')) {
+    if ($ui -and $Takes -and -not ($lines -match '^AF_EXAMPLE_TAKES_OK variants=7 trace_rows=270$')) {
         throw "$Label failed to play the example live takes. See $log"
     }
     if ($ui -and $Profiles -and -not ($lines -match '^AF_PROFILES_OK variants=6 steps=2260$')) {

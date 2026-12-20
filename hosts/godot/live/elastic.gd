@@ -19,9 +19,12 @@ class Endpoint:
     var response := 0.0
     var max_drift := 0.0
 
-    func start(id: int) -> bool:
+    var muscle_only := false
+
+    func start(id: int, muscles: bool) -> bool:
+        muscle_only = muscles
         var bytes := FileAccess.get_file_as_bytes("res://%d.afmotion" % id)
-        if not body.load_motion(id, bytes, false) or not control.load_motion(id, bytes, false):
+        if not body.load_motion(id, bytes, false, muscles) or not control.load_motion(id, bytes, false, muscles):
             return false
         var labels := body.get_labels()
         if labels.size() <= CHEST or labels[CHEST] != "Chest":
@@ -43,6 +46,8 @@ class Endpoint:
             return false
         state = body.get_history()
         var m := body.get_measurements()
+        if muscle_only and (m[10] != 0 or body.get_drive()[2] <= 0 or control.get_drive()[7] != 0):
+            return false
         if m[2] != 0 or m[11] != 0 or m[6] > 1e-7 or absf(m[7]) > 1e-8 or m[4] > 1e-6:
             return false
         if tick >= body.get_action_steps():
@@ -86,10 +91,10 @@ func centered_energy(a: Endpoint, b: Endpoint, r: PackedFloat64Array,
     return 0.5 * k * stretch * stretch
 
 
-func trial(id: int) -> int:
+func trial(id: int, muscles: bool) -> int:
     var a := Endpoint.new()
     var b := Endpoint.new()
-    if not a.start(id) or not b.start(id + 1):
+    if not a.start(id, muscles) or not b.start(id + 1, muscles):
         return 0
     var dt := a.body.get_dt()
     var steps := a.body.get_steps()
@@ -143,17 +148,18 @@ func trial(id: int) -> int:
     return steps
 
 
-func verify() -> bool:
+func verify(muscles: bool) -> bool:
     var pairs := 0
     var ticks := 0
     for first in [12, 48, 60]:
         for id in range(first, first + 12, 2):
-            var completed := trial(id)
+            var completed := trial(id, muscles)
             if not completed:
                 push_error("Elastic pair failed on %d" % id)
                 return false
             ticks += completed
             pairs += 1
-    print("AF_ELASTIC_OK pairs=%d ticks=%d peak_bw=%.5f centered_ratio=%.7f endpoint_ratio=%.6f min_response_mm=%.4f max_drift_mm=%.4f" %
+    var tag := "AF_MUSCLE_ELASTIC_OK" if muscles else "AF_ELASTIC_OK"
+    print(tag + " pairs=%d ticks=%d peak_bw=%.5f centered_ratio=%.7f endpoint_ratio=%.6f min_response_mm=%.4f max_drift_mm=%.4f" %
           [pairs, ticks, peak_bw, peak_centered, peak_endpoint, 1000 * min_response, 1000 * worst_drift])
     return true

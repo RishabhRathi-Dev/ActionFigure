@@ -15,9 +15,13 @@ class Peer:
     var deliveries: Array[PackedFloat64Array] = []
     var confirmed := false
     var kicks := 0
+    var muscle_only := false
 
-    func load_variant(id: int, bytes: PackedByteArray) -> bool:
-        if not body.load_motion(id, bytes, false):
+    func load_variant(id: int, bytes: PackedByteArray, muscles: bool) -> bool:
+        muscle_only = muscles
+        if not body.load_motion(id, bytes, false, muscles):
+            return false
+        if muscles and not body.set_condition(5, 0, 0.9, 2.25):
             return false
         var apex := body.get_action_steps() >> 1
         event_tick = body.get_action_steps() >> 2 if id < 24 else apex - LEAD
@@ -38,6 +42,8 @@ class Peer:
         if impulse != Vector3.ZERO:
             kicks += 1
         var m := body.get_measurements()
+        if muscle_only and (m[10] != 0 or body.get_drive()[2] <= 0):
+            return false
         if m[2] != 0 or m[11] != 0 or m[6] > 1e-7 or absf(m[7]) > 1e-8:
             return false
         if tick == release_tick:
@@ -67,6 +73,7 @@ class Peer:
         candidate.body = body.branch_checkpoint()
         if not candidate.body or candidate.body.get_tick() != tick - LEAD:
             return false
+        candidate.muscle_only = muscle_only
         candidate.event_tick = event_tick
         candidate.release_tick = release_tick
         while candidate.body.get_tick() < head:
@@ -81,12 +88,16 @@ class Peer:
     func matches(peer: Peer, tick: int) -> bool:
         return body.get_tick() == tick and peer.body.get_tick() == tick \
             and body.get_history() == peer.body.get_history() \
+            and body.get_drive() == peer.body.get_drive() \
+            and body.get_routes() == peer.body.get_routes() \
+            and body.get_condition() == peer.body.get_condition() \
+            and body.get_limit() == peer.body.get_limit() \
             and body.get_measurements() == peer.body.get_measurements() \
             and body.get_hold_drift() == peer.body.get_hold_drift() \
             and body.get_mass() == peer.body.get_mass() and deliveries == peer.deliveries
 
 
-func verify() -> bool:
+func verify(muscles: bool) -> bool:
     var releases := 0
     var smallest := INF
     var largest := 0.0
@@ -96,7 +107,7 @@ func verify() -> bool:
         var reference := Peer.new()
         var predicted := Peer.new()
         var bytes := FileAccess.get_file_as_bytes("res://%d.afmotion" % id)
-        if not reference.load_variant(id, bytes) or not predicted.load_variant(id, bytes):
+        if not reference.load_variant(id, bytes, muscles) or not predicted.load_variant(id, bytes, muscles):
             return false
         var event := reference.event_tick
         var arrival := event + DELAY
@@ -119,10 +130,13 @@ func verify() -> bool:
                         return false
                     releases += 1
                 var old := predicted.body.get_history()
+                var channels := predicted.body.get_routes()
                 var packet := predicted.pending.duplicate()
                 if predicted.correct(event, Vector3(1000000, 0, 0)):
                     return false
                 if id == 61 and predicted.correct(event, Vector3(99999, 0, 0)):
+                    return false
+                if channels != predicted.body.get_routes():
                     return false
                 if old != predicted.body.get_history() or packet != predicted.pending or predicted.confirmed:
                     return false
@@ -141,6 +155,7 @@ func verify() -> bool:
             if t > reference.body.get_action_steps() and not predicted.body.is_standing():
                 return false
         cases += 1
-    print("AF_CORRECTION_OK variants=%d delay=%d replayed=%d compared=%d duplicates=%d releases=%d chest_mm=%.3f..%.3f" %
+    var tag := "AF_MUSCLE_CORRECTION_OK" if muscles else "AF_CORRECTION_OK"
+    print(tag + " variants=%d delay=%d replayed=%d compared=%d duplicates=%d releases=%d chest_mm=%.3f..%.3f" %
           [cases, DELAY, cases * (LEAD + DELAY), compared, cases, releases, smallest * 1000, largest * 1000])
     return true

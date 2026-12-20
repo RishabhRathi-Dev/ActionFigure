@@ -4,6 +4,7 @@ const Stage = preload("res://stage.gd")
 const DrivePanel = preload("res://drive_panel.gd")
 const Profiles = preload("res://profiles.gd")
 const Takes = preload("res://takes.gd")
+const Trace = preload("res://trace.gd")
 const RIGS := ["Human", "Dinosaur", "Crocodile", "Cheetah", "Giraffe", "Elephant"]
 const PROPS := ["Sword slash", "Stone lift", "Fish shake", "Fish snatch", "Grass pluck", "Tree lift"]
 const INTRO := "Drag to orbit   ·   Wheel to zoom   ·   F to fit"
@@ -69,6 +70,8 @@ var custom_widgets: Array[Control] = []
 var monitor := DrivePanel.new()
 var compare_button: Button
 var muscle_button: Button
+var trace_button: Button
+var trace_dialog := FileDialog.new()
 var play: Button
 var slider_time: HSlider
 var excitation_window := ColorRect.new()
@@ -98,6 +101,12 @@ func _ready() -> void:
     dialog.access = FileDialog.ACCESS_FILESYSTEM
     dialog.filters = PackedStringArray(["*.json ; ActionFigure JSON"])
     dialog.file_selected.connect(file_chosen)
+    add_child(trace_dialog)
+    trace_dialog.access = FileDialog.ACCESS_FILESYSTEM
+    trace_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+    trace_dialog.filters = PackedStringArray(["*.csv ; Drive trace"])
+    trace_dialog.title = "Export joint drive trace"
+    trace_dialog.file_selected.connect(save_trace)
     if not select_rig(1):
         fatal("Cannot load the initial walk")
         return
@@ -136,6 +145,8 @@ func draw_shell() -> void:
         motion_menu.add_item(title)
     compare_button = button("Compare", 756, 85, 106, 36, compare)
     muscle_button = button("Show route", 871, 85, 120, 36, show_route)
+    trace_button = button("Export CSV", 871, 85, 120, 36, open_trace)
+    trace_button.tooltip_text = "Export the edited joint’s activation and tension for the entire take."
     button("Fit", 1000, 85, 75, 36, fit_camera)
     ref_tag = label("Reference", 253, 146, 188, 15, TEAL)
     test_tag = label("Edited", 683, 146, 138, 15, LILAC)
@@ -210,7 +221,8 @@ func show_monitor(enabled: bool) -> void:
     accent(monitor_tab, enabled)
     monitor_tab.disabled = drive != Drive.MUSCLES
     monitor_tab.tooltip_text = "Inspect and weaken installed routes" if drive == Drive.MUSCLES else "Select Muscles only to inspect the drive"
-    muscle_button.disabled = enabled
+    muscle_button.visible = not enabled
+    trace_button.visible = enabled
     dirty = true
 
 
@@ -402,6 +414,8 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive) -> bool:
     initial_height = start_height
     variant = id
     bind_monitor(same_rig and record.is_empty())
+    if muscles and not record.is_empty() and test.get_condition() != PackedFloat64Array(Takes.DEFAULT_CONDITION):
+        show_monitor(true)
     notice_until = 1
     defaults = new_defaults
     values = test.get_profile()
@@ -651,6 +665,28 @@ func apply_parameters() -> void:
     commit_profile(edited, titles)
 
 
+func open_trace() -> void:
+    if not monitor.visible or drive != Drive.MUSCLES:
+        return
+    var point := monitor.joint.selected + 1
+    var joint_name := monitor.joints[point].to_lower().replace(" ", "-")
+    trace_dialog.current_file = "%s-%s-drive.csv" % [RIGS[variant >> 1].to_lower(), joint_name]
+    trace_dialog.popup_centered_ratio(0.7)
+
+
+func save_trace(path: String) -> void:
+    if not monitor.visible or drive != Drive.MUSCLES:
+        return
+    var joint := monitor.joint.selected + 1
+    var csv := Trace.generate(test, joint, impulses, drop_at_apex)
+    if csv.is_empty():
+        notice("Trace unavailable. Check that the edited take finishes with foot support.", true)
+    elif not Trace.write(path, csv):
+        notice("Could not save the trace. Choose a writable .csv file.", true)
+    else:
+        notice("Exported %d intervals for %s." % [test.get_steps(), monitor.joints[joint]])
+
+
 func open_file(save: bool, take := false) -> void:
     live_file = take
     playing = false
@@ -749,7 +785,7 @@ func operate_camera(event: InputEvent) -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
-    if dialog.visible or editor.visible or not event is InputEventKey or not event.pressed or event.echo:
+    if dialog.visible or trace_dialog.visible or editor.visible or not event is InputEventKey or not event.pressed or event.echo:
         return
     match event.keycode:
         KEY_SPACE: toggle_play()
@@ -862,7 +898,7 @@ func replay(target: int) -> bool:
 
 
 func _physics_process(delta: float) -> void:
-    if playing and not exercise and test:
+    if playing and not exercise and not trace_dialog.visible and test:
         simulate_time(delta)
 
 
@@ -1106,9 +1142,63 @@ func check_drive_controls() -> bool:
     return capacity == 1 and enabled == test.get_drive() and reference == test.get_history()
 
 
+# Replay each CSV row against the actual editor pair. The export itself
+# runs on a third body and must leave the open playhead untouched.
+func check_trace(point: int) -> bool:
+    var id := test.get_motion_id()
+    var apex := test.get_action_steps() >> 1
+    var before := test.get_history()
+    var reference := baseline.get_history()
+    var channels := test.get_routes()
+    var csv := Trace.generate(test, point, impulses, drop_at_apex)
+    if csv.is_empty() or test.get_history() != before or baseline.get_history() != reference or test.get_routes() != channels:
+        return false
+    if id == 12:
+        if not Trace.generate(test, 0, impulses, false).is_empty() or not Trace.generate(test, point, {}, true).is_empty():
+            return false
+        if not Trace.generate(test, point, {1: Vector3(999999, 0, 0)}, false).is_empty():
+            return false
+        var path := ProjectSettings.globalize_path("user://trace-%d.csv" % Time.get_ticks_usec())
+        if FileAccess.file_exists(path) or Trace.write(path + ".json", csv):
+            return false
+        save_trace(path)
+        var matched := FileAccess.get_file_as_string(path) == csv
+        if DirAccess.remove_absolute(path) != OK or not matched:
+            return false
+    var lines := csv.split("\n", false)
+    if lines.size() != test.get_steps() + 1 or lines[0].split(",").size() != 25 or not replay(0):
+        return false
+    for tick in range(1, test.get_steps() + 1):
+        if not advance():
+            return false
+        var fields := lines[tick].split(",")
+        var sample := test.get_routes()
+        var data := test.get_measurements()
+        if fields.size() != 25 or fields[0].to_int() != id or fields[1].to_int() != point or fields[2].to_int() != tick:
+            return false
+        if absf(fields[3].to_float() - tick * seconds_per_tick) > 1e-12 or fields[4].to_int() != int(data[0]):
+            return false
+        if absf(fields[5].to_float() - data[1]) > 1e-8 or fields[11].to_int() != int(test.get_drive()[4]):
+            return false
+        if fields[6].to_float() != 0 or fields[7].to_float() != 0 or fields[8].to_float() != 0:
+            return false
+        if fields[12].to_int() != int(drop_at_apex and tick == apex):
+            return false
+        if absf(fields[9].to_float() - test.get_drive()[6]) > 1e-8 or absf(fields[10].to_float() - data[13]) > 1e-8:
+            return false
+        for k in range(12):
+            var field := fields[13 + k]
+            if drop_at_apex and tick > apex:
+                if not field.is_empty():
+                    return false
+            elif not field.is_valid_float() or absf(field.to_float() - sample[12 * (point - 1) + k]) > 1e-8:
+                return false
+    return true
+
+
 func check_conditions() -> bool:
     show_monitor(true)
-    if not monitor.visible or routes.visible or not muscle_button.disabled:
+    if not monitor.visible or routes.visible or muscle_button.visible or not trace_button.visible:
         return false
     var cases := 0
     for id in range(12, 72):
@@ -1134,7 +1224,14 @@ func check_conditions() -> bool:
             return false
         if id >= 48 and id % 2:
             toggle_drop()
-        if not replay(test.get_steps()):
+        change_capacity(1.05)
+        var edited := values.duplicate()
+        edited[7] = 0.01
+        if not commit_profile(edited):
+            return false
+        impulses[test.get_action_steps() >> 1] = Vector3(0, 0, test.get_mass() * 0.01)
+        if not check_trace(point):
+            push_error("Drive trace mismatch on variant %d" % id)
             return false
         refresh()
         if (id >= 48 and id % 2) != monitor.status.text.contains("released"):
@@ -1160,6 +1257,7 @@ func check_conditions() -> bool:
             return false
         monitor.clear_edit()
         cases += 1
+    profiles.clear()
     movement = Movement.WALK
     if not select_rig(1) or not replay(10):
         return false
@@ -1187,6 +1285,7 @@ func check_conditions() -> bool:
         return false
     reset_profile()
     show_monitor(false)
+    print("AF_TRACE_OK variants=%d" % cases)
     print("AF_CONDITION_OK variants=%d" % cases)
     return cases == 36 and test.get_limit().is_empty() and routes.visible
 
@@ -1287,7 +1386,18 @@ func check_saved_takes(folder: String) -> bool:
         if test.get_hold_drift() > 0.02 or impulses.size() != 1:
             return false
         refresh()
-    print("AF_EXAMPLE_TAKES_OK variants=6")
+    var path := folder.path_join("human-ankle.aftake.json")
+    live_file = true
+    file_chosen(path)
+    if test.get_motion_id() != 13 or current != 141 or not monitor.visible or playing:
+        return false
+    var first := test.get_limit()
+    if first.size() != 7 or first[0] != 28 or first[1] != 5 or first[3] != 1 or monitor.joint.selected != 4:
+        return false
+    var csv := FileAccess.get_file_as_string(folder.path_join("human-ankle.csv"))
+    if csv.is_empty() or Trace.generate(test, 5, impulses, false) != csv:
+        return false
+    print("AF_EXAMPLE_TAKES_OK variants=7 trace_rows=270")
     return true
 
 

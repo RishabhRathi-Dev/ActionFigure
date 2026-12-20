@@ -20,24 +20,33 @@ if ($LASTEXITCODE -ne 0 -or $live -notmatch 'AF_WALKS_OK variants=24 steps=9040'
 }
 $ui = & $game --headless --quit-after 600 --fixed-fps 250 --log-file "$folder/ui.log" -- --expect-release --exercise-ui "--profiles-dir=$profiles" "--takes-dir=$takes" | Out-String
 if ($LASTEXITCODE -ne 0 -or $ui -notmatch 'AF_PROFILES_OK variants=6 steps=2260' -or
+    $ui -notmatch 'AF_TRACE_OK variants=36' -or
     $ui -notmatch 'AF_CONDITION_OK variants=36' -or
     $ui -notmatch 'AF_MUSCLE_TAKES_OK variants=36 steps=16484' -or
-    $ui -notmatch 'AF_TAKES_OK variants=72 steps=29644' -or $ui -notmatch 'AF_EXAMPLE_TAKES_OK variants=6' -or
+    $ui -notmatch 'AF_TAKES_OK variants=72 steps=29644' -or $ui -notmatch 'AF_EXAMPLE_TAKES_OK variants=7 trace_rows=270' -or
     $ui -notmatch 'AF_RECOVERY_OK variants=48 steps=23928 ' -or $ui -notmatch 'AF_STUDIO_OK variants=72') {
     throw "Godot profile check failed. See $folder/ui.log"
 }
 $handoff = & $game --headless --quit-after 600 --fixed-fps 250 --log-file "$folder/handoff.log" -- --expect-release --exercise-release | Out-String
-if ($LASTEXITCODE -ne 0 -or $handoff -notmatch 'AF_RELEASE_OK variants=12 contacts=12 ') {
+if ($LASTEXITCODE -ne 0 -or $handoff -notmatch 'AF_RELEASE_OK variants=24 contacts=24 muscle_only=12 ') {
     throw "Godot handoff failed. See $folder/handoff.log"
 }
 $extras = & $game --headless --quit-after 600 --fixed-fps 250 --log-file "$folder/extras.log" -- --expect-release --exercise-extensions | Out-String
 if ($LASTEXITCODE -ne 0 -or $extras -notmatch 'AF_ENSEMBLE_OK bodies=72 frames=600 ' -or
+    $extras -notmatch 'AF_MUSCLE_ENSEMBLE_OK bodies=72 frames=600 steps=46176 ' -or
+    $extras -notmatch 'AF_MUSCLE_CORRECTION_OK variants=36 delay=12 replayed=612 compared=16052 duplicates=36 releases=12 ' -or
+    $extras -notmatch 'AF_MUSCLE_ELASTIC_OK pairs=18 ticks=8242 ' -or
     $extras -notmatch 'AF_LOCOMOTION_OK variants=36 cycles=5 ' -or
     $extras -notmatch 'AF_CORRECTION_OK variants=36 delay=12 ' -or $extras -notmatch 'AF_ELASTIC_OK pairs=18 ') {
     throw "Godot extension checks failed. See $folder/extras.log"
 }
 $matrix = & "$folder/Tools/actionfigure-physics.exe" --matrix
 if ($LASTEXITCODE -ne 0 -or $matrix.Count -ne 37) { throw 'Incomplete physical trial matrix' }
+$muscles = & "$folder/Tools/actionfigure-physics.exe" --matrix --muscles
+if ($LASTEXITCODE -ne 0 -or $muscles.Count -ne 37) { throw 'Incomplete muscle trial matrix' }
+if (@(Get-ChildItem -LiteralPath "$folder/PhysicsExamples" -File -Filter '*.glb').Count -ne 108) {
+    throw 'Missing physical examples'
+}
 & "$folder/ActionFigure Lab.exe" --smoke "$folder/native-views" | Out-String | Write-Host
 if ($LASTEXITCODE -ne 0 -or @(Get-ChildItem -LiteralPath "$folder/native-views" -File -Filter '*.png').Count -ne 36) {
     throw 'Physics Lab rendering check failed'
