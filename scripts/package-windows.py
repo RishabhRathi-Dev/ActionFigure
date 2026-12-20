@@ -17,7 +17,7 @@ def contents(godot):
         yield ROOT / name, name
     for name in ("ActionFigure.blend", "ActionFigure-Blender.zip"):
         yield OUT / name, name
-    for name in ("LiveBody.exe", "LiveBody.pck", "af_godot_body.dll"):
+    for name in ("LiveBody.exe", "LiveBody.pck", "af_godot_body.dll", "af_godot_compiler.dll"):
         yield godot / name, "Godot/" + name
     yield ROOT / "third_party/nlohmann/LICENSE.MIT", "Tools/nlohmann-json-LICENSE.MIT"
     yield OUT / "Godot-NOTICES.txt", "Godot/NOTICES.txt"
@@ -73,7 +73,7 @@ def main():
                 "Projects contains 36 editable walks, jumps and turning leaps for all four editors.\n"
                 "In Godot choose Project > Open project for .af.json or Open take for .aftake.json.\n"
                 "For baked playback use Project > Open baked GLB. Press Esc to return to live.\n"
-                "KeyedWalks pairs 12 GLBs for Godot with editable projects for Studio, Lab and Blender.\n"
+                "KeyedWalks pairs 12 editable projects for live use in all four editors with baked GLBs.\n"
                 "Choose Muscles only to try up to five continuous walk cycles in any editor.\n"
                 "Walks contains 12 five-stride GLBs and editable projects. Open a project in Studio or Blender.\n"
                 "In Drive monitor, choose a joint. Export CSV saves the trace of all six channels.\n"

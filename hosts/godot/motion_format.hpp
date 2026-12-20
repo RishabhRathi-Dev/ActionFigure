@@ -1,10 +1,13 @@
 #pragma once
 #include <af/physics.hpp>
 
+#include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <limits>
+#include <span>
 
 namespace motion {
 // Little-endian IEEE-754 samples for the Windows x64 host. Header fields
@@ -16,6 +19,14 @@ static_assert(sizeof(Header) == 16 && sizeof(Record) == 32 &&
               std::numeric_limits<double>::is_iec559 && std::endian::native == std::endian::little);
 
 constexpr std::uint32_t version = 0x314d4641; // AFM1
+// AFM2 walks insert WalkMeta and the exact authoring inputs between the
+// header and the target records. No solved positions or forces are stored.
+constexpr std::uint32_t walkVersion = 0x324d4641; // AFM2
+using WalkMeta = std::array<double, 4>; // duration, travel, recipe size in doubles, refinement
+static_assert(sizeof(WalkMeta) == 32);
+constexpr std::size_t walkPrefix = 8, keyWidth = 5, maxKeys = 256;
+constexpr std::size_t maxRecipe = walkPrefix + keyWidth * maxKeys;
+constexpr unsigned walkIntervals = 120, maxRefinement = 4, maxWalkSteps = 6000;
 constexpr unsigned rigs = 12; // species x prop choice
 constexpr unsigned variants = 6 * rigs;
 constexpr double walkRate = 250;
@@ -30,6 +41,43 @@ constexpr af::Movement movement(std::size_t id) noexcept {
 constexpr bool assisted(std::size_t id) noexcept {
     const auto group = id / rigs;
     return group == 0 || group == 2 || group == 3;
+}
+
+// Mirror the preview adapter's fixed clock. Each refinement restarts the
+// entire walk with more ticks per authored interval. Zero means invalid.
+inline unsigned walkSteps(double duration, unsigned refinement) noexcept {
+    if (!(duration > 0 && duration <= 30) || refinement > maxRefinement) return 0;
+    auto stride = static_cast<unsigned>(std::ceil(duration * 240 / walkIntervals));
+    for (unsigned i = 0; i < refinement; ++i) stride += std::max(1u, stride / 2);
+    const auto steps = stride * walkIntervals;
+    return steps && steps <= maxWalkSteps && duration / steps >= .0005 ? steps : 0;
+}
+
+// Shared wire validation. The runtime needs no editable Take or planner.
+// Each key stores (joint, step, X, Y, Z) with angles in degrees.
+inline bool readRecipe(std::size_t id, std::span<const double> values, std::size_t joints,
+                       af::Controls& controls, af::PhysicsSettings& settings) noexcept {
+    if (id >= 2 * rigs || !joints || joints > af::max_joints ||
+        values.size() < walkPrefix || values.size() > maxRecipe ||
+        (values.size() - walkPrefix) % keyWidth != 0) return false;
+    const af::Controls c{.species = static_cast<af::Species>((id % rigs) / 2),
+                         .stride = values[1], .lift = values[2], .action = values[3],
+                         .acting = id % 2 != 0};
+    const af::PhysicsSettings s{.friction = values[5], .loadScale = values[6],
+                                .strength = values[7], .assisted = assisted(id), .gravity = values[4]};
+    if (!(values[0] >= .25 && values[0] <= 2) || !af::valid(c) || !af::valid(s)) return false;
+    for (auto i = walkPrefix; i < values.size(); i += keyWidth) {
+        const auto joint = values[i], step = values[i+1];
+        if (!(joint >= 0 && joint < static_cast<double>(joints) && joint == std::floor(joint)) ||
+            !(step >= 0 && step < walkIntervals && step == std::floor(step))) return false;
+        for (auto k = i+2; k < i+keyWidth; ++k)
+            if (!(std::abs(values[k]) <= 180)) return false;
+        for (auto j = walkPrefix; j < i; j += keyWidth)
+            if (values[j] == joint && values[j+1] == step) return false;
+    }
+    controls = c;
+    settings = s;
+    return true;
 }
 
 struct Plan {

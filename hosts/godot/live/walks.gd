@@ -1,0 +1,59 @@
+extends RefCounted
+
+# Only the editor compiles targets. Both previews then own the same immutable
+# input and advance separate live bodies with their own muscle history.
+const Takes = preload("res://takes.gd")
+const MAX_REFINEMENT := Takes.MAX_REFINEMENT
+
+
+static func _trial(body: AFBody) -> bool:
+    var probe := body.fork_start(body.get_drive()[1])
+    if not probe:
+        return false
+    for tick in range(1, probe.get_steps() + 1):
+        if not probe.advance(tick, Vector3.ZERO):
+            return false
+    return true
+
+
+# Preflight custom projects before changing the open editor. Match the
+# preview's bounded clock refinement only when the goals are valid and
+# integration fails. A recorded tick always belongs to its original grid.
+static func prepare(id: int, recipe: PackedFloat64Array, refinement: int,
+                    muscles: bool, capacity: float, cycles: int,
+                    condition: PackedFloat64Array, profile: Variant,
+                    removing_grip: bool) -> Dictionary:
+    var custom := not recipe.is_empty()
+    if id < 0 or id >= Takes.VARIANTS or (custom and id >= 24):
+        return {}
+    if refinement < -1 or refinement > MAX_REFINEMENT or condition.size() != 4:
+        return {}
+    if cycles < 1 or cycles > Takes.MAX_CYCLES or (cycles > 1 and (id >= 24 or not muscles)):
+        return {}
+    var guide := Takes._assisted(id)
+    var compiler := AFWalkCompiler.new() if custom else null
+    var first := maxi(0, refinement)
+    var last := MAX_REFINEMENT if refinement == -1 else refinement
+    for level in range(first, last + 1):
+        var bytes := compiler.compile_walk(id, recipe, level) if custom else FileAccess.get_file_as_bytes("res://%d.afmotion" % id)
+        if bytes.is_empty():
+            return {}
+        var a := AFBody.new()
+        var b := AFBody.new()
+        if not a.load_motion(id, bytes, guide, muscles) or not b.load_motion(id, bytes, guide, muscles, capacity):
+            return {}
+        if cycles > 1 and (not a.set_walk_cycles(cycles) or not b.set_walk_cycles(cycles)):
+            return {}
+        if muscles:
+            var point := int(condition[0])
+            if removing_grip and point >= b.get_positions().size():
+                condition = PackedFloat64Array([0, -1, 1, condition[3]])
+            if not b.set_condition(int(condition[0]), int(condition[1]), condition[2], condition[3]):
+                return {}
+        var defaults := b.get_profile()
+        if profile != null and not b.set_profile(profile):
+            return {}
+        if custom and refinement == -1 and (not _trial(b) or not _trial(a)):
+            continue
+        return {"reference": a, "edited": b, "defaults": defaults}
+    return {}

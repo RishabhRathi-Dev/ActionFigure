@@ -1,0 +1,6 @@
+[configuration]
+entry_symbol = "af_compiler_init"
+compatibility_minimum = "4.4"
+
+[libraries]
+windows.x86_64 = "res://af_godot_compiler.dll"

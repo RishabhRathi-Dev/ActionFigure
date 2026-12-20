@@ -5,8 +5,8 @@ extends RefCounted
 const Takes = preload("res://takes.gd")
 const HEADER := "motion_id,joint_id,tick,time_s,loaded_pads,floor_N,guide_N,motor_J,guide_J,drive_J,push_J,saturated,release_at_end"
 const CHANNELS := ["pos_x", "neg_x", "pos_y", "neg_y", "pos_z", "neg_z"]
-const MAX_STEPS := 4096
-const MAX_BYTES := 2097152
+const MAX_STEPS := 6000 * Takes.MAX_CYCLES
+const MAX_BYTES := 16 * 1024 * 1024
 
 
 static func generate(source: AFBody, joint: int, events: Dictionary, drop: bool) -> String:
@@ -24,7 +24,7 @@ static func generate(source: AFBody, joint: int, events: Dictionary, drop: bool)
             return ""
     # Never seek the playhead or consume a checkpoint to compute the trace.
     var body := AFBody.new()
-    var bytes := FileAccess.get_file_as_bytes("res://%d.afmotion" % id)
+    var bytes := source.get_motion_bytes()
     if not source.matches_motion(bytes) or not body.load_motion(id, bytes, false, true, source.get_drive()[1]):
         return ""
     if id < 24 and steps != body.get_steps():
@@ -75,7 +75,7 @@ static func generate(source: AFBody, joint: int, events: Dictionary, drop: bool)
         rows.append(",".join(row))
         if tick == release_tick and body.drop_prop().size() != 8:
             return ""
-    if not body.is_standing():
+    if id >= 24 and not body.is_standing():
         return ""
     return "\n".join(rows) + "\n"
 

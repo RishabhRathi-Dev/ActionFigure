@@ -38,13 +38,23 @@ if(AF_BUILD_AUTHORING AND AF_BUILD_RUNTIME)
         DEPENDS af_godot_reference
         VERBATIM)
 
+    # Muscle Studio can compile a walk at edit time. The game DLL still
+    # consumes only owned targets and never links the authoring graph.
+    add_library(af_godot_compiler SHARED walk_compiler.cpp)
+    af_target(af_godot_compiler)
+    target_link_libraries(af_godot_compiler PRIVATE af_authoring af_planning godot::cpp)
+    set_target_properties(af_godot_compiler PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}/live>"
+        PREFIX "")
+
     add_library(af_godot_body SHARED body.cpp "${goals}" ${assets})
     target_include_directories(af_godot_body PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(af_godot_body PRIVATE af_runtime godot::cpp)
     set_target_properties(af_godot_body PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/live>"
         PREFIX "")
-    set(scene_files project.godot body.gdextension live.gd live.tscn export_presets.cfg
+    set(scene_files project.godot body.gdextension compiler.gdextension live.gd live.tscn export_presets.cfg
+                    walks.gd walk_checks.gd
                     anatomy.gd checks.gd kit.gd profiles.gd projects.gd project_checks.gd
                     baked_clip.gd baked_view.gd baked_checks.gd release_check.gd studio.gd stage.gd takes.gd
                     ensemble.gd correction.gd elastic.gd locomotion.gd drive_panel.gd trace.gd)
@@ -53,5 +63,5 @@ if(AF_BUILD_AUTHORING AND AF_BUILD_RUNTIME)
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${scene_files} "${CMAKE_CURRENT_BINARY_DIR}/live"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/live"
         VERBATIM)
-    add_dependencies(af_godot_body af_godot_scene)
+    add_dependencies(af_godot_body af_godot_scene af_godot_compiler)
 endif()

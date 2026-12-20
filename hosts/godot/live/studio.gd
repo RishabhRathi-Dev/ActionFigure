@@ -6,6 +6,7 @@ const Profiles = preload("res://profiles.gd")
 const Projects = preload("res://projects.gd")
 const Takes = preload("res://takes.gd")
 const Trace = preload("res://trace.gd")
+const Walks = preload("res://walks.gd")
 const RIGS := ["Human", "Dinosaur", "Crocodile", "Cheetah", "Giraffe", "Elephant"]
 const PROPS := ["Sword slash", "Stone lift", "Fish shake", "Fish snatch", "Grass pluck", "Tree lift"]
 const INTRO := "Drag to orbit   ·   Wheel to zoom   ·   F to fit"
@@ -99,6 +100,7 @@ var dialog := FileDialog.new()
 var document := Document.PROFILE
 # Studio's root-motion export preference does not change the live camera.
 var project_travel := {}
+var walk_recipes := {}
 var project_menu := MenuButton.new()
 enum ProjectItem { OPEN, SAVE, TRAVEL, BAKED }
 const BakedView = preload("res://baked_view.gd")
@@ -365,6 +367,7 @@ func change_cycles(index: int) -> void:
             return
     var record := {
         "id": test.get_motion_id(), "tick": mini(last, current), "cycles": index + 1,
+        "recipe": test.get_walk_recipe(), "refinement": test.get_refinement(),
         "muscle_only": true, "capacity": capacity, "condition": test.get_condition(),
         "names": names, "values": values, "impulses": impulses, "drop_at_apex": false,
     }
@@ -433,34 +436,31 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive, resize_wa
     var muscles := mode == Drive.MUSCLES
     var scale_factor: float = record.get("capacity", capacity) if muscles else 1.0
     var clip := id + RIGS.size() * 2 * group
-    var bytes := FileAccess.get_file_as_bytes("res://%d.afmotion" % clip)
-    var a := AFBody.new()
-    var b := AFBody.new()
-    if not a.load_motion(clip, bytes, guide, muscles) or not b.load_motion(clip, bytes, guide, muscles, scale_factor):
-        notice("Motion unavailable. Previous rig retained.", true)
-        return false
     var span: int = record.get("cycles", cycles if muscles and not jumping else 1)
-    if span < 1 or span > Takes.MAX_CYCLES:
-        return false
-    if span > 1 and (not a.set_walk_cycles(span) or not b.set_walk_cycles(span)):
-        return false
     var same_rig := test != null and variant >> 1 == index and drive == Drive.MUSCLES and muscles
-    if muscles:
-        var condition: PackedFloat64Array = record.get("condition", PackedFloat64Array(Takes.DEFAULT_CONDITION))
-        if same_rig and record.is_empty():
-            condition = test.get_condition()
-            # Removing the prop also removes any weakness in its grip.
-            if condition[0] >= b.get_positions().size():
-                condition = PackedFloat64Array([0, -1, 1, condition[3]])
-        if not b.set_condition(int(condition[0]), int(condition[1]), condition[2], condition[3]):
-            return false
-    var new_defaults := b.get_profile()
+    var inherit := same_rig and record.is_empty()
+    var condition: PackedFloat64Array = record.get("condition", PackedFloat64Array(Takes.DEFAULT_CONDITION))
+    if inherit:
+        condition = test.get_condition()
+    var recipe: PackedFloat64Array = record.get("recipe", PackedFloat64Array())
+    if record.is_empty() and not jumping:
+        recipe = walk_recipes.get(index, PackedFloat64Array())
+    var previous: Dictionary = profiles.get(index, {})
+    var profile: Variant = record.get("values", previous.get("values"))
+    var pair := Walks.prepare(clip, recipe, record.get("refinement", -1), muscles,
+                             scale_factor, span, condition, profile, inherit)
+    if pair.is_empty():
+        notice("Motion unavailable. Previous take retained.", true)
+        return false
+    var a: AFBody = pair.reference
+    var b: AFBody = pair.edited
+    var new_defaults: PackedFloat64Array = pair.defaults
     var start_height := b.get_height()
     var packet := PackedFloat64Array()
     # Recreate a take on independent bodies. Do not discard the open trial
     # until every recorded step through the playhead has been accepted.
     if not record.is_empty():
-        if not b.set_profile(record["values"]):
+        if record.tick < 0 or record.tick > b.get_steps():
             return false
         for tick in range(1, record.tick + 1):
             if not step_pair(a, b, tick, record.impulses, record.drop_at_apex, packet).is_empty():
@@ -483,9 +483,11 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive, resize_wa
         motion_menu.select(movement)
         profiles[index] = {"values": record["values"].duplicate(), "names": record.names.duplicate()}
         project_travel[index] = record.get("travel", true)
-    elif profiles.has(index) and not b.set_profile(profiles[index]["values"]):
-        notice("This profile is incompatible with the selected rig.", true)
-        return false
+    if not jumping:
+        if recipe.is_empty():
+            walk_recipes.erase(index)
+        else:
+            walk_recipes[index] = recipe.duplicate()
     if not record.is_empty():
         playing = false
         play.text = "Replay" if record.tick == b.get_steps() else "Play"
@@ -877,7 +879,11 @@ func import_project(data: Dictionary) -> bool:
     if data.is_empty() or not select_rig(data.id % 12, data):
         notice("Project rejected. Check muscle attachments and the drive condition.", true)
         return false
-    notice("Project opened at tick zero. Press Space to play.")
+    var recipe := test.get_walk_recipe()
+    if recipe.is_empty():
+        notice("Project opened at tick zero. Press Space to play.")
+    else:
+        notice("Live walk   ·   %d keys   ·   %.3f× speed   ·   Space to play" % [int((recipe.size() - 8) / 5), recipe[0]])
     return true
 
 
@@ -1181,19 +1187,24 @@ func _physics_process(delta: float) -> void:
 
 
 func simulate_time(delta: float) -> void:
-    if current == test.get_steps() and not replay(0):
+    # A custom stride seldom ends on a 250 Hz host boundary. A loop
+    # resets the physical state but must carry the unused host time.
+    if not is_finite(delta) or delta <= 0:
         return
-    # The Godot clock runs at 250 Hz. A leap uses its own exact interval
-    # so takeoff and landing agree with the authored ballistic timing.
     remaining += delta
     while remaining + 1e-10 >= seconds_per_tick:
+        if current == test.get_steps():
+            var carry := remaining
+            if not replay(0):
+                return
+            remaining = carry
         remaining -= seconds_per_tick
         if not advance():
             return
-        if current == test.get_steps():
-            if movement != Movement.WALK:
-                playing = false
-                play.text = "Replay"
+        if current == test.get_steps() and movement != Movement.WALK:
+            remaining = 0.0
+            playing = false
+            play.text = "Replay"
             return
 
 
@@ -1308,6 +1319,8 @@ func run_ui_checks() -> void:
             references = arg.trim_prefix("--samples-dir=")
     if not bakes.is_empty() and not preload("res://baked_checks.gd").verify(self, bakes, references):
         return fatal("Baked playback")
+    if not bakes.is_empty() and not preload("res://walk_checks.gd").verify(self, bakes):
+        return fatal("Live keyed walks")
     if not preload("res://project_checks.gd").verify(self):
         return fatal("Studio project exchange")
     if not check_anatomy():

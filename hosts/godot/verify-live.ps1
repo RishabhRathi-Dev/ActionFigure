@@ -67,6 +67,9 @@ function Invoke-LiveTrial {
     if ($ui -and -not ($lines -match '^AF_ANATOMY_OK variants=36 regions=89 steps=16484 ')) {
         throw "Calibration matrix failed"
     }
+    if ($ui -and $Baked -and -not ($lines -match '^AF_LIVE_KEYS_OK variants=12 frames=1452 ')) {
+        throw "$Label failed live keyed motion, timing or replay. See $log"
+    }
     if ($ui -and $Baked -and -not ($lines -match '^AF_BAKED_KEYS_OK variants=12$')) {
         throw "$Label failed the keyed walk playback check. See $log"
     }
@@ -118,7 +121,7 @@ Invoke-LiveTrial $engine @('--path', $project, '--', '--exercise-extensions') 'p
 $game = Join-Path $release 'LiveBody.exe'
 & $engine --headless --path $project --export-release Windows $game
 if ($LASTEXITCODE -ne 0) { throw 'Live project export failed' }
-foreach ($file in 'LiveBody.exe', 'LiveBody.pck', 'af_godot_body.dll') {
+foreach ($file in 'LiveBody.exe', 'LiveBody.pck', 'af_godot_body.dll', 'af_godot_compiler.dll') {
     if (-not (Test-Path -LiteralPath "$release/$file" -PathType Leaf)) { throw "Missing $file" }
 }
 Invoke-LiveTrial $game @('--', '--expect-release') 'packaged'

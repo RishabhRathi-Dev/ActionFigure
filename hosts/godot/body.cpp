@@ -47,7 +47,8 @@ class AFBody : public RefCounted {
                       const af::MuscleRig& rig) {
         af::Pose next, previous;
         if (!asset.target(1, next)) return false;
-        const bool balanced = settings.movement == af::Movement::walk && !settings.assisted;
+        const bool balanced = settings.movement == af::Movement::walk && !settings.assisted &&
+                              settings.strength > 0 && settings.gravity > 0;
         if (balanced && !asset.target(asset.steps() - 1, previous)) return false;
         if (!state.body.begin(asset.species(), asset.start(), next, settings, asset.dt(), &rig,
                               balanced ? &previous : nullptr)) return false;
@@ -93,6 +94,9 @@ protected:
         ClassDB::bind_method(D_METHOD("get_dt"), &AFBody::get_dt);
         ClassDB::bind_method(D_METHOD("get_height"), &AFBody::get_height);
         ClassDB::bind_method(D_METHOD("matches_motion", "bytes"), &AFBody::matches_motion);
+        ClassDB::bind_method(D_METHOD("get_motion_bytes"), &AFBody::get_motion_bytes);
+        ClassDB::bind_method(D_METHOD("get_walk_recipe"), &AFBody::get_walk_recipe);
+        ClassDB::bind_method(D_METHOD("get_refinement"), &AFBody::get_refinement);
         ClassDB::bind_method(D_METHOD("get_motion_id"), &AFBody::get_motion_id);
         ClassDB::bind_method(D_METHOD("get_action_steps"), &AFBody::get_action_steps);
         ClassDB::bind_method(D_METHOD("get_steps"), &AFBody::get_steps);
@@ -114,16 +118,11 @@ public:
     bool load_motion(std::int64_t id, const PackedByteArray& bytes, bool assisted,
                      bool muscle_only, double capacity) {
         auto asset = motion::Asset::open(id, bytes);
-        if (!asset) return false;
-        const auto index = static_cast<std::size_t>(id);
-        af::PhysicsSettings settings;
-        settings.assisted = assisted;
+        if (!asset || asset->settings().assisted != assisted) return false;
+        auto settings = asset->settings();
         settings.muscleOnly = muscle_only;
         settings.capacity = capacity;
-        if (!af::valid(settings) || (!muscle_only && capacity != 1)) return false;
-        settings.movement = motion::movement(index);
-        if (motion::assisted(index) != assisted) return false;
-        if (settings.movement != af::Movement::walk) settings.launch = motion::plans[index].launch;
+        if (!af::valid(settings)) return false;
         LiveState initial;
         af::MuscleRig rig;
         af::BodyModel model;
@@ -349,6 +348,9 @@ public:
     double get_height() const { return live_.body.report().com.z; }
     double get_travel() const { return motion_ ? motion_->start().travel * static_cast<double>(cycles_) : 0; }
     bool matches_motion(const PackedByteArray& bytes) const { return motion_ && motion_->matches(bytes); }
+    PackedByteArray get_motion_bytes() const { return motion_ ? motion_->bytes() : PackedByteArray{}; }
+    PackedFloat64Array get_walk_recipe() const { return motion_ ? motion_->recipe() : PackedFloat64Array{}; }
+    std::int64_t get_refinement() const { return motion_ ? motion_->refinement() : 0; }
     std::int64_t get_motion_id() const { return motion_ ? static_cast<std::int64_t>(motion_->id()) : -1; }
     std::int64_t get_action_steps() const { return motion_ ? motion_->steps() : 0; }
     std::int64_t get_steps() const {

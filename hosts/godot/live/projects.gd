@@ -1,7 +1,7 @@
 extends RefCounted
 
-# Portable project inputs select a bundled motion. Live event playback and
-# physical assets stay in the runtime, fixing both the clock and initial pose.
+# Default projects select a bundled motion. Custom walks carry the editor
+# inputs through to a separate compiler, never a solved pose sequence.
 const Profiles = preload("res://profiles.gd")
 const Takes = preload("res://takes.gd")
 const ASSISTED_GROUPS := [0, 2, 3]
@@ -9,6 +9,13 @@ const UNASSISTED_GROUPS := [1, 4, 5]
 const KEYS := ["version", "species", "stride", "lift", "action", "acting", "speed", "travel", "keys"]
 const OPTIONS := ["movement", "friction", "load", "strength", "kick", "assisted"]
 const MAX_BYTES := 256 * 1024
+# The remaining fields cover project controls, physics and drive condition.
+const MAX_NUMBERS := 32 + Profiles.STRIDE * Takes.MAX_ROUTES + Takes.KEY_WIDTH * Takes.MAX_KEYS
+# The first eight values follow the AFM2 recipe layout. Subsequent entries
+# are ordered joint, stride step and three additive rotations in degrees.
+const DEFAULT_WALK := [1.0, 1.0, 1.0, 1.0, 9.81, 0.8, 1.0, 1.0]
+const MIN_WALK := [0.25, 0.5, 0.5, 0.0, 0.0, 0.0, 0.1, 0.0]
+const MAX_WALK := [2.0, 1.2, 1.5, 1.0, 30.0, 2.0, 5.0, 2.0]
 const INVALID := "Invalid Studio project. Check the file, rig and controls."
 const LIVE_ONLY := "Save a live take to retain impulses or a prop release."
 
@@ -24,71 +31,136 @@ static func _only(data: Dictionary, allowed: Array) -> bool:
     return true
 
 
-# Godot accepts duplicate object fields and trailing commas. Inspect keys
-# before parsing, so a later value cannot silently replace an earlier one.
 static func _safe_json(text: String) -> bool:
-    if text.is_empty() or text.length() > MAX_BYTES or text.to_utf8_buffer().size() > MAX_BYTES:
-        return false
-    if Profiles.has_nul_escape(text):
-        return false
-    var objects: Array[Dictionary] = []
-    var depth := 0
-    var comma := false
+    return Takes.safe_json(text, MAX_BYTES)
+
+
+# The engine's decimal conversion can move a speed across a tick-count
+# boundary. Replace unquoted numbers with small integer slots and let the
+# JSON parser read the structure. Restore binary64 values by slot, without
+# depending on dictionary order or treating a quoted number as numeric.
+static func _restore_numbers(container: Variant, numbers: PackedFloat64Array) -> bool:
+    var keys: Array = range(container.size()) if container is Array else container.keys()
+    for key in keys:
+        var item: Variant = container[key]
+        if item is Array or item is Dictionary:
+            if not _restore_numbers(item, numbers):
+                return false
+        elif item is float or item is int:
+            if not _index(item, 0, numbers.size() - 1):
+                return false
+            container[key] = numbers[int(item)]
+    return true
+
+
+static func _parse_project(text: String) -> Dictionary:
+    if not _safe_json(text):
+        return {}
+    var compiler := AFWalkCompiler.new()
+    var parts := PackedStringArray()
+    var numbers := PackedFloat64Array()
     var i := 0
+    var start := 0
     while i < text.length():
         var ch := text[i]
-        i += 1
-        if ch in " \t\n\r":
-            continue
         if ch == '"':
-            var start := i
-            while i < text.length() and text[i] != '"':
-                if text.unicode_at(i) < 32:
-                    return false
-                if text[i] == "\\":
-                    i += 1
-                i += 1
-            if i >= text.length():
-                return false
-            var end := i
             i += 1
-            while i < text.length() and text[i] in " \t\n\r":
-                i += 1
-            if i < text.length() and text[i] == ":":
-                var key := text.substr(start, end - start)
-                if "\\" in key: # Decode escaped Unicode in field names.
-                    var decoded: Variant = JSON.parse_string('"' + key + '"')
-                    if not decoded is String:
-                        return false
-                    key = decoded
-                if objects.is_empty() or objects[-1].has(key):
-                    return false
-                objects[-1][key] = true
-        elif ch in "{[":
-            depth += 1
-            if depth > 16:
-                return false
-            if ch == "{":
-                objects.append({})
-        elif ch in "}]":
-            depth -= 1
-            if depth < 0 or comma:
-                return false
-            if ch == "}":
-                if objects.is_empty():
-                    return false
-                objects.pop_back()
-        comma = ch == ","
-    return depth == 0
+            while i < text.length() and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+            i += 1
+            continue
+        if ch in "{}[],: \r\n\t":
+            i += 1
+            continue
+        var token_start := i
+        while i < text.length() and text[i] not in "{}[],: \r\n\t":
+            i += 1
+        var token := text.substr(token_start, i - token_start)
+        if token in ["false", "true", "null"]:
+            continue
+        if numbers.size() >= MAX_NUMBERS:
+            return {}
+        var value := compiler.parse_number(token)
+        if not is_finite(value):
+            return {}
+        parts.append(text.substr(start, token_start - start))
+        parts.append(str(numbers.size()))
+        numbers.append(value)
+        start = i
+    parts.append(text.substr(start))
+    var parser := JSON.new()
+    if parser.parse("".join(parts)) != OK or not parser.data is Dictionary:
+        return {}
+    return parser.data if _restore_numbers(parser.data, numbers) else {}
+
+
+# Serialize only a freshly generated project. Keep string escaping and
+# boolean formatting native to Godot and use shortest round-trip doubles.
+static func _project_text(value: Variant, compiler: AFWalkCompiler, indent := "") -> String:
+    if value is float:
+        return compiler.format_number(value)
+    if not value is Dictionary and not value is Array:
+        return JSON.stringify(value)
+    var object := value is Dictionary
+    var keys: Array = value.keys() if object else range(value.size())
+    var parts := PackedStringArray()
+    var pad := indent + "  "
+    for key in keys:
+        var prefix := JSON.stringify(key) + ": " if object else ""
+        parts.append(pad + prefix + _project_text(value[key], compiler, pad))
+    var body := "" if parts.is_empty() else "\n" + ",\n".join(parts) + "\n" + indent
+    return "{" + body + "}" if object else "[" + body + "]"
+
+
+static func _recipe(data: Dictionary, p: Dictionary) -> PackedFloat64Array:
+    var invalid := PackedFloat64Array()
+    if data.keys.size() > Takes.MAX_KEYS:
+        return invalid
+    var result := PackedFloat64Array()
+    var controls := [data.speed, data.stride, data.lift, data.action,
+                     p.get("gravity", 9.81), p.friction, p.load, p.strength]
+    for i in range(controls.size()):
+        var value: Variant = controls[i]
+        if not Profiles.numeric(value) or value < MIN_WALK[i] or value > MAX_WALK[i]:
+            return invalid
+        result.append(value)
+    var seen := {}
+    for key in data.keys:
+        if not key is Dictionary or key.size() != 3 or not key.has_all(["joint", "step", "degrees"]):
+            return invalid
+        if not _index(key.joint, 0, 79) or not _index(key.step, 0, 119):
+            return invalid
+        var slot := int(key.joint) * 120 + int(key.step)
+        if seen.has(slot) or not key.degrees is Array or key.degrees.size() != 3:
+            return invalid
+        seen[slot] = true
+        result.append(key.joint)
+        result.append(key.step)
+        for angle in key.degrees:
+            if not Profiles.numeric(angle) or absf(angle) > 180:
+                return invalid
+            result.append(angle)
+    return result
+
+
+static func _apply_recipe(take: Dictionary, p: Dictionary, recipe: PackedFloat64Array) -> void:
+    take.speed = recipe[0]
+    take.stride = recipe[1]
+    take.lift = recipe[2]
+    take.action = recipe[3]
+    p.gravity = recipe[4]
+    p.friction = recipe[5]
+    p.load = recipe[6]
+    p.strength = recipe[7]
+    for i in range(Takes.RECIPE_HEADER, recipe.size(), Takes.KEY_WIDTH):
+        take.keys.append({"joint": int(recipe[i]), "step": int(recipe[i + 1]),
+                          "degrees": [recipe[i + 2], recipe[i + 3], recipe[i + 4]]})
 
 
 static func decode(text: String) -> Dictionary:
-    if not _safe_json(text):
+    var data := _parse_project(text)
+    if data.is_empty():
         return {"error": INVALID}
-    var parser := JSON.new()
-    if parser.parse(text) != OK or not parser.data is Dictionary:
-        return {"error": INVALID}
-    var data: Dictionary = parser.data
     if data.get("format") == Takes.FORMAT:
         return {"error": "Use Open take to restore a recorded live take."}
     if data.has("review"):
@@ -101,11 +173,6 @@ static func decode(text: String) -> Dictionary:
         return {"error": INVALID}
     if data.has("preview") and data.preview not in ["muscles", "physics"]:
         return {"error": INVALID}
-    if not data.keys.is_empty():
-        return {"error": "Live playback needs a project without pose keys. Use Studio for keyed poses."}
-    for field in ["stride", "lift", "action", "speed"]:
-        if not _index(data[field], 1, 1):
-            return {"error": "Bundled live motions require %s at 1.0." % field}
     var p: Variant = data.get("physics", {"movement": 0, "assisted": true, "friction": 0.8,
                                           "load": 1, "strength": 1, "kick": 0})
     if not p is Dictionary or not p.has_all(OPTIONS):
@@ -125,10 +192,12 @@ static func decode(text: String) -> Dictionary:
         return {"error": "Multiple cycles require a muscle-driven walk."}
     if not _index(p.kick, 0, 0):
         return {"error": "Offline kicks use a different clock. Set kick to 0 and add the impulse in Godot."}
-    var required := {"load": 1, "strength": 1, "friction": 0.8, "gravity": 9.81}
-    for key in required:
-        if p.has(key) and (not Profiles.numeric(p[key]) or p[key] != required[key]):
-            return {"error": "Bundled live motions require %s at %s." % [key, required[key]]}
+    var recipe := _recipe(data, p)
+    if recipe.is_empty():
+        return {"error": "Invalid gait settings, physics or pose keys."}
+    var custom := recipe != PackedFloat64Array(DEFAULT_WALK)
+    if custom and p.movement != 0:
+        return {"error": "Live jumps and leaps need the bundled settings and no walk keys."}
     var condition := PackedFloat64Array(Takes.DEFAULT_CONDITION)
     if p.has("condition"):
         var c: Variant = p.condition
@@ -149,9 +218,12 @@ static func decode(text: String) -> Dictionary:
     var id: int = 12 * groups[int(p.movement)] + 2 * species + int(data.acting)
     # select_rig stages both bodies and validates condition, route geometry
     # and motion compatibility before replacing the active editor state.
-    return {"id": id, "tick": 0, "names": profile.names, "values": profile["values"],
-            "muscle_only": muscles, "capacity": float(capacity), "condition": condition,
-            "cycles": int(cycles), "travel": data.travel, "impulses": {}, "drop_at_apex": false}
+    var record := {"id": id, "tick": 0, "names": profile.names, "values": profile["values"],
+                   "muscle_only": muscles, "capacity": float(capacity), "condition": condition,
+                   "cycles": int(cycles), "travel": data.travel, "impulses": {}, "drop_at_apex": false}
+    if custom:
+        record.recipe = recipe
+    return record
 
 
 static func _matches(expected: PackedFloat64Array, actual: PackedFloat64Array) -> bool:
@@ -168,7 +240,8 @@ static func encode(body: AFBody, names: PackedStringArray, events: Dictionary, d
     if not is_instance_valid(body) or drop or not events.is_empty():
         return ""
     var id := body.get_motion_id()
-    if id < 0 or id >= Takes.VARIANTS or not body.matches_motion(FileAccess.get_file_as_bytes("res://%d.afmotion" % id)):
+    var recipe := body.get_walk_recipe()
+    if id < 0 or id >= Takes.VARIANTS or Takes.verified_asset(body, recipe).is_empty():
         return ""
     var values := body.get_profile()
     if names.size() * Profiles.STRIDE != values.size():
@@ -183,6 +256,8 @@ static func encode(body: AFBody, names: PackedStringArray, events: Dictionary, d
     var cycles := roundi(float(body.get_steps()) / body.get_action_steps()) if movement == 0 else 1
     var physics := {"movement": movement, "assisted": assisted, "friction": 0.8, "load": 1,
                     "kick": 0, "strength": 1, "gravity": 9.81, "muscleOnly": drive[0] == 1, "capacity": drive[1]}
+    if not recipe.is_empty():
+        _apply_recipe(take, physics, recipe)
     var condition := PackedFloat64Array(Takes.DEFAULT_CONDITION)
     if physics.muscleOnly:
         condition = body.get_condition()
@@ -196,12 +271,13 @@ static func encode(body: AFBody, names: PackedStringArray, events: Dictionary, d
     take.physics = physics
     take.preview = "physics"
     take.travel = travel
-    var text := JSON.stringify(take, "  ", true, true)
-    # Full-precision JSON still rounds very small values to zero in Godot.
+    var text := _project_text(take, AFWalkCompiler.new())
     var round_trip := decode(text)
-    if round_trip.has("error") or round_trip.names != names or not _matches(values, round_trip["values"]):
+    if round_trip.has("error") or round_trip.names != names or values != round_trip["values"]:
         return ""
-    if not _matches(condition, round_trip.condition) or absf(round_trip.capacity - drive[1]) > 1e-13 * drive[1]:
+    if condition != round_trip.condition or round_trip.capacity != drive[1]:
+        return ""
+    if round_trip.get("recipe", PackedFloat64Array()) != recipe:
         return ""
     return text
 

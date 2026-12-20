@@ -3,6 +3,8 @@ extends RefCounted
 # V1 identifies a motor-driven take. V2 adds the muscle-only drive and
 # its force capacity. V3 includes a local reduction or response change.
 # V4 stores a multi-cycle walk and the exact drive condition.
+# V5 stores a compiled walk's exact inputs and refinement level. The digest
+# binds them to the regenerated targets, timing and physical settings.
 # Save inputs only. The simulator reconstructs drive history and limits.
 const Profiles = preload("res://profiles.gd")
 const FORMAT := "ActionFigure.LiveTake"
@@ -10,6 +12,11 @@ const MOTOR_VERSION := 1
 const MUSCLE_VERSION := 2
 const CONDITION_VERSION := 3
 const WALK_VERSION := 4
+const RECIPE_VERSION := 5
+const RECIPE_HEADER := 8
+const KEY_WIDTH := 5
+const MAX_KEYS := 256
+const MAX_REFINEMENT := 4
 const MAX_CYCLES := 5
 const DEFAULT_CONDITION := [0.0, -1.0, 1.0, 2.0]
 const MAX_BYTES := 1048576
@@ -20,6 +27,65 @@ const FIELDS := ["format", "version", "id", "species", "loaded", "assisted",
                  "motion_sha256", "dt", "steps", "action_steps", "tick", "drop_at_apex",
                  "names", "values_f64le", "impulses"]
 const MUSCLE_FIELDS := ["muscle_only", "capacity_f64le"]
+const RECIPE_FIELDS := ["recipe_f64le", "refinement", "walk_cycles", "condition_f64le"]
+
+
+# Godot accepts duplicate object fields and trailing commas. Inspect keys
+# before parsing, so a later value cannot silently replace an earlier one.
+static func safe_json(text: String, limit: int) -> bool:
+    if text.is_empty() or text.length() > limit or text.to_utf8_buffer().size() > limit:
+        return false
+    if Profiles.has_nul_escape(text):
+        return false
+    var objects: Array[Dictionary] = []
+    var depth := 0
+    var comma := false
+    var i := 0
+    while i < text.length():
+        var ch := text[i]
+        i += 1
+        if ch in " \t\n\r":
+            continue
+        if ch == '"':
+            var start := i
+            while i < text.length() and text[i] != '"':
+                if text.unicode_at(i) < 32:
+                    return false
+                if text[i] == "\\":
+                    i += 1
+                i += 1
+            if i >= text.length():
+                return false
+            var end := i
+            i += 1
+            while i < text.length() and text[i] in " \t\n\r":
+                i += 1
+            if i < text.length() and text[i] == ":":
+                var key := text.substr(start, end - start)
+                if "\\" in key: # Decode escaped Unicode in field names.
+                    var decoded: Variant = JSON.parse_string('"' + key + '"')
+                    if not decoded is String:
+                        return false
+                    key = decoded
+                if objects.is_empty() or objects[-1].has(key):
+                    return false
+                objects[-1][key] = true
+        elif ch in "{[":
+            depth += 1
+            if depth > 16:
+                return false
+            if ch == "{":
+                objects.append({})
+        elif ch in "}]":
+            depth -= 1
+            if depth < 0 or comma:
+                return false
+            if ch == "}":
+                if objects.is_empty():
+                    return false
+                objects.pop_back()
+        comma = ch == ","
+    return depth == 0
 
 
 static func _index(x: Variant, minimum: int, maximum: int) -> bool:
@@ -54,6 +120,26 @@ static func _valid_hex(value: Variant, doubles: int) -> bool:
     return true
 
 
+# A body can be supplied by another host. Verify that the saved inputs
+# actually reproduce its asset before accepting a project or live take.
+static func verified_asset(body: AFBody, recipe: PackedFloat64Array) -> PackedByteArray:
+    var id := body.get_motion_id()
+    var bytes := FileAccess.get_file_as_bytes("res://%d.afmotion" % id) if recipe.is_empty() else \
+            AFWalkCompiler.new().compile_walk(id, recipe, body.get_refinement())
+    return bytes if body.matches_motion(bytes) else PackedByteArray()
+
+
+static func _decode_recipe(encoded: Variant) -> PackedFloat64Array:
+    if not encoded is String:
+        return PackedFloat64Array()
+    var count: int = encoded.length() >> 4
+    if count < RECIPE_HEADER or count > RECIPE_HEADER + MAX_KEYS * KEY_WIDTH:
+        return PackedFloat64Array()
+    if (count - RECIPE_HEADER) % KEY_WIDTH or not _valid_hex(encoded, count):
+        return PackedFloat64Array()
+    return encoded.hex_decode().to_float64_array()
+
+
 static func encode(id: int, tick: int, body: AFBody, names: PackedStringArray,
                    impulses: Dictionary, drop_at_apex: bool) -> String:
     if not is_instance_valid(body) or id < 0 or id >= VARIANTS or body.get_motion_id() != id:
@@ -83,10 +169,8 @@ static func encode(id: int, tick: int, body: AFBody, names: PackedStringArray,
     for key in ticks:
         var v: Vector3 = impulses[key]
         events.append([key, v.x, v.y, v.z])
-    var bytes := FileAccess.get_file_as_bytes("res://%d.afmotion" % id)
-    if not body.matches_motion(bytes):
-        return ""
-    var digest := _digest(bytes)
+    var recipe := body.get_walk_recipe()
+    var digest := _digest(verified_asset(body, recipe))
     if digest.is_empty():
         return ""
     # Profile values retain all 64 bits in the same little-endian format
@@ -102,20 +186,25 @@ static func encode(id: int, tick: int, body: AFBody, names: PackedStringArray,
         "names": Array(names), "values_f64le": values.to_byte_array().hex_encode(),
         "impulses": events,
     }
-    if drive[0] == 1:
+    var muscles := drive[0] == 1
+    var custom := not recipe.is_empty()
+    if muscles or custom:
         record.version = MUSCLE_VERSION
-        record.muscle_only = true
+        record.muscle_only = muscles
         record.capacity_f64le = drive.slice(1, 2).to_byte_array().hex_encode()
-        var condition: PackedFloat64Array = body.get_condition()
+        var condition := body.get_condition() if muscles else PackedFloat64Array(DEFAULT_CONDITION)
         if condition.size() != 4:
             return ""
-        if condition != PackedFloat64Array(DEFAULT_CONDITION):
+        if custom or cycles > 1 or condition != PackedFloat64Array(DEFAULT_CONDITION):
             record.version = CONDITION_VERSION
             record.condition_f64le = condition.to_byte_array().hex_encode()
-        if cycles > 1:
+        if custom or cycles > 1:
             record.version = WALK_VERSION
             record.walk_cycles = cycles
-            record.condition_f64le = condition.to_byte_array().hex_encode()
+        if custom:
+            record.version = RECIPE_VERSION
+            record.recipe_f64le = recipe.to_byte_array().hex_encode()
+            record.refinement = body.get_refinement()
     var text := JSON.stringify(record, "  ", true, true)
     # Godot rounds some tiny numbers to zero even in full-precision mode.
     # Refuse a lossy export instead of silently replaying a different kick.
@@ -127,30 +216,45 @@ static func encode(id: int, tick: int, body: AFBody, names: PackedStringArray,
 
 
 static func decode(text: String) -> Dictionary:
-    if text.is_empty() or text.length() > MAX_BYTES or text.to_utf8_buffer().size() > MAX_BYTES:
+    if not safe_json(text, MAX_BYTES):
         return {}
     var source := JSON.new()
-    if Profiles.has_nul_escape(text) or source.parse(text) != OK or not source.data is Dictionary:
+    if source.parse(text) != OK or not source.data is Dictionary:
         return {}
     var data: Dictionary = source.data
     if not data.has_all(FIELDS) or not data.format is String or data.format != FORMAT:
         return {}
-    if not _index(data.version, MOTOR_VERSION, WALK_VERSION):
+    if not _index(data.version, MOTOR_VERSION, RECIPE_VERSION):
         return {}
-    var muscle_only := int(data.version) >= MUSCLE_VERSION
-    var adjusted := int(data.version) >= CONDITION_VERSION
-    var continuous := int(data.version) == WALK_VERSION
+    var version := int(data.version)
+    var custom := version == RECIPE_VERSION
+    var has_drive := version >= MUSCLE_VERSION
+    var adjusted := version >= CONDITION_VERSION
+    var continuous := version >= WALK_VERSION
+    var field_count := FIELDS.size() + (MUSCLE_FIELDS.size() if has_drive else 0)
+    if custom:
+        if not data.has_all(RECIPE_FIELDS):
+            return {}
+        field_count += RECIPE_FIELDS.size()
+    else:
+        field_count += int(adjusted) + int(continuous)
+    if data.size() != field_count:
+        return {}
     var cycles := 1
     if continuous:
-        if not _index(data.get("walk_cycles"), 2, MAX_CYCLES):
+        if not _index(data.get("walk_cycles"), 1 if custom else 2, MAX_CYCLES):
             return {}
         cycles = int(data.walk_cycles)
     var condition := PackedFloat64Array(DEFAULT_CONDITION)
     var capacity := 1.0
-    if muscle_only:
-        if data.size() != FIELDS.size() + MUSCLE_FIELDS.size() + int(adjusted) + int(continuous) or not data.has_all(MUSCLE_FIELDS):
+    var muscle_only := false
+    if has_drive:
+        if not data.has_all(MUSCLE_FIELDS) or not data.muscle_only is bool:
             return {}
-        if not data.muscle_only is bool or not data.muscle_only or not _valid_hex(data.capacity_f64le, 1):
+        muscle_only = data.muscle_only
+        if not muscle_only and (not custom or cycles != 1):
+            return {}
+        if not _valid_hex(data.capacity_f64le, 1):
             return {}
         capacity = data.capacity_f64le.hex_decode().decode_double(0)
         if not is_finite(capacity) or capacity < 0 or capacity > 2:
@@ -159,8 +263,8 @@ static func decode(text: String) -> Dictionary:
             if not _valid_hex(data.get("condition_f64le"), 4):
                 return {}
             condition = data.condition_f64le.hex_decode().to_float64_array()
-    elif data.size() != FIELDS.size():
-        return {}
+        if not muscle_only and (capacity != 1 or condition != PackedFloat64Array(DEFAULT_CONDITION)):
+            return {}
     if not _index(data.id, 0, VARIANTS - 1):
         return {}
     var id := int(data.id)
@@ -173,19 +277,33 @@ static func decode(text: String) -> Dictionary:
         return {}
     if not data.motion_sha256 is String or data.motion_sha256.length() != 64:
         return {}
-    var asset := FileAccess.get_file_as_bytes("res://%d.afmotion" % id)
+    var asset: PackedByteArray
+    var recipe := PackedFloat64Array()
+    var refinement := 0
+    if custom:
+        if id >= 24 or not _index(data.refinement, 0, MAX_REFINEMENT):
+            return {}
+        refinement = int(data.refinement)
+        recipe = _decode_recipe(data.recipe_f64le)
+        if recipe.is_empty():
+            return {}
+        asset = AFWalkCompiler.new().compile_walk(id, recipe, refinement)
+    else:
+        asset = FileAccess.get_file_as_bytes("res://%d.afmotion" % id)
     var body := AFBody.new()
-    if data.motion_sha256 != _digest(asset) or not body.load_motion(id, asset, data.assisted, muscle_only, capacity):
+    if asset.is_empty() or data.motion_sha256 != _digest(asset):
+        return {}
+    if not body.load_motion(id, asset, data.assisted, muscle_only, capacity):
         return {}
     # Validate against the original attachment topology before a recorded drop.
-    if adjusted:
+    if adjusted and muscle_only:
         if not _index(condition[0], 0, body.get_positions().size() - 1) or not _index(condition[1], -1, 5):
             return {}
         if not is_finite(condition[2]) or not is_finite(condition[3]):
             return {}
         if not body.set_condition(int(condition[0]), int(condition[1]), condition[2], condition[3]):
             return {}
-    if continuous and not body.set_walk_cycles(cycles):
+    if cycles > 1 and not body.set_walk_cycles(cycles):
         return {}
     var steps := body.get_steps()
     var action := body.get_action_steps()
@@ -225,9 +343,13 @@ static func decode(text: String) -> Dictionary:
             return {}
         last = int(event[0])
         events[last] = v
-    return {"id": id, "tick": int(data.tick), "names": names, "values": values,
-            "muscle_only": muscle_only, "capacity": capacity, "condition": condition, "cycles": cycles,
-            "impulses": events, "drop_at_apex": data.drop_at_apex}
+    var record := {"id": id, "tick": int(data.tick), "names": names, "values": values,
+                   "muscle_only": muscle_only, "capacity": capacity, "condition": condition, "cycles": cycles,
+                   "impulses": events, "drop_at_apex": data.drop_at_apex}
+    if custom:
+        record.recipe = recipe
+        record.refinement = refinement
+    return record
 
 
 static func read(path: String) -> Dictionary:
