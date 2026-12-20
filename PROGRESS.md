@@ -111,3 +111,9 @@ The design references in `docs/physics-animation` are preserved as supplied.
 - Built a Win32 desktop host for the shared C++ trial adapter. The default human opens ready to play. All six rigs support target comparison, assisted and unassisted trials, movement choice, loads, disturbances, diagnostics, graph scrubbing and CSV export.
 - Reviewed GDI+ resource lifetimes, value-owned requests, revision checks and the joining background thread. The worker coalesces slider edits and cannot publish a superseded result to the active take.
 - The desktop smoke test passed in Release and AddressSanitizer. It exercises the worker and CSV route and renders all 36 default combinations offscreen. Inspected the human sword leap with planned overlay and force traces.
+
+## 18. Two-hand catch
+
+- Added the independent chapter 43.3 event solver and a CSV tool. It distinguishes instantaneous impact impulse from continuous support. The small-angle bar can contact fixed palms, yielding hands or hands on a shared moving base.
+- Reviewed all active-contact combinations, finite input bounds, returning contacts and a second impact within one tick. Fixed the event capacity after a randomized sweep. All 100,000 trials then passed the split-step and hand-order comparison with the largest difference below 1.2e-10.
+- Release and AddressSanitizer reproduced the 3.6 and 2.4 N s simultaneous impulses. Lowering the left hand 3 mm gave the right hand 2.232558 N s at the first impact and the second event at 1.428330 ms. This is a small-angle vertical apparatus with effective hand masses.
