@@ -56,7 +56,8 @@ if(AF_BUILD_AUTHORING)
     af_library(kinematics core/kinematics core/kinematics/src/ik.cpp)
     target_link_libraries(af_kinematics PUBLIC af_model af_math)
 
-    af_library(planning core/planning core/planning/src/profile.cpp core/planning/src/motion.cpp)
+    af_library(planning core/planning core/planning/src/profile.cpp core/planning/src/motion.cpp
+        core/planning/src/jump.cpp)
     target_link_libraries(af_planning PUBLIC af_model PRIVATE af_kinematics af_math)
 
     af_library(authoring application/authoring application/authoring/src/take.cpp)
@@ -67,6 +68,7 @@ if(AF_BUILD_AUTHORING)
 
     af_app(actionfigure cli af_worker)
     af_app(actionfigure-worker worker af_worker)
+    af_test(jump af_planning af_kinematics)
     af_test(profile af_planning af_kinematics)
     af_test(motion af_planning af_kinematics)
     af_test(body_model af_model af_planning)

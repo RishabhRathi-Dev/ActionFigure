@@ -1,0 +1,203 @@
+#include <af/jump.hpp>
+
+#include <af/ik.hpp>
+#include <af/motion.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <numbers>
+
+namespace af {
+namespace {
+
+constexpr double g = 9.81;
+constexpr double pi = std::numbers::pi;
+
+// Authored stress tests. The mid-stance sample sets a static upper-body and
+// carry posture. Reserve leg extension for the instant after pad release.
+struct Style {
+    double stance, reserve, apex, travel;
+    double rearRake, frontRake, tailRaise;
+};
+
+constexpr std::array styles{
+    Style{.300, .070, .18, .62, .080, .000, 0},    // human
+    Style{.310, .050, .18, .77, .510, .000, 0},    // dinosaur
+    Style{.345, .000, .045, .20, .240, .180, .13}, // crocodile
+    Style{.305, .045, .18, .67, .560, .065, .27},  // cheetah
+    Style{.325, .080, .20, .90, .246, .020, 0},    // giraffe
+    Style{.360, .070, .12, .58, .175, .020, 0},    // elephant
+};
+
+double ease(double t) noexcept {
+    return t * t * t * (10 + t * (-15 + 6 * t));
+}
+
+struct Path {
+    double duration, height, progress, padHeight, padProgress;
+    bool airborne;
+};
+
+// Integrate a nonnegative normal force in body weights. During propulsion
+// N/(mg) = 1 - 3r^2 + 2r^3 + A sin^2(pi r). Its integral sets takeoff speed
+// and its second integral sets crouch depth. Reverse the curve for landing.
+Path trajectory(double phase, double apex) noexcept {
+    const double v = std::sqrt(2 * g * apex);
+    const double flight = 2 * v / g;
+    const double drive = driveTimeScale * v / g;
+    const double lower = 2.5 * drive;
+    const double release = lower + drive;
+    const double duration = 2 * release + flight;
+    const double t = phase * duration;
+    const bool landing = phase > .5;
+    const double elapsed = std::min(t, duration - t);
+    const double depth = .5 * v * drive + .1 * g * drive * drive;
+    double height{}, progress{};
+    if (elapsed < lower) {
+        height = -depth * ease(elapsed / lower);
+    } else if (elapsed <= release) {
+        const double r = (elapsed - lower) / drive;
+        const double r2 = r * r;
+        const double wave = (std::cos(2 * pi * r) - 1) / (4 * pi * pi);
+        const double amplitude = 1 + 2 * v / (g * drive);
+        const double integral = .5 * r2 + wave;
+        height = -depth + g * drive * drive *
+            (r2 * r2 * (.1 * r - .25) + .5 * amplitude * integral);
+        progress = drive * integral / (flight + drive);
+    } else {
+        const double u = (t - release) / flight;
+        const double arc = 4 * u * (1 - u);
+        // A straight COM chord at constant horizontal speed. The feet tuck
+        // independently and have zero speed at both contact transitions.
+        return {duration, apex * arc, (.5 * drive + u * flight) / (flight + drive),
+                1.5 * apex * arc * arc, ease(u), true};
+    }
+    return {duration, height, landing ? 1 - progress : progress, 0, landing ? 1.0 : 0.0, false};
+}
+
+struct Yaw {
+    double c, s;
+    explicit Yaw(double angle) noexcept : c(std::cos(angle)), s(std::sin(angle)) {}
+    Vec3 apply(Vec3 p) const noexcept {
+        return {p.x * c - p.y * s, p.x * s + p.y * c, p.z};
+    }
+};
+
+struct Leg {
+    std::size_t pad{};
+    Vec3 pole{};
+};
+
+struct Stance {
+    std::array<Leg, 4> legs{};
+    std::size_t count{};
+    std::array<bool, max_joints> distal{};
+
+    bool bend(const BodyModel& model, Pose& pose, Yaw yaw) const noexcept {
+        for (std::size_t leg = 0; leg < count; ++leg) {
+            const std::size_t i = legs[leg].pad;
+            if (!solveTwoLink(pose.joints[i-3].position, pose.joints[i-1].position,
+                              yaw.apply(legs[leg].pole), model.points[i-2].rest,
+                              model.points[i-1].rest, pose.joints[i-2].position)) return false;
+        }
+        return true;
+    }
+};
+
+bool prepare(const BodyModel& model, const Style& style, Pose& pose, Stance& stance) noexcept {
+    const Vec3 shift{0, -pose.joints[0].position.y, -style.reserve};
+    const bool croc = model.species == Species::crocodile;
+    const Vec3 pelvis = pose.joints[0].position + shift;
+    const double c = std::cos(style.tailRaise), s = std::sin(style.tailRaise);
+    for (std::size_t i = 0; i < pose.count; ++i) {
+        auto& joint = pose.joints[i];
+        joint.position = joint.position + shift;
+        // Keep long low tails clear of the floor at maximum crouch.
+        if (style.tailRaise != 0 && joint.name.starts_with("Tail ")) {
+            const Vec3 p = joint.position - pelvis;
+            joint.position = pelvis + Vec3{c * p.x + s * p.z, p.y, c * p.z - s * p.x};
+        }
+    }
+    for (std::size_t i = 0; i < pose.count; ++i) {
+        if (!pose.joints[i].foot) continue;
+        // compileBody has checked each canonical mount/knee/ankle/pad/toe chain.
+        if (i < 3 || i + 1 >= pose.count || stance.count == stance.legs.size()) return false;
+        const auto& mount = pose.joints[i-3];
+        const bool front = mount.name.ends_with("shoulder");
+        const double side = mount.name.starts_with("Left") ? 1 : -1;
+        const double rake = front ? style.frontRake : style.rearRake;
+        const double ankle = model.points[i].rest;
+        const double track = mount.position.y + (croc ? .15 * side : 0);
+        const Vec3 pad{mount.position.x + ankle * std::sin(rake), track, 0};
+        pose.joints[i-1].position = {mount.position.x, track, ankle * std::cos(rake)};
+        pose.joints[i].position = pad;
+        pose.joints[i+1].position = pad + Vec3{std::cos(.05), 0, std::sin(.05)} * model.points[i+1].rest;
+        for (std::size_t j = i - 2; j <= i + 1; ++j) stance.distal[j] = true;
+        stance.legs[stance.count++] = {i, {front ? -1.0 : 1.0, (croc ? 1.9 : .072) * side, 0}};
+    }
+    return stance.bend(model, pose, Yaw{0});
+}
+
+Vec3 centre(const BodyModel& model, const Pose& pose) noexcept {
+    Vec3 sum{};
+    for (std::size_t i = 0; i < pose.count; ++i)
+        sum = sum + pose.joints[i].position * model.points[i].mass;
+    if (model.propMass > 0) {
+        const auto grip = static_cast<std::size_t>(pose.prop.joint);
+        sum = sum + (pose.joints[grip].position + pose.prop.axis * (.5 * pose.prop.length)) * model.propMass;
+    }
+    return sum / model.totalMass;
+}
+
+} // namespace
+
+bool jumpTarget(const Controls& controls, const PhysicsSettings& settings, Pose& world) noexcept {
+    if (!valid(controls) || !valid(settings) || settings.movement == Movement::walk ||
+        settings.gravity != g) return false;
+    const auto& style = styles[static_cast<std::size_t>(controls.species)];
+    Controls stand = controls;
+    stand.phase = style.stance;
+    stand.lift = stand.stride = 1;
+    Pose pose;
+    BodyModel model;
+    Stance stance;
+    if (!sample(stand, pose) || !compileBody(stand.species, pose, settings.loadScale, model) ||
+        !prepare(model, style, pose, stance)) return false;
+
+    const Path path = trajectory(controls.phase, style.apex * controls.lift);
+    const bool leap = settings.movement == Movement::leap;
+    pose.duration = path.duration;
+    pose.travel = leap ? style.travel * controls.stride : 0;
+    const double angle = leap ? pi / 9 : 0;
+    const Yaw bodyYaw{angle * path.progress}, padYaw{angle * path.padProgress};
+    const Vec3 origin = centre(model, pose);
+    const Vec3 goal = origin + Vec3{pose.travel * path.progress, 0, path.height};
+    const Vec3 padGoal = origin + Vec3{pose.travel * path.padProgress, 0, path.padHeight};
+    for (std::size_t i = 0; i < pose.count; ++i) {
+        auto& joint = pose.joints[i];
+        const Vec3 offset = joint.position - origin;
+        joint.position = stance.distal[i] ? padGoal + padYaw.apply(offset)
+                                          : goal + bodyYaw.apply(offset);
+        joint.planted = joint.foot && !path.airborne;
+    }
+    pose.prop.axis = bodyYaw.apply(pose.prop.axis);
+
+    // Solve translation and knee positions together. Reaching with the legs
+    // shifts the COM, so a ballistic pelvis alone would imply an external
+    // force during flight. Keep every ankle fixed during these corrections.
+    for (int iteration = 0; iteration < 24; ++iteration) {
+        if (!stance.bend(model, pose, bodyYaw)) return false;
+        const Vec3 error = goal - centre(model, pose);
+        if (length(error) < 1e-11) {
+            world = pose;
+            return true;
+        }
+        for (std::size_t i = 0; i < pose.count; ++i) {
+            if (!stance.distal[i]) pose.joints[i].position = pose.joints[i].position + error;
+        }
+    }
+    return false;
+}
+
+} // namespace af

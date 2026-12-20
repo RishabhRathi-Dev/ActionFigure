@@ -93,3 +93,8 @@ The design references in `docs/physics-animation` are preserved as supplied.
 - Added an allocation-free body session with checked initialization, an atomic tick and independent checkpoints. Gravity and the commanded torso impulse change linear momentum. Internal drives remove rigid translation and rotation. The optional stance guide supplies a measured external torque only while pads bear load.
 - Projected the rod tree, distributed pad pressure and solved unilateral floor contact with Coulomb friction. A toe and a pad sharing a nearly horizontal link exposed slow convergence. Relaxation and redistribution of redundant axial impulse fixed the regression without loosening the contact law.
 - Nine suites passed in Release and AddressSanitizer. They include 18 walk, carry and action trials, 24 additional walk conditions, momentum and torque closure, free fall, impact, malformed state and rollback. Maximum nominal integrated loaded-pad slip was 1.71 mm and peak tracking error was 17.21 mm. Collapse or extreme inputs can still cause a rejected step. The previous state remains available.
+
+## 15. Jump planning
+
+- Added one-shot crouch, push, tuck, flight, landing and recovery profiles. The forward leap also turns 20 degrees. Stance IK and the loaded centre of mass are solved together. The leap covers 0.20 to 0.90 m at the default stride, depending on the rig.
+- The reference test passed 72 trajectories in Release and AddressSanitizer. It checks endpoint rest, reach, ground clearance, support, timing, yaw and the airborne parabola independently of the forward simulation. These are animation stress tests, including the elephant.
