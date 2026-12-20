@@ -1,4 +1,4 @@
-#include "walk_asset.hpp"
+#include "motion_asset.hpp"
 #include <af/body_session.hpp>
 
 #include <godot_cpp/classes/ref_counted.hpp>
@@ -16,8 +16,6 @@
 namespace {
 using namespace godot;
 
-constexpr double dt = 1.0 / walk::rate;
-
 struct LiveState {
     af::BodySession body;
     double impulseResidual{};
@@ -29,23 +27,24 @@ class AFBody : public RefCounted {
     GDCLASS(AFBody, RefCounted)
     LiveState live_;
     std::optional<LiveState> saved_;
-    std::optional<walk::Asset> walk_;
+    std::optional<motion::Asset> motion_;
     af::PhysicsSettings settings_;
     af::MuscleRig muscles_;
     bool ready_{};
 
-    static bool begin(LiveState& state, const walk::Asset& asset, const af::PhysicsSettings& settings,
+    static bool begin(LiveState& state, const motion::Asset& asset, const af::PhysicsSettings& settings,
                       const af::MuscleRig& rig) {
         af::Pose next, previous;
         if (!asset.target(1, next)) return false;
-        if (!settings.assisted && !asset.target(asset.steps() - 1, previous)) return false;
-        return state.body.begin(asset.species(), asset.start(), next, settings, dt, &rig,
-                                settings.assisted ? nullptr : &previous);
+        const bool balanced = settings.movement == af::Movement::walk && !settings.assisted;
+        if (balanced && !asset.target(asset.steps() - 1, previous)) return false;
+        return state.body.begin(asset.species(), asset.start(), next, settings, asset.dt(), &rig,
+                                balanced ? &previous : nullptr);
     }
 
     bool apply(const af::MuscleRig& rig) {
         LiveState initial;
-        if (!walk_ || !begin(initial, *walk_, settings_, rig)) return false;
+        if (!motion_ || !begin(initial, *motion_, settings_, rig)) return false;
         live_ = initial;
         muscles_ = rig;
         saved_.reset();
@@ -54,7 +53,7 @@ class AFBody : public RefCounted {
 
 protected:
     static void _bind_methods() {
-        ClassDB::bind_method(D_METHOD("load_walk", "id", "asset", "assisted"), &AFBody::load_walk);
+        ClassDB::bind_method(D_METHOD("load_motion", "id", "asset", "assisted"), &AFBody::load_motion);
         ClassDB::bind_method(D_METHOD("restart"), &AFBody::restart);
         ClassDB::bind_method(D_METHOD("get_muscle_names"), &AFBody::get_muscle_names);
         ClassDB::bind_method(D_METHOD("get_profile"), &AFBody::get_profile);
@@ -64,6 +63,8 @@ protected:
         ClassDB::bind_method(D_METHOD("get_parents"), &AFBody::get_parents);
         ClassDB::bind_method(D_METHOD("get_radii"), &AFBody::get_radii);
         ClassDB::bind_method(D_METHOD("get_travel"), &AFBody::get_travel);
+        ClassDB::bind_method(D_METHOD("get_dt"), &AFBody::get_dt);
+        ClassDB::bind_method(D_METHOD("get_height"), &AFBody::get_height);
         ClassDB::bind_method(D_METHOD("get_steps"), &AFBody::get_steps);
         ClassDB::bind_method(D_METHOD("get_mass"), &AFBody::get_mass);
         ClassDB::bind_method(D_METHOD("advance", "tick", "impulse_ns"), &AFBody::advance);
@@ -76,12 +77,18 @@ protected:
     }
 
 public:
-    bool load_walk(std::int64_t id, const PackedByteArray& bytes, bool assisted) {
-        if ((id < 12) != assisted) return false;
-        auto asset = walk::Asset::open(id, bytes);
+    bool load_motion(std::int64_t id, const PackedByteArray& bytes, bool assisted) {
+        auto asset = motion::Asset::open(id, bytes);
         if (!asset) return false;
+        const auto index = static_cast<std::size_t>(id);
         af::PhysicsSettings settings;
         settings.assisted = assisted;
+        settings.movement = motion::movement(index);
+        if (settings.movement == af::Movement::walk) {
+            if ((index < motion::rigs) != assisted) return false;
+        } else {
+            settings.launch = motion::plans[index].launch;
+        }
         LiveState initial;
         af::MuscleRig rig;
         af::BodyModel model;
@@ -90,7 +97,7 @@ public:
             !begin(initial, *asset, settings, rig)) return false;
         live_ = initial;
         muscles_ = rig;
-        walk_ = std::move(asset);
+        motion_ = std::move(asset);
         settings_ = settings;
         saved_.reset();
         ready_ = true;
@@ -108,8 +115,8 @@ public:
         return names;
     }
 
-    // Each route uses three (child, fraction) anchors followed by six
-    // force-law parameters. A guide joint of -1 means direct routing.
+    // Three (child, fraction) anchors, six force-law parameters, then
+    // normalized onset and release. A guide of -1 means direct routing.
     PackedFloat64Array get_profile() const {
         PackedFloat64Array values;
         for (std::size_t i = 0; i < muscles_.count; ++i) {
@@ -124,13 +131,15 @@ public:
             values.push_back(muscle.stiffness);
             values.push_back(muscle.damping);
             values.push_back(muscle.activationTime);
+            values.push_back(muscle.onset);
+            values.push_back(muscle.release);
         }
         return values;
     }
 
     bool set_profile(const PackedFloat64Array& values) {
-        constexpr std::int64_t stride = 12;
-        if (!walk_ || values.size() % stride || values.size() > stride * std::int64_t(af::max_muscles))
+        constexpr std::int64_t stride = 14;
+        if (!motion_ || values.size() % stride || values.size() > stride * std::int64_t(af::max_muscles))
             return false;
         auto rig = muscles_;
         rig.count = static_cast<std::size_t>(values.size() / stride);
@@ -150,7 +159,9 @@ public:
             muscle.stiffness = values.get(cursor++);
             muscle.damping = values.get(cursor++);
             muscle.activationTime = values.get(cursor++);
-            if (!af::fitMuscle(live_.body.model(), walk_->start(), muscle)) return false;
+            muscle.onset = values.get(cursor++);
+            muscle.release = values.get(cursor++);
+            if (!af::fitMuscle(live_.body.model(), motion_->start(), muscle)) return false;
             // A zero length requests refitting after an anchor edit.
             if (requestedRest != 0) muscle.restLength = requestedRest;
         }
@@ -165,7 +176,7 @@ public:
         double length = s.length;
         if (!get_tick()) {
             auto bind = muscles_.muscles[i];
-            if (!walk_ || !af::fitMuscle(live_.body.model(), walk_->start(), bind)) return {};
+            if (!motion_ || !af::fitMuscle(live_.body.model(), motion_->start(), bind)) return {};
             length = bind.restLength;
         }
         return {length, s.rate, s.tension, s.activation, s.work, m.scale};
@@ -173,8 +184,8 @@ public:
 
     PackedStringArray get_labels() const {
         PackedStringArray result;
-        if (!walk_) return result;
-        const auto& initial = walk_->start();
+        if (!motion_) return result;
+        const auto& initial = motion_->start();
         for (std::size_t i = 0; i < initial.count; ++i) {
             const auto name = initial.joints[i].name;
             result.push_back(String::utf8(name.data(), static_cast<std::int64_t>(name.size())));
@@ -189,14 +200,16 @@ public:
     }
     PackedFloat64Array get_radii() const {
         PackedFloat64Array result;
-        if (walk_) {
-            const auto& initial = walk_->start();
+        if (motion_) {
+            const auto& initial = motion_->start();
             for (std::size_t i = 0; i < initial.count; ++i) result.push_back(initial.joints[i].radius);
         }
         return result;
     }
-    double get_travel() const { return walk_ ? walk_->start().travel : 0; }
-    std::int64_t get_steps() const { return walk_ ? walk_->steps() : 0; }
+    double get_dt() const { return motion_ ? motion_->dt() : 0; }
+    double get_height() const { return live_.body.report().com.z; }
+    double get_travel() const { return motion_ ? motion_->start().travel : 0; }
+    std::int64_t get_steps() const { return motion_ ? motion_->steps() : 0; }
     double get_mass() const { return live_.body.model().totalMass; }
     bool save_checkpoint() {
         if (!ready_) return false;
@@ -213,9 +226,9 @@ public:
     }
 
     bool advance(std::int64_t tick, Vector3 impulse) {
-        if (!walk_ || tick != get_tick() + 1 || tick > walk_->steps()) return false;
+        if (!motion_ || tick != get_tick() + 1 || tick > motion_->steps()) return false;
         af::Pose target;
-        if (!walk_->target(static_cast<unsigned>(tick), target)) return false;
+        if (!motion_->target(static_cast<unsigned>(tick), target)) return false;
         // Godot is Y up. The solver uses Z up and positive Y to the left.
         const af::Vec3 kick{impulse.x, -impulse.z, impulse.y};
         const auto before = live_.body.state().velocity;
@@ -226,7 +239,7 @@ public:
         const auto& report = body.report();
         af::Vec3 balance = -kick;
         for (std::size_t i = 0; i < body.model().count; ++i) {
-            const auto change = body.state().velocity[i] - before[i] + af::Vec3{0, 0, settings_.gravity * dt};
+            const auto change = body.state().velocity[i] - before[i] + af::Vec3{0, 0, settings_.gravity * motion_->dt()};
             balance = balance + body.model().points[i].mass * change - report.contact[i] - report.assist[i];
         }
         live_.impulseResidual = af::length(balance);

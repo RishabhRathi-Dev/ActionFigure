@@ -6,7 +6,7 @@ const RIGS := ["Human", "Dinosaur", "Crocodile", "Cheetah", "Giraffe", "Elephant
 const PROPS := ["Sword slash", "Stone lift", "Fish shake", "Fish snatch", "Grass pluck", "Tree lift"]
 const INTRO := "Drag to orbit   ·   Wheel to zoom   ·   F to fit"
 const STRIDE := Profiles.STRIDE
-const RATE := 250.0
+enum Movement { WALK, JUMP, LEAP }
 
 var baseline: AFBody
 var test: AFBody
@@ -15,6 +15,11 @@ var trial_view := Stage.new()
 var comparison := true
 var routed := true
 var assisted := false
+var movement := Movement.WALK
+var motion_menu: OptionButton
+var seconds_per_tick := 0.004
+var remaining := 0.0
+var initial_height := 0.0
 var variant := 1
 var current := 0
 var selected := 0
@@ -48,6 +53,7 @@ var compare_button: Button
 var muscle_button: Button
 var play: Button
 var slider_time: HSlider
+var excitation_window := ColorRect.new()
 var clock: Label
 var feedback: Label
 var mode_text: Label
@@ -102,7 +108,10 @@ func draw_shell() -> void:
     place(trial_view, 668, 136, 428, 543)
     reference_view.gui_input.connect(operate_camera)
     trial_view.gui_input.connect(operate_camera)
-    rig_title = label("", 258, 88, 380, 18)
+    rig_title = label("", 258, 88, 280, 18)
+    motion_menu = choice(546, 85, 200, change_motion)
+    for title in ["Walk", "Jump", "Turning leap"]:
+        motion_menu.add_item(title)
     compare_button = button("Compare", 756, 85, 106, 36, compare)
     muscle_button = button("Show route", 871, 85, 120, 36, show_route)
     button("Fit", 1000, 85, 75, 36, fit_camera)
@@ -121,6 +130,8 @@ func draw_shell() -> void:
     play = button("Pause", 354, 834, 88, 40, toggle_play)
     button("›", 448, 834, 42, 40, step.bind(1))
     slider_time = slider(509, 840, 384, 0, 270, 1, request_seek)
+    place(excitation_window, 516, 875, 370, 5)
+    excitation_window.tooltip_text = "Excitation window of the selected muscle"
     clock = label("", 897, 840, 173, 15, MUTED, HORIZONTAL_ALIGNMENT_RIGHT)
     draw_inspector()
     parameter_dialog()
@@ -196,6 +207,17 @@ func toggle_prop() -> void:
     select_rig(variant ^ 1)
 
 
+func change_motion(index: int) -> void:
+    var previous := movement
+    movement = index as Movement
+    if select_rig(variant):
+        playing = true
+        play.text = "Pause"
+    else:
+        movement = previous
+    motion_menu.select(movement)
+
+
 func toggle_assisted() -> void:
     assisted = not assisted
     if not select_rig(variant):
@@ -204,19 +226,27 @@ func toggle_assisted() -> void:
 
 func select_rig(id: int) -> bool:
     var index := id >> 1
-    var clip := id if assisted else id + 12
-    var bytes := FileAccess.get_file_as_bytes("res://%d.afwalk" % clip)
+    var jumping := movement != Movement.WALK
+    var guide := assisted or jumping
+    var clip := id + (12 * (1 + movement) if jumping else (0 if assisted else 12))
+    var bytes := FileAccess.get_file_as_bytes("res://%d.afmotion" % clip)
     var a := AFBody.new()
     var b := AFBody.new()
-    if not a.load_walk(clip, bytes, assisted) or not b.load_walk(clip, bytes, assisted):
-        notice("Walk unavailable. Previous rig retained.", true)
+    if not a.load_motion(clip, bytes, guide) or not b.load_motion(clip, bytes, guide):
+        notice("Motion unavailable. Previous rig retained.", true)
         return false
     var new_defaults := b.get_profile()
     if profiles.has(index) and not b.set_profile(profiles[index]["values"]):
         notice("This profile is incompatible with the selected rig.", true)
         return false
+    if test and current == test.get_steps():
+        playing = true
+        play.text = "Pause"
     baseline = a
     test = b
+    seconds_per_tick = b.get_dt()
+    remaining = 0.0
+    initial_height = b.get_height()
     variant = id
     notice_until = 1
     defaults = new_defaults
@@ -243,13 +273,15 @@ func select_rig(id: int) -> bool:
     choose_muscle(selected)
     for i in range(rig_cards.size()):
         accent(rig_cards[i], i == index)
-    prop_button.text = ("✓   " if acting else "+   ") + PROPS[index]
+    var prop: String = PROPS[index].get_slice(" ", 0) if jumping else PROPS[index]
+    prop_button.text = ("✓   " if acting else "+   ") + prop
     accent(prop_button, acting)
-    rig_title.text = RIGS[index] + ("   /   " + PROPS[index] if acting else "   /   Walk")
-    assistance.text = "Assisted" if assisted else "Unassisted"
-    assistance.tooltip_text = "Toggle external stance assistance"
-    accent(assistance, assisted)
-    mode_text.text = "%s    ·    250 Hz    ·    %.2f kg" % [assistance.text, test.get_mass()]
+    rig_title.text = RIGS[index] + ("   /   " + prop if acting else "")
+    assistance.text = "Assisted" if guide else "Unassisted"
+    assistance.disabled = jumping
+    assistance.tooltip_text = "Assisted on the ground, ballistic in flight" if jumping else "Toggle external stance assistance"
+    accent(assistance, guide)
+    mode_text.text = "%s    ·    %.1f Hz    ·    %.2f kg" % [assistance.text, 1 / seconds_per_tick, test.get_mass()]
     trial_view.bind_rig(test, index, acting)
     reference_view.bind_rig(baseline, index, acting)
     fit_camera()
@@ -404,7 +436,8 @@ func parameter_dialog() -> void:
     form.add_child(name_input)
     for field in [[6, "Capacity (N)", 0, 100000], [8, "Rest length (m)", 0.00001, 100],
                   [9, "Stiffness (N/m)", 0, 200000], [10, "Damping (N·s/m)", 0, 5000],
-                  [11, "Activation time (s)", 0.001, 2]]:
+                  [11, "Activation time (s)", 0.001, 2], [12, "Onset (0–1)", 0, 1],
+                  [13, "Release (0–1)", 0, 1]]:
         var text := Label.new()
         text.text = field[1]
         var entry := SpinBox.new()
@@ -426,7 +459,7 @@ func open_parameters() -> void:
     name_input.text = names[selected]
     for field in parameter_inputs:
         parameter_inputs[field].value = values[selected * STRIDE + field]
-    editor.popup_centered(Vector2i(530, 410))
+    editor.popup_centered(Vector2i(530, 530))
 
 
 func apply_parameters() -> void:
@@ -439,10 +472,14 @@ func apply_parameters() -> void:
     var edited := values.duplicate()
     for field in parameter_inputs:
         var box: SpinBox = parameter_inputs[field]
-        box.apply()
+        if box.get_line_edit().has_focus():
+            box.apply()
         var index: int = selected * STRIDE + field
         if absf(box.value - edited[index]) > 0.00000051:
             edited[index] = box.value
+    if edited[selected * STRIDE + 12] >= edited[selected * STRIDE + 13]:
+        notice("Onset must be before release.", true)
+        return
     commit_profile(edited, titles)
 
 
@@ -464,7 +501,11 @@ func file_chosen(path: String) -> void:
     if imported.is_empty():
         notice("Choose a matching rig and a JSON file containing its muscles.", true)
     elif commit_profile(imported["values"], imported.names):
-        notice("Loaded muscles. The walk and timing are unchanged.")
+        for i in range(names.size()):
+            if values[i * STRIDE + 7] > 0:
+                choose_muscle(i)
+                break
+        notice("Loaded muscles. Motion and timing are unchanged.")
 
 
 func compare() -> void:
@@ -589,6 +630,7 @@ func advance() -> bool:
 
 
 func replay(target: int) -> bool:
+    remaining = 0
     if not baseline.restart() or not test.restart():
         fatal("Cannot restore the initial state")
         return false
@@ -600,12 +642,26 @@ func replay(target: int) -> bool:
     return true
 
 
-func _physics_process(_delta: float) -> void:
-    if not playing or exercise or not test:
-        return
+func _physics_process(delta: float) -> void:
+    if playing and not exercise and test:
+        simulate_time(delta)
+
+
+func simulate_time(delta: float) -> void:
     if current == test.get_steps() and not replay(0):
         return
-    advance()
+    # The Godot clock runs at 250 Hz. A leap uses its own exact interval
+    # so takeoff and landing agree with the authored ballistic timing.
+    remaining += delta
+    while remaining + 1e-10 >= seconds_per_tick:
+        remaining -= seconds_per_tick
+        if not advance():
+            return
+        if current == test.get_steps():
+            if movement != Movement.WALK:
+                playing = false
+                play.text = "Replay"
+            return
 
 
 func _process(_delta: float) -> void:
@@ -630,8 +686,15 @@ func refresh() -> void:
     var actual := test.get_positions()
     var route := PackedFloat64Array()
     var offset := selected * STRIDE
-    if routed and not names.is_empty():
-        route = values.slice(offset, offset + 6)
+    excitation_window.visible = not names.is_empty()
+    if not names.is_empty():
+        var onset := values[offset + 12]
+        var release := values[offset + 13]
+        excitation_window.position.x = 516 + 370 * onset
+        excitation_window.size.x = maxf(1, 370 * (release - onset))
+        excitation_window.color = TEAL if values[offset + 7] > 0 else LINE
+        if routed:
+            route = values.slice(offset, offset + 6)
     var distance := test.get_travel() * current / test.get_steps()
     trial_view.pose(actual, distance, route)
     if comparison:
@@ -641,7 +704,11 @@ func refresh() -> void:
         max_error = maxf(max_error, actual[i].distance_to(reference[i]))
     displacement.text = "Peak point difference   %.2f mm" % (max_error * 1000)
     var data := test.get_measurements()
-    info.text = "Kick at tick %d" % hit_tick if hit_tick >= 0 else "No external impulse"
+    if movement == Movement.WALK:
+        info.text = "Kick at tick %d" % hit_tick if hit_tick >= 0 else "No external impulse"
+    else:
+        var phase := "Airborne" if current > 0 and data[0] == 0 and data[1] == 0 else "Grounded"
+        info.text = "%s   ·   COM height   %+.0f mm" % [phase, (test.get_height() - initial_height) * 1000]
     stat_labels[0].text = "%d" % data[0]
     stat_labels[1].text = "%.1f N" % data[1]
     stat_labels[2].text = "%.1f N" % data[2]
@@ -657,17 +724,22 @@ func refresh() -> void:
         for item in live_values:
             item.text = "—"
     slider_time.set_value_no_signal(current)
-    clock.text = "%.3f / %.2f s" % [current / RATE, test.get_steps() / RATE]
+    clock.text = "%.3f / %.3f s" % [current * seconds_per_tick, test.get_steps() * seconds_per_tick]
 
 
 func run_ui_checks() -> void:
     # Exercise the same rig picker, authoring commands and rendering callbacks
     # as the windowed project in a headless process.
     playing = false
-    for id in range(24):
-        assisted = id >= 12
-        if not select_rig(id % 12):
-            return fatal("Rig selection")
+    for id in range(48):
+        assisted = id < 12
+        if id == 24:
+            change_motion(Movement.JUMP)
+        if id == 36:
+            change_motion(Movement.LEAP)
+        if not select_rig(id % 12) or assistance.disabled != (id >= 24):
+            return fatal("Rig or motion selection")
+        playing = false
         choose_muscle(routes.item_count - 1)
         var count := names.size()
         add_route()
@@ -675,9 +747,11 @@ func run_ui_checks() -> void:
             return fatal("Add muscle")
         open_parameters()
         name_input.text = "New muscle"
+        parameter_inputs[12].value = 0.2
+        parameter_inputs[13].value = 0.55
         editor.hide()
         apply_parameters()
-        if names[selected] != "New muscle":
+        if names[selected] != "New muscle" or absf(values[selected * STRIDE + 13] - 0.55) > 1e-6:
             return fatal("Edit muscle name")
         anchor_changed(1, 2)
         if not commit_profile(draft):
@@ -708,8 +782,45 @@ func run_ui_checks() -> void:
             if names.size() != 1:
                 return fatal("Restoring an empty profile")
             reset_profile()
+        if id >= 24:
+            if not replay(0):
+                return fatal("Jump reset")
+            playing = true
+            for i in range(ceili(test.get_steps() * seconds_per_tick * 250)):
+                simulate_time(1.0 / 250)
+            if playing or current != test.get_steps() or test.get_measurements()[0] < 1:
+                return fatal("Jump playback or landing")
         compare()
         refresh()
         await get_tree().process_frame
-    print("AF_STUDIO_OK variants=24")
+    for argument in OS.get_cmdline_user_args():
+        if argument.begins_with("--profiles-dir="):
+            if not check_examples(argument.trim_prefix("--profiles-dir=")):
+                return fatal("Studio example profile")
+    print("AF_STUDIO_OK variants=48")
     get_tree().quit()
+
+
+func check_examples(folder: String) -> bool:
+    profiles.clear()
+    assisted = false
+    change_motion(Movement.WALK)
+    dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+    var steps := 0
+    for id in range(RIGS.size()):
+        if not select_rig(2 * id + 1):
+            return false
+        file_chosen(folder.path_join(RIGS[id].to_lower() + ".af.json"))
+        if not profiles.has(id) or values[selected * STRIDE + 7] <= 0:
+            return false
+        var peak := 0.0
+        for i in range(test.get_steps()):
+            if not advance() or test.get_measurements()[2] != 0:
+                return false
+            peak = maxf(peak, test.muscle_sample(selected)[2])
+            steps += 1
+        if peak <= 0:
+            return false
+        print("Profile %s / %s reached %.2f N" % [RIGS[id], names[selected], peak])
+    print("AF_PROFILES_OK variants=6 steps=%d" % steps)
+    return true

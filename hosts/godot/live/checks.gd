@@ -2,32 +2,50 @@ extends RefCounted
 
 const Profiles = preload("res://profiles.gd")
 
-# Direct the same native stepper used by the live comparison and editor.
+# Direction of the same anatomical span used by the native heading test.
+func heading(points: PackedVector3Array) -> Vector2:
+    var span := points[3] - points[0]
+    return Vector2(span.x, -span.z)
+
+
 func verify() -> bool:
     var body := AFBody.new()
-    var total := 0
-    for variant in range(24):
-        var assisted := variant < 12
-        var bytes := FileAccess.get_file_as_bytes("res://%d.afwalk" % variant)
-        if not body.load_walk(variant, bytes, assisted):
+    var walks := 0
+    var jumps := 0
+    var min_air := INF
+    var max_air := 0.0
+    var peak_error := 0.0
+    for variant in range(48):
+        var jumping := variant >= 24
+        var assisted := jumping or variant < 12
+        var bytes := FileAccess.get_file_as_bytes("res://%d.afmotion" % variant)
+        if not body.load_motion(variant, bytes, assisted):
             return false
         var before := body.get_history()
-        if body.load_walk(variant ^ 1, bytes, assisted) or body.load_walk(variant, bytes.slice(1), assisted):
+        if body.load_motion(variant ^ 1, bytes, assisted) or body.load_motion(variant, bytes.slice(1), assisted):
             return false
         bytes.encode_double(16, NAN)
-        if body.load_walk(variant, bytes, assisted) or body.get_history() != before:
+        if body.load_motion(variant, bytes, assisted) or body.get_history() != before:
             return false
         var count := body.get_labels().size() + variant % 2
         if body.get_parents().size() != count or body.get_radii().size() != body.get_labels().size():
             return false
+        var start := heading(body.get_positions())
+        var previous := body.get_height()
+        var earlier := previous
+        var rise := 0.0
+        var airborne := 0
+        var longest := 0
+        var support := false
+        var dt := body.get_dt()
         for i in range(1, body.get_steps() + 1):
             if not body.advance(i, Vector3.ZERO):
                 push_error("Variant %d rejected step %d" % [variant, i])
                 return false
-            var metrics := body.get_measurements()
-            if not assisted and metrics[2] != 0:
+            var m := body.get_measurements()
+            if not assisted and m[2] != 0:
                 return false
-            if absf(metrics[6]) > 1e-7 or absf(metrics[7]) > 1e-8:
+            if absf(m[6]) > 1e-7 or absf(m[7]) > 1e-8:
                 return false
             var positions := body.get_positions()
             if positions.size() != count:
@@ -35,14 +53,69 @@ func verify() -> bool:
             for point in positions:
                 if not point.is_finite() or point.y < -1e-6:
                     return false
-            total += 1
+            if jumping:
+                jumps += 1
+                var height := body.get_height()
+                rise = maxf(rise, height - before[3])
+                # A non-pad impact can carry a floor impulse at landing.
+                if m[1] > 0:
+                    support = support or m[0] > 0
+                    airborne = 0
+                else:
+                    if not support or m[0] != 0 or m[2] != 0:
+                        return false
+                    airborne += 1
+                    longest = maxi(longest, airborne)
+                    if airborne >= 3 and absf((height - 2 * previous + earlier) / (dt * dt) + 9.81) > 1e-5:
+                        return false
+                earlier = previous
+                previous = height
+            else:
+                walks += 1
+        if jumping:
+            var travel := body.get_history()[1] - before[1]
+            var target := deg_to_rad(20.0) if variant >= 36 else 0.0
+            var error := absf(start.angle_to(heading(body.get_positions())) - target)
+            peak_error = maxf(peak_error, error)
+            if body.get_measurements()[0] <= 0 or longest * dt < 0.08 or rise < 0.03 or absf(travel - body.get_travel()) > 0.1 or error > 0.15:
+                push_error("Failed flight on %d. Air %.3f s, rise %.3f m, turn error %.2f rad" %
+                           [variant, longest * dt, rise, error])
+                return false
+            min_air = minf(min_air, longest * dt)
+            max_air = maxf(max_air, longest * dt)
         if not body.restart() or before != body.get_history():
+            return false
+        if variant in [14, 15] and not verify_dinosaur(body):
+            push_error("Disturbed dinosaur failed on variant %d" % variant)
             return false
         if not verify_muscles(body, (variant % 12) >> 1):
             push_error("Muscle round trip failed on variant %d" % variant)
             return false
-    print("AF_WALKS_OK variants=24 steps=%d" % total)
+    print("AF_WALKS_OK variants=24 steps=%d" % walks)
+    print("AF_FLIGHT_OK variants=24 steps=%d airborne_s=%.3f..%.3f max_turn_error_deg=%.3f" %
+          [jumps, min_air, max_air, rad_to_deg(peak_error)])
     return true
+
+
+# Test both directions, with and without a knee contraction, on the two
+# unassisted dinosaur walks. This guards a previous mid-stride rejection.
+func verify_dinosaur(body: AFBody) -> bool:
+    var initial := body.get_profile()
+    for excitation in [0.0, 0.3]:
+        var edited := initial.duplicate()
+        edited[7] = excitation
+        for impulse in [-0.05, 0.0, 0.05]:
+            if not body.set_profile(edited):
+                return false
+            var push := Vector3(0, 0, body.get_mass() * impulse)
+            for step in range(1, body.get_steps() + 1):
+                var kick := push if step == body.get_steps() >> 2 else Vector3.ZERO
+                if not body.advance(step, kick):
+                    return false
+                var m := body.get_measurements()
+                if m[2] != 0 or m[3] > 0.15:
+                    return false
+    return body.set_profile(initial)
 
 
 func verify_muscles(body: AFBody, species: int) -> bool:
@@ -74,6 +147,12 @@ func verify_muscles(body: AFBody, species: int) -> bool:
     for i in range(saved.size()):
         if absf(decoded[i] - saved[i]) > 1e-12 * maxf(1.0, absf(saved[i])):
             return false
+    var legacy: Dictionary = JSON.parse_string(text)
+    legacy.muscles[0].erase("onset")
+    legacy.muscles[0].erase("release")
+    var prior := Profiles.decode(JSON.stringify(legacy), species)
+    if prior.is_empty() or prior["values"][12] != 0 or prior["values"][13] != 1:
+        return false
     if not Profiles.decode(text, species + 1).is_empty():
         return false
     if not Profiles.decode(text.substr(0, 100), species).is_empty():
@@ -94,6 +173,20 @@ func verify_muscles(body: AFBody, species: int) -> bool:
     if not body.restore_checkpoint() or not body.advance(2, Vector3.ZERO):
         return false
     if body.get_history() != state or body.muscle_sample(0) != reading:
+        return false
+    var pulse := saved.duplicate()
+    pulse[12] = 0.2
+    pulse[13] = 0.4
+    if not body.set_profile(pulse):
+        return false
+    for step in range(1, body.get_steps() + 1):
+        if not body.advance(step, Vector3.ZERO):
+            return false
+        var active := body.muscle_sample(0)[3]
+        var phase := float(step) / body.get_steps()
+        if (phase < 0.19 and active > 1e-9) or (phase > 0.32 and phase < 0.4 and active < 0.2):
+            return false
+    if body.muscle_sample(0)[3] > 1e-4:
         return false
     if not body.set_profile(PackedFloat64Array()) or not body.get_profile().is_empty():
         return false

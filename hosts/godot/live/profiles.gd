@@ -1,8 +1,9 @@
 extends RefCounted
 
-const STRIDE := 12
+const STRIDE := 14
 const ANCHORS := ["origin", "insertion", "guide"]
-const COEFFICIENTS := ["capacity", "excitation", "restLength", "stiffness", "damping", "activationTime"]
+const COEFFICIENTS := ["capacity", "excitation", "restLength", "stiffness", "damping",
+                       "activationTime", "onset", "release"]
 
 
 static func encode(species: int, names: PackedStringArray, values: PackedFloat64Array, prop := false) -> String:
@@ -56,11 +57,15 @@ static func decode(text: String, species: int) -> Dictionary:
                 return empty
             result.append(anchor.joint)
             result.append(anchor.fraction)
+        if not row.has("onset"):
+            row.onset = 0
+        if not row.has("release"):
+            row.release = 1
         for key in COEFFICIENTS:
             if not numeric(row.get(key)):
                 return empty
             result.append(row[key])
-        if row.restLength <= 0:
+        if row.restLength <= 0 or row.onset < 0 or row.release > 1 or row.onset >= row.release:
             return empty
     return {"values": result, "names": names}
 

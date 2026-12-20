@@ -1,7 +1,6 @@
 #pragma once
 
-#include "walk_bind.hpp"
-#include "walk_format.hpp"
+#include "motion_bind.hpp"
 #include <af/body.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 
@@ -9,29 +8,34 @@
 #include <iterator>
 #include <optional>
 
-namespace walk {
-static_assert(std::size(bind) == 24);
+namespace motion {
+static_assert(std::size(bind) == rigs && std::size(plans) == variants);
 
 class Asset final {
     godot::PackedByteArray bytes_; // copy-on-write owner independent of the caller
     std::size_t id_{};
-    unsigned count_{};
+    af::Pose start_{};
 
     Asset(std::size_t id, const godot::PackedByteArray& bytes)
-        : bytes_(bytes), id_(id), count_(intervals(bind[id])) {}
+        : bytes_(bytes), id_(id), start_(bind[id % rigs]) {
+        start_.duration = plans[id].duration;
+        start_.travel = plans[id].travel;
+    }
 
 public:
-    const af::Pose& start() const noexcept { return bind[id_]; }
-    unsigned steps() const noexcept { return count_; }
-    af::Species species() const noexcept { return static_cast<af::Species>((id_ % 12) / 2); }
+    const af::Pose& start() const noexcept { return start_; }
+    unsigned steps() const noexcept { return plans[id_].steps; }
+    double dt() const noexcept {
+        return movement(id_) == af::Movement::walk ? 1.0 / walkRate : start_.duration / steps();
+    }
+    af::Species species() const noexcept { return static_cast<af::Species>((id_ % rigs) / 2); }
 
     // Index and allocation bounds come from the compiled rig. The file
     // cannot control offsets, allocate arbitrary counts or supply labels.
     bool target(unsigned step, af::Pose& out) const {
-        if (step > count_) return false;
+        if (step > steps()) return false;
         out = start();
-        if (step == 0) return true;
-        const auto offset = sizeof(Header) + (step - 1) * (out.count + 1) * sizeof(Record);
+        const auto offset = sizeof(Header) + step * (out.count + 1) * sizeof(Record);
         const auto* base = bytes_.ptr() + offset;
         for (std::size_t i = 0; i <= out.count; ++i) {
             Record r{};
@@ -50,11 +54,11 @@ public:
     }
 
     static std::optional<Asset> open(std::int64_t index, const godot::PackedByteArray& bytes) {
-        if (index < 0 || index >= std::ssize(bind)) return std::nullopt;
+        if (index < 0 || index >= std::ssize(plans)) return std::nullopt;
         const auto id = static_cast<std::size_t>(index);
-        const auto& pose = bind[id];
-        const unsigned steps = intervals(pose);
-        const auto size = sizeof(Header) + steps * (pose.count + 1) * sizeof(Record);
+        const auto& pose = bind[id % rigs];
+        const unsigned steps = plans[id].steps;
+        const auto size = sizeof(Header) + (steps + 1) * (pose.count + 1) * sizeof(Record);
         if (!steps || bytes.size() != static_cast<std::int64_t>(size)) return std::nullopt;
         const Header expected{version, static_cast<unsigned>(id), steps, static_cast<unsigned>(pose.count)};
         if (std::memcmp(expected.data(), bytes.ptr(), sizeof(expected))) return std::nullopt;
@@ -63,10 +67,11 @@ public:
         if (!af::compileBody(candidate.species(), pose, 1, model)) return std::nullopt;
         af::Pose frame;
         std::array<af::Vec3, af::max_points> points{};
-        for (unsigned t = 1; t <= steps; ++t) {
+        for (unsigned t = 0; t <= steps; ++t) {
             if (!candidate.target(t, frame) || !af::bodyTargets(model, frame, points)) return std::nullopt;
+            if (t == 0) candidate.start_ = frame;
         }
         return candidate;
     }
 };
-} // namespace walk
+} // namespace motion

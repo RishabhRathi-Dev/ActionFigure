@@ -1,4 +1,5 @@
-#include "walk_format.hpp"
+#include "motion_format.hpp"
+#include <af/jump.hpp>
 #include <af/motion.hpp>
 #include <af/balance.hpp>
 
@@ -30,39 +31,53 @@ void writeBind(std::ostream& out, const af::Pose& pose) {
     out << ',' << pose.prop.length << "}," << pose.travel << ',' << pose.duration << "},\n";
 }
 
-bool writeWalk(std::ostream& metadata, const std::filesystem::path& folder, int id) {
-    af::Controls c{.species = static_cast<af::Species>((id % 12) / 2), .acting = id % 2 != 0};
+bool writeMotion(const std::filesystem::path& folder, unsigned id, motion::Plan& plan) {
+    af::Controls c{.species = static_cast<af::Species>((id % motion::rigs) / 2), .acting = id % 2 != 0};
+    af::PhysicsSettings settings;
+    settings.movement = motion::movement(id);
+    const bool walking = settings.movement == af::Movement::walk;
     af::Pose pose;
-    if (!af::sample(c, pose)) return false;
-    const auto steps = walk::intervals(pose);
-    if (!steps) return false;
+    if (walking) {
+        if (!af::sample(c, pose)) return false;
+    } else if (!af::jumpTarget(c, settings, pose) || !af::launchPlan(c, pose, settings)) {
+        return false;
+    }
+    // Keep an integer number of intervals across each exact ballistic arc.
+    // The launch grid matches the native preview's 120 export intervals.
+    const double ticks = walking ? pose.duration * motion::walkRate : 120 * std::ceil(2 * pose.duration);
+    if (!(ticks >= 1 && ticks <= 1200) || std::abs(ticks - std::round(ticks)) > 1e-8) return false;
+    const auto steps = static_cast<unsigned>(std::round(ticks));
+    plan = {steps, pose.duration, pose.travel, settings.launch.value_or(af::LaunchGoal{})};
     std::vector<af::Pose> goals(steps + 1);
     for (unsigned t = 0; t <= steps; ++t) {
         c.phase = double(t) / steps;
         auto& frame = goals[t];
-        if (!af::sample(c, frame) || frame.count != pose.count) return false;
-        for (std::size_t j = 0; j < frame.count; ++j)
-            frame.joints[j].position.x += c.phase * frame.travel;
+        if (walking) {
+            if (!af::sample(c, frame)) return false;
+            for (std::size_t j = 0; j < frame.count; ++j)
+                frame.joints[j].position.x += c.phase * frame.travel;
+        } else if (!af::jumpTarget(c, settings, frame)) {
+            return false;
+        }
+        if (frame.count != pose.count) return false;
     }
-    if (id >= 12) {
+    if (walking && id >= motion::rigs) {
         af::BodyModel model;
         if (!af::compileBody(c.species, pose, 1, model) ||
-            !af::balanceWalk(model, 1.0 / walk::rate, 9.81, goals)) return false;
+            !af::balanceWalk(model, 1.0 / motion::walkRate, 9.81, goals)) return false;
     }
-    writeBind(metadata, goals.front());
-    std::ofstream data(folder / (std::to_string(id) + ".afwalk"), std::ios::binary);
-    const walk::Header header{walk::version, static_cast<unsigned>(id), steps, static_cast<unsigned>(pose.count)};
+    std::ofstream data(folder / (std::to_string(id) + ".afmotion"), std::ios::binary);
+    const motion::Header header{motion::version, id, steps, static_cast<unsigned>(pose.count)};
     data.write(reinterpret_cast<const char*>(header.data()), sizeof(header));
-    for (unsigned t = 1; t <= steps; ++t) {
-        const auto& frame = goals[t];
+    for (const auto& frame : goals) {
         for (std::size_t i = 0; i < frame.count; ++i) {
             const auto& j = frame.joints[i];
             const auto p = j.position;
-            const walk::Record r{p.x, p.y, p.z, j.planted ? 1. : 0.};
+            const motion::Record r{p.x, p.y, p.z, j.planted ? 1. : 0.};
             data.write(reinterpret_cast<const char*>(r.data()), sizeof(r));
         }
         const auto axis = frame.prop.axis;
-        const walk::Record r{axis.x, axis.y, axis.z, 0.};
+        const motion::Record r{axis.x, axis.y, axis.z, 0.};
         data.write(reinterpret_cast<const char*>(r.data()), sizeof(r));
     }
     data.close();
@@ -75,10 +90,22 @@ int main(int argc, char** argv) {
     std::ofstream metadata(argv[1], std::ios::binary);
     metadata.imbue(std::locale::classic());
     metadata << std::setprecision(std::numeric_limits<double>::max_digits10)
-             << "#pragma once\n#include <af/model.hpp>\nnamespace walk {\n"
+             << "#pragma once\n#include \"motion_format.hpp\"\nnamespace motion {\n"
                 "inline constexpr af::Pose bind[]{\n";
-    for (int id = 0; id < 24; ++id)
-        if (!writeWalk(metadata, argv[2], id)) return 1;
+    for (unsigned id = 0; id < motion::rigs; ++id) {
+        af::Controls c{.species = static_cast<af::Species>(id / 2), .acting = id % 2 != 0};
+        af::Pose pose;
+        if (!af::sample(c, pose)) return 1;
+        writeBind(metadata, pose);
+    }
+    metadata << "};\ninline constexpr Plan plans[]{\n";
+    for (unsigned id = 0; id < motion::variants; ++id) {
+        motion::Plan plan{};
+        if (!writeMotion(argv[2], id, plan)) return 1;
+        metadata << "Plan{" << plan.steps << ',' << plan.duration << ',' << plan.travel << ",{";
+        vector(metadata, plan.launch.momentum);
+        metadata << ',' << plan.launch.time << "}},\n";
+    }
     metadata << "};\n}\n";
     metadata.close();
     return metadata ? 0 : 1;

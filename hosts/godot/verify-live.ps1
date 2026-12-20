@@ -1,12 +1,19 @@
 param(
     [string] $Godot = "$PSScriptRoot/../../build/godot-tools/godot/Godot_v4.4.1-stable_win64_console.exe",
-    [string] $Build = "$PSScriptRoot/../../build/godot-ninja"
+    [string] $Build = "$PSScriptRoot/../../build/godot-ninja",
+    [string] $Profiles = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $engine = (Resolve-Path -LiteralPath $Godot).Path
 $project = (Resolve-Path -LiteralPath "$Build/live").Path
 $release = (New-Item -ItemType Directory -Force -Path "$Build/live-release").FullName
+
+$uiOptions = @('--exercise-ui')
+if ($Profiles) {
+    $folder = (Resolve-Path -LiteralPath $Profiles).Path.Replace('\', '/')
+    $uiOptions += "--profiles-dir=$folder"
+}
 
 function Invoke-LiveTrial {
     param([string] $Executable, [string[]] $Options, [string] $Label)
@@ -16,10 +23,14 @@ function Invoke-LiveTrial {
     $code = $LASTEXITCODE
     $lines | Write-Output
     $ui = $Options -contains '--exercise-ui'
-    $pattern = if ($ui) { '^AF_STUDIO_OK variants=24$' } else { '^AF_LIVE_OK ticks=270 replayed=246 rejected=1080 ' }
+    $pattern = if ($ui) { '^AF_STUDIO_OK variants=48$' } else { '^AF_LIVE_OK ticks=270 replayed=246 rejected=1080 ' }
     $summary = @($lines | Select-String $pattern)
     $walks = @($lines | Select-String '^AF_WALKS_OK variants=24 steps=9040$')
-    if ($code -ne 0 -or $summary.Count -ne 1 -or (-not $ui -and $walks.Count -ne 1)) {
+    $flight = @($lines | Select-String '^AF_FLIGHT_OK variants=24 steps=8640 ')
+    if ($ui -and $Profiles -and -not ($lines -match '^AF_PROFILES_OK variants=6 steps=2260$')) {
+        throw "$Label did not complete all six Studio examples. See $log"
+    }
+    if ($code -ne 0 -or $summary.Count -ne 1 -or (-not $ui -and ($walks.Count -ne 1 -or $flight.Count -ne 1))) {
         throw "$Label failed. See $log"
     }
 }
@@ -27,7 +38,7 @@ function Invoke-LiveTrial {
 & $engine --headless --path $project --import
 if ($LASTEXITCODE -ne 0) { throw 'Live project import failed' }
 Invoke-LiveTrial $engine @('--path', $project) 'project'
-Invoke-LiveTrial $engine @('--path', $project, '--', '--exercise-ui') 'project-ui'
+Invoke-LiveTrial $engine (@('--path', $project, '--') + $uiOptions) 'project-ui'
 
 $game = Join-Path $release 'LiveBody.exe'
 & $engine --headless --path $project --export-release Windows $game
@@ -36,4 +47,4 @@ foreach ($file in 'LiveBody.exe', 'LiveBody.pck', 'af_godot_body.dll') {
     if (-not (Test-Path -LiteralPath "$release/$file" -PathType Leaf)) { throw "Missing $file" }
 }
 Invoke-LiveTrial $game @('--', '--expect-release') 'packaged'
-Invoke-LiveTrial $game @('--', '--expect-release', '--exercise-ui') 'packaged-ui'
+Invoke-LiveTrial $game (@('--', '--expect-release') + $uiOptions) 'packaged-ui'

@@ -56,9 +56,9 @@ func _ready() -> void:
         add_child(load("res://studio.gd").new())
         return
     if not load("res://checks.gd").new().verify():
-        return fail("walk matrix")
-    var goals := FileAccess.get_file_as_bytes("res://1.afwalk")
-    if not control.load_walk(1, goals, true) or not test.load_walk(1, goals, true):
+        return fail("motion matrix")
+    var goals := FileAccess.get_file_as_bytes("res://1.afmotion")
+    if not control.load_motion(1, goals, true) or not test.load_motion(1, goals, true):
         return fail("reference load")
     rng.randomize()
     if control.get_tick() != 0 or test.get_tick() != 0 or test.restore_checkpoint():

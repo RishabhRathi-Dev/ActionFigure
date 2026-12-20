@@ -28,10 +28,10 @@ if(AF_BUILD_AUTHORING AND AF_BUILD_RUNTIME)
     add_executable(af_godot_reference reference.cpp)
     af_target(af_godot_reference)
     target_link_libraries(af_godot_reference PRIVATE af_planning)
-    set(goals "${CMAKE_CURRENT_BINARY_DIR}/walk_bind.hpp")
+    set(goals "${CMAKE_CURRENT_BINARY_DIR}/motion_bind.hpp")
     set(assets)
-    foreach(index RANGE 23)
-        list(APPEND assets "${CMAKE_CURRENT_BINARY_DIR}/live/${index}.afwalk")
+    foreach(index RANGE 47)
+        list(APPEND assets "${CMAKE_CURRENT_BINARY_DIR}/live/${index}.afmotion")
     endforeach()
     add_custom_command(OUTPUT "${goals}" ${assets}
         COMMAND af_godot_reference "${goals}" "${CMAKE_CURRENT_BINARY_DIR}/live"
@@ -39,7 +39,7 @@ if(AF_BUILD_AUTHORING AND AF_BUILD_RUNTIME)
         VERBATIM)
 
     add_library(af_godot_body SHARED body.cpp "${goals}" ${assets})
-    target_include_directories(af_godot_body PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    target_include_directories(af_godot_body PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(af_godot_body PRIVATE af_runtime godot::cpp)
     set_target_properties(af_godot_body PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/live>"
