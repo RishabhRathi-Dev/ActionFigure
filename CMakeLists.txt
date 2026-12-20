@@ -82,6 +82,7 @@ if(AF_BUILD_RUNTIME)
     target_link_libraries(af_simulation PUBLIC af_model)
 
     af_library(runtime application/runtime application/runtime/src/runtime.cpp
+        application/runtime/src/door.cpp
         application/runtime/src/exchange.cpp
         application/runtime/src/body_session.cpp)
     target_link_libraries(af_runtime PUBLIC af_model PRIVATE af_simulation)
@@ -90,6 +91,7 @@ if(AF_BUILD_RUNTIME)
     af_app(actionfigure-catch catch af_simulation)
     af_test(catch af_simulation)
     af_test(runtime af_runtime af_simulation)
+    af_test(door af_runtime)
     af_test(exchange af_runtime)
     add_subdirectory(adapters/runtime)
 endif()

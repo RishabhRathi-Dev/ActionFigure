@@ -159,3 +159,9 @@ The design references in `docs/physics-animation` are preserved as supplied.
 - Added a one-axis, two-mass interaction with named response owners. An accepted interval alone can change the owner. Host reports are reconciled against the reference law, including energy, impulse, event count, velocity and position. A stale or incompatible report leaves the previous state intact.
 - Reproduced the chapter 27 capture at 0.25 m/s, 1.5 N s and 0.75 J loss. Tested a host-owned impact at tick 84, changed loading before handback, then release under core ownership. Restarts on either side gave identical results. A duplicate internal impulse failed despite conserving total momentum.
 - Checked the undamped 0.05 kg reduced-mass mode at 240, 480 and 960 Hz for a physical second. Phase and energy checks passed along with a dissipative negative control. Release and AddressSanitizer passed. This tests a local handoff protocol. A separate game engine has not assumed full-body contact ownership.
+
+## 26. Reach, capacity and door events
+
+- Added arm inverse dynamics and a checkpointable latched-door reference. Key-side evaluation distinguishes the force before and after frame 84 without consuming the capacity change twice. Integration splits at each load or capacity change.
+- Release and AddressSanitizer reproduced the loaded hold, 7.903 versus 8.780 N m peak elbow demand, the 0.32525 N m shoulder shortfall and 24 versus 21.5 N s requested and delivered handle impulses. Separate samples gave instantaneous hinge accelerations of 3 and 1.667 rad/s². The reference does not model a subsequent door swing.
+- A 5,000-case timing sweep gave a maximum impulse difference of 3.53e-12 N s. The tests also detect rounded timing and dropped events.
