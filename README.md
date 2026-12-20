@@ -8,12 +8,22 @@ Each editor includes an offline **Help** section. For a first exercise, play the
 | --- | --- | --- |
 | Run a live simulation, compare a change or play a baked clip | [Godot Muscle Studio](hosts/godot/README.md) | **Help** or **F1** in live and baked playback |
 | Pose a skeleton, add keys or compare two edits | [Studio](ActionFigure.html) in Chrome or Edge | **Help**, **F1** or **?**. Search and choose **Go to** to open the controls for a topic. |
+| Turn a short video into editable movement | [Studio](ActionFigure.html) → **Video to rig** | **Help → Video to rig**. Save the take for the other editors. |
 | Inspect contact forces, test a kick or export a trace | [Windows Physics Lab](apps/desktop/README.md) | **Help** or **F1**. Use the arrow keys to change topics. |
 | Bake a project into an Action or use a GLB in a scene | [Blender add-on](hosts/blender/README.md) | In the 3D Viewport press **N**, then open **ActionFigure → Help**. |
 
 To keep editing across applications, save a physical project as `.af.json`. Use a `.glb` for baked playback. Keep a separate Godot `.aftake.json` for live events such as releasing a prop. Press **Esc** to close the guide in Godot, Studio or Lab.
 
 **Command-line tools.** In the extracted `Tools` folder open PowerShell and run `./actionfigure-physics.exe --help` for examples. Try `./actionfigure-physics.exe human leap --prop > leap.csv` to save a sword leap. Every tool accepts `--help`, including [the streaming worker](adapters/worker/README.md).
+
+## Capture a motion from video
+
+1. Open **ActionFigure.html** in desktop Chrome or Edge. Choose a rig, optional prop and drive, then **Video to rig → Choose video**. Trim a local MP4 or WebM to a repeating section of 0.2–12 seconds. Choose 8–24 samples. The end returns to the first pose.
+2. For a person, choose **Human · upper body** or **Human · full body**. Keep a single person and both shoulders visible. The [MediaPipe Pose Landmarker](https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker?tab=Web) runs locally. It estimates depth from one view. For a different species or a custom branch, use **Track bone** in side or front view. Select the target bone and mark two distinct, textured points on the parent and tip at the start. Track another branch by reopening the tool after applying the first one.
+3. Click **Track movement**. Scrub or select a numbered sample. Drag a misplaced dot to correct it. Orange indicates low confidence. With **Motion from first frame** on, movement is relative to the first reliable measurement on each bone. With it off, the measured directions steer the rig directly. Adjust smoothing and influence. Bones with too few measurements are skipped.
+4. **Keep foot contacts** redirects leg movements to a limited swing of each hip or shoulder. The gait solver places the feet. Turn this off to write direct lower-leg keys, which can break support. **Test physics** overlays the simulated pose in mint on the purple target. The largest correction compares those poses. Solver error is measured against the internally planned target. The figures use playback samples. If sampled error exceeds 50 mm or slip exceeds 100 mm/s, **Allow slower timing** tries lower speeds without changing the keys. Check the resulting duration and any warnings.
+5. **Apply & play** uses the tested simulation. **Edit keys** applies the authored pose without a simulation. This replaces the keys on affected bones, keeps the other channels and creates one repeating walk cycle at 0.25–2× speed. It replaces any jump or leap setting. Undo restores the previous take. Unlock protected poses first. A project holds up to 256 keys.
+6. Save a physical **.af.json** to open in **Godot → Project → Open project**, Windows Lab or Blender. Use **Export GLB** for baked playback. The recording and detector outputs stay out of the project. The rig supplies root movement, contacts and prop behaviour. This workflow does not infer camera motion, object trajectories, flight timing or arbitrary non-looping performances.
 
 ## Build a custom rig and compare the results
 
@@ -190,7 +200,11 @@ npm run physics:examples
 node scripts/profile-examples.mjs
 ```
 
-The UI regression uses locally installed Chrome. Set `CHROME_CHANNEL=msedge` to use Edge. Native parity checks use the built CLI when available. Browser export checks use the Khronos glTF validator and a separate GLB reader. The standalone HTML embeds the Three.js license.
+The UI regression uses locally installed Chrome. Set `CHROME_CHANNEL=msedge` to use Edge. Native parity checks use the built CLI when available. Browser export checks use the Khronos glTF validator and a separate GLB reader.
+
+For video, the first Studio build downloads [Pose Landmarker Lite, float16 revision 1](https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task). For an offline rebuild, supply this file at `build/pose_landmarker_lite.task`. The builder verifies SHA-256 `59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a`. The HTML embeds the detector, model, WebAssembly and dependency notices. Opening Studio and tracking footage require no server or upload.
+
+Run `npm run test:video` to record and track a synthetic marker video offline, exercise cancellation and invalid footage, and save 12 real browser projects. With Godot and native tools built, run `npm run test:video-parity` to replay those projects on all three runtimes. Optionally pass a local full-body test JPEG to `node tests/capture-ui.mjs path/to/person.jpg` to exercise human detection on a panning clip.
 
 ## Package for Windows
 

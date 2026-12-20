@@ -1,21 +1,27 @@
 # ActionFigure software and physics audit
 
-The highest remaining motion-quality risk is a guided turning leap with a heavy prop on a very light custom branch. Check foot contact and tracking after changing body proportions. A solver can satisfy its constraints while missing the intended pose.
+The four original reproductions now pass. The full-rate report covers 217 trials and 82,440 accepted solver steps. It checks the six species with and without their props on both stock skeletons and compact support frames. These are bounded tests. Check contact, tracking and actual travel after changing proportions, grip load, stride or lift.
 
 ## What to try
 
-Open `Custom/human-prop.af.json` from the Windows archive. In Studio, choose **Muscles → Compare without this pull → Go to peak shift** to see the crest pull's effect. To compare drives, turn off the single-pull comparison, run a trial and open **Review → Capture simulation A**. Change the drive, run B and inspect the peak. The graph uses playback samples. Its peak can be lower than the peak at the solver's internal step rate.
+Open `Custom/human-prop.af.json` from the Windows archive. In Studio, choose **Muscles → Compare without this pull → Go to peak shift** to see the crest pull's effect. For two drives, turn off the single-pull comparison, run a trial and choose **Review → Capture simulation A**. Change the drive and run B. The graph uses playback samples. The separate **Peak floor force** reading includes every accepted solver interval. Godot reports the peak so far, including any landing hold.
 
-Use **Muscles only** first for a jump or turn. The guided controller can produce significant slip. The slip value is the horizontal speed of the fastest loaded pad in that step. It excludes toes and does not measure cumulative sliding distance.
+Slip measures horizontal speed of the fastest loaded pad at that step. It excludes toes. It does not measure accumulated sliding distance. In **Video to rig**, the pose correction is the largest distance between the raw and simulated joint positions across playback samples. The solver error compares against the internally planned target after balance and contact adjustments.
 
-## Open findings
+## Original reproductions and verified changes
 
-| Priority | Reproduction | Observation |
+| Case | Previous result | Verified result |
 | --- | --- | --- |
-| High | Human support frame, size 0.95, add a 50 g fin to the chest with offset (0.05, 0, 0.08) m and radius 0.01 m. Make it the grip, attach the sword, load anatomical pulls and run a guided turning leap. | The rod projection can reject the motion. A 100 g fin completed the same trial but reached 966 mm tracking error. The 50 g fin with muscles only completed with 48 mm peak error. Changing grip mass alone does not ensure a good result. |
-| High | Standard human, guided turning leap, no sword. | Peak loaded pad speed reached 3.17 m/s and peak tracking error reached 165 mm. The impulse and friction checks still passed. Guided flights need separate tracking and landing quality criteria. |
-| Medium | Distribute mass equally over a bare rig including the feet. | Straight jump planning now converges for all twelve test cases. Some walks become unstable and some full turns exceed leg reach or available balance authority. |
-| Medium | Compare the visible floor force graph against the full solver output for the standard guided human walk. | The preview peaked at 1.40 body weights and the full-rate replay at 2.31. Use full-rate data when sizing forces. |
+| Human support frame at size 0.95 with a 50 g chest fin, offset (0.05, 0, 0.08) m and radius 0.01 m, anatomical pulls, 1.2 kg sword on the fin, guided turning leap | The solver rejected 50 g. At 100 g tracking error reached 966 mm. | The 50 g fin completed 360 ticks with 0.906 mm tracking error and 0.00151 mm/s slip. The 100 g control reached 0.905 mm and 0.00166 mm/s. |
+| Stock human, guided turn, no sword | 165 mm tracking error and 3.17 m/s pad speed | Less than 0.001 mm tracking error and 0.281 mm/s speed. Tests now require loaded landing, actual heading and travel as well as momentum and work balance. |
+| Equal-mass bare support frames, both payload states | Unstable walks or unreachable turns | All 12 five-cycle walks and the straight and turning jumps pass. A separate 264-case sweep of jumps and long turns at lifts from 0.5 to 1.5 reached at most 26.92 mm sampled error and 37.22 mm/s sampled slip. Effective travel can shorten. |
+| Guided human walk | The sampled graph peaked at 1.40 body weights, missing the 2.31 peak. | Full-rate peak of 1,701.5 N at tick 175, 0.525 s. All 217 reported peaks matched independent replays. Use `actionfigure-physics human walk --floor-peak` to read the measurement. |
+
+## Remaining boundaries from stress testing
+
+- Very light blades still stress the compact human grip. At 10% of the normal sword load a guided turn at nominal lift completed with roughly 111 mm sampled tracking error. Check the result before baking.
+- At half lift and 1.2× stride, some stock and fully populated custom rigs can slip or reject an infeasible turn. With uniform masses on a full human carrying a prop, for example, the muscle-only solve can fail. Reduce stride or increase lift. The equal-mass support-frame tests cover a different distribution.
+- A video can ask for a pose beyond the available reach, friction or muscle capacity. A slower solve can improve tracking but cannot guarantee support. Check the warning, correct misplaced landmarks and reduce influence when necessary. One camera cannot uniquely determine depth or limb twist.
 
 These are synthetic tests of a point-mass and constrained-link model. The anatomical parameters are examples. They have not been validated against measured animal or human biomechanics. The built-in support frames and prop types remain part of each custom design.
 
@@ -41,6 +47,8 @@ npm.cmd run check
 node --test --test-concurrency=1 tests/*.test.mjs
 npm.cmd run test:ui
 node scripts/design-examples.mjs
+npm.cmd run test:video
+npm.cmd run test:video-parity
 python scripts/verify-architecture.py
 ```
 
@@ -48,7 +56,7 @@ After building the Godot player, run `npm.cmd run test:walk-parity`. See the hos
 
 ### How to read the native report
 
-The 216 required cases cover six species, empty or loaded, three movements, three drives and two skeletons. The additional 50 g guided sword probe reports its outcome separately on standard error. The corresponding required case uses 100 g. Other compact cases use 50 g. All compact cases use anatomical pulls. Standard cases use the built-in drive without added pulls.
+The 216 grid cases cover six species, empty or loaded, three movements, three drives and two skeletons. Every compact case uses a 50 g fin and anatomical pulls. The additional required row repeats the guided sword leap with 100 g. Standard cases use the built-in drive without added pulls.
 
 | CSV field | Meaning |
 | --- | --- |

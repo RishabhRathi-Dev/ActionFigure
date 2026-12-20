@@ -1,0 +1,119 @@
+import { captureStep } from './retarget.js';
+import { followPatch, markPatch } from './point-track.js';
+import { openDetector } from './pose-detector.js';
+
+export function until(video, event, signal, action) {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const fail = () =>
+      finish(new Error('Could not decode the video. Try an MP4 or WebM with a finite duration.'));
+    const done = () => finish();
+    const abort = () => finish(signal.reason);
+    const timeout = setTimeout(fail, 10000);
+    function finish(reason) {
+      clearTimeout(timeout);
+      video.removeEventListener(event, done);
+      video.removeEventListener('error', fail);
+      signal.removeEventListener('abort', abort);
+      if (reason) reject(reason);
+      else resolve();
+    }
+    video.addEventListener(event, done);
+    video.addEventListener('error', fail);
+    signal.addEventListener('abort', abort);
+    try {
+      action();
+    } catch (error) {
+      finish(error);
+    }
+  });
+}
+
+export function seekVideo(video, t, signal) {
+  if (!video.seeking && video.readyState >= 2 && Math.abs(t - video.currentTime) < 1e-5)
+    return Promise.resolve();
+  return until(video, 'seeked', signal, () => {
+    video.currentTime = t;
+  });
+}
+
+export async function trackVideo({ video, canvas, signal, start, end, count, pair, progress }) {
+  if (
+    !Number.isFinite(start) ||
+    !Number.isFinite(end) ||
+    start < 0 ||
+    end > video.duration + 1e-6 ||
+    end - start < 0.2 ||
+    end - start > 12 ||
+    !Number.isInteger(count) ||
+    count < 2 ||
+    count > 24
+  )
+    throw new Error('Select between 0.2 and 12 seconds of the video.');
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  const source = document.createElement('canvas');
+  source.width = canvas.width;
+  source.height = canvas.height;
+  const ctx = source.getContext('2d', { willReadFrequently: true });
+  const frames = [];
+  let patches;
+  const detector = pair ? null : await openDetector(signal);
+  let previous = start;
+  for (let i = 0; i < count; i++) {
+    const t = start + (captureStep(i, count) * (end - start)) / 120;
+    // Track intermediate frames to avoid jumping between similar features
+    // when the requested key rate is low. Only retain the actual samples.
+    const sub = pair ? Math.max(1, Math.ceil((t - previous) * 30)) : 1;
+    for (let s = 1; s <= sub; s++) {
+      await seekVideo(video, previous + ((t - previous) * s) / sub, signal);
+      signal.throwIfAborted();
+      ctx.drawImage(video, 0, 0, source.width, source.height);
+      if (pair) {
+        const img = ctx.getImageData(0, 0, source.width, source.height);
+        patches = patches ? patches.map((p) => followPatch(img, p)) : pair.map((p) => markPatch(img, p));
+      }
+    }
+    previous = t;
+    const sample = detector
+      ? await detector(source, Math.round((t - start) * 1000))
+      : { pair: patches.map(({ x, y, confidence }) => ({ x, y, confidence })) };
+    signal.throwIfAborted();
+    frames.push({ ...sample, time: t });
+    context.drawImage(source, 0, 0);
+    progress(frames.at(-1), i);
+  }
+  return frames;
+}
+
+export function correctLandmark(frame, index, x, y, aspect) {
+  // Keep the estimated depth. Estimate the 2D-to-metre scale from the
+  // visible bones of this subject, independent of pixel aspect ratio.
+  const scales = [];
+  for (const [a, b] of [
+    [11, 12],
+    [11, 23],
+    [12, 24],
+    [23, 24],
+    [23, 25],
+    [24, 26],
+  ]) {
+    const p = frame.image[a],
+      q = frame.image[b],
+      r = frame.world[a],
+      s = frame.world[b];
+    if ([p, q, r, s].some((v) => v.visibility < 0.45)) continue;
+    const span = Math.hypot((p.x - q.x) * aspect, p.y - q.y);
+    if (span > 0.025) scales.push(Math.hypot(r.x - s.x, r.y - s.y) / span);
+  }
+  if (!scales.length) return false;
+  const m = scales.sort((a, b) => a - b)[Math.floor(scales.length / 2)];
+  if (!(m > 0 && m < 100)) return false;
+  const p = frame.image[index],
+    v = frame.world[index];
+  v.x += (x - p.x) * aspect * m;
+  v.y += (y - p.y) * m;
+  v.visibility = p.visibility = 1;
+  p.x = x;
+  p.y = y;
+  return true;
+}

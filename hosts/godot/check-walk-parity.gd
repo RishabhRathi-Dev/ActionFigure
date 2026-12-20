@@ -83,7 +83,8 @@ func _trial(editor, path: String) -> bool:
     if stride % 120 or ticks != stride * data.cycles or editor.baseline.get_project_kick() != 0:
         return false
     var project := Projects.decode(Projects.encode(body, editor.names, {}, false, data.travel))
-    if project.get("kick") != data.kick or project.get("recipe") != data.recipe:
+    var kick := float(data.get("kick", 0.0))
+    if project.get("kick", 0.0) != kick or project.get("recipe") != data.recipe:
         return false
     var output := FileAccess.open(path + ".samples", FileAccess.WRITE)
     if not output:
@@ -103,7 +104,7 @@ func _trial(editor, path: String) -> bool:
                 return false
             var work := 0.0
             if kicked:
-                work = body.get_mass() * data.kick * 0.5 * (before + _chest_lateral(body, count))
+                work = body.get_mass() * kick * 0.5 * (before + _chest_lateral(body, count))
             if not is_finite(work) or not is_finite(metrics[13]) or absf(metrics[13] - work) > 1e-10:
                 return false
             if data.muscle_only and (metrics[2] != 0 or metrics[10] != 0 or metrics[11] != 0):
@@ -112,18 +113,20 @@ func _trial(editor, path: String) -> bool:
             return false
     output.close()
     var saved := Takes.decode(Takes.encode(data.id, ticks, body, editor.names, {}, false))
-    return saved.get("kick") == data.kick and saved.get("recipe") == data.recipe and \
+    return saved.get("kick", 0.0) == kick and saved.get("recipe") == data.recipe and \
         editor.select_rig(data.id % 12, saved) and editor.test.get_history() == body.get_history()
 
 
 func _run() -> void:
     var args := OS.get_cmdline_user_args()
-    if args.size() != 1:
+    var capture := args.size() == 2 and args[1] == "--captures"
+    if not capture and args.size() != 1:
         quit(1)
         return
     var editor := Studio.new()
     root.add_child(editor)
-    for index in range(120):
+    var variants := 12 if capture else 120
+    for index in range(variants):
         var path := args[0].path_join(str(index))
         if not _trial(editor, path):
             push_error("Walk comparison failed on %s at tick %d" % [path, editor.current])
@@ -132,5 +135,5 @@ func _run() -> void:
         if (index + 1) % 20 == 0:
             print("Compared %d walks in Godot" % (index + 1))
             await process_frame
-    print("AF_GODOT_DISTURBED_OK variants=120 mesh_midpoint_m=%.12f" % scene_error)
+    print("AF_GODOT_DISTURBED_OK variants=%d mesh_midpoint_m=%.12f" % [variants, scene_error])
     quit()

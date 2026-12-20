@@ -1,0 +1,225 @@
+#videoCapture {
+  width: 100%;
+  margin-top: 10px;
+}
+#capture {
+  width: 1040px;
+  max-width: 96vw;
+  max-height: 95dvh;
+  padding: 0 22px 18px;
+  background: var(--surface);
+}
+#capture h2 {
+  gap: 16px;
+  border-bottom: 1px solid var(--edge);
+  margin-bottom: 14px;
+}
+#captureTarget {
+  margin-right: auto;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.captureBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 274px;
+  gap: 22px;
+}
+.captureActions,
+.captureFooter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.captureFooter {
+  border-top: 1px solid var(--edge);
+  padding-top: 14px;
+  margin-top: 14px;
+}
+#captureFileName,
+#captureScrub,
+#captureStatus {
+  flex: 1;
+  min-width: 0;
+}
+#captureFileName {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+#captureScreen {
+  position: relative;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--edge);
+  background: #11131a;
+  margin: 10px 0;
+  border-radius: 8px;
+  overflow: hidden;
+  aspect-ratio: 16/9;
+}
+#captureCanvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  cursor: crosshair;
+  touch-action: none;
+  position: absolute;
+}
+#captureWelcome {
+  position: absolute;
+  text-align: center;
+  max-width: 370px;
+  padding: 16px;
+}
+#captureWelcome p,
+#captureHint,
+#captureSummary,
+#captureFileName {
+  color: var(--muted);
+}
+#captureTime,
+#captureSummary,
+#captureStatus,
+#captureHint,
+#captureFileName {
+  font-size: 12px;
+  line-height: 1.5;
+}
+#captureStatus[data-state='error'] {
+  color: var(--gold);
+}
+#captureStatus[data-state='ok'] {
+  color: var(--mint);
+}
+#captureTime {
+  font-variant-numeric: tabular-nums;
+}
+.captureControl {
+  border-left: 1px solid var(--edge);
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+#capture label {
+  display: block;
+  font-size: 12px;
+}
+#capture .switch {
+  display: flex;
+  margin: 3px 0;
+}
+#capture label output {
+  float: right;
+  color: var(--violet);
+}
+#capture label select,
+#capture label input:not([type='checkbox']) {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+}
+#capture label select,
+#capture label input[type='number'] {
+  background: var(--raised);
+  padding: 6px 9px;
+  border: 1px solid #40424f;
+  border-radius: 6px;
+  min-height: 32px;
+}
+#capture select {
+  text-overflow: ellipsis;
+}
+#capture input[type='range'] {
+  accent-color: var(--violet);
+  --value: 0%;
+}
+#captureChannels {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+#captureStatus[data-state='warn'] {
+  color: var(--gold);
+}
+.captureTrim {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+#capturePreview {
+  position: relative;
+  border-radius: 8px;
+  background: #12141b;
+  padding: 4px 0 8px;
+}
+#captureRig {
+  width: 100%;
+  display: block;
+}
+#capturePreview div {
+  display: flex;
+  gap: 15px;
+  justify-content: center;
+  font-size: 11px;
+  color: var(--violet);
+}
+#captureSolved {
+  color: var(--mint);
+}
+#captureAngle {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-height: 24px;
+  font-size: 11px;
+  color: var(--muted);
+}
+#captureSamples {
+  display: flex;
+  gap: 4px;
+  margin-top: 12px;
+}
+#captureSamples button {
+  flex: 1;
+  padding: 0;
+  font-size: 11px;
+  min-height: 25px;
+  background: var(--raised);
+  color: var(--mint);
+}
+#captureSamples button[aria-pressed='true'] {
+  background: var(--violet);
+  color: var(--bg);
+}
+#captureSamples button.missing {
+  color: var(--gold);
+  box-shadow: inset 0 -2px var(--gold);
+}
+@media (max-width: 790px) {
+  .captureBody {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .captureControl {
+    border: 0;
+    padding: 0;
+  }
+  #capturePreview {
+    max-width: 320px;
+  }
+  .captureFooter {
+    flex-wrap: wrap;
+  }
+  #captureStatus {
+    min-width: 100%;
+  }
+  #captureSamples {
+    flex-wrap: wrap;
+  }
+  #captureSamples button {
+    min-width: 24px;
+  }
+}

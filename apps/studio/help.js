@@ -8,6 +8,7 @@ const destinations = {
   muscleTab: 'Muscles',
   reviewTab: 'Review',
   experiments: 'Mechanics lab',
+  videoCapture: 'Video to rig',
 };
 
 // Articles in the offline template supply both the index and the search text.

@@ -31,7 +31,7 @@ inline constexpr HelpTopic helpTopics[] = {
      {{{L"Physics Lab    ·    native Windows",
         L"Adjust a trial, inspect contacts and export a simulated animation or measurements here. All calculations run on this computer."},
        {L"Studio    ·    browser",
-        L"Open ActionFigure.html for offline editing, pose tools and review history. Save a separate physical project to continue in Lab."},
+        L"Open ActionFigure.html for offline poses and reviews. For video use Video to rig, Track movement, Test physics and Apply & play. Save the project and open it here."},
        {L"Godot    ·    live or baked",
         L"Open a project in Godot Muscle Studio for side-by-side live trials. Save timed events in a Godot take. Open a baked GLB to replay fixed motion."},
        {L"Blender    ·    animation",

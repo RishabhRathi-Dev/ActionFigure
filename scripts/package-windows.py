@@ -76,6 +76,8 @@ def main():
                 "Extract the entire archive. Open Godot/LiveBody.exe for Muscle Studio.\n"
                 "Open Custom/human-prop.af.json for an editable example with two crest bones.\n"
                 "Use Project > Create rig in Godot, or Create rig in ActionFigure.html.\n"
+                "Video capture starts in ActionFigure.html > Video to rig. Trim a repeating motion.\n"
+                "Track movement, Test physics and Apply & play. Save the .af.json and open it in Godot.\n"
                 "In Studio try Muscles > Compare without this pull to see how the crest moves.\n"
                 "To compare two full trials, use Review > Capture simulation A, then edit and run B.\n\n"
                 "Choose Help or press F1 in Godot, ActionFigure.html and ActionFigure Lab.exe.\n"

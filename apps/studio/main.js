@@ -1,4 +1,5 @@
 import { createDesigner } from './designer.js';
+import { createCapture } from './capture.js';
 import { sameSkeleton } from './rig.js';
 import { createComparison } from './comparison.js';
 import { createHelp } from './help.js';
@@ -184,6 +185,20 @@ function start() {
     pose: (i) => setPanel(true, i),
   });
 
+  createCapture({
+    el,
+    bytes,
+    take: () => state.take,
+    pause: () => playback(false),
+    apply(next, joint, solved) {
+      if (!commit(next, false, false)) return false;
+      setPanel(!solved, joint, !!solved, false, solved);
+      seek(0);
+      if (solved) playback(true);
+      return true;
+    },
+  });
+
   function updateHistory() {
     el('undo').disabled = state.undo.length === 0;
     el('redo').disabled = state.redo.length === 0;
@@ -241,12 +256,12 @@ function start() {
     const baseline = comparison.refresh();
     view.bounds(frames, state.take.travel, physics ? baseline : reference);
   }
-  function setPanel(isPose, joint = selected, isPhysics = false, editMuscles = false) {
+  function setPanel(isPose, joint = selected, isPhysics = false, editMuscles = false, solved = null) {
     el('inspector').scrollTop = 0;
     press('physicsTab', isPhysics && !editMuscles);
     muscles.toggle(isPhysics && editMuscles);
     // Both inspector tabs share the same trial. Keep its playhead and worker alive.
-    if (physics && isPhysics && trial) {
+    if (physics && isPhysics && trial && !solved) {
       redraw();
       return;
     }
@@ -272,7 +287,7 @@ function start() {
         : 'Pivot at ' + joints[parent].name + ' · Followers rotate with the bone.';
     drawTracks(frames, state.take.keys, posing ? selected : -1, roles);
     show();
-    if (physics) panel.run();
+    if (physics) panel.run(solved);
   }
 
   function refresh({ rebuild = false, fit = false, resetCamera = false } = {}) {
@@ -689,7 +704,7 @@ function start() {
     el('hover').hidden = true;
   });
   window.addEventListener('keydown', (e) => {
-    if (e.altKey) return;
+    if (e.altKey || el('capture').open) return;
     if (
       !e.ctrlKey &&
       !e.metaKey &&
@@ -755,6 +770,7 @@ function start() {
   window.addEventListener('pagehide', (e) => {
     if (!e.persisted) {
       panel.cancel(false);
+      el('capture').close();
       comparison.dispose();
       view.dispose();
     }

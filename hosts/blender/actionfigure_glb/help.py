@@ -21,8 +21,9 @@ TOPICS = {
          "or prop, then bake an Action."),
         ("Edit bones", "Import a baked ActionFigure .glb and work in Pose Mode. This route needs no "
          "external program."),
-        ("Try other editors", "Use Godot for live kicks and comparison, Web Studio for pose editing "
-         "and reviews, or Windows Lab to inspect physical trials. Share settings with Save Project As."),
+        ("Try other editors", "Use Godot for live kicks and comparison or Windows Lab for physical trials. "
+         "In Web Studio choose Video to rig → Track movement → Test physics → Apply & play. "
+         "Save a project and open it here to bake an Action."),
     )),
     "TOOLS": ("Find the tools", (
         ("Locate the files", "Extract the Windows package and open Tools. In a source build, look in "

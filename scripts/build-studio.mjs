@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { build } from 'esbuild';
+import { captureAssets, notices } from './build-capture.mjs';
 
 const sdk = process.env.WASI_SDK_PATH || 'build/tools/wasi-sdk-27.0-x86_64-windows';
 const compiler = resolve(sdk, 'bin', process.platform === 'win32' ? 'clang++.exe' : 'clang++');
@@ -87,12 +88,18 @@ const bundle = await build({
   },
 });
 const read = (path) => readFileSync(path, 'utf8');
+const assets = await captureAssets();
 const html = read('apps/studio/studio.template.html')
+  .replace('<!--CAPTURE-->', () => read('apps/studio/capture.template.html'))
+  .replace('/*POSE_ASSETS*/', () => assets)
   .replace('/*STYLES*/', () =>
-    ['styles', 'comparison', 'muscles', 'designer']
+    ['styles', 'comparison', 'muscles', 'designer', 'capture']
       .map((name) => read('apps/studio/' + name + '.css'))
       .join('\n'),
   )
   .replace('/*STUDIO*/', () => bundle.outputFiles[0].text.replaceAll(/<\/script/gi, '<\\/script'));
-writeFileSync('ActionFigure.html', html + '\n<!--\n' + read('node_modules/three/LICENSE') + '\n-->\n');
+writeFileSync(
+  'ActionFigure.html',
+  html + '\n<!--\n' + read('node_modules/three/LICENSE') + '\n' + notices() + '\n-->\n',
+);
 console.log('Built ActionFigure.html with', wasm.length, 'bytes of embedded WebAssembly');

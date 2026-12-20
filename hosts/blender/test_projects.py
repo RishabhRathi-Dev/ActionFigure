@@ -262,6 +262,19 @@ def main():
             folder = Path(directory)
             peak = max(check_take(folder, state, species, acting)
                        for species in muscles.SPECIES for acting in (False, True))
+            if len(args) > 2:
+                captures = Path(args[2])
+                maximum = 0.0
+                for index in range(12):
+                    source = folder / f"video-{index}.af.json"
+                    source.write_bytes((captures / f"{index}.af.json").read_bytes())
+                    take = json.loads(source.read_bytes())
+                    require("FINISHED" in bpy.ops.actionfigure.open_project(filepath=str(source)),
+                            "Cannot load captured motion")
+                    require(state.species == muscles.SPECIES[index // 2] and state.acting == bool(index % 2)
+                            and len(state.pose_keys) == len(take["keys"]) > 0, "Lost captured keys or rig")
+                    maximum = max(maximum, check_bake(source, state, take))
+                print(f"Passed 12 video transfers through Action and GLB. Peak endpoint error {maximum:.9f} m")
             check_export_errors(folder, state)
             check_errors(folder, state)
             print("Passed 12 keyed, retimed projects, bakes and drive traces and 48 GLB exports. "

@@ -1,0 +1,593 @@
+import { Core, rigs } from './core.js';
+import { captureStep, links, retarget } from './retarget.js';
+import { until, trackVideo, correctLandmark } from './video-track.js';
+
+function preview(canvas, poses, front) {
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const project = (p) => [front ? -p.z : p.x, -p.y];
+  const points = poses.flatMap((p) => p.joints.map((j) => project(j.p)));
+  const bounds = [0, 1].map((i) => [
+    Math.min(...points.map((p) => p[i])),
+    Math.max(...points.map((p) => p[i])),
+  ]);
+  const scale = Math.min(...bounds.map(([a, b], i) => (i ? 232 : 405) / Math.max(0.01, b - a)));
+  const pixel = (p) =>
+    project(p).map((v, i) => (i ? 138 : 250) + scale * (v - (bounds[i][0] + bounds[i][1]) / 2));
+  for (const [index, pose] of poses.entries()) {
+    ctx.strokeStyle = index ? '#61deca' : '#b39aff';
+    ctx.lineWidth = index ? 3 : 5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (const joint of pose.joints) {
+      if (joint.parent < 0) continue;
+      ctx.moveTo(...pixel(pose.joints[joint.parent].p));
+      ctx.lineTo(...pixel(joint.p));
+    }
+    ctx.stroke();
+  }
+}
+
+export function createCapture({ el, bytes, take, pause, apply }) {
+  const get = (id) => el('capture' + id);
+  const dialog = get(''),
+    video = get('Video'),
+    canvas = get('Canvas');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const mode = () => get('Mode').value;
+  const marker = () => ['side', 'front'].includes(mode());
+  let core,
+    source,
+    sourceUrl,
+    job,
+    frames = [],
+    seeds = [],
+    candidate,
+    solved,
+    front = false,
+    index = 0,
+    raf,
+    drag;
+  function say(message, state = '') {
+    get('Status').textContent = message;
+    get('Status').dataset.state = state;
+  }
+  function stopVideo() {
+    video.pause();
+    cancelAnimationFrame(raf);
+    get('Play').textContent = 'Play';
+  }
+  function validRange() {
+    const start = get('In').valueAsNumber,
+      end = get('Out').valueAsNumber;
+    return (
+      start >= 0 && start < end && end <= video.duration + 1e-6 && end - start >= 0.2 && end - start <= 12
+    );
+  }
+  function sync() {
+    const busy = !!job,
+      ready = !!sourceUrl && video.readyState >= 1;
+    for (const key of [
+      'Open',
+      'Browse',
+      'Count',
+      'Mode',
+      'Bone',
+      'Relative',
+      'Feet',
+      'Fit',
+      'Blend',
+      'Smooth',
+    ])
+      get(key).disabled = busy;
+    get('Stop').hidden = !busy;
+    for (const key of ['Scrub', 'In', 'Out', 'Play']) get(key).disabled = busy || !ready;
+    get('Reset').disabled = busy || (!seeds.length && !frames.length);
+    get('Track').disabled = busy || !ready || !validRange() || (marker() && seeds.length !== 2);
+    get('Solve').disabled = busy || !candidate;
+    get('Apply').disabled = busy || !candidate;
+    get('Apply').textContent = solved ? 'Apply & play' : 'Edit keys';
+    get('Solved').hidden = !solved;
+    get('BoneRow').hidden = !marker();
+    get('Time').textContent = video.currentTime.toFixed(2) + ' s';
+    get('Hint').textContent = marker()
+      ? frames.length
+        ? 'Select a sample, then drag either dot to correct it. The target bone rotates about its parent.'
+        : 'Mark the parent, then the tip at the start of the clip. Use two distinct textured features. ' +
+          seeds.length +
+          ' / 2 marked.'
+      : 'Keep one person visible. Drag a detected joint to correct its position. Upper body leaves the gait in charge of the feet.';
+    for (const id of ['Smooth', 'Blend']) {
+      get(id + 'Value').textContent = get(id).value + '%';
+      get(id).style.setProperty('--value', get(id).value + '%');
+    }
+    get('Channels').textContent = candidate?.refits.length
+      ? 'Foot contacts on. Leg movement steers ' +
+        candidate.refits.join(', ') +
+        ' up to 6° before the legs are refitted.'
+      : get('Feet').checked
+        ? ''
+        : 'Direct keys can move planted feet and break the physics solve.';
+    get('Summary').textContent = candidate
+      ? candidate.channels.length +
+        (candidate.channels.length === 1 ? ' bone · ' : ' bones · ') +
+        candidate.added +
+        ' keys · ' +
+        candidate.replaced +
+        ' replaced · ' +
+        candidate.duration.toFixed(2) +
+        ' s'
+      : 'Use a section with matching start and end poses. The take loops at the rig’s supported speed.';
+    get('Angle').textContent = front ? 'Front' : 'Side';
+  }
+  function clearResult() {
+    solved = candidate = undefined;
+    index = 0;
+    frames = [];
+    drag = undefined;
+    get('Samples').replaceChildren();
+  }
+  function release() {
+    stopVideo();
+    job?.abort();
+    job = undefined;
+    video.removeAttribute('src');
+    video.load();
+    if (sourceUrl) URL.revokeObjectURL(sourceUrl);
+    sourceUrl = undefined;
+    clearResult();
+    seeds = [];
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    get('Welcome').hidden = false;
+    get('FileName').textContent = 'Local processing · no uploads';
+  }
+  function points(frame) {
+    if (frame?.image)
+      return frame.image.map((p, i) =>
+        [7, 8, 11, 12, 13, 14, 15, 16, 23, 24].includes(i) ||
+        (mode() === 'body' && [25, 26, 27, 28].includes(i))
+          ? { x: p.x * canvas.width, y: p.y * canvas.height, visibility: p.visibility }
+          : null,
+      );
+    return frame?.pair ?? seeds;
+  }
+  function overlay(frame) {
+    const ps = points(frame);
+    const edges = frame?.image ? links : [[0, 1]];
+    const r = Math.max(3, canvas.width / 140);
+    ctx.lineWidth = r * 0.6;
+    ctx.strokeStyle = '#79ffdf';
+    for (const [a, b] of edges)
+      if (ps[a] && ps[b]) {
+        ctx.beginPath();
+        ctx.moveTo(ps[a].x, ps[a].y);
+        ctx.lineTo(ps[b].x, ps[b].y);
+        ctx.stroke();
+      }
+    ctx.strokeStyle = '#17181e';
+    for (const p of ps) {
+      if (!p) continue;
+      ctx.fillStyle = p.visibility < 0.45 ? '#ffab57' : '#a7ffe4';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+  function render() {
+    if (!dialog.open || job || !source) return;
+    const t = video.currentTime;
+    get('Scrub').value = t;
+    get('Scrub').style.setProperty('--value', (100 * t) / get('Scrub').max + '%');
+    get('Time').textContent = t.toFixed(2) + ' s';
+    if (frames.length) {
+      index = frames.reduce(
+        (best, f, i) => (Math.abs(t - f.time) < Math.abs(t - frames[best].time) ? i : best),
+        0,
+      );
+      for (const [i, b] of Array.from(get('Samples').children).entries())
+        b.setAttribute('aria-pressed', String(i === index));
+    }
+    if (video.readyState >= 2) {
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      overlay(frames[index]);
+    }
+    const step = frames.length ? captureStep(index, frames.length) : 0;
+    const poses = [core.sample(step / 120)];
+    if (solved) poses.push(solved.frames[step]);
+    preview(get('Rig'), poses, front);
+  }
+  function rebuild() {
+    solved = candidate = undefined;
+    core.load(source);
+    if (frames.length) {
+      try {
+        candidate = retarget(core, source, frames, {
+          mode: mode(),
+          joint: Number(get('Bone').value),
+          relative: get('Relative').checked,
+          preserveFeet: get('Feet').checked,
+          blend: get('Blend').value / 100,
+          smoothing: get('Smooth').value / 100,
+          seconds: Number(get('Out').value) - Number(get('In').value),
+        });
+        const missing = frames.filter((f) => !f.image && !f.pair).length;
+        const retimed = Math.abs(candidate.duration - (get('Out').value - get('In').value)) > 0.01;
+        say(
+          (missing ? missing + ' missed samples. ' : '') +
+            (retimed ? 'Retimed to the available speed range. ' : '') +
+            'Check the purple pose. Test physics to compare the solved rig.',
+        );
+      } catch (error) {
+        core.load(source);
+        say(error.message, 'error');
+      }
+    }
+    sync();
+    render();
+  }
+  async function run(task) {
+    if (job) return;
+    stopVideo();
+    const owner = new AbortController();
+    job = owner;
+    sync();
+    try {
+      await task(owner.signal);
+    } catch (error) {
+      if (!owner.signal.aborted) say(error.message, 'error');
+    } finally {
+      owner.abort();
+      if (job === owner) {
+        job = undefined;
+        sync();
+        render();
+      }
+    }
+  }
+  function reset() {
+    stopVideo();
+    clearResult();
+    seeds = [];
+    if (sourceUrl && validRange()) video.currentTime = Number(get('In').value);
+    say(marker() ? 'Select two points in the video.' : 'Ready to track one person.');
+    rebuild();
+  }
+  function timing() {
+    if (!validRange()) {
+      say('Select 0.2 to 12 seconds inside this clip.', 'error');
+      stopVideo();
+      clearResult();
+      seeds = [];
+      core.load(source);
+      sync();
+      render();
+      return;
+    }
+    reset();
+  }
+  get('Open').onclick = get('Browse').onclick = () => get('File').click();
+  get('File').onchange = () => {
+    const file = get('File').files[0];
+    get('File').value = '';
+    if (!file || job || !dialog.open) return;
+    release();
+    run(async (signal) => {
+      say('Opening local video…');
+      sourceUrl = URL.createObjectURL(file);
+      try {
+        await until(video, 'loadeddata', signal, () => {
+          video.src = sourceUrl;
+        });
+        if (video.duration === Infinity) {
+          await until(video, 'seeked', signal, () => {
+            video.currentTime = 1e9;
+          });
+          await until(video, 'seeked', signal, () => {
+            video.currentTime = 0;
+          });
+        }
+        if (
+          !Number.isFinite(video.duration) ||
+          video.duration < 0.2 ||
+          !video.videoWidth ||
+          !video.videoHeight
+        )
+          throw new Error('Choose a seekable video at least 0.2 seconds long.');
+        const k = Math.min(1, 800 / video.videoWidth, 600 / video.videoHeight);
+        canvas.width = Math.round(video.videoWidth * k);
+        canvas.height = Math.round(video.videoHeight * k);
+        get('Welcome').hidden = true;
+        get('FileName').textContent = file.name;
+        for (const key of ['In', 'Out', 'Scrub']) get(key).max = video.duration;
+        get('In').value = 0;
+        get('Out').value = Math.min(12, video.duration);
+        reset();
+      } catch (error) {
+        if (!signal.aborted) {
+          const message = error.message;
+          release();
+          sync();
+          say(message, 'error');
+        }
+      }
+    });
+  };
+  get('In').onchange = get('Out').onchange = timing;
+  get('Count').onchange = get('Reset').onclick = reset;
+  get('Mode').onchange = () => {
+    front = mode() !== 'side';
+    get('Relative').checked = marker() || source.species !== 0;
+    reset();
+  };
+  for (const key of ['Blend', 'Smooth', 'Relative', 'Feet', 'Fit', 'Bone']) get(key).oninput = rebuild;
+  get('Angle').onclick = () => {
+    front = !front;
+    sync();
+    render();
+  };
+  get('Scrub').oninput = () => {
+    stopVideo();
+    video.currentTime = get('Scrub').valueAsNumber;
+  };
+  video.onseeked = render;
+  video.onended = stopVideo;
+  function loop() {
+    if (video.paused || video.currentTime >= Number(get('Out').value)) {
+      stopVideo();
+      return;
+    }
+    render();
+    raf = requestAnimationFrame(loop);
+  }
+  get('Play').onclick = async () => {
+    if (!video.paused) {
+      stopVideo();
+      return;
+    }
+    if (video.currentTime < Number(get('In').value) || video.currentTime >= Number(get('Out').value) - 0.02)
+      video.currentTime = Number(get('In').value);
+    try {
+      await video.play();
+      get('Play').textContent = 'Pause';
+      loop();
+    } catch {
+      say('Video playback unavailable. Scrub to inspect samples.', 'error');
+    }
+  };
+  get('Track').onclick = async () => {
+    clearResult();
+    core.load(source);
+    await run(async (signal) => {
+      say(marker() ? 'Tracking your marks…' : 'Starting the local pose detector…');
+      const count = Number(get('Count').value),
+        start = Number(get('In').value);
+      frames = await trackVideo({
+        video,
+        canvas,
+        signal,
+        start,
+        end: Number(get('Out').value),
+        count,
+        pair: marker() ? seeds : null,
+        progress: (frame, i) => {
+          overlay(frame);
+          say('Tracking sample ' + (i + 1) + ' of ' + count + '…');
+        },
+      });
+      if (signal.aborted) return;
+      get('Samples').replaceChildren(
+        ...frames.map((frame, i) => {
+          const b = document.createElement('button');
+          b.classList.toggle('missing', !frame.image && !frame.pair);
+          b.textContent = String(i + 1);
+          b.title = 'Sample ' + (i + 1) + ' · ' + frame.time.toFixed(3) + ' s';
+          b.onclick = () => {
+            if (!job) {
+              stopVideo();
+              video.currentTime = frame.time;
+              render();
+            }
+          };
+          return b;
+        }),
+      );
+      video.currentTime = start;
+      rebuild();
+    });
+  };
+  get('Stop').onclick = () => {
+    job?.abort();
+    job = undefined;
+    if (!video.readyState) release();
+    say('Stopped. The original take is unchanged.');
+    sync();
+    render();
+  };
+  get('Solve').onclick = () =>
+    run(
+      (signal) =>
+        new Promise((resolve, reject) => {
+          say('Simulating contacts, balance and muscle forces…');
+          const url = URL.createObjectURL(new Blob([AF_WORKER], { type: 'text/javascript' }));
+          let worker;
+          try {
+            worker = new Worker(url);
+          } finally {
+            URL.revokeObjectURL(url);
+          }
+          const original = candidate.take;
+          const speeds = [original.speed];
+          if (get('Fit').checked) {
+            for (const speed of [1, 0.9, 0.8, 0.65, 0.5])
+              if (speed < original.speed - 0.001) speeds.push(speed);
+          }
+          let best,
+            attempt = 0;
+          const timeout = setTimeout(
+            () => finish(new Error('Simulation timed out. Try fewer samples.')),
+            45000,
+          );
+          const finish = (error) => {
+            clearTimeout(timeout);
+            worker.terminate();
+            if (error) reject(error);
+            else resolve();
+          };
+          signal.addEventListener('abort', () => finish(), { once: true });
+          worker.onerror = worker.onmessageerror = () => finish(new Error('Simulation unavailable.'));
+          function simulate() {
+            const take = { ...original, speed: speeds[attempt++] };
+            try {
+              worker.postMessage({ bytes, take, options: take.physics });
+            } catch (error) {
+              finish(error);
+            }
+          }
+          worker.onmessage = ({ data }) => {
+            if (signal.aborted) return;
+            if (data.trial) {
+              const score = Math.max(
+                ...data.trial.frames.map(({ stats }) => Math.max(stats.error / 0.05, stats.slip / 0.1)),
+              );
+              if (!best || score < best.score) best = { score, trial: data.trial };
+            }
+            if ((!best || best.score > 1) && attempt < speeds.length) {
+              say('Checking slower timing for foot contact and tracking…');
+              simulate();
+              return;
+            }
+            if (!best) {
+              finish(
+                new Error(
+                  'Physics could not follow these keys. Enable foot contacts, reduce influence or try upper body.',
+                ),
+              );
+              return;
+            }
+            solved = best.trial;
+            const slower = solved.take.speed < original.speed;
+            candidate.take = solved.take;
+            candidate.duration = solved.frames[0].duration;
+            const peak = Math.max(...solved.frames.map((f) => f.stats.error));
+            const slip = Math.max(...solved.frames.map((f) => f.stats.slip));
+            let change = 0,
+              name;
+            for (const [i, f] of solved.frames.entries()) {
+              const { joints } = core.sample(i / 120);
+              for (const [j, { p }] of f.joints.entries()) {
+                const gap = joints[j].p.distanceTo(p);
+                if (gap > change) {
+                  change = gap;
+                  name = joints[j].name;
+                }
+              }
+            }
+            const warning = peak > 0.05 || slip > 0.1;
+            say(
+              (slower ? 'Slowed to ' + candidate.duration.toFixed(2) + ' s. ' : '') +
+                'Largest pose correction ' +
+                (change * 1000).toFixed(1) +
+                ' mm' +
+                (name ? ' at ' + name : '') +
+                '. Peak sampled solver error ' +
+                (peak * 1000).toFixed(1) +
+                ' mm · slip ' +
+                (slip * 1000).toFixed(1) +
+                ' mm/s.' +
+                (warning ? ' High error or slip. Try less influence.' : ''),
+              warning ? 'warn' : 'ok',
+            );
+            finish();
+          };
+          simulate();
+        }),
+    );
+  function location(event) {
+    const rect = canvas.getBoundingClientRect();
+    const k = Math.min(rect.width / canvas.width, rect.height / canvas.height);
+    const x = (event.clientX - rect.left - rect.width / 2) / k + canvas.width / 2;
+    const y = (event.clientY - rect.top - rect.height / 2) / k + canvas.height / 2;
+    return { x, y, k };
+  }
+  canvas.onpointerdown = (e) => {
+    if (job || !sourceUrl || !validRange() || video.seeking || e.button !== 0) return;
+    stopVideo();
+    const { x, y, k } = location(e);
+    if (x < 0 || y < 0 || x >= canvas.width || y >= canvas.height) return;
+    if (!frames.length && marker()) {
+      if (Math.abs(video.currentTime - get('In').valueAsNumber) > 0.02) {
+        video.currentTime = get('In').valueAsNumber;
+        say('Returned to the start. Mark the parent and tip here.');
+        return;
+      }
+      if (seeds.length === 2) seeds = [];
+      seeds.push({ x, y });
+      sync();
+      render();
+      return;
+    }
+    const frame = frames[index];
+    if (!frame) return;
+    const ps = points(frame);
+    let dist = 18;
+    for (const [i, p] of ps.entries()) {
+      if (!p) continue;
+      const d = k * Math.hypot(x - p.x, y - p.y);
+      if (d < dist) {
+        drag = { i, frame };
+        dist = d;
+      }
+    }
+    if (drag) canvas.setPointerCapture(e.pointerId);
+  };
+  canvas.onpointermove = (e) => {
+    if (!drag || !canvas.hasPointerCapture(e.pointerId) || job) return;
+    const { x, y } = location(e);
+    if (x < 0 || y < 0 || x >= canvas.width || y >= canvas.height) return;
+    const { frame, i } = drag;
+    if (frame.pair) frame.pair[i] = { x, y };
+    else if (!correctLandmark(frame, i, x / canvas.width, y / canvas.height, canvas.width / canvas.height)) {
+      say('Too few visible anchors to correct this sample.', 'error');
+      return;
+    }
+    rebuild();
+  };
+  canvas.onlostpointercapture = () => {
+    drag = undefined;
+  };
+  get('Apply').onclick = () => {
+    if (job || !candidate) return;
+    if (take() !== source) {
+      say('The take changed. Reopen video capture.', 'error');
+      return;
+    }
+    if (apply({ ...source, ...candidate.take }, candidate.channels[0], solved)) dialog.close();
+    else say('Cannot apply these keys. Check the current take and protected poses.', 'error');
+  };
+  get('Close').onclick = () => dialog.close();
+  dialog.onclose = () => {
+    release();
+    source = core = undefined;
+  };
+  el('videoCapture').onclick = () => {
+    if (dialog.open) return;
+    pause();
+    source = take();
+    core = new Core(bytes);
+    core.load(source);
+    const rig = core.sample(0);
+    get('Target').textContent = source.design?.name ?? rigs[source.species][0];
+    get('Bone').replaceChildren(...rig.joints.slice(1).map((j, i) => new Option(j.name, i + 1)));
+    get('Bone').selectedIndex = 1;
+    get('Mode').value = source.species === 0 ? 'upper' : 'side';
+    get('Feet').checked = true;
+    get('Fit').checked = true;
+    get('Relative').checked = source.species !== 0;
+    front = source.species === 0;
+    dialog.showModal();
+    say('Video poses become editable keys in one walk cycle.');
+    sync();
+    render();
+  };
+}

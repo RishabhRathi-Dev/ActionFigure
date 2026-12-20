@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; worker-src blob:">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; connect-src blob:; media-src blob:; worker-src blob:">
   <title>ActionFigure · Motion Studio</title>
   <style>/*STYLES*/</style>
 </head>
@@ -42,6 +42,7 @@
       <button id="act" class="preset" data-i="spark"><span id="actName"></span></button>
     </section>
     <div class="subtle" id="rigInfo"></div>
+    <button class="secondary" id="videoCapture" data-i="play" aria-haspopup="dialog" aria-controls="capture">Video to rig</button>
     <button class="secondary" id="experiments" data-i="sliders">Mechanics lab</button>
   </aside>
   <aside id="boneTree" hidden>
@@ -464,6 +465,7 @@
     <button class="primary" type="submit" id="buildRig">Create rig</button>
   </form>
 </dialog>
+<!--CAPTURE-->
 <dialog id="guide" aria-labelledby="guideTitle">
   <div class="guideHead">
     <h2 id="guideTitle" data-i="help">Studio help</h2>
@@ -498,6 +500,17 @@
         <li>Choose <strong>Done</strong>. Add keys in Pose, pick muscle attachments and run Physics. Save your project to keep the rig after you close Studio.</li>
       </ol>
       <p>A custom bone starts with a fixed offset in the template. Add pose keys for its own movement. For a bare frame the initial grip is the chest. The library keeps your other rigs in this session.</p>
+    </article>
+    <article data-title="Video to rig" data-icon="play" data-panel="videoCapture">
+      <h3>Turn a video into a physics take</h3>
+      <ol>
+        <li>Choose a rig, then <strong>Video to rig → Choose video</strong>. Trim one repeating action. Video stays on this device.</li>
+        <li>For one person, start with <strong>Human · upper body</strong> to keep the gait. Full body also steers the legs. For any rig, pick a side or front view, select a bone and mark its parent and tip on high-contrast features.</li>
+        <li>Choose <strong>Track movement</strong>. Click a numbered sample and drag any misplaced dot. Orange marks indicate low confidence. Motion from first frame adds changes to the existing pose.</li>
+        <li><strong>Keep foot contacts</strong> uses leg motion to steer the hips or shoulders. Turn it off for direct keys. <strong>Test physics</strong> overlays the solved rig in mint. Allow slower timing retries at lower speeds if tracking or slip is high.</li>
+        <li>Check the duration and correction. Reduce video influence if needed. Apply and play, or edit keys directly. This replaces keys on tracked bones and sets one walk cycle. Undo restores your prior take.</li>
+      </ol>
+      <p>Save the project to replay it in Godot, Lab or Blender. Footage is omitted. The rig supplies root movement, contacts and prop handling.</p>
     </article>
     <article data-title="Choose an editor" data-icon="cube">
       <h3>Where should I work?</h3>
@@ -621,6 +634,7 @@
   <span id="guideStatus" role="status"></span>
 </dialog>
 <div id="fatal" hidden></div>
+<script type="application/octet-stream" id="poseAssets">/*POSE_ASSETS*/</script>
 <script>/*STUDIO*/</script>
 </body>
 </html>

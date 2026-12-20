@@ -1,0 +1,58 @@
+<dialog id="capture" aria-labelledby="captureTitle">
+  <h2 id="captureTitle">Video to rig <small id="captureTarget"></small><button id="captureClose" title="Close video capture" data-i="close"></button></h2>
+  <div class="captureBody">
+    <section class="captureEditor">
+      <div class="captureActions">
+        <button class="secondary" id="captureOpen">Choose video</button>
+        <input type="file" id="captureFile" accept="video/*" hidden>
+        <span id="captureFileName">Local processing · no uploads</span>
+        <button id="captureReset" disabled>Reset marks</button>
+      </div>
+      <div id="captureScreen">
+        <video id="captureVideo" preload="auto" muted playsinline hidden></video>
+        <canvas id="captureCanvas" width="640" height="360" aria-label="Video and editable tracking markers"></canvas>
+        <div id="captureWelcome"><b>Start with a short movement</b>
+          <p>Choose a local MP4 or WebM. Keep one person visible, or track a bone on any subject. Trim to one repeating action.</p>
+          <button class="primary" id="captureBrowse">Open footage</button>
+        </div>
+      </div>
+      <div class="captureActions">
+        <button id="capturePlay" disabled>Play</button>
+        <input type="range" id="captureScrub" aria-label="Video time" min="0" max="1" step=".001" value="0" disabled>
+        <output id="captureTime">0.00 s</output>
+      </div>
+      <div class="captureTrim">
+        <label>In (s)<input id="captureIn" type="number" min="0" value="0" step=".01" disabled></label>
+        <label>Out (s)<input id="captureOut" type="number" min="0" value="1" step=".01" disabled></label>
+        <label>Samples<select id="captureCount"><option>8</option><option>12</option><option selected>16</option><option>20</option><option>24</option></select></label>
+      </div>
+      <p id="captureHint"></p>
+    </section>
+    <section class="captureControl">
+      <label>Tracking method<select id="captureMode">
+        <option value="upper">Human · upper body</option><option value="body">Human · full body</option>
+        <option value="side">Track bone · side view</option><option value="front">Track bone · front view</option>
+      </select></label>
+      <label id="captureBoneRow" hidden>Target bone<select id="captureBone"></select></label>
+      <label class="switch">Motion from first frame<input type="checkbox" id="captureRelative" checked><span></span></label>
+      <label class="switch" title="Steer hips and shoulders with leg motion so the gait can place the feet. Turn off for direct bone keys.">Keep foot contacts<input type="checkbox" id="captureFeet" checked><span></span></label>
+      <label>Video influence <output id="captureBlendValue"></output><input type="range" id="captureBlend" min="5" max="100" value="65" step="5"></label>
+      <label>Smoothing <output id="captureSmoothValue"></output><input type="range" id="captureSmooth" min="0" max="100" value="60" step="5"></label>
+      <label class="switch" title="If tracking error or foot slip is high, try slower playback using the same captured keys.">Allow slower timing<input type="checkbox" id="captureFit" checked><span></span></label>
+      <button id="captureTrack" class="secondary" disabled>Track movement</button>
+      <div id="capturePreview">
+        <canvas width="500" height="276" id="captureRig" aria-label="Rig preview before and after simulation"></canvas>
+        <div><span>Target</span><span id="captureSolved">Physics</span></div>
+        <button id="captureAngle" title="Change preview direction">Side</button>
+      </div>
+      <output id="captureSummary"></output>
+      <small id="captureChannels"></small>
+    </section>
+  </div>
+  <div id="captureSamples" aria-label="Tracked samples"></div>
+  <div class="captureFooter"><div id="captureStatus" role="status" aria-live="polite">Video poses become editable keys in one walk cycle.</div>
+    <button id="captureStop" hidden>Stop</button>
+    <button id="captureSolve" class="secondary" disabled>Test physics</button>
+    <button id="captureApply" class="primary" disabled>Apply &amp; play</button>
+  </div>
+</dialog>

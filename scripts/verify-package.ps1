@@ -183,6 +183,8 @@ Push-Location -LiteralPath $root
 try {
     node tests/browser.mjs $folder
     if ($LASTEXITCODE -ne 0) { throw 'Offline Studio regression failed' }
+    node tests/capture-ui.mjs --markers $folder
+    if ($LASTEXITCODE -ne 0) { throw 'Offline video capture regression failed' }
 } finally {
     Pop-Location
 }

@@ -97,7 +97,7 @@ export class TrialPanel {
     status.dataset.state = state;
   }
 
-  run() {
+  run(solved = null) {
     this.cancel();
     const el = this.#el;
     const take = this.#take();
@@ -113,28 +113,32 @@ export class TrialPanel {
     for (const [key, set] of Object.entries(this.#setters)) set(options[key]);
     this.#status('Simulating…', 'running');
     el('runTrial').disabled = true;
+    const complete = ({ trial, error }) => {
+      this.cancel();
+      if (options.muscleOnly) this.#monitor.bind(take, this.#joints());
+      if (!trial) {
+        this.#status(error || 'Unable to run physics. Showing the authored walk.', 'failed');
+        return;
+      }
+      if (trial.muscleOnly) this.#monitor.complete(trial);
+      const { forceN, tick, seconds } = trial.floorPeak;
+      el('floorPeak').textContent = forceN.toFixed(1) + ' N';
+      el('floorAt').textContent = tick ? tick + ' · ' + seconds.toFixed(4) + ' s' : '—';
+      this.#publish(restoreVectors(trial));
+      el('measures').hidden = false;
+      el('driveReadout').hidden = !trial.muscleOnly;
+    };
+    // A capture can hand over its already validated, unmodified trial.
+    if (solved) return complete({ trial: solved });
     const url = URL.createObjectURL(new Blob([AF_WORKER], { type: 'text/javascript' }));
     try {
       const worker = new Worker(url);
       this.#job = { worker, url };
-      const complete = ({ trial, error }) => {
-        if (this.#job?.worker !== worker) return;
-        this.cancel();
-        if (options.muscleOnly) this.#monitor.bind(take, this.#joints());
-        if (!trial) {
-          this.#status(error || 'Unable to run physics. Showing the authored walk.', 'failed');
-          return;
-        }
-        if (trial.muscleOnly) this.#monitor.complete(trial);
-        const { forceN, tick, seconds } = trial.floorPeak;
-        el('floorPeak').textContent = forceN.toFixed(1) + ' N';
-        el('floorAt').textContent = tick ? tick + ' · ' + seconds.toFixed(4) + ' s' : '—';
-        this.#publish(restoreVectors(trial));
-        el('measures').hidden = false;
-        el('driveReadout').hidden = !trial.muscleOnly;
+      const finish = (data) => {
+        if (this.#job?.worker === worker) complete(data);
       };
-      worker.onmessage = (e) => complete(e.data);
-      worker.onerror = worker.onmessageerror = () => complete({});
+      worker.onmessage = (e) => finish(e.data);
+      worker.onerror = worker.onmessageerror = () => finish({});
       worker.postMessage({ take, options, bytes: this.#bytes });
     } catch {
       URL.revokeObjectURL(url);

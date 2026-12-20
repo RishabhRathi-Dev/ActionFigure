@@ -1,0 +1,239 @@
+import assert from 'node:assert/strict';
+import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { chromium } from 'playwright';
+import { validateBytes } from 'gltf-validator';
+
+await mkdir('build/screens', { recursive: true });
+const browser = await chromium.launch({
+  channel: process.env.CHROME_CHANNEL || 'chrome',
+  headless: true,
+  args: [
+    '--enable-unsafe-swiftshader',
+    '--use-angle=swiftshader',
+    '--disable-gpu-compositing',
+    '--num-raster-threads=1',
+  ],
+});
+try {
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 900 },
+    deviceScaleFactor: 0.75,
+    acceptDownloads: true,
+  });
+  page.setDefaultTimeout(10000);
+  const errors = [];
+  page.on('pageerror', (e) => {
+    errors.push(e.message);
+    console.error(e.message);
+  });
+  page.on('console', (m) => {
+    if (m.type() === 'error' && !m.text().includes('INFO: Created TensorFlow Lite XNNPACK')) {
+      errors.push(m.text());
+      console.error(m.text().slice(0, 300));
+    }
+  });
+  page.on('request', (r) => {
+    if (/^https?:/i.test(r.url())) errors.push(r.url());
+  });
+  await page.goto(pathToFileURL(resolve(process.argv[3] ?? '.', 'ActionFigure.html')).href);
+  const $ = (id) => page.locator('#' + id);
+  const click = (id) => $(id).click();
+  const status = () => $('captureStatus').textContent();
+  async function save(button, filename) {
+    const waiter = page.waitForEvent('download');
+    await click(button);
+    const download = await waiter;
+    await download.saveAs(filename);
+    return readFile(filename);
+  }
+  // Record a local, moving two-marker clip. Optional image exercises the
+  // automatic detector with a licensed test photo provided by the caller.
+  async function record(photo) {
+    const bytes = await page.evaluate(async (src) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 640;
+      canvas.height = 360;
+      const ctx = canvas.getContext('2d');
+      const image = new Image();
+      if (src) {
+        image.src = src;
+        await image.decode();
+      }
+      const stream = canvas.captureStream(30);
+      const chunks = [];
+      const recorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8' });
+      recorder.ondataavailable = (e) => chunks.push(e.data);
+      const stopped = new Promise((resolve) => {
+        recorder.onstop = resolve;
+      });
+      recorder.start();
+      for (let i = 0; i < 28; i++) {
+        ctx.fillStyle = '#131b26';
+        ctx.fillRect(0, 0, 640, 360);
+        const a = Math.sin((2 * Math.PI * i) / 28);
+        if (src) ctx.drawImage(image, 35 + 8 * a, 0, 570, 360);
+        else
+          for (const [x, y, color] of [
+            [215, 180, '#55fff0'],
+            [415, 180 - 32 * a, '#ff9b22'],
+          ]) {
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.arc(x, y, 6, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#111';
+            ctx.fillRect(x - 2, y - 2, 4, 4);
+          }
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      }
+      recorder.stop();
+      await stopped;
+      stream.getTracks().forEach((t) => t.stop());
+      return Array.from(new Uint8Array(await new Blob(chunks).arrayBuffer()));
+    }, photo);
+    return { name: 'take.webm', mimeType: 'video/webm', buffer: Buffer.from(bytes) };
+  }
+  async function load(file) {
+    await $('captureFile').setInputFiles(file);
+    await page.waitForFunction(
+      () =>
+        document.querySelector('#captureStatus').dataset.state === 'error' ||
+        (!document.querySelector('#captureScrub').disabled &&
+          !document.querySelector('#captureVideo').seeking),
+    );
+    assert.equal(await $('captureFileName').textContent(), file.name, await status());
+  }
+  async function run(task) {
+    await click(task);
+    await page.waitForFunction(() => document.querySelector('#captureStop').hidden, null, { timeout: 45000 });
+    console.log(await status());
+    assert.notEqual(await $('captureStatus').getAttribute('data-state'), 'error', await status());
+  }
+  async function mark(x, y) {
+    const box = await $('captureCanvas').boundingBox();
+    return [box.x + (x / 640) * box.width, box.y + (y / 360) * box.height];
+  }
+  try {
+    await $('rig5').waitFor({ timeout: 30000 });
+    const clip = await record(null);
+    await writeFile('build/video-markers.webm', clip.buffer);
+    await click('videoCapture');
+    await $('captureFile').setInputFiles({
+      name: 'bad.webm',
+      mimeType: 'video/webm',
+      buffer: Buffer.from('bad'),
+    });
+    await page.waitForSelector('#captureStatus[data-state=error]');
+    assert.ok(await $('captureApply').isDisabled());
+    await load(clip);
+    await $('captureMode').selectOption('side');
+    await $('captureBone').selectOption({ label: 'Head' });
+    await page.waitForFunction(() => !document.querySelector('#captureVideo').seeking);
+    await page.mouse.click(...(await mark(215, 180)));
+    await page.mouse.click(...(await mark(415, 180)));
+    await run('captureTrack');
+    assert.equal(await page.locator('#captureSamples button').count(), 16);
+    await page.locator('#captureSamples button').first().click();
+    await page.waitForFunction(() => !document.querySelector('#captureVideo').seeking);
+    await page.mouse.move(...(await mark(415, 180)));
+    await page.mouse.down();
+    await page.mouse.move(...(await mark(415, 178)));
+    await page.mouse.up();
+    await run('captureSolve');
+    await page.locator('#captureSamples button').nth(4).click();
+    await page.waitForFunction(() => !document.querySelector('#captureVideo').seeking);
+    await page.screenshot({ path: 'build/screens/markers.png' });
+    await click('captureApply');
+    assert.equal(await $('physicsTab').getAttribute('aria-pressed'), 'true');
+    assert.equal(await $('play').getAttribute('aria-pressed'), 'true');
+    const data = JSON.parse(await save('save', 'build/captured.af.json'));
+    assert.equal(data.keys.length, 16);
+    assert.equal(data.preview, 'physics');
+    assert.ok(data.keys.some((k) => Math.hypot(...k.degrees) > 2));
+    assert.ok(!JSON.stringify(data).includes('webm'));
+    const glb = await save('export', 'build/captured.glb');
+    assert.equal((await validateBytes(new Uint8Array(glb))).issues.numErrors, 0);
+    await click('undo');
+    await click('motionTab');
+    assert.equal(await $('keyCount').textContent(), '0');
+    console.log('Video marker tracking, physics playback, GLB, project and undo passed.');
+    await click('videoCapture');
+    const photo =
+      process.argv[2] && process.argv[2] !== '--markers'
+        ? 'data:image/jpeg;base64,' + (await readFile(process.argv[2])).toString('base64')
+        : null;
+    await load(photo ? await record(photo) : clip);
+    await $('captureCount').selectOption({ label: '8' });
+    await runDetection();
+    async function runDetection() {
+      await click('captureTrack');
+      await page.waitForFunction(() => document.querySelector('#captureStop').hidden, null, {
+        timeout: 45000,
+      });
+      console.log('Detector', await status());
+      if (!photo) {
+        assert.match(await status(), /shoulders/);
+        assert.ok(await $('captureApply').isDisabled());
+        return;
+      }
+      assert.equal(await page.locator('#captureSamples button').count(), 8);
+      assert.ok(await $('captureApply').isEnabled(), await status());
+      await run('captureSolve');
+      await page.screenshot({ path: 'build/screens/person.png' });
+      await click('captureApply');
+      const human = JSON.parse(await save('save', 'build/person.af.json'));
+      assert.ok(human.keys.length >= 32);
+      await click('videoCapture');
+    }
+    await load(clip);
+    await click('captureTrack');
+    await click('captureStop');
+    assert.ok(await $('captureApply').isDisabled());
+    await page.keyboard.press('Escape');
+    await $('capture').waitFor({ state: 'hidden' });
+    assert.deepEqual(errors, []);
+    console.log('Offline pose detection and cancellation passed.');
+    await mkdir('build/video-projects', { recursive: true });
+    for (let id = 0; id < 12; id++) {
+      const species = Math.floor(id / 2),
+        acting = Boolean(id % 2);
+      await click('rig' + species);
+      await click('motionTab');
+      await click('reset');
+      await click(acting ? 'act' : 'walk');
+      await click('videoCapture');
+      await load(clip);
+      await $('captureMode').selectOption('side');
+      await $('captureCount').selectOption({ label: '12' });
+      await $('captureBone').selectOption({ label: 'Head' });
+      await $('captureBlend').evaluate((el) => {
+        el.value = '35';
+        el.dispatchEvent(new Event('input'));
+      });
+      await page.waitForFunction(() => !document.querySelector('#captureVideo').seeking);
+      await page.mouse.click(...(await mark(215, 180)));
+      await page.mouse.click(...(await mark(415, 180)));
+      await run('captureTrack');
+      await run('captureSolve');
+      assert.equal(await $('captureStatus').getAttribute('data-state'), 'ok', await status());
+      await click('captureApply');
+      await click('play');
+      const result = JSON.parse(await save('save', 'build/video-projects/' + id + '.af.json'));
+      assert.equal(result.preview, 'physics');
+      assert.equal(result.species, species);
+      assert.equal(result.acting, acting);
+      assert.equal(result.keys.length, 12);
+      assert.ok(result.keys.some((k) => Math.hypot(...k.degrees) > 1));
+    }
+    assert.deepEqual(errors, []);
+    console.log('Video to physics passed for six rigs, empty and loaded.');
+  } catch (error) {
+    console.error(await status());
+    await page.screenshot({ path: 'build/screens/video-error.png' });
+    throw error;
+  }
+} finally {
+  await browser.close();
+}

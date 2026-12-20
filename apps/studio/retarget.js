@@ -1,0 +1,289 @@
+import { Euler, MathUtils, Quaternion, Vector3 } from 'three';
+import { defaults, steps } from './core.js';
+
+// Inputs use MediaPipe landmark numbers. Each row is a segment whose end
+// maps to a driver, never a display name from the user-editable skeleton.
+const segments = [
+  ['Spine', [23, 24], [11, 12]],
+  ['Head', [11, 12], [7, 8]],
+  ['Left elbow', [11], [13]],
+  ['Left wrist', [13], [15]],
+  ['Right elbow', [12], [14]],
+  ['Right wrist', [14], [16]],
+  ['Left knee', [23], [25]],
+  ['Left ankle', [25], [27]],
+  ['Right knee', [24], [26]],
+  ['Right ankle', [26], [28]],
+];
+export const links = [
+  [11, 12],
+  [11, 13],
+  [13, 15],
+  [12, 14],
+  [14, 16],
+  [11, 23],
+  [12, 24],
+  [23, 24],
+  [23, 25],
+  [25, 27],
+  [24, 26],
+  [26, 28],
+  [7, 8],
+];
+export const captureStep = (i, count) => Math.round((i * steps) / count);
+const unit = (v) => (v.lengthSq() > 1e-10 ? v.normalize() : null);
+const model = (p) => new Vector3(p.x, -p.z, p.y);
+const rotation = (degrees) =>
+  new Quaternion().setFromEuler(new Euler(...degrees.map(MathUtils.degToRad), 'ZYX'));
+const good = (p) => p && [p.x, p.y, p.z].every(Number.isFinite) && (p.visibility ?? 1) >= 0.45;
+function centre(points, ids) {
+  const v = new Vector3();
+  for (const i of ids) {
+    const p = points?.[i];
+    if (!good(p)) return null;
+    v.add(new Vector3(p.x, p.y, p.z));
+  }
+  return v.divideScalar(ids.length);
+}
+function basis(frames) {
+  // Calibrate once. Rebuilding the basis each frame would erase turns.
+  const up = new Vector3(0, -1, 0);
+  for (const { world } of frames) {
+    const l = centre(world, [11]),
+      r = centre(world, [12]);
+    if (!l || !r) continue;
+    const left = unit(l.sub(r).setY(0));
+    if (left) return [new Vector3().crossVectors(left, up), left, up];
+  }
+  throw new Error('No clear shoulders. Show the whole person or track a bone.');
+}
+
+function directions(frames, ids, axes) {
+  return frames.map(({ world }) => {
+    const a = centre(world, ids[0]),
+      b = centre(world, ids[1]);
+    if (!a || !b) return null;
+    const line = b.sub(a);
+    return unit(new Vector3(...axes.map((axis) => line.dot(axis))));
+  });
+}
+
+// Interpolate short gaps. Longer spans use the original local pose.
+// Reject sparse channels before touching the user's take.
+function filter(raw, smoothing) {
+  if (raw.filter(Boolean).length < Math.ceil(raw.length * 0.5)) return null;
+  const samples = raw.map((v, i) => {
+    if (v) return v;
+    let a = i - 1,
+      b = i + 1;
+    while (a >= 0 && !raw[a]) --a;
+    while (b < raw.length && !raw[b]) ++b;
+    if (a < 0 || b >= raw.length || b - a > 4) return null;
+    return unit(raw[a].clone().lerp(raw[b], (i - a) / (b - a)));
+  });
+  return samples.map((v, i) => {
+    if (!v || !smoothing || !samples[i - 1] || !samples[i + 1]) return v;
+    return (
+      unit(
+        v
+          .clone()
+          .multiplyScalar(1 - smoothing * 0.5)
+          .addScaledVector(samples[i - 1], smoothing * 0.25)
+          .addScaledVector(samples[i + 1], smoothing * 0.25),
+      ) ?? v
+    );
+  });
+}
+
+// Prefer the nearest ZYX representation so reaching through a high pitch
+// cannot introduce artificial half-turns about two other axes.
+function degrees(q, previous) {
+  const e = new Euler().setFromQuaternion(q, 'ZYX');
+  const a = [e.x, e.y, e.z].map(MathUtils.radToDeg);
+  const b = [a[0] + 180, 180 - a[1], a[2] + 180];
+  const wrap = (x, i) => {
+    const v = ((x + 540) % 360) - 180;
+    return v === -180 && previous[i] > 0 ? 180 : v;
+  };
+  const cost = (v) => v.reduce((n, x, i) => n + (x - previous[i]) ** 2, 0);
+  const primary = a.map(wrap),
+    alternate = b.map(wrap);
+  return cost(primary) <= cost(alternate) ? primary : alternate;
+}
+
+function trackedChannels(core, take, frames, mode, joint, smoothing) {
+  const channels = new Map();
+  if (mode === 'side' || mode === 'front') {
+    const count = take.design?.bones.length ?? core.rigTemplate(take.species).bones.length;
+    if (!Number.isInteger(joint) || joint < 1 || joint >= count)
+      throw new Error('Select a bone with a parent.');
+    const v = filter(
+      frames.map(({ pair }) => {
+        if (!pair || pair.length !== 2 || !pair.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y)))
+          return null;
+        const dx = pair[1].x - pair[0].x,
+          dz = pair[0].y - pair[1].y;
+        return unit(new Vector3(mode === 'side' ? dx : 0, mode === 'front' ? dx : 0, dz));
+      }),
+      smoothing,
+    );
+    if (v) channels.set(joint, v);
+    return channels;
+  }
+  if (!['body', 'upper'].includes(mode)) throw new Error('Unknown capture mode.');
+  const axes = basis(frames),
+    source = core.rigTemplate(take.species).bones;
+  const map = new Map((take.design?.bones ?? source).map((b, i) => [source[b.source]?.name, i]));
+  for (const [role, from, to] of segments.slice(0, mode === 'body' ? 10 : 6)) {
+    const index = map.get(role);
+    if (index === undefined) continue;
+    const v = filter(directions(frames, [from, to], axes), smoothing);
+    if (v) channels.set(index, v);
+  }
+  return channels;
+}
+
+// The physics planner must keep its pad trajectories. An explicit lower
+// limb key would override that contract. With foot preservation enabled,
+// use the observed rotations to steer the hip or shoulder instead. Average
+// in rotation-vector space and smoothly limit the mount swing to six degrees.
+// The shared two-link solver then refits the leg to the original footprint.
+function drivers(joints, channels, preserveFeet, keys) {
+  const mount = new Map();
+  if (preserveFeet)
+    for (const [pad, joint] of joints.entries()) {
+      if (!joint.foot) continue;
+      const ankle = joint.parent,
+        bend = joints[ankle].parent,
+        root = joints[bend].parent;
+      const support = [bend, ankle, pad];
+      const conflict = keys.find((k) => support.includes(k.joint));
+      if (conflict)
+        throw new Error(
+          'Clear existing ' +
+            joints[conflict.joint].name +
+            ' keys to keep foot contacts, or turn that option off for direct keys.',
+        );
+      for (const j of [...support, pad + 1]) mount.set(j, root);
+    }
+  const groups = new Map();
+  for (const [j, track] of channels) {
+    const key = mount.get(j) ?? j;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push({ joint: j, track, first: track.find(Boolean) });
+  }
+  return groups;
+}
+
+function measuredSwing(group, index, joints, relative, blend, refit) {
+  const rotationSum = new Vector3();
+  let count = 0;
+  for (const { joint, track, first } of group) {
+    if (!track[index]) continue;
+    const bone = joints[joint];
+    const dir = unit(model(bone.p).sub(model(joints[bone.parent].p)));
+    if (!dir) throw new Error('Zero length source bone.');
+    const measured = new Quaternion().setFromUnitVectors(relative ? first : dir, track[index]);
+    const desired = relative ? dir.clone().applyQuaternion(measured) : track[index];
+    const swing = new Quaternion().setFromUnitVectors(dir, desired);
+    const v = new Vector3(swing.x, swing.y, swing.z);
+    if (v.lengthSq() > 1e-16) rotationSum.add(v.setLength(2 * Math.atan2(v.length(), swing.w)));
+    count++;
+  }
+  if (!count) return null;
+  const angle = (rotationSum.length() * blend) / count;
+  const limit = MathUtils.degToRad(6);
+  const amount = refit ? limit * Math.tanh(angle / limit) : angle;
+  return new Quaternion().setFromAxisAngle(rotationSum.normalize(), amount);
+}
+
+function checkInterpolation(keys) {
+  for (let i = 0; i < keys.length; ++i) {
+    const a = keys[i],
+      b = keys[(i + 1) % keys.length];
+    const expected = rotation(a).slerp(rotation(b), 0.5);
+    const actual = rotation(a.map((v, k) => (v + b[k]) / 2));
+    if (actual.angleTo(expected) > Math.PI / 4)
+      throw new Error('Rotation flips between samples. Trim the loop or reduce video influence.');
+  }
+}
+
+// Reconstruct the true cumulative orientation at each sample, including
+// existing upstream keys. Convert measured world swings to local rotations
+// with the inverse parent orientation, exactly matching Take::evaluate.
+export function retarget(
+  core,
+  source,
+  frames,
+  { mode, joint, blend = 0.7, smoothing = 0.7, relative = true, preserveFeet = true, seconds },
+) {
+  if (
+    !Array.isArray(frames) ||
+    frames.length < 2 ||
+    frames.length > steps ||
+    !(blend > 0 && blend <= 1) ||
+    !(smoothing >= 0 && smoothing <= 1) ||
+    !Number.isFinite(seconds) ||
+    seconds <= 0
+  )
+    throw new Error('Invalid capture settings.');
+  if (source.review?.lock) throw new Error('Unlock protected poses before importing a video.');
+  const take = core.load(source);
+  const channels = trackedChannels(core, take, frames, mode, joint, smoothing);
+  if (!channels.size)
+    throw new Error('Too few reliable measurements. Trim the clip or mark a bone manually.');
+  const base = core.sample(0);
+  const groups = drivers(base.joints, channels, preserveFeet, take.keys);
+  const refits = [...groups.keys()].filter((i) => !channels.has(i));
+  const retained = take.keys.filter((k) => !groups.has(k.joint));
+  const keys = [...retained],
+    tracks = new Map([...groups.keys()].map((j) => [j, []]));
+  const baseSeconds = base.duration;
+  const speed = MathUtils.clamp(baseSeconds / seconds, 0.25, 2);
+  for (let i = 0; i < frames.length; ++i) {
+    const step = captureStep(i, frames.length),
+      phase = step / steps;
+    const { joints } = core.sample(phase);
+    const parents = [],
+      original = [];
+    for (const [j, bone] of joints.entries()) {
+      const oldAngles = core.angles(j, phase);
+      const local = rotation(oldAngles);
+      const parent = bone.parent < 0 ? new Quaternion() : parents[bone.parent];
+      const prior = bone.parent < 0 ? new Quaternion() : original[bone.parent];
+      original.push(prior.clone().multiply(local));
+      const group = groups.get(j);
+      if (group) {
+        const swing = measuredSwing(group, i, joints, relative, blend, refits.includes(j));
+        const track = tracks.get(j);
+        // Key the original local orientation for an unmeasured sample.
+        // Otherwise the interpolated parent could invalidate a child solve.
+        const q = swing ? parent.clone().invert().multiply(swing).multiply(original[j]).normalize() : local;
+        const d = swing ? degrees(q, track.at(-1) ?? oldAngles) : oldAngles;
+        keys.push({ joint: j, step, degrees: d });
+        track.push(d);
+        local.copy(q);
+      }
+      parents.push(parent.clone().multiply(local));
+    }
+  }
+  if (keys.length > 256) throw new Error('This take would exceed 256 keys. Reduce the number of samples.');
+  for (const track of tracks.values()) checkInterpolation(track);
+  const physics = { ...defaults, ...take.physics, movement: 0 };
+  delete physics.cycles;
+  // Keep the user's drive and load. New takes start with the unassisted
+  // muscle solver and the underlying gait's continuous foot placement.
+  if (!take.physics) {
+    physics.assisted = false;
+    physics.muscleOnly = true;
+  }
+  const result = core.load({ ...take, keys, speed, physics });
+  return {
+    take: result,
+    channels: [...groups.keys()],
+    refits: refits.map((i) => base.joints[i].name),
+    added: keys.length - retained.length,
+    replaced: take.keys.length - retained.length,
+    duration: baseSeconds / speed,
+  };
+}

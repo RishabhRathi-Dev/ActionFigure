@@ -14,7 +14,7 @@ const PAGES := [
     ]],
     ["Choose an editor", "Where to work", [
         ["Live physics in Godot", "Play a rig here, push it during playback or drop a prop. Use [b]Save take[/b] for a replay with those events. Open a baked GLB instead to review finished animation."],
-        ["Pose and compare in Web Studio", "Open [b]ActionFigure.html[/b] in Chrome or Edge. Choose [b]Open[/b] to load a project, then edit pose keys or try [b]Physics[/b]. Keep reviews and protected poses in Studio."],
+        ["Pose and compare in Web Studio", "Open [b]ActionFigure.html[/b] in Chrome or Edge. Use [b]Video to rig → Track movement → Test physics → Apply & play[/b]. Save the project and open it here for live playback. Keep reviews and protected poses in Studio."],
         ["Inspect in Windows Lab", "Run [b]ActionFigure Lab.exe[/b]. Use [b]Ctrl+O[/b] to open the same project, compare the physical result with its target and export a contact trace."],
         ["Bake an Action in Blender", "In the ActionFigure add-on, select [b]actionfigure-physics.exe[/b] from Tools, then choose [b]Open Project[/b]. Bake a separate Action to continue editing in Blender."],
     ]],

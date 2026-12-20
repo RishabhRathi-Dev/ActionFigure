@@ -16,6 +16,7 @@ const { values: options } = parseArgs({
     native: { type: 'string', default: 'build/native/Release/actionfigure-physics.exe' },
     wasm: { type: 'string', default: 'build/studio.wasm' },
     output: { type: 'string', default: 'build' },
+    captures: { type: 'string' },
   },
 });
 // Each invocation has isolated inputs and binary samples. Keep a failing run for diagnosis.
@@ -25,14 +26,22 @@ const cases = [];
 for (const species of rigs.keys()) {
   for (const acting of [false, true]) {
     const take = { ...fresh(species), acting, travel: true };
-    for (const project of disturbedWalks(core, take)) {
+    const projects = options.captures
+      ? [JSON.parse(readFileSync(join(options.captures, cases.length + '.af.json'), 'utf8'))]
+      : disturbedWalks(core, take);
+    for (const project of projects) {
+      if (options.captures) {
+        assert.equal(project.species, species);
+        assert.equal(project.acting, acting);
+        assert.ok(project.keys.length && project.preview === 'physics');
+      }
       const stem = join(folder, String(cases.length));
       writeFileSync(stem + '.af.json', JSON.stringify(project));
       cases.push(stem);
     }
   }
 }
-assert.equal(cases.length, 120);
+assert.equal(cases.length, options.captures ? 12 : 120);
 console.log('Walk parity inputs:', folder);
 const script = fileURLToPath(new URL('../hosts/godot/check-walk-parity.gd', import.meta.url));
 const output = execFileSync(
@@ -49,10 +58,12 @@ const output = execFileSync(
     script,
     '--',
     folder.replaceAll('\\', '/'),
+    ...(options.captures ? ['--captures'] : []),
   ],
   { encoding: 'utf8', timeout: 300000, windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] },
 );
-const summary = output.match(/^AF_GODOT_DISTURBED_OK variants=120 mesh_midpoint_m=[0-9.]+/m);
+const summary = output.match(/^AF_GODOT_DISTURBED_OK variants=(\d+) mesh_midpoint_m=[0-9.]+/m);
+assert.equal(Number(summary?.[1]), cases.length);
 assert.ok(summary, 'Godot did not finish the project, stage and live take comparisons');
 console.log(summary[0]);
 
@@ -120,7 +131,7 @@ function compare(stem) {
     .trimEnd()
     .split(/\r?\n/);
   assert.equal(csv.shift(), csvHeader);
-  assert.equal(cycles, project.physics.cycles);
+  assert.equal(cycles, project.physics.cycles ?? 1);
   assert.equal(frames.length, cycles * steps + 1);
   assert.equal(csv.length, frames.length * count);
   // See check-walk-parity.gd _sample for the row layout.
@@ -187,10 +198,15 @@ function compare(stem) {
 }
 
 for (const stem of cases) compare(stem);
-assert.equal(totals.frames, 28920);
-assert.equal(totals.points, 1065220);
-assert.equal(totals.props, 14460);
-console.log('AF_WALK_PARITY_OK variants=120', JSON.stringify({ ...totals, ...peaks }));
+if (options.captures) {
+  assert.equal(totals.frames, 1452);
+  assert.equal(totals.props, 726);
+} else {
+  assert.equal(totals.frames, 28920);
+  assert.equal(totals.points, 1065220);
+  assert.equal(totals.props, 14460);
+}
+console.log('AF_WALK_PARITY_OK variants=' + cases.length, JSON.stringify({ ...totals, ...peaks }));
 for (const stem of cases) {
   unlinkSync(stem + '.af.json');
   unlinkSync(stem + '.samples');
