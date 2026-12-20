@@ -183,6 +183,8 @@ export class Viewport {
   #center = new T.Vector3();
   #ray = new T.Raycaster();
   #axes = [];
+  #ghost;
+  #reference;
   #route;
   #sites;
   #projection = new T.Vector3();
@@ -190,7 +192,8 @@ export class Viewport {
   #dirty = true;
   #view = 'orbit';
 
-  constructor(canvas, axes, route, onOrbit) {
+  constructor(canvas, axes, route, ghost, onOrbit) {
+    this.#ghost = ghost;
     this.#route = route;
     this.#sites = ['origin', 'guide', 'insertion'].map((key, i) => ({
       key,
@@ -272,25 +275,26 @@ export class Viewport {
     }
   }
 
-  bounds(poses, travel) {
+  bounds(poses, travel, reference) {
     const box = new T.Box3();
-    poses.forEach((pose, i) => {
-      const dx = travel ? (pose.travel * i) / (poses.length - 1) : 0;
-      for (const j of pose.joints) {
-        const p = j.p.clone();
-        p.x += dx;
-        box.expandByPoint(p.clone().addScalar(j.radius));
-        box.expandByPoint(p.addScalar(-j.radius));
-      }
-      if (pose.prop) {
-        const { joint, axis, length } = pose.prop;
-        const tip = pose.joints[joint].p.clone().addScaledVector(axis, length);
-        tip.x += dx;
-        box.expandByPoint(tip);
-      }
-    });
+    const expand = (frames, root) =>
+      frames.forEach((pose, i) => {
+        const dx = root ? (pose.travel * i) / (frames.length - 1) : 0;
+        for (const j of pose.joints) {
+          const p = j.p.clone();
+          p.x += dx;
+          box.expandByPoint(p.clone().addScalar(j.radius));
+          box.expandByPoint(p.addScalar(-j.radius));
+        }
+        if (pose.prop) {
+          const { joint, axis, length } = pose.prop;
+          const tip = pose.joints[joint].p.clone().addScaledVector(axis, length);
+          tip.x += dx;
+          box.expandByPoint(tip);
+        }
+      });
+    expand(poses, travel);
     box.getSize(this.#size);
-    box.getCenter(this.#center);
     const d = Math.max(this.#size.x, this.#size.y);
     this.#grid.material.uniforms.scale.value = d > 3 ? 0.5 : 0.25;
     this.#shadow.scale.set(
@@ -298,6 +302,12 @@ export class Viewport {
       Math.max(d * 0.45, this.#size.z * 1.5),
       1,
     );
+    // Frame the two performances together without enlarging B's floor shadow.
+    if (reference) {
+      expand(reference.frames, reference.take.travel);
+      box.getSize(this.#size);
+    }
+    box.getCenter(this.#center);
   }
 
   fit(mode = this.#view) {
@@ -338,6 +348,43 @@ export class Viewport {
 
   wrapGrid(distance) {
     return distance % (5 * this.#grid.material.uniforms.scale.value);
+  }
+
+  compare(reference) {
+    this.#reference = reference;
+    this.#ghost.toggleAttribute('hidden', !reference);
+    this.#dirty = true;
+  }
+
+  // A single unpickable overlay projects reference A through the same camera
+  // as B. Omit segments behind the camera when orbiting close to a joint.
+  #drawGhost() {
+    if (!this.#reference) return;
+    const { pose, x } = this.#reference;
+    const { clientWidth, clientHeight } = this.#renderer.domElement;
+    const project = (point) => {
+      const p = this.#projection.copy(point);
+      p.x += x;
+      p.project(this.#camera);
+      if (p.z < -1 || p.z > 1) return null;
+      return (1 + p.x) * clientWidth * 0.5 + ',' + (1 - p.y) * clientHeight * 0.5;
+    };
+    const sites = pose.joints.map((j) => project(j.p));
+    let links = '';
+    let pins = '';
+    for (const [i, joint] of pose.joints.entries()) {
+      const a = sites[joint.parent];
+      const b = sites[i];
+      if (a && b) links += 'M' + a + 'L' + b;
+      if (b) pins += 'M' + b + 'h0';
+    }
+    if (pose.prop) {
+      const { joint, axis, length } = pose.prop;
+      const tip = project(pose.joints[joint].p.clone().addScaledVector(axis, length));
+      if (sites[joint] && tip) links += 'M' + sites[joint] + 'L' + tip;
+    }
+    this.#ghost.firstElementChild.setAttribute('d', links);
+    this.#ghost.lastElementChild.setAttribute('d', pins);
   }
 
   pose(pose, phase, travel, selected, walked, muscle) {
@@ -398,6 +445,7 @@ export class Viewport {
       g.lastChild.setAttribute('y', 3 - v.y * 29);
     }
     this.#renderer.render(this.#scene, this.#camera);
+    this.#drawGhost();
     this.#drawRoute();
     this.#dirty = false;
   }

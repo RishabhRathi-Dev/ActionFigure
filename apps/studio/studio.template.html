@@ -17,6 +17,7 @@
     </svg>ActionFigure
   </div>
   <div class="title"><span id="takeName">Human walk</span><small id="draft"></small></div>
+  <button id="reviewTab" aria-pressed="false" aria-controls="reviewPane" data-i="layers">Review</button>
   <button id="undo" title="Undo (Ctrl+Z)" data-i="undo"></button>
   <button id="redo" title="Redo (Ctrl+Y)" data-i="redo"></button>
   <i class="divider"></i>
@@ -38,8 +39,52 @@
     <div class="subtle" id="rigInfo"></div>
     <button class="secondary" id="experiments" data-i="sliders">Mechanics lab</button>
   </aside>
+  <aside id="reviewPane" hidden>
+    <h2><span data-i="layers">Take review</span><button id="closeReview" title="Back to rig library" data-i="close"></button></h2>
+    <div id="reviewTrial" hidden>
+      <p>Review compares your authored poses. Physics shows a separate simulated result.</p>
+      <button id="reviewMotion" class="secondary">Return to Motion</button>
+    </div>
+    <div id="reviewAuthored">
+      <p id="reviewIntro">Capture A, then edit B in Motion or Pose. Both takes stay in your project.</p>
+      <div class="row">
+        <button id="snapshot" class="secondary">Capture reference A</button>
+        <button id="clearReference" title="Remove reference A" data-i="trash" hidden></button>
+      </div>
+      <div id="comparison" hidden>
+        <div id="takeA"></div>
+        <div id="takeB"></div>
+        <label class="switch">Show ghost A<input type="checkbox" id="compare"><span></span></label>
+        <div id="differences">
+          <h3>Largest shift</h3>
+          <div><span id="peakJoint"></span><strong id="peakDelta"></strong></div>
+          <h3>Selected joint</h3>
+          <div><span id="selectedJoint"></span><strong id="jointDelta"></strong></div>
+          <div id="changedCount" title="Blue marks show changed joints, prop or foot contacts at the same cycle step"></div>
+        </div>
+        <div class="row">
+          <button id="revertTake" class="secondary" title="Restore authored motion and trial settings from A">Revert to A</button>
+          <button id="acceptTake" class="primary" title="Mark B as accepted and keep A">Accept B</button>
+        </div>
+      </div>
+      <section>
+        <h3>Protect motion</h3>
+        <div id="protectControls">
+          <button id="protectPose" class="secondary">Protect current pose</button>
+          <div class="row">
+            <label>From<input id="lockStart" type="number" min="0" max="119" required></label>
+            <label>Through<input id="lockEnd" type="number" min="0" max="119" required></label>
+          </div>
+          <button id="protectRange" class="secondary">Protect range</button>
+        </div>
+        <button id="unlock" class="secondary" hidden>Unlock</button>
+        <p>Preserves the selected steps and timing. Editing elsewhere may add keys at the boundaries.</p>
+      </section>
+    </div>
+  </aside>
   <div id="viewport">
     <canvas id="view" aria-label="3D skeletal preview. Drag to orbit, click a bone to pose."></canvas>
+    <svg id="ghost" hidden aria-hidden="true"><path/><path/></svg>
     <svg id="musclePath" hidden aria-hidden="true">
       <polyline stroke="#281c34" stroke-width="7"/>
       <polyline stroke="#ff7893" stroke-width="4"/>
@@ -72,6 +117,7 @@
   </div>
   <aside id="inspector">
     <h2><span data-i="sliders">Inspector</span><button id="reset" title="Reset this rig's take" data-i="reset"></button></h2>
+    <button id="lockNotice" title="Manage protected authored steps in Review" hidden></button>
     <div class="tabs">
       <button id="motionTab">Motion</button>
       <button id="poseTab">Pose</button>
@@ -195,7 +241,10 @@
   <div id="timeline">
     <div class="lane"><span>Cycle</span><div id="ticks"></div></div>
     <div id="tracks"></div>
-    <div id="scrub" tabindex="0" role="slider" aria-label="Cycle step" aria-valuemin="0" aria-valuemax="119"><div id="cursor"></div></div>
+    <div id="scrub" tabindex="0" role="slider" aria-label="Cycle step" aria-valuemin="0" aria-valuemax="119">
+      <svg id="changedSteps" hidden viewBox="0 0 120 1" preserveAspectRatio="none" aria-hidden="true"><path/></svg>
+      <div id="lockedSteps" hidden></div><div id="cursor"></div>
+    </div>
   </div>
 </footer>
 <dialog id="bench" aria-labelledby="benchTitle">
@@ -225,6 +274,8 @@
   <p>Each rig keeps its edits during the session. Save downloads the active editable take. Export GLB bakes one skeleton loop and any prop socket, without the preview shapes.</p>
   <p>In Motion, strips show planned footfalls. Physics shows loaded pads from the simulated trial. Use Root motion to include travel in the viewport and export. Jump and turning leap need 1× speed and a take without pose keys.</p>
   <p>In Physics, open Muscles to place a pull between two segments and add a guide. The selected path is pink. Change excitation to see tension, activation and work during playback. Save keeps the editable routes.</p>
+  <p>Review compares authored poses at the same cycle step. Capture A, edit B, then accept B or revert to A. The blue ghost includes A’s root motion and prop. Save keeps both versions. Export uses only the current take or trial.</p>
+  <p>Protect a pose or one inclusive range of steps from 0 to 119. This locks walk settings and prevents edits that would change the protected curves. Physics can still simulate a different result.</p>
 </dialog>
 <div id="fatal" hidden></div>
 <script>/*STUDIO*/</script>

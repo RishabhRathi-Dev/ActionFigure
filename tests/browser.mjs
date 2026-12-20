@@ -280,6 +280,113 @@ try {
   await page.locator('#joint').selectOption({ label: 'Right elbow' });
   await page.setViewportSize({ width: 1280, height: 720 });
   await capture('pose');
+  // Compare two authored revisions at the same cycle step. Only the active
+  // take is baked, including while its reference is visible in the viewport.
+  const originalClip = await download('export');
+  await click('reviewTab');
+  await click('snapshot');
+  const ghost = page.locator('#ghost');
+  await ghost.waitFor();
+  assert.equal(await text('peakDelta'), '0.0 mm');
+  assert.equal(await text('changedCount'), '0 / 120 poses differ');
+  await page.locator('#scrub').click();
+  assert.equal(await value('axis1'), '40');
+  await page.locator('#axis1').fill('-35');
+  assert.ok(parseFloat(await text('jointDelta')) > 1);
+  assert.equal(await text('changedCount'), '119 / 120 poses differ');
+  assert.ok(parseFloat(await text('peakDelta')) >= parseFloat(await text('jointDelta')));
+  assert.notDeepEqual(await download('export'), originalClip);
+  await click('acceptTake');
+  assert.equal(await ghost.isVisible(), false);
+  const accepted = await download('save');
+  const project = JSON.parse(accepted);
+  assert.equal(project.review.accepted, true);
+  assert.deepEqual(project.review.reference, data);
+  assert.equal(project.keys[1].degrees[1], -35);
+  await click('revertTake');
+  assert.equal(await value('axis1'), '40');
+  assert.deepEqual(await download('export'), originalClip);
+  await click('undo');
+  assert.equal(await value('axis1'), '-35');
+  await page.locator('label:has(#compare)').click();
+  await ghost.waitFor();
+  await page.waitForFunction(() => document.querySelector('#ghost path').getAttribute('d')?.length > 20);
+
+  await click('protectPose');
+  assert.equal(await page.locator('#axis1').isDisabled(), true);
+  assert.equal(await page.locator('#removeKey').isDisabled(), true);
+  await click('revertTake');
+  assert.match(await text('notice'), /protected/);
+  assert.equal(await value('axis1'), '-35');
+  await click('unlock');
+  await page.locator('#lockStart').fill('20');
+  await page.locator('#lockEnd').fill('70');
+  await click('protectRange');
+  assert.equal(await page.locator('#lockedSteps').isVisible(), true);
+  assert.equal(await page.locator('#stride').isDisabled(), true);
+  await click('home');
+  // This neighboring edit would alter the existing cubic through the lock.
+  await page.locator('#axis1').fill('30');
+  assert.match(await text('notice'), /would move protected/);
+  assert.equal(await value('axis1'), '0');
+  // A new channel can instead be guarded by two unchanged boundary keys.
+  await page.locator('#joint').selectOption({ label: 'Left elbow' });
+  await page.locator('#axis1').fill('40');
+  assert.equal(await text('keyCount'), '5');
+  const protectedFile = await download('save');
+  const protectedTake = JSON.parse(protectedFile);
+  assert.deepEqual(protectedTake.review.lock, { start: 20, end: 70 });
+  assert.deepEqual(
+    protectedTake.keys.slice(-2).map((k) => [k.step, k.degrees]),
+    [
+      [20, [0, 0, 0]],
+      [70, [0, 0, 0]],
+    ],
+  );
+  assert.equal(protectedTake.review.accepted, undefined);
+  await page.locator('#scrub').click();
+  assert.equal(await value('axis1'), '0');
+  await page.locator('#joint').selectOption({ label: 'Right elbow' });
+  await click('fit');
+  await page.locator('#notice').waitFor({ state: 'hidden' });
+  await capture('review');
+  await click('physicsTab');
+  assert.equal(await page.locator('#reviewTrial').isVisible(), true);
+  assert.equal(await ghost.isVisible(), false);
+  await click('reviewMotion');
+  await ghost.waitFor();
+  await click('closeReview');
+  await click('rig5');
+  await click('reviewTab');
+  assert.equal(await page.locator('#comparison').isVisible(), false);
+  assert.equal(await page.locator('#lockNotice').isVisible(), false);
+  await click('closeReview');
+  await click('rig0');
+  await click('reviewTab');
+  assert.equal(await page.locator('#unlock').isVisible(), true);
+  await click('unlock');
+  await click('clearReference');
+  await open(protectedFile);
+  await page.locator('#unlock').waitFor();
+  assert.deepEqual(JSON.parse(await download('save')), protectedTake);
+  for (const invalid of [
+    { reference: { ...data, species: 1 } },
+    { reference: project },
+    { lock: { start: -1, end: 10 } },
+    { lock: { start: 40, end: 10 } },
+    { lock: { start: 35, end: 120 } },
+  ]) {
+    await open(Buffer.from(JSON.stringify({ ...data, review: invalid })));
+    await page.waitForFunction(() =>
+      document.querySelector('#notice').textContent.includes('Invalid take review'),
+    );
+    assert.deepEqual(JSON.parse(await download('save')), protectedTake);
+  }
+  await click('unlock');
+  await click('clearReference');
+  await click('closeReview');
+  await open(saved);
+  await page.waitForFunction(() => document.querySelector('#keyCount').textContent === '2');
   await click('expand');
   assert.equal(await page.locator('#library').isVisible(), false);
   await page.keyboard.press('Escape');

@@ -235,3 +235,9 @@ The supplied design files were left unchanged. Generated packages and engine exp
 - Godot 4.4.1 is now the main interactive engine host. Added a live two-view character editor, isolated reference and edited sessions, 0–32 named muscles per rig, route controls, replay, scrub, camera and a chest impulse. Default is the unassisted human sword walk. The runtime reads validated bounded goal assets and simulates each step with BodySession.
 - All six species exchanged muscle profiles between Studio and Godot. The project and Windows release both passed 24 variants and 9,040 live steps at 250 Hz, the editor interaction suite, 246 steps of exact rollback and 1,080 invalid requests. Reviewed an OpenGL screenshot and repeated both exports after the solver changes. The packaged assisted kick test recorded a 16 µs single-step p95 and 32 µs paired p95 on this machine. This excludes rendering.
 - This host accepts muscle definitions for the selected rig. It does not import arbitrary Studio pose tracks. Physics owns its level floor. Environment collisions are not transferred between Godot and the solver.
+
+## 37. Compare authored takes and protect frames
+
+- Studio Review stores a reference take A and editable B per rig. The ghost view compares authored poses at the same phase, reports joint displacement, marks changed steps, and supports explicit acceptance or an undoable revert. Save/reopen retains the reference, approval and an optional protected authored pose or contiguous range.
+- Protected steps are checked across interpolated keys. Flat tracks may acquire boundary keys. Changes that move protected poses are rejected. A revert must restore the exact reference. Simulated frames are kept separate.
+- Two isolated browser passes and the normal offline paths passed. Reverting reproduced the reference GLB byte for byte. Reviewed the laptop layout and reran the 78 Node tests. The full 24-suite AddressSanitizer build also passed after phases 33–36.

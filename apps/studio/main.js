@@ -1,5 +1,6 @@
 import { TrialPanel } from './trials.js';
 import { createMuscles } from './muscles.js';
+import { createReview } from './review.js';
 import { createBench } from './bench.js';
 import { Core, fresh, rigs, steps, movements } from './core.js';
 import { bake } from './glb.js';
@@ -55,7 +56,7 @@ function slider(parent, id, title, min, max, step, format, apply) {
 function start() {
   const bytes = Uint8Array.from(atob(AF_WASM), (c) => c.charCodeAt(0));
   const core = new Core(bytes);
-  const view = new Viewport(el('view'), el('axes'), el('musclePath'), () => {
+  const view = new Viewport(el('view'), el('axes'), el('musclePath'), el('ghost'), () => {
     el('camera').value = 'orbit';
   });
   const rigsState = rigs.map((_, i) => ({
@@ -94,6 +95,21 @@ function start() {
   let physics = false;
   let trial = null;
   const muscles = createMuscles({ el, core, take: () => state.take, commit, redraw: show, notify });
+  const review = createReview({
+    el,
+    bytes,
+    core,
+    take: () => state.take,
+    step: currentStep,
+    commit,
+    seek,
+    notify,
+    redraw: () => {
+      refreshReview();
+      show();
+    },
+    motion: () => setPanel(false),
+  });
   const panel = new TrialPanel({
     el,
     slider,
@@ -132,12 +148,16 @@ function start() {
 
   function updateKeys() {
     const exists = state.take.keys.some(keyHere);
-    el('addKey').disabled = exists;
+    const locked = review.protectedAt(currentStep());
+    el('addKey').disabled = exists || locked;
     if (!posing) return;
     const angles = core.angles(selected, phase);
-    rotation.forEach((set, i) => set(angles[i]));
-    el('removeKey').disabled = !exists;
-    el('addKey').lastChild.textContent = exists ? 'Keyed' : 'Add key';
+    rotation.forEach((set, i) => {
+      set(angles[i]);
+      el('axis' + i).disabled = locked;
+    });
+    el('removeKey').disabled = !exists || locked;
+    el('addKey').lastChild.textContent = locked ? 'Protected' : exists ? 'Keyed' : 'Add key';
   }
 
   function show() {
@@ -146,6 +166,7 @@ function start() {
     const pose = trial ? frames[i] : core.sample(phase);
     if (trial) panel.show(pose, trial.movement, i);
     const route = physics ? muscles.show(pose) : null;
+    view.compare(review.show(pose, phase, selected));
     view.pose(pose, trial ? i / steps : phase, t.travel, posing ? selected : -1, walked, route);
     showTime(trial ? i / steps : phase, seconds, currentStep());
     updateKeys();
@@ -157,9 +178,15 @@ function start() {
     phase = (((step % count) + count) % count) / steps;
     show();
   }
+  function refreshReview() {
+    const reference = review.refresh(physics, frames);
+    view.bounds(frames, state.take.travel, reference);
+  }
   function setPanel(isPose, joint = selected, isPhysics = false) {
+    const switchMode = physics !== isPhysics;
     physics = isPhysics;
     panel.cancel();
+    if (switchMode) refreshReview();
     press('physicsTab', physics);
     el('physics').hidden = !physics;
     el('readout').hidden = physics;
@@ -217,7 +244,7 @@ function start() {
       el('joint').replaceChildren(...rig.joints.map((j, i) => new Option(j.name, i)));
       el('joint').value = selected;
     }
-    view.bounds(frames, t.travel);
+    refreshReview();
     if (resetCamera) el('camera').value = 'orbit';
     if (fit) view.fit(el('camera').value);
     drawTracks(frames, trial ? [] : t.keys, posing ? selected : -1);
@@ -229,7 +256,7 @@ function start() {
     const old = state.take;
     let next;
     try {
-      next = core.load(data);
+      next = review.load(data, old);
     } catch (error) {
       notify(error.message);
       updateKeys();
@@ -253,7 +280,7 @@ function start() {
     const from = back ? state.undo : state.redo;
     const to = back ? state.redo : state.undo;
     if (!from.length) return;
-    const next = core.load(from.at(-1));
+    const next = review.load(from.at(-1));
     to.push(state.take);
     from.pop();
     ++serial;
@@ -286,6 +313,10 @@ function start() {
   function key(change, grouped = false) {
     if (!posing) setPanel(true);
     seek(currentStep());
+    if (review.protectedAt(currentStep())) {
+      notify('Protected step. Unlock it in Review before editing.');
+      return false;
+    }
     const t = state.take;
     const degrees = change?.degrees || core.angles(selected, phase);
     if (change?.axis !== undefined) degrees[change.axis] = change.angle;
@@ -357,7 +388,7 @@ function start() {
   el('physicsTab').onclick = () => setPanel(false, selected, true);
   el('joint').onchange = (e) => setPanel(true, Number(e.target.value));
   el('reset').onclick = () => {
-    commit(fresh(state.take.species));
+    if (!commit({ ...fresh(state.take.species), review: state.take.review })) return;
     seek(0);
     view.fit();
     notify('Take reset. Undo restores your edits.');
@@ -420,13 +451,13 @@ function start() {
     if (!file) return;
     const revision = ++serial;
     try {
-      if (file.size > 128 * 1024) throw new Error('Take files must be smaller than 128 KB.');
+      if (file.size > 256 * 1024) throw new Error('Take files must fit in 256 KB.');
       const data = JSON.parse(await file.text());
       if (revision !== serial) {
         notify('Take changed while opening. Try again.');
         return;
       }
-      const loaded = core.load(data);
+      const loaded = review.read(data);
       playback(false);
       choose(loaded.species, loaded, data.preview === 'physics');
       notify('Take opened. Undo restores the previous take for this rig.');
