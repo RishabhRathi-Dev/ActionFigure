@@ -13,7 +13,7 @@ RIGS = ("human", "dinosaur", "crocodile", "cheetah", "giraffe", "elephant")
 
 
 def contents(godot):
-    for name in ("ActionFigure.html", "index.html", "apps/studio/index.html", "README.md", "PROGRESS.md"):
+    for name in ("ActionFigure.html", "index.html", "apps/studio/index.html", "README.md", "AUDIT.md", "PROGRESS.md"):
         yield ROOT / name, name
     for name in ("ActionFigure.blend", "ActionFigure-Blender.zip"):
         yield OUT / name, name
@@ -40,6 +40,8 @@ def contents(godot):
                 project = f"Projects/{rig}-{action}{suffix}.af.json"
                 yield OUT / project, project
             for extension in (".af.json", ".glb"):
+                custom = f"Custom/{rig}{suffix}{extension}"
+                yield OUT / custom, custom
                 walk = f"Walks/{rig}{suffix}{extension}"
                 yield OUT / walk, walk
                 keyed = f"KeyedWalks/{rig}{suffix}{extension}"
@@ -72,6 +74,10 @@ def main():
         with ZipFile(temp, "w", ZIP_DEFLATED) as bundle:
             bundle.writestr("START HERE.txt", (
                 "Extract the entire archive. Open Godot/LiveBody.exe for Muscle Studio.\n"
+                "Open Custom/human-prop.af.json for an editable example with two crest bones.\n"
+                "Use Project > Create rig in Godot, or Create rig in ActionFigure.html.\n"
+                "In Studio try Muscles > Compare without this pull to see how the crest moves.\n"
+                "To compare two full trials, use Review > Capture simulation A, then edit and run B.\n\n"
                 "Choose Help or press F1 in Godot, ActionFigure.html and ActionFigure Lab.exe.\n"
                 "Studio also accepts ? and lets you search the guides. Press Esc to return.\n"
                 "In Blender with the add-on enabled, press N in the 3D Viewport and open ActionFigure > Help.\n"

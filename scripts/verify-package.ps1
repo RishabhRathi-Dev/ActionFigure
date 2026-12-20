@@ -40,6 +40,10 @@ if ($LASTEXITCODE -ne 0 -or $ui -notmatch 'AF_PROFILES_OK variants=6 steps=2260'
     $ui -notmatch 'AF_WALK_KICK_OK variants=12' -or
     $ui -notmatch 'AF_WALK_EDITOR_OK variants=12' -or
     $ui -notmatch 'AF_HELP_OK topics=10' -or
+    $ui -notmatch 'AF_DESIGNER_OK bases=6' -or
+    $ui -notmatch 'AF_CUSTOM_LIVE_OK variants=12 flights=24' -or
+    $ui -notmatch 'AF_CUSTOM_COMPARE_OK variants=12 frames=1452 ' -or
+    $ui -notmatch 'AF_CUSTOM_BAKES_OK variants=12 frames=1452' -or
     $ui -notmatch 'AF_SLOW_COMPARE_OK variants=2' -or
     $ui -notmatch 'AF_LIVE_KEYS_OK variants=12 frames=1452 ' -or
     $ui -notmatch 'AF_BAKED_KEYS_OK variants=12' -or
@@ -102,6 +106,11 @@ foreach ($rig in 'human', 'dinosaur', 'crocodile', 'cheetah', 'giraffe', 'elepha
             if ($LASTEXITCODE -ne 0 -or $rows.Count -ne 121) {
                 throw "Project replay failed for $rig-$motion$suffix"
             }
+        }
+        $custom = Join-Path $folder "Custom/$rig$suffix"
+        $rows = & "$folder/Tools/actionfigure-physics.exe" --project "$custom.af.json" --trace 5
+        if ($LASTEXITCODE -ne 0 -or $rows.Count -ne 121 -or (Get-Item -LiteralPath "$custom.glb").Length -lt 28) {
+            throw "Custom project replay failed for $rig$suffix"
         }
         $recovery = Join-Path $folder "Recovery/$rig$suffix.af.json"
         $push = Get-Content -LiteralPath $recovery -Raw | ConvertFrom-Json
