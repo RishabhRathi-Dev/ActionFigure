@@ -1,4 +1,5 @@
 #include <af/dynamics.hpp>
+#include <af/support.hpp>
 #include "mechanics.hpp"
 
 #include <algorithm>
@@ -7,6 +8,60 @@
 namespace af {
 namespace {
 using namespace mechanics;
+
+// On a free walk the flat forefoot can oppose yaw by shearing against
+// the rear pad. Each request remains within the individual friction cone.
+void stanceDrive(const BodyModel& model, const BodyState& state, const PointVectors& goals,
+                 const PhysicsSettings& settings, double dt, PointVectors& drive) noexcept {
+    Support pads;
+    std::array<std::size_t, 8> index{};
+    Vec3 moment{}, required{};
+    // Use a slower correction for the body than for individual limb motors.
+    // Asking the ground to resolve the full pose error in one step unloads
+    // a pad after even a small disturbance.
+    constexpr double rate = 3; // s^-1
+    for (std::size_t i = 0; i < model.count; ++i) {
+        const auto dv = state.targetVelocity[i] - state.velocity[i];
+        const auto dx = state.target[i] - state.position[i];
+        const auto base = (goals[i] - state.target[i]) / dt - state.targetVelocity[i];
+        const auto demand = model.points[i].mass * (base + dt*(Vec3{0,0,settings.gravity} +
+                           dx*(rate*rate) + dv*(2*rate)));
+        required = required + demand;
+        moment = moment + cross(state.position[i],demand);
+        const bool pad = model.points[i].foot || (i > 0 && model.points[i-1].foot);
+        if (pad && pads.count < index.size() && goals[i].z < 1e-8 &&
+            state.target[i].z < 1e-8 && state.position[i].z < .03) {
+            const auto p = state.position[i];
+            index[pads.count] = i;
+            pads.point[pads.count++] = {p.x,p.y,0};
+        }
+    }
+    if (!pads.count || required.z <= 0) return;
+    const auto normal = std::min(required.z, 55 * model.totalMass * dt * settings.strength);
+    const auto com = center(model, state.position);
+    // Apply any change to total vertical drive through the COM. The
+    // requested pressure must be independent of the world origin.
+    moment = moment + cross(com, {0,0,normal-required.z});
+    const Vec3 requested{-moment.y/normal, moment.x/normal, 0};
+    const auto pressure = pads.project(requested, pads.count==2 ? .18 : .012);
+    // When the desired pressure falls outside support, modify the
+    // tangential request to preserve pitch and roll about the COM.
+    const auto height = std::max(.1, com.z);
+    const auto lateral = limited(Vec3{required.x, required.y, 0} +
+                                 (requested-pressure)*(normal/height), .6 * settings.friction * normal);
+    const double yaw = moment.z - cross(pressure, lateral).z + cross(com, lateral-required).z;
+    double spread = 0;
+    for (std::size_t j = 0; j < pads.count; ++j) {
+        const auto r = pads.point[j] - pressure;
+        spread += dot(r,r) * pads.weight[j];
+    }
+    for (std::size_t j = 0; j < pads.count; ++j) {
+        const auto r = pads.point[j] - pressure;
+        const auto shear = spread > 1e-12 ? Vec3{-r.y,r.x,0} * (yaw/spread) : Vec3{};
+        const auto tangent = limited(lateral + shear, .78 * settings.friction * normal);
+        drive[index[j]] = drive[index[j]] - pads.weight[j] * (tangent + Vec3{0,0,normal});
+    }
+}
 
 // A desired load is a motor command, never a prescribed ground reaction.
 // Subtract a downward push from the driving limbs. The unilateral solver
@@ -66,9 +121,21 @@ bool driveBody(const BodyModel& model, const BodyState& state, const PointVector
                StepReport& report) noexcept {
     const Vec3 gravity{0, 0, -settings.gravity};
     const auto c = center(model, state.position);
-    const double rate = 65 * std::sqrt(settings.strength);
+    const bool balancing = !settings.assisted && settings.movement == Movement::walk;
+    const double rate = (balancing ? 28 : 65) * std::sqrt(settings.strength);
     const double inv = 1 / (1 + 2*rate*dt + rate*rate*dt*dt);
     PointVectors drive{};
+    const bool stepping = balancing &&
+                          (model.species == Species::human || model.species == Species::dinosaur);
+    Vec3 landing{};
+    if (stepping) {
+        // Linear inverted pendulum capture point relative to the plan.
+        // Lead the swinging foot, leaving the actual landing to contact.
+        const auto velocity = center(model, state.velocity) - center(model, state.targetVelocity);
+        const double horizon = std::sqrt(std::max(0., c.z) / std::max(.1, settings.gravity));
+        landing = c - center(model, state.target) + velocity * horizon;
+        landing = limited({landing.x,landing.y,0}, model.height * .15);
+    }
     bool flying = settings.movement != Movement::walk;
     for (std::size_t i = 0; i < model.count; ++i) {
         if (model.points[i].foot && goals[i].z <= 1e-6) flying = false;
@@ -79,9 +146,18 @@ bool driveBody(const BodyModel& model, const BodyState& state, const PointVector
         const auto error = goals[i] - state.position[i] - state.velocity[i] * dt;
         auto command = (error * (rate*rate) + (goalVelocity - state.velocity[i]) * (2*rate)) * inv;
         // Acceleration feedforward avoids a delayed push-off on non-looping trajectories.
-        if (settings.movement != Movement::walk && settings.strength > 0) {
+        if ((settings.movement != Movement::walk || !settings.assisted) && settings.strength > 0) {
             const auto dv = state.targetVelocity[i] - state.velocity[i];
-            const auto dx = state.target[i] - state.position[i];
+            auto dx = state.target[i] - state.position[i];
+            if (stepping) {
+                const bool ankle = i+1 < model.count && model.points[i+1].foot;
+                const bool toe = i > 0 && model.points[i-1].foot;
+                if (ankle || model.points[i].foot || toe) {
+                    const auto pad = ankle ? i+1 : toe ? i-1 : i;
+                    if (goals[pad].z > 1e-6) dx = dx + landing;
+                    else if (!ankle) dx.x = dx.y = 0;
+                }
+            }
             command = (goalVelocity - state.targetVelocity[i]) / dt +
                       ((dx + dv*dt) * (rate*rate) + (2*rate) * dv) * inv;
         }
@@ -89,7 +165,10 @@ bool driveBody(const BodyModel& model, const BodyState& state, const PointVector
         drive[i] = accel * (model.points[i].mass * dt);
     }
     if (settings.strength == 0) return true;
-    planSupport(model, state, goals, settings, dt, drive);
+    if (balancing)
+        stanceDrive(model, state, goals, settings, dt, drive);
+    else
+        planSupport(model, state, goals, settings, dt, drive);
 
     Vec3 net{}, moment{};
     Symmetric inertia;

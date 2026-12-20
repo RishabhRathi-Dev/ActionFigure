@@ -1,4 +1,5 @@
 #include <af/body_session.hpp>
+#include <af/balance.hpp>
 #include <af/csv.hpp>
 #include <af/preview.hpp>
 
@@ -216,14 +217,20 @@ void replay(const PhysicsClip& clip, Controls controls, const PhysicsSettings& s
         return p;
     };
     BodySession body;
-    const auto initial = target(0);
-    close(clip.duration, initial.duration, "replay duration");
-    require(body.begin(controls.species, initial, target(1), settings, clip.duration / clip.ticks),
+    std::vector<Pose> planned;
+    for (int t = 0; t <= clip.ticks; ++t) planned.push_back(target(t));
+    close(clip.duration, planned.front().duration, "replay duration");
+    const double dt = clip.duration / clip.ticks;
+    BodyModel model;
+    require(compileBody(controls.species, planned.front(), settings.loadScale, model) &&
+            balanceWalk(model, dt, settings.gravity, planned), "replay plan failed");
+    require(body.begin(controls.species, planned[0], planned[1], settings, dt,
+                       nullptr, &planned.at(clip.ticks-1)),
             "replay initialization failed");
     const int stride = clip.ticks / steps;
     for (int t = 0; t <= clip.ticks; ++t) {
         const auto kick = t == stride * (steps / 4) ? settings.push : Vec3{};
-        if (t > 0) require(body.advance(t, target(t), kick), "fixed-rate replay failed");
+        if (t > 0) require(body.advance(t, planned.at(t), kick), "fixed-rate replay failed");
         if (t % stride != 0) continue;
         const auto& f = clip.frames.at(t / stride);
         const auto& r = body.report();

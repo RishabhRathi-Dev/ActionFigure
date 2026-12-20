@@ -42,6 +42,8 @@ execFileSync(
     'core/model/src/physics.cpp',
     'core/model/src/muscle.cpp',
     'core/planning/src/jump.cpp',
+    'core/planning/src/balance.cpp',
+    'core/planning/src/retime.cpp',
     'core/simulation/src/constraints.cpp',
     'core/simulation/src/dynamics.cpp',
     'core/simulation/src/catch.cpp',

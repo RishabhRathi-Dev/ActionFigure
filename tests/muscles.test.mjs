@@ -32,6 +32,26 @@ test('Muscle edits are value owned, bounded and committed atomically', () => {
 });
 
 for (const [species, [name]] of rigs.entries()) {
+  test(name + ' active muscles in free walks, jumps and turns', () => {
+    const core = new Core(wasm);
+    const muscles = core.musclePresets(species);
+    muscles[0].excitation = 0.6;
+    for (const acting of [false, true]) {
+      const take = { ...fresh(species), acting, muscles };
+      for (const movement of [0, 1, 2]) {
+        const { frames } = core.simulate(take, { movement, assisted: movement !== 0 });
+        const supported = frames.slice(1).filter((f) => f.joints.some((j) => j.planted)).length;
+        assert.ok(frames.slice(1).every((f) => f.muscles[0].tension > 0 && f.stats.stretch <= 1e-6));
+        if (!movement) {
+          assert.ok(supported >= 119);
+          assert.ok(frames.every((f) => f.stats.guide === 0 && f.stats.error < 0.03));
+        } else {
+          assert.ok(supported > 0 && supported < 115);
+          assert.ok(frames.some((f) => f.joints.filter((j) => j.foot).every((j) => j.p.y > 0.03)));
+        }
+      }
+    }
+  });
   test(name + ' muscle presets, remapped guides and loaded walk', () => {
     const core = new Core(wasm);
     const muscles = core.musclePresets(species);

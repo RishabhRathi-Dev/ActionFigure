@@ -1,6 +1,7 @@
 #include <af/preview.hpp>
 #include <af/body_session.hpp>
 #include <af/jump.hpp>
+#include <af/balance.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -103,15 +104,28 @@ bool simulate(const Controls& controls, const PhysicsSettings& settings, Physics
         clip.ticks = stride * steps;
         const double dt = clip.duration / clip.ticks;
         BodySession session;
-        if (dt < 1.0 / 2000 || !sample(1.0 / clip.ticks, target) ||
-            !session.begin(controls.species, first, target, planned, dt, muscles)) return false;
+        if (dt < 1.0 / 2000) return false;
+        std::vector<Pose> cycle;
+        if (walking && !settings.assisted && settings.strength > 0 && settings.gravity > 0) {
+            BodyModel model;
+            if (!compileBody(controls.species, first, settings.loadScale, model)) return false;
+            cycle.resize(static_cast<std::size_t>(clip.ticks) + 1);
+            for (int t = 0; t <= clip.ticks; ++t)
+                if (!sample(static_cast<double>(t) / clip.ticks, cycle[t])) return false;
+            if (!balanceWalk(model, dt, settings.gravity, cycle)) return false;
+        }
+        const auto& start = cycle.empty() ? first : cycle[0];
+        if (cycle.empty() && !sample(1.0 / clip.ticks, target)) return false;
+        if (!session.begin(controls.species, start, cycle.empty() ? target : cycle[1], planned, dt, muscles,
+                           cycle.empty() ? nullptr : &cycle[clip.ticks-1])) return false;
 
         clip.mass = session.model().totalMass;
         clip.propMass = session.model().propMass;
         clip.frames.clear();
-        capture(session, first, clip);
+        capture(session, start, clip);
         for (int t = 1; t <= clip.ticks; ++t) {
-            if (t > 1 && !sample(static_cast<double>(t) / clip.ticks, target)) return false;
+            if (!cycle.empty()) target = cycle[t];
+            else if (t > 1 && !sample(static_cast<double>(t) / clip.ticks, target)) return false;
             const Vec3 push = t == clip.ticks / 4 ? settings.push : Vec3{};
             if (!session.advance(t, target, push)) {
                 // Do not hide a malformed or discontinuous authored target

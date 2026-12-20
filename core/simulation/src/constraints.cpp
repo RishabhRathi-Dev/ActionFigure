@@ -135,9 +135,8 @@ struct Floor {
 
     // Two adjacent sliding contacts can share a nearly horizontal rod
     // (e.g. pad and toe at touchdown). Opposed impulses along that rod
-    // leave every constrained velocity unchanged. Transport any redundant
-    // friction impulse to the cone boundary in the direction that resists
-    // the required tangential separation, then continue the ordinary solve.
+    // leave every constrained velocity unchanged. Redistribute that part
+    // of the impulse before continuing the ordinary friction solve.
     void redistribute(const RodTree& tree, const Scalars& b, const PointVectors& x,
                       double dt, double mu, PointVectors& contact) const noexcept {
         if (mu == 0) return;
@@ -150,29 +149,37 @@ struct Floor {
             auto& c = contact[p];
             if (!(a.z > 0 && c.z > 0)) continue;
             const double slip = b[k] + edge.n.z * ((x[k].z - x[p].z) / dt);
-            if (std::abs(slip) < 1e-9) continue;
             const auto axis = slip > 0 ? edge.n : -edge.n;
             const auto inside = [mu](Vec3 j) {
                 return j.z >= 0 && j.x*j.x + j.y*j.y <= mu*mu*j.z*j.z;
             };
             // Opposed shifts preserve the sum of both normal impulses.
             // Convexity makes the feasible interval contiguous from zero.
-            double lo = 0, hi = 2 * (a.z + c.z) * (1 + mu);
-            for (int j = 0; j < 40; ++j) {
-                const double mid = .5 * (lo + hi);
-                const auto shift = axis * mid;
-                if (inside(a - shift) && inside(c + shift)) lo = mid;
-                else hi = mid;
-            }
-            a = a - axis * lo;
-            c = c + axis * lo;
+            const auto reach = [&](Vec3 direction) {
+                double lo = 0, hi = 2 * (a.z + c.z) * (1 + mu);
+                for (int j = 0; j < 40; ++j) {
+                    const double mid = .5 * (lo + hi);
+                    const auto shift = direction * mid;
+                    if (inside(a - shift) && inside(c + shift)) lo = mid;
+                    else hi = mid;
+                }
+                return lo;
+            };
+            // With no relative axial motion either contact can carry the
+            // shear. Center its feasible interval so one cone cannot stall
+            // at its rim while the other still has traction to spare.
+            // During separation use the boundary that resists that motion.
+            const double amount = std::abs(slip) < 1e-9
+                ? .5 * (reach(axis) - reach(-axis)) : reach(axis);
+            a = a - axis * amount;
+            c = c + axis * amount;
         }
     }
 
     bool solve(const BodyModel& model, const RodTree& tree, const PointVectors& x, double dt,
                double mu, PointVectors& v, PointVectors& contact, const Scalars& b) noexcept {
         for (std::size_t i = 0; i < count; ++i) sites[i].apply(v, contact[sites[i].point], model.count);
-        for (int sweep = 0; sweep < 512; ++sweep) {
+        for (int sweep = 0; sweep < 2048; ++sweep) {
             double residual = 0;
             for (std::size_t i = 0; i < model.count; ++i) {
                 if (active[i] || x[i].z + dt*v[i].z >= -1e-12) continue;
@@ -190,7 +197,8 @@ struct Floor {
                 residual = std::max(residual, delta);
             }
             if (residual < 1e-8) break;
-            if (sweep == 15 || sweep == 127) redistribute(tree, b, x, dt, mu, contact);
+            if (sweep == 15 || sweep == 127 || sweep == 511 || sweep == 1023)
+                redistribute(tree, b, x, dt, mu, contact);
         }
         // Reject a contact set that has not met the actual gap/slip law.
         for (std::size_t i = 0; i < model.count; ++i) {

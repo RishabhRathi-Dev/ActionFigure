@@ -10,7 +10,8 @@ class BodySession {
 public:
     [[nodiscard]] bool begin(Species species, const Pose& start, const Pose& next,
                              const PhysicsSettings& settings, double dt,
-                             const MuscleRig* muscles = nullptr) noexcept;
+                             const MuscleRig* muscles = nullptr,
+                             const Pose* penultimate = nullptr) noexcept;
     // The supplied impulse acts once on the torso at this interval's start.
     [[nodiscard]] bool advance(std::uint64_t tick, const Pose& target,
                                Vec3 impulse = {}) noexcept;

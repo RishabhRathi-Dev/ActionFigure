@@ -3,7 +3,8 @@
 
 namespace af {
 bool BodySession::begin(Species species, const Pose& start, const Pose& next,
-                        const PhysicsSettings& settings, double dt, const MuscleRig* muscles) noexcept {
+                        const PhysicsSettings& settings, double dt, const MuscleRig* muscles,
+                        const Pose* penultimate) noexcept {
     BodyModel model;
     BodyState state;
     PointVectors forward{};
@@ -11,12 +12,17 @@ bool BodySession::begin(Species species, const Pose& start, const Pose& next,
         !compileBody(species, start, settings.loadScale, model) ||
         !bodyTargets(model, start, state.position) || !bodyTargets(model, next, forward)) return false;
 
+    // A periodic reference supplies the preceding secant in the previous
+    // cycle. This makes the first acceleration a true central difference.
+    PointVectors prior{};
+    if (penultimate && !bodyTargets(model, *penultimate, prior)) return false;
     StepReport report;
     state.target = state.position;
     for (std::size_t i = 0; i < model.count; ++i) {
         const auto p = state.position[i];
         if (p.z < -1e-8) return false;
-        state.velocity[i] = (forward[i] - p) / dt;
+        const auto delta = penultimate ? p - prior[i] + Vec3{start.travel, 0, 0} : forward[i] - p;
+        state.velocity[i] = delta / dt;
         state.targetVelocity[i] = state.velocity[i];
         if (length(state.velocity[i]) > 200) return false;
         report.com = report.com + p * (model.points[i].mass / model.totalMass);

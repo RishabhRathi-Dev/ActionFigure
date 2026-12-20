@@ -58,7 +58,7 @@ if(AF_BUILD_AUTHORING)
     target_link_libraries(af_kinematics PUBLIC af_model af_math)
 
     af_library(planning core/planning core/planning/src/profile.cpp core/planning/src/motion.cpp
-        core/planning/src/jump.cpp)
+        core/planning/src/jump.cpp core/planning/src/balance.cpp core/planning/src/retime.cpp)
     target_link_libraries(af_planning PUBLIC af_model PRIVATE af_kinematics af_math)
 
     af_library(authoring application/authoring application/authoring/src/take.cpp)
@@ -117,7 +117,8 @@ if(AF_BUILD_AUTHORING AND AF_BUILD_RUNTIME)
     af_library(csv adapters/files adapters/files/src/csv.cpp)
     target_link_libraries(af_csv PUBLIC af_preview)
     af_test(flight af_preview)
-    af_test(preview af_csv af_runtime)
+    af_test(preview af_csv af_runtime af_planning)
+    af_test(balance af_preview af_runtime af_planning)
     af_test(muscle_session af_runtime af_simulation af_preview af_planning)
     af_app(actionfigure-physics physics af_csv)
     if(BUILD_TESTING)
