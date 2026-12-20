@@ -33,7 +33,8 @@ def test_pose(path, worker_path=None, physics_path=None):
         species, motion, *suffix = path.stem.split("-")
         require(suffix in ([], ["prop"]), "Unexpected physical trial name")
         result = bpy.ops.import_scene.actionfigure_physics(
-            filepath=physics_path, species=species, movement=motion, acting=bool(suffix))
+            filepath=physics_path, species=species, movement="walk" if motion == "free" else motion,
+            assisted=motion != "free", acting=bool(suffix))
     elif worker_path:
         result = bpy.ops.import_scene.actionfigure_worker(
             filepath=worker_path, species=path.stem.split("-")[0], acting=not path.stem.endswith("-walk"))

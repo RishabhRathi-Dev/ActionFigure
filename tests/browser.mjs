@@ -30,9 +30,10 @@ try {
   page.on('request', (req) => {
     assert.ok(!req.url().startsWith('http'), 'Studio made a network request');
   });
-  const studioURL = pathToFileURL(resolve('ActionFigure.html')).href;
+  const directory = process.argv[2] ?? '.';
+  const studioURL = pathToFileURL(resolve(directory, 'ActionFigure.html')).href;
   for (const entry of ['index.html', 'apps/studio/index.html']) {
-    await page.goto(pathToFileURL(resolve(entry)).href, { waitUntil: 'commit' });
+    await page.goto(pathToFileURL(resolve(directory, entry)).href, { waitUntil: 'commit' });
     await page.waitForURL(studioURL);
     await page.locator('#rig5').waitFor();
     assert.equal(await page.locator('#rigs button').count(), 6);

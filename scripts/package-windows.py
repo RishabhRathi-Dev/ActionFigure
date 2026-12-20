@@ -1,5 +1,7 @@
 """Assemble the tested local files without shipping private build metadata or SDKs."""
 
+from argparse import ArgumentParser
+from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from zipfile import ZipFile, ZIP_DEFLATED
@@ -10,12 +12,16 @@ ARCHIVE = OUT / "ActionFigure-Windows-x64.zip"
 RIGS = ("human", "dinosaur", "crocodile", "cheetah", "giraffe", "elephant")
 
 
-def contents():
-    for name in ("ActionFigure.html", "README.md", "PROGRESS.md"):
+def contents(godot):
+    for name in ("ActionFigure.html", "index.html", "apps/studio/index.html", "README.md", "PROGRESS.md"):
         yield ROOT / name, name
     for name in ("ActionFigure.blend", "ActionFigure-Blender.zip"):
         yield OUT / name, name
-    for folder in ("hosts/blender", "adapters/worker", "apps/desktop", "apps/audit", "apps/catch"):
+    for name in ("LiveBody.exe", "LiveBody.pck", "af_godot_body.dll"):
+        yield godot / name, "Godot/" + name
+    yield OUT / "Godot-NOTICES.txt", "Godot/NOTICES.txt"
+    yield ROOT / "hosts/godot/playback/quaternion_tracks.gd", "hosts/godot/playback/quaternion_tracks.gd"
+    for folder in ("hosts/godot", "hosts/blender", "adapters/worker", "apps/desktop", "apps/audit", "apps/catch"):
         yield ROOT / folder / "README.md", folder + "/README.md"
     yield ROOT / "build/native/Release/actionfigure-lab.exe", "ActionFigure Lab.exe"
     for name in ("actionfigure", "actionfigure-arm", "actionfigure-worker",
@@ -23,7 +29,8 @@ def contents():
                  "actionfigure-scenarios"):
         yield ROOT / "build/native/Release" / (name + ".exe"), "Tools/" + name + ".exe"
     for rig in RIGS:
-        for motion in ("walk", "jump", "leap"):
+        yield OUT / "Profiles" / f"{rig}.af.json", f"Profiles/{rig}.af.json"
+        for motion in ("walk", "free", "jump", "leap"):
             for suffix in ("", "-prop"):
                 name = f"PhysicsExamples/{rig}-{motion}{suffix}.glb"
                 yield OUT / name, name
@@ -33,7 +40,10 @@ def contents():
 
 
 def main():
-    files = dict(contents())
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--godot", type=Path, default=ROOT / "build/godot-player/live-release",
+                        help="Directory with the verified Godot release exe, pck and extension")
+    files = dict(contents(parser.parse_args().godot))
     for source in files:
         if not source.is_file() or source.stat().st_size == 0:
             raise FileNotFoundError(source)
@@ -42,7 +52,12 @@ def main():
     try:
         with ZipFile(temp, "w", ZIP_DEFLATED) as bundle:
             bundle.writestr("START HERE.txt", (
-                "Extract the archive. Open ActionFigure Lab.exe for native Windows physics.\n"
+                "Extract the entire archive. Open Godot/LiveBody.exe for Muscle Studio.\n"
+                "Use 1 to 6 for the rigs, P for the prop, and Space for playback.\n"
+                "Try Jump or Turning leap. Compare runs, drag to orbit and scrub the timeline.\n"
+                "In a walk, click Open profile and select the matching file in Profiles.\n"
+                "Watch the edited side pull, then relax. Each file also opens in ActionFigure.html.\n\n"
+                "Open ActionFigure Lab.exe for native Windows physics.\n"
                 "Press Space to play. Try Jump, Leap and the prop buttons. Export trial CSV saves joint data.\n\n"
                 "For bone editing and GLB export open ActionFigure.html offline in Chrome or Edge.\n"
                 "The Physics tab runs full-body trials. Mechanics lab has five interactive experiments.\n"
@@ -52,7 +67,8 @@ def main():
                 "For direct worker generation select Tools/actionfigure-worker.exe.\n"
                 "For direct physical trials select Tools/actionfigure-physics.exe.\n"
                 "Examples contains six walk clips and six acting clips.\n"
-                "PhysicsExamples contains all 36 physical clips with root travel.\n"
+                "PhysicsExamples contains 36 guided trials plus 12 unassisted walks marked free.\n"
+                "For plain Godot Node3D playback see hosts/godot/README.md.\n"
                 "The native Windows tools use the x64 Visual C++ runtime.\n"
                 "Source and developer instructions are at https://github.com/RishabhRathi-Dev/ActionFigure\n"
             ))
@@ -65,6 +81,12 @@ def main():
                 if source.read_bytes() != bundle.read(name):
                     raise RuntimeError(f"Package differs from {source}")
         temp.replace(ARCHIVE)
+        digest = sha256()
+        with ARCHIVE.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        ARCHIVE.with_suffix(".zip.sha256").write_text(
+            f"{digest.hexdigest()}  {ARCHIVE.name}\n", encoding="ascii")
         print(f"Verified {len(files) + 1} entries in {ARCHIVE}")
     finally:
         temp.unlink(missing_ok=True)

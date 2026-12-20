@@ -8,7 +8,7 @@ Open `out/ActionFigure.blend` with **Load UI** enabled. No add-on is needed for 
 
 Each scene has a separate armature, an editable Action and a camera fitted to the whole motion. Left bones are cyan, right bones are amber and the prop bone is green. Each loop excludes the duplicate closing frame and uses a scene-specific FPS base to preserve the motion duration. These are viewport skeletons. Rendering a character requires a mesh.
 
-For the physical trials, install the add-on and import any clip in `out/PhysicsExamples`. Each of the six rigs has a walk, a vertical jump and a forward turning leap, each with and without a prop. These clips include world travel. A jump or leap plays once from preparation to landing. The animal jumps are solver stress tests.
+For the physical trials, install the add-on and import any clip in `out/PhysicsExamples`. Each of the six rigs has a guided walk, a free walk, a vertical jump and a forward turning leap, each with and without a prop. Files marked `-free` use the physical walk with Stance guide off. These clips include world travel. A jump or leap plays once from preparation to landing. The animal jumps are solver stress tests.
 
 ## Install and import
 
@@ -66,7 +66,7 @@ The test loads the ZIP in a factory session. It checks every evaluated bone head
 
 The optional `--worker` run requires the native build. It also compares direct worker endpoints with the GLB samples, exercises travel and rejects stale or oversized responses. A deliberately stale reply produces an expected error report during this test. The last command regenerates `out/ActionFigure.blend`. Save your edits under another name first.
 
-To compare all 36 physical GLBs with native simulation, build the native targets and Studio, package the add-on and run the following commands. Generating the examples replaces the matching files under `out/PhysicsExamples`.
+To compare all 48 physical GLBs with native simulation, build the native targets and Studio, package the add-on and run the following commands. Generating the examples replaces the matching files under `out/PhysicsExamples`.
 
 ```powershell
 node scripts/physics-examples.mjs

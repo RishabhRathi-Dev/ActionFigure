@@ -1,8 +1,12 @@
 # ActionFigure
 
-**Windows** — In the extracted package, open **ActionFigure Lab.exe**. From a local Release build open `build/native/Release/actionfigure-lab.exe`. The native [Physics Lab](apps/desktop/README.md) starts with the human skeleton. Press **Space** to play, **P** to add a sword, then choose **Leap**. Compare the target against the physical response, change the load or kick, and scrub the contact graph.
+**Start with [Godot Muscle Studio](hosts/godot/README.md#muscle-studio).** Extract the full Windows package and run `Godot/LiveBody.exe`. Keep the PCK and DLL beside it. The human starts walking with a sword, with the external balance guide off. Drag to orbit, scroll to zoom and press **F** to fit. **Space** pauses playback, **1–6** select a rig and **P** toggles the prop. Use the motion menu to jump or perform a turning leap.
 
-**Browser** — Open [ActionFigure.html](ActionFigure.html) directly in Chrome or Edge. Download the file first if you are reading this on GitHub. Studio provides editable pose keys, physics playback and GLB export. It needs WebGL 2 and runs offline. The two interfaces use the same C++20 simulation and trial adapter. The browser runs the compiled WebAssembly in a separate worker. JavaScript provides the controls and 3D display.
+**Try a timed pull.** With Human selected, open `Profiles/human.af.json`. Compare the original and edited sides. The right elbow muscle activates at 18% and releases at 55% of the clip. Adjust excitation, switch a segment attachment or add a guide point. Save the profile under a new name. Each character has a matching example. Godot imports only the muscle array for the selected skeleton, so keep any full Studio project separately.
+
+**Open [ActionFigure.html](ActionFigure.html) in Chrome or Edge** for the offline WebAssembly editor, pose keys, comparison, physics playback and GLB export. Both `index.html` and `apps/studio/index.html` open this editor from the checkout. On GitHub download the HTML first. It needs WebGL 2. The browser runs the C++20 solver in a worker. The native Godot extension uses the same body sessions with build-time motion targets.
+
+**Windows Physics Lab** is also available as `ActionFigure Lab.exe` or `build/native/Release/actionfigure-lab.exe` in a Release checkout. [Lab](apps/desktop/README.md) compares physical motion to the target, lets you change the load or kick and exports a contact trace.
 
 ## Make a take
 
@@ -23,6 +27,10 @@
 
 Use **←** and **→** to step, **Home** for the beginning, **K** to key a selected bone, **Delete** to remove its current key, **Ctrl+Z** and **Ctrl+Y** for history, and **V** to focus the viewport. Use **?** for help.
 
+## Review and protect a take
+
+In **Review**, capture A before editing B in Motion or Pose. Enable the ghost to compare at the same cycle phase. The panel reports joint differences in millimetres and marks changed steps. Protect a single pose or a contiguous range of authored steps 0–119. The editor can add matching boundary keys or reject a change that shifts protected poses. Accept B to record approval, or revert to A. Save preserves both revisions and the protected span. GLB export uses the current motion only.
+
 ## Run a full-body trial
 
 1. Choose a rig and a prop or plain walk. In **Motion**, set stride, lift and intensity. Intensity zero gives a carry. In Studio, enable **Root motion** to see forward travel and include it in the exported clip.
@@ -31,7 +39,9 @@ Use **←** and **→** to step, **Home** for the beginning, **K** to key a sele
 4. Scrub to see actual loaded feet, tracking error, guide effort, floor load and slip. **Save** preserves the editable take and trial settings. **Open** re-simulates a saved trial. **Export GLB** writes the displayed result. The native Lab exports world-space point data as CSV.
 5. Try **Mechanics lab** in Studio for the two-palm catch, latched door, loaded arm, strap and wind experiments. Select a parameter, click a chart to compare channels at one instant, then export the trace.
 
-The authored walk uses two-link inverse kinematics. The simulator advances a point mass at every joint with fixed-length links, a payload at the prop midpoint and frictional contact against a level floor. Each new attempt keeps a fixed rate of at least 240 Hz. A failed numerical trial may restart at a finer rate up to 2,000 Hz. Rejected results are never exported. The exported 121 samples can miss force peaks between frames. Disable looping to inspect the end of a nonperiodic action.
+In **Physics → Muscles**, load presets or add a route. Origin, optional guide and insertion are located along bone segments. Change excitation and set Start and Release in percent in Muscle settings. Response sets the time constant in milliseconds. The preview shows the selected path, interval tension, activation, length, rate, moment arm and work. A routing guide redirects a cable internally. The separate balance guide applies an external torque.
+
+The authored walk uses two-link inverse kinematics. The simulator advances a point mass at every joint with fixed-length links, a payload at the prop midpoint and frictional contact against a level floor. Free walking replans stance, body shift and biped yaw before simulation. Each preview attempt keeps a fixed rate of at least 240 Hz. A failed numerical trial may restart at a finer rate up to 2,000 Hz. Rejected results are never exported. The exported 121 samples can miss force peaks between frames. Disable looping to inspect the end of a nonperiodic action.
 
 These are animation fixtures. Masses and jump heights are illustrative. The model has no anatomical muscle calibration, volumetric self-collision, terrain or arbitrary mesh import. Unassisted rigs can fall. Setting motor strength to zero can cause a rejected collapse. A guide force is visible in the readout and separate from the floor reaction. An assisted trajectory does not establish an animal's real jumping ability.
 
@@ -64,8 +74,7 @@ With a Visual Studio generator the executables are in `build/native/Release`. Wi
 - [Two-hand catch](apps/catch/README.md) reports impulse events and subsequent support separately. [Sustained audit](apps/audit/README.md) measures time per tick and energy accounting for six walking characters, alone and together.
 - [CLI and AF1 worker](adapters/worker/README.md) sample the six procedural performances. The worker uses standard input and output. No background service is installed.
 - [Blender 4.5](hosts/blender/README.md) supports GLB import, native physical trials, local authored takes and a 12-scene sample. Each import creates an independent armature and Action.
-- [Godot 4.4.1](hosts/godot/README.md) includes the arm probe, sampled sword-leap playback and a live Windows comparison using a native extension. Press **Space** in LiveBody to kick the human and **R** to reset.
-- [Unreal Engine 5](hosts/unreal/README.md) includes a Win64 runtime probe. Its standalone DLL helper passed. In-engine verification requires an Unreal SDK.
+- [Godot 4.4.1](hosts/godot/README.md) is the primary engine target. It includes Muscle Studio, the native arm probe and a 48-clip offline playback regression. The live jumps use assistance on the ground with ballistic flight.
 - [C runtime boundary](adapters/runtime/include/af/host.h) exposes exclusive session handles, a fixed tick and copied results. Configure separate build trees with `-DAF_BUILD_AUTHORING=OFF` or `-DAF_BUILD_RUNTIME=OFF` to isolate the two branches.
 
 ## Rebuild Studio
@@ -80,10 +89,24 @@ npm test
 npm run test:ui
 node scripts/examples.mjs out/Examples
 npm run physics:examples
+node scripts/profile-examples.mjs
 ```
 
 The UI regression uses locally installed Chrome. Set `CHROME_CHANNEL=msedge` to use Edge. Native parity checks use the built CLI when available. Browser export checks use the Khronos glTF validator and a separate GLB reader. The standalone HTML embeds the Three.js license.
 
-To prepare the Windows package, build the native tools, Studio and examples first. Then follow the [Blender packaging commands](hosts/blender/README.md) and run `python scripts/package-windows.py`. Generated archives and examples go under `out/` and stay out of source control. The Windows package includes the native Lab, Studio, seven command-line tools, Blender files, 12 authored GLBs and 36 physical GLBs. Godot probes build separately.
+## Package for Windows
+
+Build the native tools, Studio and examples above. Run the [Blender packaging commands](hosts/blender/README.md), then build and verify [Godot Muscle Studio](hosts/godot/README.md#muscle-studio). With the default SDK paths and the Godot build in `build/godot-ninja`, run these commands.
+
+```powershell
+$cppLicense = (Get-Item build/godot-tools/godot-cpp-*/LICENSE.md).FullName
+$scriptFile = (Get-Item scripts/godot-notices.gd).FullName
+$notices = Join-Path (Get-Item out).FullName "Godot-NOTICES.txt"
+./build/godot-tools/godot/Godot_v4.4.1-stable_win64_console.exe --headless --path build/godot-ninja/live --script $scriptFile -- $cppLicense $notices
+python scripts/package-windows.py --godot build/godot-ninja/live-release
+./scripts/verify-package.ps1
+```
+
+Generated archives, checksums and examples go under `out/` and stay out of source control. The package includes the Godot editor, six editable profiles, native Physics Lab, offline Studio, seven command-line tools, Blender files, 12 authored GLBs and 48 physical GLBs.
 
 See [PROGRESS.md](PROGRESS.md) for review findings and measured results. The [original design](docs/physics-animation/README.md) remains separate from the implementation record.
