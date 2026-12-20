@@ -30,7 +30,9 @@ def test_pose(path, worker_path=None, physics_path=None):
     scene = bpy.context.scene
     scene.frame_set(7)
     if physics_path:
-        species, trial = path.stem.removesuffix("-prop").split("-", 1)
+        continuous = path.parent.name == "Walks"
+        stem = path.stem.removesuffix("-prop")
+        species, trial = (stem, "anatomy") if continuous else stem.split("-", 1)
         calibrated = trial.startswith("anatomy")
         muscle_only = calibrated or trial.startswith("muscle")
         assisted = not muscle_only and not trial.startswith("free")
@@ -42,10 +44,13 @@ def test_pose(path, worker_path=None, physics_path=None):
             state = scene.actionfigure
             state.species = species
             require("FINISHED" in bpy.ops.actionfigure.presets(), "Missing anatomy reference bones")
-            profile = path.parent.parent / "Anatomy" / (species + ".af.json")
+            profile = (path.with_suffix(".af.json") if continuous else
+                       path.parent.parent / "Anatomy" / (species + ".af.json"))
             require("FINISHED" in bpy.ops.actionfigure.open_profile(filepath=str(profile)),
                     "Cannot load the matching Studio muscle profile")
             require(state.drive == "MUSCLES" and len(state.routes) >= 13, "Incomplete anatomy")
+            if continuous:
+                require(state.cycles == 5 and len(clip.times) == 601, "Short continuous walk")
             state.movement = motion
             state.acting = path.stem.endswith("-prop")
             result = bpy.ops.actionfigure.bake()
@@ -66,8 +71,13 @@ def test_pose(path, worker_path=None, physics_path=None):
     require(obj.type == "ARMATURE" and len(obj.data.bones) == len(clip.tracks), "Missing bones")
     require(obj.animation_data and obj.animation_data.action, "Missing Action")
     first, last = obj.animation_data.action.frame_range
-    require(abs(first - 7) < 1e-5 and abs(last - 7 - clip.times[-1] * scene.render.fps /
-                                         scene.render.fps_base) < 1e-5, "Timing changed")
+    # Frame coordinates are stored as float32. Native CSV uses float64 seconds
+    # while a GLB stores float32 seconds, so allow one ULP for that conversion.
+    expected = 7 + clip.times[-1] * scene.render.fps / scene.render.fps_base
+    rounded = struct.unpack("f", struct.pack("f", expected))[0]
+    spacing = math.ldexp(1.0, math.frexp(rounded)[1] - 24)
+    require(first == 7 and abs(last - rounded) <= (spacing if physics_path or worker_path else 0),
+            "Timing changed")
     maximum = 0.0
     for key, time in enumerate(clip.times):
         frame = 7 + time * scene.render.fps / scene.render.fps_base

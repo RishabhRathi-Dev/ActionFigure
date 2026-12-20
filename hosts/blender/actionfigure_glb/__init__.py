@@ -3,7 +3,7 @@
 bl_info = {
     "name": "ActionFigure Studio",
     "author": "ActionFigure",
-    "version": (0, 5, 0),
+    "version": (0, 6, 0),
     "blender": (4, 5, 0),
     "location": "3D View > Sidebar > ActionFigure and File > Import",
     "description": "Author muscle routes and bake ActionFigure clips onto editable armatures",
@@ -206,6 +206,11 @@ class IMPORT_OT_actionfigure_worker(bpy.types.Operator, ImportHelper):
         return {"FINISHED"}
 
 
+def _physics_changed(operator, _context):
+    if operator.movement != "walk" or not operator.muscle_only:
+        operator.cycles = 1
+
+
 class IMPORT_OT_actionfigure_physics(bpy.types.Operator, ImportHelper):
     bl_idname = "import_scene.actionfigure_physics"
     bl_label = "Run ActionFigure Physics"
@@ -214,13 +219,14 @@ class IMPORT_OT_actionfigure_physics(bpy.types.Operator, ImportHelper):
     filter_glob: StringProperty(default="actionfigure-physics;actionfigure-physics.exe", options={"HIDDEN"})
     relative_path: BoolProperty(default=False, options={"HIDDEN"})
     species: EnumProperty(name="Rig", items=[(s, s.title(), "") for s in worker.PHYSICS_RIGS])
-    movement: EnumProperty(name="Motion", items=[(m, m.title(), "") for m in worker.MOVEMENTS])
+    movement: EnumProperty(name="Motion", update=_physics_changed, items=[(m, m.title(), "") for m in worker.MOVEMENTS])
     acting: BoolProperty(name="Hold prop")
     stride: FloatProperty(name="Stride or distance", default=1, min=.5, max=1.2)
     lift: FloatProperty(name="Lift", default=1, min=.5, max=1.5)
     action: FloatProperty(name="Gesture strength", default=1, min=0, max=1)
     load: FloatProperty(name="Prop mass scale", default=1, min=.1, max=5)
-    muscle_only: BoolProperty(name="Muscles only", default=False)
+    muscle_only: BoolProperty(name="Muscles only", default=False, update=_physics_changed)
+    cycles: muscles.walk_cycles_property()
     capacity: FloatProperty(name="Tension scale", default=1, min=0, max=2)
     strength: FloatProperty(name="Drive strength", default=1, min=0, max=2)
     friction: FloatProperty(name="Floor friction", default=.8, min=0, max=2)
@@ -250,6 +256,8 @@ class IMPORT_OT_actionfigure_physics(bpy.types.Operator, ImportHelper):
         self.layout.prop(self, "muscle_only")
         self.layout.label(text="Edit routes in Sidebar > ActionFigure")
         if self.muscle_only:
+            if self.movement == "walk":
+                self.layout.prop(self, "cycles")
             self.layout.prop(self, "capacity")
         else:
             self.layout.prop(self, "assisted")
@@ -258,7 +266,9 @@ class IMPORT_OT_actionfigure_physics(bpy.types.Operator, ImportHelper):
 
     def execute(self, context):
         title = f"{self.species.title()} {self.movement} physics"
-        if self.muscle_only:
+        if self.cycles > 1:
+            title = f"{self.species.title()} walk muscles {self.cycles} cycles"
+        elif self.muscle_only:
             title += " muscles"
         elif not self.assisted:
             title += " free"
@@ -271,7 +281,7 @@ class IMPORT_OT_actionfigure_physics(bpy.types.Operator, ImportHelper):
                 round(self.lift, 6), round(self.action, 6), round(self.load, 6),
                 round(self.strength, 6), round(self.friction, 6), self.assisted and not self.muscle_only,
                 tuple(round(v, 6) for v in self.push), self.muscle_only,
-                round(self.capacity, 6) if self.muscle_only else 1)
+                round(self.capacity, 6) if self.muscle_only else 1, cycles=self.cycles)
             rig = _bake(context, title, *result)
         except (ValueError, RuntimeError, OSError) as exc:
             self.report({"ERROR"}, str(exc))

@@ -49,6 +49,8 @@ The add-on checks the local executable name, runs one bounded process without a 
 4. In **Physics Trial**, choose a motion, prop and drive. **Muscles only** uses generated locomotor actuators alongside your authored routes. **Tension scale** affects the generated actuators. **Drive response** sets their response in milliseconds. Choose a nonzero **Weaken segment** number to see the segment name, then select a channel and remaining force fraction. Zero leaves all segments at full local strength. Aggressive changes can cause a fall.
 5. In Object Mode click **Bake Muscle Trial** to run the editor settings through native physics. Each bake creates a separate armature and Action at the playhead. **File → Import → ActionFigure Physics Trial** remains an independent shortcut using its own controls.
 
+For a continuous walk, select **Muscles only**, choose **Walk** and set **Walk cycles** to 1–5. Each additional stride adds 120 keys without resetting activation or velocity. The kick applies once at 25% of the whole run. You can also load a matching project from `Walks/`. The worker allows up to 4 MiB per requested cycle, bounded again by the rig's point count and the maximum CSV row size.
+
 Use **Save As** to write a separate `.af.json` profile and **Open** to read a profile or Studio take for the loaded rig. Profiles include muscle routes, motion and physics controls. Pose keys and playback speed stay in Studio, so keep your original take and save the profile under a new name. Blender uses single precision for editable numbers. The editor rejects invalid profiles before replacing the current selection. Saving a Blender scene preserves its editor settings.
 
 ### Estimate muscle force
@@ -63,7 +65,7 @@ The add-on reads Studio's animation-only GLB format. Each named segment becomes 
 
 The file contains baked motion. Meshes, skinning, control rigs, physical state, prop geometry and editor controls stay outside this format. The add-on does not retarget onto an existing character. Blender's linear quaternion component curves may differ from glTF interpolation between authored samples.
 
-The reader accepts one rooted skeleton with up to 81 nodes and one shared timeline of 2–600 samples, up to 120 seconds. Files are limited to 8 MiB including at most 1 MiB of JSON. It rejects external buffers, malformed hierarchies, varying bone lengths, nonfinite samples and unsupported channels.
+The reader accepts one rooted skeleton with up to 81 nodes and one shared timeline of 2–601 samples, up to 120 seconds. Files are limited to 8 MiB including at most 1 MiB of JSON. It rejects external buffers, malformed hierarchies, varying bone lengths, nonfinite samples and unsupported channels.
 
 ## Package and verify from source
 
@@ -82,12 +84,14 @@ The test loads the ZIP in a factory session. It checks every evaluated bone head
 
 The optional `--worker` run requires the native build. It also compares direct worker endpoints with the GLB samples, exercises travel and rejects stale or oversized responses. A deliberately stale reply produces an expected error report during this test. The last command regenerates `out/ActionFigure.blend`. Save your edits under another name first.
 
-To compare all 144 physical GLBs with native simulation, build the native targets and Studio, package the add-on and run the following commands. Generating the examples replaces the matching files under `out/PhysicsExamples` and `out/Anatomy`. The 36 anatomy tests import these profiles through the Blender sidebar operators before baking an independent Action.
+To compare all 156 physical GLBs with native simulation, build the native targets and Studio, package the add-on and run the following commands. Generating the examples replaces the matching files under `out/PhysicsExamples`, `out/Walks` and `out/Anatomy`. The 36 anatomy tests import these profiles through the Blender sidebar operators before baking an independent Action.
 
 ```powershell
-node scripts/physics-examples.mjs
+npm run physics:examples
 $physical = (Get-ChildItem -Path out/PhysicsExamples -Filter *.glb).FullName
 blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python hosts/blender/test_import.py -- $physical --physics build/native/Release/actionfigure-physics.exe
+$walks = (Get-ChildItem -Path out/Walks -Filter *.glb).FullName
+blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python hosts/blender/test_import.py -- $walks --physics build/native/Release/actionfigure-physics.exe
 ```
 
 The test checks evaluated head and tail positions at every exported key across both import routes, including the prop tip. GLB imports also check bone roll. The physics importer rejects a guided response for an unassisted request. A deliberate malformed physics response produces an expected error report and leaves the scene unchanged.

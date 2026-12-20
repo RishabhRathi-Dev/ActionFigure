@@ -122,8 +122,11 @@ def _controls(data, count):
     if not all(type(x) is bool for x in (acting, muscles, assisted)) or (muscles and assisted):
         raise ValueError("Invalid prop or assistance settings")
     movement = _number(physics.get("movement", 0), 0, len(worker.MOVEMENTS) - 1, "motion", integral=True)
+    cycles = _number(physics.get("cycles", 1), 1, worker.MAX_WALK_CYCLES, "walk cycles", integral=True)
+    if cycles > 1 and (not muscles or worker.MOVEMENTS[movement] != "walk"):
+        raise ValueError("Continuous walks require muscle-only drive")
     result = {"acting": acting, "movement": worker.MOVEMENTS[movement],
-              "drive": "MUSCLES" if muscles else ("GUIDED" if assisted else "FREE")}
+              "drive": "MUSCLES" if muscles else ("GUIDED" if assisted else "FREE"), "cycles": cycles}
     for key, (label, low, high, default) in TRIAL.items():
         source = data if key in BASE else physics
         result[key] = _number(source.get(key, default), low, high, label)
@@ -223,6 +226,8 @@ def _snapshot(state):
         _validate(row, skeleton)
     physics = {"movement": worker.MOVEMENTS.index(state.movement),
                "assisted": state.drive == "GUIDED", "muscleOnly": state.drive == "MUSCLES"}
+    if state.cycles > 1:
+        physics["cycles"] = state.cycles
     data = {"version": 1, "species": SPECIES.index(state.species), "acting": state.acting,
             "travel": True, "speed": 1, "keys": [], "muscles": rows, "physics": physics}
     for key in TRIAL:
@@ -276,6 +281,16 @@ def _prop_changed(state, _context):
         state.point, state.channel, state.scale = 0, "-1", 1
 
 
+def walk_cycles_property():
+    return IntProperty(name="Walk cycles", default=1, min=1, max=worker.MAX_WALK_CYCLES,
+                       description="Simulate consecutive cycles without resetting. Apply one push at 25% of the take")
+
+
+def _motion_changed(state, _context):
+    if state.movement != "walk" or state.drive != "MUSCLES":
+        state.cycles = 1
+
+
 class AF_Editor(bpy.types.PropertyGroup):
     species: EnumProperty(name="Rig", items=[(s, s.title(), "") for s in SPECIES])
     loaded: StringProperty()
@@ -283,9 +298,10 @@ class AF_Editor(bpy.types.PropertyGroup):
     routes: CollectionProperty(type=AF_Route)
     index: IntProperty(min=0)
     acting: BoolProperty(name="Hold and act with prop", update=_prop_changed)
-    movement: EnumProperty(name="Motion", items=[(m, m.title(), "") for m in worker.MOVEMENTS])
-    drive: EnumProperty(name="Drive", items=[("MUSCLES", "Muscles only", ""),
+    movement: EnumProperty(name="Motion", update=_motion_changed, items=[(m, m.title(), "") for m in worker.MOVEMENTS])
+    drive: EnumProperty(name="Drive", update=_motion_changed, items=[("MUSCLES", "Muscles only", ""),
                        ("FREE", "Free motors", ""), ("GUIDED", "Guided motors", "")])
+    cycles: walk_cycles_property()
     point: IntProperty(name="Weaken segment", min=0, max=47, description="0 leaves every segment at full strength")
     channel: EnumProperty(name="Channel", items=[(str(i - 1), label, "") for i, label in
                           enumerate(("All", "+X", "-X", "+Y", "-Y", "+Z", "-Z"))])
@@ -477,8 +493,11 @@ class AF_OT_bake(_Edit, bpy.types.Operator):
             data["stride"], data["lift"], data["action"], options["load"], options["strength"],
             options["friction"], options["assisted"], kick=options["kick"], muscle_only=options["muscleOnly"],
             capacity=options["capacity"], profile=_encode(data) if state.routes else None,
+            cycles=options.get("cycles", 1),
             condition=(c["point"], c["channel"], c["scale"], c["responseMs"]) if c else None)
         title = f"{state.species.title()} {state.movement} {state.drive.lower()}"
+        if state.cycles > 1:
+            title += f" {state.cycles} cycles"
         rig = _bake(context, title + (" prop" if state.acting else ""), *result)
         start, end = rig.animation_data.action.frame_range
         self.report({"INFO"}, f"Imported {rig.name} on frames {start:g} to {end:g}")
@@ -551,6 +570,8 @@ class AF_PT_physics(bpy.types.Panel):
         layout.prop(state, "drive")
         layout.prop(state, "strength")
         if state.drive == "MUSCLES":
+            if state.movement == "walk":
+                layout.prop(state, "cycles")
             layout.prop(state, "capacity")
             layout.prop(state, "response")
             layout.prop(state, "point")

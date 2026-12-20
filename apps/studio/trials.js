@@ -1,4 +1,4 @@
-import { defaults, movements, restoreVectors } from './core.js';
+import { defaults, movements, restoreVectors, maxWalkCycles, steps } from './core.js';
 import { createDriveMonitor } from './drive.js';
 
 // One worker per request. A disposed job cannot publish into a newer take.
@@ -17,8 +17,11 @@ export class TrialPanel {
     this.#bytes = bytes;
     this.#publish = publish;
     this.#take = take;
-    this.#change = (patch, grouped = false, run = true) =>
-      change({ ...defaults, ...take().physics, ...patch }, grouped, run);
+    this.#change = (patch, grouped = false, run = true) => {
+      const options = { ...defaults, ...take().physics, ...patch };
+      if (options.movement !== 0 || !options.muscleOnly) delete options.cycles;
+      return change(options, grouped, run);
+    };
     this.#el = el;
     this.#joints = joints;
     this.#monitor = createDriveMonitor({ el, slider, download, seek, change: this.#change });
@@ -46,6 +49,11 @@ export class TrialPanel {
       );
       this.#setters[name] = set;
     }
+    for (let cycles = 1; cycles <= maxWalkCycles; ++cycles) {
+      const label = cycles === 1 ? '1 walk cycle' : cycles + ' continuous cycles';
+      el('walkCycles').add(new Option(label, cycles));
+    }
+    el('walkCycles').onchange = () => this.#change({ cycles: Number(el('walkCycles').value) });
     el('movement').onchange = () => {
       this.#change({ movement: Number(el('movement').value) });
     };
@@ -93,6 +101,8 @@ export class TrialPanel {
     const take = this.#take();
     const options = take.physics ?? defaults;
     el('movement').value = options.movement;
+    el('walkCycles').hidden = !options.muscleOnly || options.movement !== 0;
+    el('walkCycles').value = options.cycles ?? 1;
     el('loaded').checked = take.acting;
     el('driveMode').value = options.muscleOnly ? 'muscles' : options.assisted ? 'guided' : 'motors';
     el('capacity').closest('label').hidden = !options.muscleOnly;
@@ -138,7 +148,9 @@ export class TrialPanel {
         : pads
           ? pads + (pads === 1 ? ' pad' : ' pads') + ' loaded'
           : 'Body contact';
-    this.#status(movements[movement] + ' · ' + contact, 'ready');
+    const cycles = this.#take().physics?.cycles ?? 1;
+    const cycle = cycles > 1 ? ' ' + Math.min(cycles, 1 + Math.floor(index / steps)) + '/' + cycles : '';
+    this.#status(movements[movement] + cycle + ' · ' + contact, 'ready');
     if (this.#take().physics?.muscleOnly) {
       this.#monitor.show(frame);
       const { peakTension, peakActivation, saturated, routes, locomotorWork, motorWork } = frame.stats;

@@ -1,5 +1,5 @@
 import { Vector3, Quaternion, Matrix4 } from 'three';
-import { rigs, steps, movements } from './core.js';
+import { rigs, steps, movements, validCycles } from './core.js';
 
 // Pick a single roll reference over the whole clip. A per-frame choice can
 // flip a bone as it crosses a principal axis, even if its tip moves smoothly.
@@ -32,9 +32,16 @@ function orientations(directions) {
 
 export function bake(core, take, trial = null) {
   const loaded = core.load(take);
-  if (trial && (JSON.stringify(loaded) !== JSON.stringify(trial.take) || trial.frames.length !== steps + 1))
+  if (
+    trial &&
+    (JSON.stringify(loaded) !== JSON.stringify(trial.take) ||
+      !validCycles(trial.cycles, trial.movement, trial.muscleOnly) ||
+      (loaded.physics && trial.cycles !== (loaded.physics.cycles ?? 1)) ||
+      trial.frames.length !== steps * trial.cycles + 1)
+  )
     throw new Error('Run physics again after editing the take.');
   const frames = trial?.frames ?? Array.from({ length: steps + 1 }, (_, i) => core.sample(i / steps));
+  const intervals = frames.length - 1;
   const rig = frames[0];
   const seconds = trial ? rig.duration : rig.duration / take.speed;
   const nodes = rig.joints.map((j) => ({ name: j.name }));
@@ -55,7 +62,7 @@ export function bake(core, take, trial = null) {
   }
 
   const times = store(
-    frames.map((_, i) => (i * seconds) / steps),
+    frames.map((_, i) => (i * seconds) / intervals),
     'SCALAR',
     { min: [0], max: [Math.fround(seconds)] },
   );
@@ -70,7 +77,7 @@ export function bake(core, take, trial = null) {
       if (prop) return new Vector3();
       const p = frame.joints[index].p.clone();
       if (parent >= 0) p.sub(frame.joints[parent].p);
-      else if (take.travel) p.x += (frame.travel * t) / steps;
+      else if (take.travel) p.x += (frame.travel * t) / intervals;
       return p;
     });
     world[index] =

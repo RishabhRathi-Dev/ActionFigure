@@ -8,7 +8,8 @@ export const rigs = [
   ['Giraffe', 'Grass', 'Grass pluck'],
   ['Elephant', 'Tree', 'Tree lift'],
 ];
-export const steps = 120;
+export const steps = 120; // authored keys and physical samples per cycle
+export const maxWalkCycles = 5;
 export const movements = ['Walk', 'Jump', 'Turning leap'];
 export const healthyDrive = Object.freeze({ point: 0, channel: -1, scale: 1, responseMs: 2 });
 export const defaults = {
@@ -94,13 +95,31 @@ function decodeMuscle(name, d) {
   };
 }
 
+export function validCycles(cycles, movement, muscleOnly) {
+  return (
+    cycles === 1 ||
+    (integer(cycles, maxWalkCycles + 1) && cycles > 1 && movement === 0 && muscleOnly === true)
+  );
+}
+
 export function trialOptions(data) {
   if (data == null || typeof data !== 'object' || Array.isArray(data))
     throw new Error('Invalid physics options.');
   // Projects saved before the muscle drive used the motor controller.
-  const { movement, friction, load, strength, assisted, kick, muscleOnly = false, capacity = 1 } = data;
+  const {
+    movement,
+    friction,
+    load,
+    strength,
+    assisted,
+    kick,
+    muscleOnly = false,
+    capacity = 1,
+    cycles = 1,
+  } = data;
   if (
     !integer(movement, movements.length) ||
+    !validCycles(cycles, movement, muscleOnly) ||
     typeof assisted !== 'boolean' ||
     typeof muscleOnly !== 'boolean' ||
     (assisted && muscleOnly) ||
@@ -119,6 +138,7 @@ export function trialOptions(data) {
   )
     throw new Error('Invalid physics options.');
   const options = { movement, friction, load, strength, assisted, kick, muscleOnly, capacity };
+  if (cycles > 1) options.cycles = cycles;
   if (data.condition !== undefined) {
     const { point, channel, scale, responseMs } = data.condition ?? {};
     if (
@@ -284,7 +304,18 @@ export class Core {
 
   #trial(
     data,
-    { movement, friction, load, strength, assisted, kick, muscleOnly, capacity, condition = healthyDrive },
+    {
+      movement,
+      friction,
+      load,
+      strength,
+      assisted,
+      kick,
+      muscleOnly,
+      capacity,
+      condition = healthyDrive,
+      cycles = 1,
+    },
   ) {
     const take = this.load(data);
     if (movement && (take.keys.length || take.speed !== 1))
@@ -305,11 +336,12 @@ export class Core {
         condition.channel,
         condition.scale,
         condition.responseMs,
+        cycles,
       )
     )
       throw new Error('Trial rejected. Try a smaller adjustment or reset physics.');
     let firstLimit;
-    const frames = Array.from({ length: steps + 1 }, (_, i) => {
+    const frames = Array.from({ length: steps * cycles + 1 }, (_, i) => {
       const frame = this.#unpack(api.physicalFrame(i));
       const values = new Float64Array(api.memory.buffer, api.physicalStats(), statNames.length);
       frame.stats = {};
@@ -335,7 +367,7 @@ export class Core {
       }
       return frame;
     });
-    return { frames, movement, muscleOnly, take, firstLimit };
+    return { frames, movement, muscleOnly, take, firstLimit, cycles };
   }
 
   experiment(kind, value) {

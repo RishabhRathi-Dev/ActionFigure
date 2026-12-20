@@ -8,7 +8,7 @@
 extern "C" [[noreturn]] void __wrap___abort_message(const char*, ...) { __builtin_trap(); }
 
 // Exactly one writer per WebAssembly instance. Results are copied by the JS
-// adapter before the next call. A clip owns its 121 frames. No heap view crosses calls.
+// adapter before the next call. Each clip owns all its frames. No heap view crosses calls.
 namespace {
 af::Take take;
 af::Controls controls;
@@ -168,7 +168,7 @@ AF_EXPORT(evaluate) const double* evaluate(double phase) {
 AF_EXPORT(simulateBody) bool simulateBody(int movement, double mu, double load, double strength,
                                          int assist, double kick, double speed, int muscleOnly,
                                          double capacity, unsigned point, int channel, double scale,
-                                         double responseMs) {
+                                         double responseMs, int cycles) {
     clip.frames.clear();
     if (!ready || movement < 0 || movement > static_cast<int>(af::Movement::leap) ||
         (assist != 0 && assist != 1) || (muscleOnly != 0 && muscleOnly != 1) ||
@@ -183,15 +183,16 @@ AF_EXPORT(simulateBody) bool simulateBody(int movement, double mu, double load, 
         settings.push = {0, model.totalMass * kick, 0};
     }
     return af::simulate(controls, settings, clip, std::span(keys).first(keyCount), speed,
-                        activeRig.count ? &activeRig : nullptr);
+                        activeRig.count ? &activeRig : nullptr, cycles);
 }
 
 AF_EXPORT(physicalFrame) const double* physicalFrame(unsigned i) {
-    if (i >= clip.frames.size()) return nullptr;
+    if (clip.frames.size() < 2 || i >= clip.frames.size()) return nullptr;
     const auto& f = clip.frames[i];
     frame = f.pose;
     // Studio and glTF baking both expect treadmill coordinates.
-    for (std::size_t j = 0; j < frame.count; ++j) frame.joints[j].position.x -= clip.travel * i / af::steps;
+    const double dx = clip.travel * i / (af::steps * clip.cycles);
+    for (std::size_t j = 0; j < frame.count; ++j) frame.joints[j].position.x -= dx;
     stats = {clip.mass, clip.propMass, f.com.x, f.com.y, f.com.z, f.groundForce.z,
              f.assistForce, f.trackingError, f.slip, f.maxStretch, static_cast<double>(clip.ticks),
              f.peakTension, f.peakActivation, f.motorWork, f.locomotorWork,

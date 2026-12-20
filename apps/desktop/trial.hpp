@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <memory>
@@ -41,6 +42,9 @@ struct Trial {
     double speed{1};
     double tensionScale{1};
     double kick{}; // change in lateral momentum divided by total mass (m/s)
+    int walkCycles{1};
+    bool canRepeat() const noexcept { return physics.movement == af::Movement::walk && physics.muscleOnly; }
+    int cycles() const noexcept { return canRepeat() ? walkCycles : 1; }
     std::size_t index() const { return static_cast<std::size_t>(controls.species); }
     const Preset& preset() const { return presets.at(index()); }
 };
@@ -156,8 +160,9 @@ inline Result runTrial(Request request) noexcept {
             t.physics.push = {0, model.totalMass * t.kick, 0};
         }
         auto clip = std::make_unique<af::PhysicsClip>();
-        if (af::simulate(t.controls, t.physics, *clip, {}, t.speed, &request.rig) &&
-            clip->frames.size() == af::steps + 1) {
+        if (af::simulate(t.controls, t.physics, *clip, {}, t.speed, &request.rig, t.cycles()) &&
+            clip->cycles == t.cycles() &&
+            clip->frames.size() == static_cast<std::size_t>(af::steps * t.cycles() + 1)) {
             return {request.revision, std::move(clip)};
         }
     } catch (...) {
@@ -228,6 +233,10 @@ class Session final {
     std::vector<af::Pose> reference_, staged_;
     std::unique_ptr<const af::PhysicsClip> clip_;
     bool busy_{};
+    double cursor_{};
+
+    // A seam is the preceding stride's endpoint in the preview adapter.
+    static int localFrame(int position) noexcept { return position > 0 ? 1 + (position - 1) % af::steps : 0; }
 
     bool prepareMuscles(bool fit) {
         auto& rig = edits.profile.rig;
@@ -294,9 +303,11 @@ class Session final {
 
     std::optional<Request> revise(bool fit = false) {
         trial.controls.phase = 0;
+        if (!trial.canRepeat()) trial.walkCycles = 1;
         if (trial.index() != accepted_.index() && trial.index() < profiles_.size())
             edits = profiles_[trial.index()];
-        rejected_ = !buildReference() || !prepareMuscles(fit);
+        rejected_ = trial.walkCycles < 1 || trial.walkCycles > af::max_walk_cycles || !buildReference() ||
+                    !prepareMuscles(fit);
         if (rejected_) {
             if (reference_.empty()) throw std::runtime_error("Default rig unavailable");
             trial = accepted_;
@@ -311,6 +322,10 @@ class Session final {
              edits.profile.names.at(edits.selected) != prior.profile.names.at(prior.selected)))
             estimate.reset(edits);
         accepted_ = trial;
+        if (frame > lastFrame()) {
+            frame = localFrame(frame);
+            cursor_ = frame;
+        }
         edits.profile.rig.revision = ++revision_;
         profiles_.at(trial.index()) = edits;
         clip_.reset();
@@ -339,13 +354,44 @@ class Session final {
 
     const af::PhysicsClip* clip() const noexcept { return clip_.get(); }
     bool busy() const noexcept { return busy_; }
-    double phase() const noexcept { return static_cast<double>(frame) / af::steps; }
+    int lastFrame() const noexcept { return af::steps * trial.cycles(); }
+    double phase() const noexcept { return static_cast<double>(frame) / lastFrame(); }
     const af::PhysicsFrame* sample() const {
         return clip_ ? &clip_->frames.at(static_cast<std::size_t>(frame)) : nullptr;
     }
     bool walking() const { return trial.physics.movement == af::Movement::walk; }
     bool rejected() const noexcept { return rejected_; }
-    const af::Pose& reference(int sampleIndex) const { return reference_.at(sampleIndex); }
-    double duration() const { return clip_ ? clip_->duration : reference(0).duration / trial.speed; }
+    const af::Pose& reference(int sampleIndex) const { return reference_.at(localFrame(sampleIndex)); }
+    double duration() const {
+        return clip_ ? clip_->duration : reference(0).duration * trial.cycles() / trial.speed;
+    }
+    double travel() const { return clip_ ? clip_->travel : reference(0).travel * trial.cycles(); }
+
+    void seek(int position) noexcept {
+        playing = false;
+        frame = std::clamp(position, 0, lastFrame());
+        cursor_ = frame;
+    }
+    void scrub(double fraction) noexcept {
+        if (std::isfinite(fraction))
+            seek(static_cast<int>(std::round(lastFrame() * std::clamp(fraction, 0., 1.))));
+    }
+    void togglePlayback() noexcept {
+        if (!playing) {
+            if (frame == lastFrame()) seek(0);
+            cursor_ = frame;
+        }
+        playing = !playing;
+    }
+    void advance(double elapsed, bool loop) {
+        if (!playing || !std::isfinite(elapsed) || elapsed <= 0) return;
+        const auto end = lastFrame();
+        cursor_ += std::min(.1, elapsed) * end / duration();
+        if (cursor_ >= end) {
+            if (!loop) return seek(end);
+            cursor_ = std::fmod(cursor_, static_cast<double>(end));
+        }
+        frame = static_cast<int>(cursor_);
+    }
 };
 } // namespace lab

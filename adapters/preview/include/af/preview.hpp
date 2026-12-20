@@ -26,12 +26,15 @@ struct PhysicsFrame {
     int limitTick{}, limitPads{};
 };
 
+inline constexpr int max_walk_cycles = 5;
+
 struct PhysicsClip {
     std::vector<PhysicsFrame> frames;
     double duration{};
     double mass{}; // includes prop
     double propMass{};
     double travel{}; // planned forward travel, used for treadmill view
+    int cycles{1}; // continuous muscle walks, with 120 sample intervals per stride
     int ticks{}; // successful fixed-rate integration intervals, dt = duration / ticks
 };
 
@@ -39,5 +42,5 @@ struct PhysicsClip {
 // the built-in rig's static joint labels. Includes the last physical sample.
 [[nodiscard]] bool simulate(const Controls& controls, const PhysicsSettings& settings,
                             PhysicsClip& out, std::span<const Key> keys = {}, double speed = 1,
-                            const MuscleRig* muscles = nullptr);
+                            const MuscleRig* muscles = nullptr, int walkCycles = 1);
 } // namespace af

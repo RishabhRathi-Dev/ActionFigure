@@ -25,7 +25,7 @@ constexpr Text help =
     "       actionfigure-physics <species> --presets [--anatomy]\n"
     "       actionfigure-physics --estimate mass_kg fibre_m pennation_deg stress_Pa\n"
     "       actionfigure-physics <species> walk|jump|leap [--prop] [--unassisted | --muscles [--capacity 0..2]]\n"
-    "         [--profile take.af.json] [--condition point channel scale response_ms]\n"
+    "         [--cycles 1..5] [--profile take.af.json] [--condition point channel scale response_ms]\n"
     "         [--stride 0.5..1.2] [--lift 0.5..1.5] [--action 0..1] [--load 0.1..5]\n"
     "         [--strength 0..2] [--friction 0..2] [--push x y z]\n"
     "Species: human, dinosaur, crocodile, cheetah, giraffe, elephant\n"
@@ -57,7 +57,7 @@ bool integer(Text input, T& value) noexcept {
     return result.ec == std::errc{} && result.ptr == end;
 }
 
-bool parse(int argc, const char* const* argv, Controls& c, PhysicsSettings& settings, int& profile) noexcept {
+bool parse(int argc, const char* const* argv, Controls& c, PhysicsSettings& settings, int& profile, int& cycles) noexcept {
     if (argc < 3) return false;
     const auto subject = std::ranges::find(subjects, Text{argv[1]}, &Subject::name);
     const auto motion = std::ranges::find(motions, Text{argv[2]}, &Motion::name);
@@ -70,7 +70,7 @@ bool parse(int argc, const char* const* argv, Controls& c, PhysicsSettings& sett
         {"--load", settings.loadScale, true}, {"--strength", settings.strength},
         {"--friction", settings.friction}, {"--capacity", settings.capacity},
     };
-    bool pushed = false, conditioned = false;
+    bool pushed = false, conditioned = false, repeated = false;
     for (int i = 3; i < argc; ++i) {
         const Text flag = argv[i];
         if (flag == "--prop" && !c.acting) {
@@ -78,6 +78,9 @@ bool parse(int argc, const char* const* argv, Controls& c, PhysicsSettings& sett
         } else if ((flag == "--unassisted" || flag == "--muscles") && settings.assisted) {
             settings.assisted = false;
             settings.muscleOnly = flag == "--muscles";
+        } else if (flag == "--cycles" && !repeated && i + 1 < argc) {
+            if (!integer(argv[++i], cycles) || cycles < 1 || cycles > max_walk_cycles) return false;
+            repeated = true;
         } else if (flag == "--profile" && !profile && i + 1 < argc) {
             profile = ++i;
         } else if (flag == "--condition" && !conditioned) {
@@ -102,7 +105,8 @@ bool parse(int argc, const char* const* argv, Controls& c, PhysicsSettings& sett
     for (const auto& option : options)
         if (option.used && ((option.propOnly && !c.acting) ||
                             (option.name == "--capacity" && !settings.muscleOnly))) return false;
-    return (!conditioned || settings.muscleOnly) && valid(c) && valid(settings);
+    return (!repeated || (settings.muscleOnly && settings.movement == Movement::walk)) &&
+           (!conditioned || settings.muscleOnly) && valid(c) && valid(settings);
 }
 
 bool measure(const Subject& subject, const Motion& motion, bool loaded, bool muscles) {
@@ -206,9 +210,9 @@ int main(int argc, char** argv) try {
     } else {
         Controls controls;
         PhysicsSettings settings;
-        int profile{};
+        int profile{}, cycles = 1;
         MuscleProfile custom;
-        if (!parse(argc, flags, controls, settings, profile)) {
+        if (!parse(argc, flags, controls, settings, profile, cycles)) {
             std::cerr << help;
             return 2;
         }
@@ -217,7 +221,7 @@ int main(int argc, char** argv) try {
             return 2;
         }
         PhysicsClip clip;
-        if (simulate(controls, settings, clip, {}, 1, profile ? &custom.rig : nullptr) && writePhysicsCsv(std::cout, clip) &&
+        if (simulate(controls, settings, clip, {}, 1, profile ? &custom.rig : nullptr, cycles) && writePhysicsCsv(std::cout, clip) &&
             std::cout.flush()) return 0;
     }
     std::cerr << "Simulation or output failed. Discard partial CSV.\n";

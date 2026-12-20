@@ -163,8 +163,9 @@ def anatomy(state, species, profile):
     require(len(state.routes) == expected, "Incorrect calibrated route count")
 
 
-def trial(state, movement, prop, *, calibrated=False):
+def trial(state, movement, prop, *, calibrated=False, cycles=1):
     state.movement, state.acting = movement, prop
+    state.cycles = cycles
     original = worker._run
     snapshots = []
 
@@ -173,6 +174,11 @@ def trial(state, movement, prop, *, calibrated=False):
         require(json.loads(snapshot.read_bytes()) == muscles._snapshot(state), "Wrong native profile")
         snapshots.append(snapshot)
         require("--muscles" in arguments, "Muscle-only drive missing")
+        if cycles > 1:
+            require(arguments.count("--cycles") == 1 and arguments[arguments.index("--cycles") + 1] == str(cycles),
+                    "Wrong cycle count passed to native physics")
+        else:
+            require("--cycles" not in arguments, "Single cycles changed the command line")
         if calibrated:
             require("--condition" not in arguments, "Unexpected local condition in anatomy trial")
         else:
@@ -189,7 +195,80 @@ def trial(state, movement, prop, *, calibrated=False):
     require(("Prop " + worker.RIGS[state.species][0].title() in obj.pose.bones) == prop, "Incorrect prop")
     bag = action.layers[0].strips[0].channelbags[0]
     require(len(bag.fcurves) == 7 * len(obj.data.bones) and
-            all(len(c.keyframe_points) == worker.STEPS + 1 for c in bag.fcurves), "Incomplete baked motion")
+            all(len(c.keyframe_points) == worker.STEPS * cycles + 1 for c in bag.fcurves), "Incomplete baked motion")
+    if cycles > 1:
+        require(f"{cycles} cycles" in obj.name, "Missing cycle count in armature label")
+        path = obj.pose.bones["Pelvis"].path_from_id("location")
+        root = next(c for c in bag.fcurves if c.data_path == path and c.array_index == 0)
+        values = [key.co.y for key in root.keyframe_points]
+        for i in range(worker.STEPS, len(values), worker.STEPS):
+            require(values[i] > values[i - worker.STEPS], "Root travel reset at cycle boundary")
+            if i + 1 < len(values):
+                require(abs(values[i+1] - values[i-1]) < .25, "Discontinuous root position")
+    # Release each test's dense animation before baking the next combination.
+    armature = obj.data
+    bpy.data.objects.remove(obj, do_unlink=True)
+    bpy.data.actions.remove(action)
+    bpy.data.armatures.remove(armature)
+
+
+def continuous(state, profile):
+    ops = bpy.ops.actionfigure
+    state.drive, state.movement = "MUSCLES", "walk"
+    state.cycles = worker.MAX_WALK_CYCLES
+    ops.save_profile(filepath=str(profile))
+    data = json.loads(profile.read_bytes())
+    require(data["physics"]["cycles"] == 5, "Saved profile lost walk cycles")
+    state.movement = "jump"
+    require(state.cycles == 1 and "cycles" not in muscles._snapshot(state)["physics"],
+            "Jump retained walk cycles")
+    ops.open_profile(filepath=str(profile))
+    require(state.cycles == 5 and state.movement == "walk", "Cannot reopen multi-cycle profile")
+    if state.species == "human":
+        before = muscles._snapshot(state)
+        for invalid in (True, None, -1, 0, 1.5, 6):
+            bad = {**data, "physics": {**data["physics"], "cycles": invalid}}
+            profile.write_text(json.dumps(bad), encoding="utf-8")
+            rejected(lambda: ops.open_profile(filepath=str(profile)), "walk cycles")
+        for invalid in ({"muscleOnly": False}, {"movement": 1}, {"movement": 2}):
+            bad = {**data, "physics": {**data["physics"], **invalid}}
+            profile.write_text(json.dumps(bad), encoding="utf-8")
+            rejected(lambda: ops.open_profile(filepath=str(profile)), "Continuous walks")
+        require(muscles._snapshot(state) == before, "Invalid cycles changed editor state")
+    for prop in (False, True):
+        trial(state, "walk", prop, calibrated=True, cycles=5)
+    state.drive = "FREE"
+    require(state.cycles == 1 and "cycles" not in muscles._snapshot(state)["physics"],
+            "Motor drive retained walk cycles")
+
+
+def check_cycle_requests():
+    with patch.object(worker, "_run", side_effect=AssertionError("Invalid cycles reached the engine")):
+        for count in (True, 1.5, 0, -2, 6):
+            rejected(lambda: worker.simulate(str(exe), "human", "walk", assisted=False,
+                                             muscle_only=True, cycles=count), "cycle count")
+        for motion, muscles_only in (("walk", False), ("jump", True), ("leap", True)):
+            rejected(lambda: worker.simulate(str(exe), "human", motion, assisted=False,
+                                             muscle_only=muscles_only, cycles=2), "Continuous walks")
+    args = ["human", "walk", "--muscles", "--cycles", "2"]
+    reply = worker._run(str(exe), "actionfigure-physics", args)
+    pushed = worker._run(str(exe), "actionfigure-physics", [*args, "--push", "0", ".25", "0"])
+    first_changed = next((a for a, b in zip(reply.splitlines(), pushed.splitlines()) if a != b), b"")
+    require(first_changed.startswith(b"60,"), "Push should start 25% into the two-cycle take")
+    rejected(lambda: worker._parse_physics(reply, "human", False, 1, False), "Incomplete")
+    rejected(lambda: worker._parse_physics(reply[:-1], "human", False, 1, False, 2), "Incomplete")
+    reset = reply.replace(b"\n120,", b"\n0,", 1)
+    rejected(lambda: worker._parse_physics(reset, "human", False, 1, False, 2), "Invalid physics sample")
+    with patch.object(worker, "MAX_REPLY", 128):
+        rejected(lambda: worker._run(str(exe), "actionfigure-physics", args), "exceeds")
+    for cycles in (2, 3, 4):
+        result = bpy.ops.import_scene.actionfigure_physics(
+            filepath=str(exe), species="human", movement="walk", muscle_only=True,
+            cycles=cycles, acting=True, push=(0, .25, 0))
+        obj = bpy.context.active_object
+        require("FINISHED" in result and f"{cycles} cycles" in obj.name, "Direct walk import failed")
+        keys = obj.animation_data.action.layers[0].strips[0].channelbags[0].fcurves[0].keyframe_points
+        require(len(keys) == worker.STEPS * cycles + 1, "Wrong direct import sample count")
 
 
 def other_drives(state):
@@ -215,8 +294,10 @@ def main():
                     for movement in worker.MOVEMENTS:
                         for prop in (False, True):
                             trial(state, movement, prop, calibrated=setup is anatomy)
+                continuous(state, Path(folder) / f"{species}-walk.af.json")
             other_drives(state)
-        print("Passed 36 edited and 36 anatomical trials for all six rigs with and without props")
+            check_cycle_requests()
+        print("Passed 36 edited, 36 anatomical and 12 five-cycle trials for all six rigs with and without props")
     finally:
         addon.unregister()
     require(not hasattr(bpy.types.Scene, "actionfigure"), "Leaked editor registration")

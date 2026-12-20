@@ -21,7 +21,9 @@ RIGS = {
     "elephant": ("tree", "Trunk tip"),
 }
 STEPS = 120
+MAX_WALK_CYCLES = 5
 MAX_REPLY = 4 * 1024 * 1024
+MAX_PHYSICS_ROW = 512
 HEADER = ("frame,seconds,phase,joint,parent,name,x_m,y_m,z_m,radius_m,foot,planted,"
           "prop,axis_x,axis_y,axis_z,length_m")
 PHYSICS_HEADER = ("frame,time_s,point,parent,x_m,y_m,z_m,loaded_pad,mass_kg,prop_kg,"
@@ -38,9 +40,32 @@ MAX_PROFILE = 1024 * 1024
 _revisions = count(1)
 
 
+def _check_cycles(cycles):
+    if type(cycles) is not int or not 1 <= cycles <= MAX_WALK_CYCLES:
+        raise ValueError("Invalid walk cycle count")
+
+
+def _physics_limit(species, acting, cycles):
+    _check_cycles(cycles)
+    if cycles == 1:
+        return MAX_REPLY
+    # Budget one bounded CSV row (including CRLF) for each requested point
+    # and sample. Other commands retain the original 4 MiB response cap.
+    width = PHYSICS_RIGS[species][0] + int(acting)
+    rows = 1 + width * (STEPS * cycles + 1)
+    return min(MAX_REPLY * cycles, rows * (MAX_PHYSICS_ROW + 2))
+
+
 def _run(path, program, arguments, text=""):
     if program not in ("actionfigure-worker", "actionfigure-physics"):
         raise ValueError("Unknown ActionFigure program")
+    limit = MAX_REPLY
+    if (program == "actionfigure-physics" and len(arguments) >= 5 and arguments[1] == "walk"
+            and "--muscles" in arguments and "--cycles" in arguments):
+        index = arguments.index("--cycles") + 1
+        if index >= len(arguments) or arguments[0] not in PHYSICS_RIGS:
+            raise ValueError("Invalid continuous walk arguments")
+        limit = _physics_limit(arguments[0], "--prop" in arguments, int(arguments[index]))
     executable = Path(path)
     if not executable.is_absolute() or executable.as_posix().startswith("//"):
         raise ValueError(f"Choose an absolute path to your local {program} executable")
@@ -57,9 +82,9 @@ def _run(path, program, arguments, text=""):
         try:
             child.stdin.write(text.encode("ascii"))
             child.stdin.close()
-            reply = child.stdout.read(MAX_REPLY + 1)
-            if len(reply) > MAX_REPLY:
-                raise ValueError(f"{program} output exceeds 4 MiB")
+            reply = child.stdout.read(limit + 1)
+            if len(reply) > limit:
+                raise ValueError(f"{program} output exceeds {limit} bytes")
             if child.wait() != 0:
                 raise RuntimeError(f"{program} rejected the trial or timed out")
             return reply
@@ -139,24 +164,30 @@ def _parse(reply, revision, prop, grip):
     return bones, times, points
 
 
-def _parse_physics(reply, species, acting, load, assisted):
+def _parse_physics(reply, species, acting, load, assisted, cycles=1):
+    limit = _physics_limit(species, acting, cycles)
+    if cycles > 1 and assisted:
+        raise ValueError("Continuous walks require muscle-only drive")
     count, mass, prop_mass = PHYSICS_RIGS[species]
     prop, grip = RIGS[species]
     prop_mass = prop_mass * load if acting else 0
     width = count + int(acting)
-    expected = 1 + width * (STEPS + 1)
-    if len(reply) > MAX_REPLY or reply.count(b"\n") != expected:
+    steps = STEPS * cycles
+    expected = 1 + width * (steps + 1)
+    if len(reply) > limit or reply.count(b"\n") != expected:
         raise ValueError("Incomplete or excessive physics response")
-    lines = reply.decode("ascii").splitlines()
-    if len(lines) != expected or lines[0] != PHYSICS_HEADER:
+    # Split on the counted separator so malformed control bytes cannot
+    # expand one oversized row into an unbounded list of short lines.
+    lines = reply.decode("ascii").split("\n")
+    if lines[-1] or lines[0].removesuffix("\r") != PHYSICS_HEADER:
         raise ValueError("Unexpected physics output layout")
     bones, times, points = [], [], []
-    for frame in range(STEPS + 1):
+    for frame in range(steps + 1):
         positions = []
         loaded = 0
         for i in range(width):
-            line = lines[1 + frame * width + i]
-            if len(line) > 512 or line.count(",") != 20:
+            line = lines[1 + frame * width + i].removesuffix("\r")
+            if len(line) > MAX_PHYSICS_ROW or "\r" in line or line.count(",") != 20:
                 raise ValueError("Malformed physics row")
             f, time, name, parent, x, y, z, pad, *metrics = line.split(",")
             seconds = float(time)
@@ -201,7 +232,7 @@ def _parse_physics(reply, species, acting, load, assisted):
         if loaded != contacts:
             raise ValueError("Physics pad count differs from the reported contacts")
         points.append(positions)
-    if any(abs(t - i * times[-1] / STEPS) > 1e-7 for i, t in enumerate(times)):
+    if any(abs(t - i * times[-1] / steps) > 1e-7 for i, t in enumerate(times)):
         raise ValueError("Unexpected physics sampling interval")
     return bones, times, points
 
@@ -280,7 +311,7 @@ def estimate(path, mass_kg, fibre_m, pennation_deg, stress_pa):
 
 def simulate(path, species, movement, acting=False, stride=1, lift=1, action=1, load=1,
              strength=1, friction=.8, assisted=True, push=(0, 0, 0), muscle_only=False, capacity=1,
-             *, profile=None, condition=None, kick=0):
+             *, profile=None, condition=None, kick=0, cycles=1):
     if (species not in PHYSICS_RIGS or movement not in MOVEMENTS or
             type(acting) is not bool or type(assisted) is not bool or type(muscle_only) is not bool or
             (assisted and muscle_only) or not 0 <= capacity <= 2 or (not muscle_only and capacity != 1) or
@@ -289,12 +320,17 @@ def simulate(path, species, movement, acting=False, stride=1, lift=1, action=1, 
             len(push) != 3 or not all(abs(v) <= 100 for v in push) or
             not -.3 <= kick <= .3 or (kick and any(push))):
         raise ValueError("Invalid physics controls")
+    _check_cycles(cycles)
+    if cycles > 1 and (movement != "walk" or not muscle_only):
+        raise ValueError("Continuous walks require muscle-only drive")
     arguments = [species, movement, "--stride", str(stride), "--lift", str(lift),
                  "--strength", str(strength), "--friction", str(friction)]
     if acting:
         arguments.extend(["--prop", "--load", str(load), "--action", str(action)])
     if muscle_only:
         arguments.extend(["--muscles", "--capacity", str(capacity)])
+        if cycles > 1:
+            arguments.extend(["--cycles", str(cycles)])
     elif not assisted:
         arguments.append("--unassisted")
     if condition is not None:
@@ -322,5 +358,5 @@ def simulate(path, species, movement, acting=False, stride=1, lift=1, action=1, 
             snapshot = Path(directory).resolve() / "muscles.af.json"
             snapshot.write_bytes(profile)
             reply = _run(path, "actionfigure-physics", [*arguments, "--profile", str(snapshot)])
-    bones, times, points = _parse_physics(reply, species, acting, load, assisted)
+    bones, times, points = _parse_physics(reply, species, acting, load, assisted, cycles)
     return bones, times, *_transforms(bones, points)

@@ -21,13 +21,19 @@ The human opens mid-stride. Press **Space** to play and **P** to add the sword. 
 | M | Open the muscle editor or return to trial settings |
 | Space / Home | Play or pause / return to sample zero |
 | Left / Right | Pause and step one sample |
-| Drag on the timeline | Scrub through all 121 samples |
+| Drag on the timeline | Scrub through the whole trial, up to 601 samples |
 | Drag in the viewport / scroll | Orbit / zoom |
 | F / G | Reset the camera / toggle the reference overlay |
 
 **Target** shows the authored motion. **Assisted** uses a stance guide whose force is reported in the timeline. **Motors** removes the guide. **Muscles** uses only tension actuators and shows the maximum interval tension in newtons. Adjust **Tension scale** to explore loss of control. The motor and tension sliders keep separate values. A rig may slip, fall, or fail the solver's safety checks. A rejected simulation has no CSV export.
 
 Walk speed and gravity are adjustable. Jump and leap use fixed timing at Earth gravity. Lift changes the height, and stride controls forward distance in walks and leaps. The landing of a turning leap differs from its starting pose. Looping replays the same trial from the start. Animal jumps are synthetic stress tests.
+
+## Run a continuous walk
+
+Select **Walk** and **Muscles**, then choose 1–5 **Cycles** in the header. Each cycle adds 120 intervals. The solver carries body motion and activation between cycles. The target pose and any authored excitation window repeat each cycle. The timeline marks cycle boundaries in lilac. **Loop** restarts playback only after the entire simulated run.
+
+The optional lateral kick occurs once at 25% of the complete run. For five cycles this is sample 150. CSV export includes the whole run and its accumulated forward travel. Other drives, jumps and leaps use a single cycle. Returning to a muscle-driven walk starts with one cycle.
 
 ## Author a pull
 
@@ -41,7 +47,7 @@ Switching rigs keeps each rig's changes in memory. **Reset trial** preserves the
 
 ## Estimate muscle capacity
 
-Choose **Route → Load anatomy** to load the rig's illustrative anatomical routes. The left knee starts with a 1% pulse from 18% to 55% of the take. The preset uses the unloaded reference pose even when a prop is attached. These are animation assumptions. The generated balance controller keeps its own capacities.
+Choose **Route → Load anatomy** to load the rig's illustrative anatomical routes. The left knee starts with a 1% pulse from 18% to 55% of each cycle. The preset uses the unloaded reference pose even when a prop is attached. These are animation assumptions. The generated balance controller keeps its own capacities.
 
 Select a route and open **Estimate**. Edit muscle mass in kg, fibre length in mm, pennation in degrees and stress in kPa. **Reset** restores the starting assumptions for the route name. An unrecognized name starts with 0.106 kg, 100 mm, 0° and 300 kPa, giving 10 cm² of fibre area and 300 N of axial force. Setting pennation to 60° halves that force. Values above 100,000 N cannot be applied.
 
@@ -50,7 +56,7 @@ Select a route and open **Estimate**. Edit muscle mass in kg, fibre length in mm
 ## Read the measurements
 
 - The gold marker shows the center of mass. The green arrow shows ground reaction, scaled to 70 display units per Earth body weight and capped at twice that length.
-- The force plots scale independently. **Floor** reads the vertical reaction in newtons. **Assist** sums the magnitudes of the guide forces. Pad strips show loaded feet in mint for left and orange for right.
+- The force and activation plots scale independently to their peaks over the whole run. **Floor** reads the vertical reaction in newtons. **Assist** sums the magnitudes of the guide forces. Pad strips show loaded feet in mint for left and orange for right.
 - **Max drift** measures the greatest point error against the target at the current sample. **Stretch** measures the greatest absolute link length error. **Foot slip** reports the fastest loaded pad.
 - A lateral kick applies one impulse at the quarter mark. Multiply the slider value in m/s by the total mass including the prop to obtain the impulse in N·s.
 - **Export trial CSV** writes the simulated points and measurements in world coordinates. The viewport compensates for forward travel to keep the rig in view. The CSV retains that travel.
@@ -61,4 +67,4 @@ Select a route and open **Estimate**. Edit muscle mass in kg, fibre length in mm
 ctest --preset native -R '^desktop$'
 ```
 
-The test renders all 36 rig, motion and prop combinations in `build/native/native-views` and the four editor panels in its `editor` subdirectory. It runs the full matrix with assisted motion, generated muscle drive, an excited route with local channel scaling and an anatomical profile with a changed knee capacity. It checks timing, grip removal, route limits, refitting, rejected edits, per-rig state, rapid resubmission, stale results and CSV preparation. To run without saving images, invoke the executable with `--smoke` and omit the output folder.
+The test renders all 36 rig, motion and prop combinations in `build/native/native-views` and the four editor panels in its `editor` subdirectory. It runs the full matrix with assisted motion, generated muscle drive, an excited route with local channel scaling and an anatomical profile with a changed knee capacity. It checks timing, grip removal, route limits, refitting, rejected edits, per-rig state, rapid resubmission, stale results and CSV preparation. Five-cycle trials cover all six rigs with and without props, including scrubbing and playback across seams. The `editor/cycles.png` view shows a five-cycle muscle trace. To run without saving images, invoke the executable with `--smoke` and omit the output folder.

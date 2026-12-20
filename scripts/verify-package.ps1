@@ -50,6 +50,14 @@ if (@(Get-ChildItem -LiteralPath "$folder/PhysicsExamples" -File -Filter '*.glb'
     throw 'Missing physical examples'
 }
 foreach ($rig in 'human', 'dinosaur', 'crocodile', 'cheetah', 'giraffe', 'elephant') {
+    foreach ($suffix in '', '-prop') {
+        $walk = Join-Path $folder "Walks/$rig$suffix"
+        $take = Get-Content -LiteralPath "$walk.af.json" -Raw | ConvertFrom-Json
+        if ($take.physics.cycles -ne 5 -or $take.acting -ne [bool]$suffix -or
+            -not (Test-Path -LiteralPath "$walk.glb" -PathType Leaf)) {
+            throw "Missing continuous walk $walk"
+        }
+    }
     $profile = Join-Path $folder "Anatomy/$rig.af.json"
     $saved = Get-Content -LiteralPath $profile -Raw | ConvertFrom-Json
     $preset = & "$folder/Tools/actionfigure-physics.exe" $rig --presets --anatomy | Out-String | ConvertFrom-Json

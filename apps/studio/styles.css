@@ -397,6 +397,7 @@ input[type='range']::-moz-range-track {
   opacity: 0.48;
 }
 #movement,
+#walkCycles,
 #driveMode,
 #pose select {
   width: 100%;
@@ -603,6 +604,10 @@ footer {
 #ticks span {
   position: absolute;
   transform: translateX(-50%);
+}
+#ticks span.boundary {
+  color: var(--violet);
+  font-weight: 600;
 }
 .strip {
   position: absolute;
@@ -885,7 +890,8 @@ dialog dl {
 #physics #trialStatus[data-state='ready'] {
   color: var(--mint);
 }
-#driveMode {
+#driveMode,
+#walkCycles {
   margin-top: 8px;
 }
 #driveReadout,

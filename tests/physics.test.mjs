@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { validateBytes } from 'gltf-validator';
 import { AnimationMixer, LoopOnce, Vector3 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { Core, fresh, restoreVectors, rigs, steps } from '../apps/studio/core.js';
+import { Core, defaults, fresh, restoreVectors, rigs, steps } from '../apps/studio/core.js';
 import { bake } from '../apps/studio/glb.js';
 import { jointTrace } from '../apps/studio/drive.js';
 
@@ -32,14 +32,14 @@ function near(actual, expected, label, tolerance = 1e-8) {
   assert.ok(Math.abs(actual - expected) <= tolerance, `${label}: got ${actual}, expected ${expected}`);
 }
 
-function position(joint, frame, index, travel) {
+function position(joint, frame, index, travel, intervals) {
   const world = joint.p.clone();
-  if (travel) world.x += (frame.travel * index) / steps;
+  if (travel) world.x += (frame.travel * index) / intervals;
   return world;
 }
 
-function checkPhysicalFrames({ frames, take, movement, muscleOnly }) {
-  assert.equal(frames.length, steps + 1);
+function checkPhysicalFrames({ frames, take, movement, muscleOnly, cycles }) {
+  assert.equal(frames.length, steps * cycles + 1);
   const start = frames[0];
   assert.ok(start.duration > 0 && Number.isFinite(start.duration));
   assert.ok(start.stats.mass > start.stats.propMass);
@@ -132,7 +132,7 @@ async function checkBake(core, trial) {
   assert.equal(nodes.size, frames[0].joints.length + Number(take.acting));
   assert.equal(clip.tracks.length, 2 * nodes.size);
   const times = clip.tracks[0].times;
-  assert.equal(times.length, steps + 1);
+  assert.equal(times.length, frames.length);
   const mixer = new AnimationMixer(scene);
   const action = mixer.clipAction(clip).setLoop(LoopOnce, 1);
   action.clampWhenFinished = true;
@@ -140,13 +140,13 @@ async function checkBake(core, trial) {
   const check = (actual, expected, label) => near(actual.distanceTo(expected), 0, label, 3e-6);
   try {
     for (const [index, frame] of frames.entries()) {
-      near(times[index], (frame.duration * index) / steps, 'sample time', 1e-6);
+      near(times[index], (frame.duration * index) / (frames.length - 1), 'sample time', 1e-6);
       mixer.setTime(times[index]);
       scene.updateMatrixWorld(true);
       for (const j of frame.joints) {
         const node = nodes.get(j.name);
         const p = new Vector3().setFromMatrixPosition(node.matrixWorld);
-        check(p, position(j, frame, index, take.travel), j.name);
+        check(p, position(j, frame, index, take.travel, frames.length - 1), j.name);
       }
       if (frame.prop) {
         const { joint, axis, length } = frame.prop;
@@ -154,7 +154,11 @@ async function checkBake(core, trial) {
         const prop = nodes.get('Prop ' + rigs[take.species][1]);
         assert.equal(prop.parent, nodes.get(grip.name));
         const tip = new Vector3(0, prop.userData.length, 0).applyMatrix4(prop.matrixWorld);
-        check(tip, position(grip, frame, index, take.travel).addScaledVector(axis, length), 'prop tip');
+        check(
+          tip,
+          position(grip, frame, index, take.travel, frames.length - 1).addScaledVector(axis, length),
+          'prop tip',
+        );
       }
     }
   } finally {
@@ -245,7 +249,7 @@ function checkNative({ frames, take, movement }, args) {
       assert.equal(+sample, index);
       const joint = frame.joints[i];
       const prop = frame.prop;
-      const expected = position(joint ?? frame.joints[prop.joint], frame, index, true);
+      const expected = position(joint ?? frame.joints[prop.joint], frame, index, true, frames.length - 1);
       if (!joint) expected.addScaledVector(prop.axis, prop.length / 2);
       assert.equal(label, joint?.name ?? 'Prop centre');
       assert.equal(+parent, joint?.parent ?? prop.joint);
@@ -258,7 +262,7 @@ function checkNative({ frames, take, movement }, args) {
       near(actual.distanceTo(expected), 0, `${label} at frame ${index}`, metres);
       if (i !== 0) continue;
       const s = frame.stats;
-      near(+seconds, (index * frame.duration) / steps, 'time');
+      near(+seconds, (index * frame.duration) / (frames.length - 1), 'time');
       near(+mass, s.mass, 'total mass');
       near(+propMass, s.propMass, 'load');
       near(+cx, s.x, 'COM forward', metres);
@@ -290,6 +294,103 @@ test(
     }
   },
 );
+
+const continuous = { ...defaults, assisted: false, muscleOnly: true, cycles: 5 };
+for (const { take, movement, args, label } of matrix) {
+  if (movement) continue;
+  test(label + ' five continuous muscle cycles retain every sample in GLB and drive CSV', async () => {
+    const core = new Core(wasm);
+    const input = { ...take, physics: continuous };
+    const trial = core.simulate(input);
+    assert.equal(trial.cycles, 5);
+    assert.equal(trial.firstLimit, undefined);
+    checkPhysicalFrames(trial);
+    const single = core.simulate(take, { ...continuous, cycles: 1 });
+    const first = trial.frames[0],
+      last = trial.frames.at(-1);
+    assert.equal(last.duration, single.frames[0].duration * trial.cycles);
+    assert.equal(last.travel, single.frames[0].travel * trial.cycles);
+    assert.equal(last.stats.ticks, single.frames[0].stats.ticks * trial.cycles);
+    near(last.stats.x - first.stats.x, last.travel, 'world displacement', 0.02);
+    near(last.joints[0].p.x, first.joints[0].p.x, 'treadmill displacement', 0.02);
+    assert.deepEqual(trial.frames[steps].drive, single.frames[steps].drive);
+    assert.notDeepEqual(trial.frames[steps + 1].drive, single.frames[1].drive);
+    const point = first.joints.length - Number(!take.acting);
+    const trace = jointTrace(trial, point).trim().split('\n');
+    assert.equal(trace.length, 601);
+    for (let i = 1; i < trace.length; i++) {
+      const row = trace[i].split(',').map(Number);
+      assert.equal(row[4], i);
+      assert.equal(row[5], (last.stats.ticks * i) / 600);
+      near(row[6], (last.duration * i) / 600, 'drive sample time');
+      assert.deepEqual(row.slice(7), [...trial.frames[i].drive.slice(-12)]);
+    }
+    await checkBake(core, trial);
+    if (cli) checkNative(trial, [...args, '--muscles', '--cycles', '5']);
+  });
+}
+
+test('Keyed and retimed walks carry authored activation across seams', async () => {
+  const core = new Core(wasm);
+  const muscles = core.anatomy(0).muscles;
+  Object.assign(muscles[0], { onset: 0.55, release: 1, activationTime: 0.15 });
+  const data = {
+    ...fresh(),
+    speed: 0.75,
+    acting: true,
+    muscles,
+    keys: [{ joint: 20, step: 40, degrees: [0, 2, 0] }], // Sword hand
+    physics: { ...continuous, cycles: 3 },
+  };
+  const trial = core.simulate(data);
+  const restored = core.load(JSON.parse(JSON.stringify(trial.take)));
+  assert.equal(restored.physics.cycles, 3);
+  assert.deepEqual(restored.keys, data.keys);
+  const frames = trial.frames;
+  assert.equal(frames.length, 361);
+  const unkeyed = core.simulate({ ...data, keys: [] });
+  for (const sample of [40, 160, 280]) {
+    assert.ok(frames[sample].prop.axis.distanceTo(unkeyed.frames[sample].prop.axis) > 0.01);
+  }
+  let activation = 0;
+  const dt = frames[0].duration / 360;
+  for (let i = 1; i < frames.length; i++) {
+    const command = (i - 1) % steps >= 66 ? muscles[0].excitation : 0;
+    activation = command + (activation - command) * Math.exp(-dt / muscles[0].activationTime);
+    near(frames[i].muscles[0].activation, activation, 'continuous activation', 1e-11);
+  }
+  const worker = restoreVectors(structuredClone(trial));
+  assert.deepEqual(worker.frames.at(-1), frames.at(-1));
+  await checkBake(core, worker);
+  assert.throws(() => bake(core, data, { ...trial, cycles: 2 }));
+  assert.throws(() => bake(core, data, { ...trial, frames: frames.slice(0, 121) }));
+  assert.throws(() => bake(core, { ...data, physics: continuous }, trial));
+});
+
+test('Cycle count is bounded, walk-only and omitted for legacy trials', () => {
+  const core = new Core(wasm);
+  const loaded = core.load({ ...fresh(), physics: { ...continuous, cycles: 1 } });
+  assert.equal('cycles' in loaded.physics, false);
+  const before = core.sample(0.25);
+  for (const patch of [
+    { cycles: 0 },
+    { cycles: -1 },
+    { cycles: 1.5 },
+    { cycles: 6 },
+    { cycles: Infinity },
+    { cycles: '2' },
+    { cycles: null },
+    { movement: 1 },
+    { movement: 2 },
+    { muscleOnly: false },
+    { muscleOnly: false, assisted: true },
+  ]) {
+    const physics = { ...continuous, ...patch };
+    assert.throws(() => core.load({ ...fresh(1), physics }));
+    assert.throws(() => core.simulate(fresh(1), physics));
+    assert.deepEqual(core.sample(0.25), before);
+  }
+});
 
 test('reducing installed tension limits recruitment and survives a project round trip', () => {
   const core = new Core(wasm);

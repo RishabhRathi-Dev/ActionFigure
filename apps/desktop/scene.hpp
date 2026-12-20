@@ -33,7 +33,7 @@ struct Extent {
         for (int i = 0; i <= af::steps; ++i) include(session.reference(i), 0);
         if (const auto* clip = session.clip()) {
             for (std::size_t i = 0; i < clip->frames.size(); ++i)
-                include(clip->frames[i].pose, clip->travel * static_cast<double>(i) / af::steps);
+                include(clip->frames[i].pose, clip->travel * static_cast<double>(i) / session.lastFrame());
         }
     }
 };

@@ -7,7 +7,7 @@ import struct
 
 
 MAX_BYTES = 8 * 1024 * 1024
-MAX_KEYS = 600
+MAX_KEYS = 601
 MAX_NODES = 81
 
 

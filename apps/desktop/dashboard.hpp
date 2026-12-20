@@ -13,6 +13,7 @@ enum class Action {
     none,
     rig,
     movement,
+    cycles,
     prop,
     assisted,
     dynamic,
@@ -219,6 +220,11 @@ class Dashboard {
         button(g, Action::page, {356, 13, 128, 34},
                session.edits.changed ? L"Muscle editor •" : L"Muscle editor", page != Page::trial,
                static_cast<int>(page == Page::trial ? Page::routes : Page::trial));
+        const bool canRepeat = session.trial.canRepeat();
+        g.label(L"Cycles", {495, 0, 46, top}, 13, canRepeat ? ink : muted);
+        for (int i = 1; i <= af::max_walk_cycles; ++i)
+            button(g, Action::cycles, {541 + 26.f * (i - 1), 15, 23, 30}, std::to_wstring(i),
+                   canRepeat && i == session.trial.cycles(), i, canRepeat);
         const auto* clip = session.clip();
         const auto status = session.rejected() ? L"Edit rejected"
                             : session.busy()   ? L"Computing trial"
@@ -506,7 +512,7 @@ class Dashboard {
         const Projection projection(bounds_, orbit, stage);
         const auto& ref = session.reference(session.frame);
         const auto* f = session.sample();
-        const double dx = (f && !session.authored ? session.clip()->travel : ref.travel) * session.phase();
+        const double dx = session.travel() * session.phase();
         projection.grid(g, dx);
         if (!f || session.authored) {
             drawSkeleton(g, projection, ref, 0, session.trial.controls.species);
@@ -558,6 +564,8 @@ class Dashboard {
 
     void timeline(Paint& g) {
         const float y = height_ - footer;
+        const int end = session.lastFrame();
+        const int cycles = session.trial.cycles();
         g.block({0, y, width_, footer}, panel);
         g.line({0, y}, {width_, y}, rule);
         g.line({left, y}, {left, height_}, rule);
@@ -566,16 +574,17 @@ class Dashboard {
         button(g, Action::play, {86, y + 27, 43, 42}, session.playing ? L"Ⅱ" : L"▶", true);
         button(g, Action::next, {135, y + 31, 29, 34}, L"›");
         button(g, Action::loop, {170, y + 31, 32, 34}, L"↻", loop);
-        g.centered(std::format(L"{:03} / {}", session.frame, af::steps), {0, y + 75, left, 27}, 17, ink,
-                   true);
+        g.centered(std::format(L"{:03} / {}", session.frame, end), {0, y + 75, left, 27}, 17, ink, true);
         g.centered(
             std::format(L"{:.2f} s  /  {:.2f} s", session.phase() * session.duration(), session.duration()),
             {0, y + 103, left, 24}, 12, muted);
 
         const float x = left + 150, w = width_ - x - 33;
-        const auto tx = [x, w](int i) { return x + w * i / af::steps; };
+        const auto tx = [x, w, end](int i) { return x + w * i / end; };
         hits_.push_back({Action::scrub, {x, y + 10, w, footer - 20}});
-        g.label(L"Trial sample", {left + 17, y + 10, 122, 24}, 12, soft);
+        const auto cycle = std::min(cycles, 1 + session.frame / af::steps);
+        g.label(cycles > 1 ? std::format(L"Cycle {} / {}", cycle, cycles) : L"Trial sample",
+                {left + 17, y + 10, 122, 24}, 12, soft);
         const auto* currentSample = session.sample();
         const auto reading = [](double value) {
             return value >= 10000 ? std::format(L"{:.1f} kN", value / 1000) : std::format(L"{:.0f} N", value);
@@ -594,24 +603,32 @@ class Dashboard {
         g.label(route ? L"Tension" : L"Assist", {left + 17, y + 73, 52, 24}, 12, lilac);
         g.right(guideForce, {left + 62, y + 73, 76, 24}, 12, lilac);
         g.label(L"Loaded pads", {left + 17, y + 105, 122, 24}, 12, soft);
-        for (int i = 0; i <= af::steps; i += 10) {
-            g.centered(std::to_wstring(i), {tx(i) - 20, y + 10, 40, 24}, 12, muted);
+        // Show every seam while keeping at most fifteen intervals on the ruler.
+        const int spacing = af::steps / ((12 + cycles - 1) / cycles);
+        for (int i = 0; i <= end; i += spacing) {
+            const bool seam = cycles > 1 && i % af::steps == 0;
+            g.centered(std::to_wstring(i), {tx(i) - 20, y + 10, 40, 24}, 12, seam ? lilac : muted, seam);
             g.line({tx(i), y + 35}, {tx(i), y + 128}, rule);
         }
         for (int i = 0; i < 3; ++i) g.card({x, y + 39 + 32.f * i, w, 27}, 0xb3272835, 3);
         if (route) {
             const auto& m = session.edits.route();
-            g.block({x + w * float(m.onset), y + 39, w * float(m.release - m.onset), 27}, 0x2263e1cb);
+            const float stride = w / cycles;
+            for (int i = 0; i < cycles; ++i)
+                g.block({x + stride * (i + float(m.onset)), y + 39, stride * float(m.release - m.onset), 27},
+                        0x2263e1cb);
         }
         if (const auto* clip = session.clip()) {
             const auto& f = clip->frames;
             const auto graph = [&](float bottom, auto get, RGB32 color) {
-                double maxLoad = 1;
+                // Scale to the whole run so a 1% activation pulse remains visible.
+                double maxLoad = 0;
                 for (const auto& frame : f) maxLoad = std::max(maxLoad, get(frame));
+                if (maxLoad == 0) maxLoad = 1;
                 const auto at = [&](int i) {
                     return Point{tx(i), bottom - 22.f * float(get(f.at(i)) / maxLoad)};
                 };
-                for (int i = 1; i <= af::steps; ++i) g.line(at(i - 1), at(i), color, 1.5f);
+                for (int i = 1; i <= end; ++i) g.line(at(i - 1), at(i), color, 1.5f);
             };
             graph(
                 y + 64,
@@ -625,20 +642,25 @@ class Dashboard {
                     return route ? frame.muscles.at(index).tension : frame.assistForce;
                 },
                 lilac);
-            for (int i = 0; i < af::steps; ++i) {
+            for (int i = 0; i < end; ++i) {
                 int k = 0;
                 const auto& pose = f.at(i).pose;
                 for (std::size_t j = 0; j < pose.count; ++j) {
                     const auto& pad = pose.joints[j];
                     if (!pad.foot) continue;
                     const float h = session.trial.index() < 2 ? 12.f : 6.f;
-                    if (pad.planted)
-                        g.block({tx(i), y + 105 + h * k, w / af::steps + .3f, h - 1}, tint(pad.name));
+                    if (pad.planted) {
+                        const float start = std::round(tx(i));
+                        g.block({start, y + 105 + h * k, std::round(tx(i + 1)) - start, h - 1},
+                                tint(pad.name));
+                    }
                     ++k;
                 }
             }
-            if (session.trial.kick != 0) g.line({tx(30), y + 34}, {tx(30), y + 130}, gold, 1.4f);
         }
+        for (int i = af::steps; i < end; i += af::steps)
+            g.line({tx(i), y + 34}, {tx(i), y + 130}, 0x90b79cff, 1.2f);
+        if (session.trial.kick != 0) g.line({tx(end / 4), y + 34}, {tx(end / 4), y + 130}, gold, 1.4f);
         const float current = tx(session.frame);
         g.line({current, y + 37}, {current, y + 131}, ink, 1.8f);
         g.polygon({{current - 6, y + 31}, {current + 6, y + 31}, {current, y + 40}}, ink);

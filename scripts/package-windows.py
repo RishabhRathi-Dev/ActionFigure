@@ -32,6 +32,10 @@ def contents(godot):
     for name in ("human-ankle.aftake.json", "human-ankle.csv"):
         yield OUT / "Takes" / name, "Takes/" + name
     for rig in RIGS:
+        for suffix in ("", "-prop"):
+            for extension in (".af.json", ".glb"):
+                walk = f"Walks/{rig}{suffix}{extension}"
+                yield OUT / walk, walk
         yield OUT / "Anatomy" / f"{rig}.af.json", f"Anatomy/{rig}.af.json"
         yield OUT / "Profiles" / f"{rig}.af.json", f"Profiles/{rig}.af.json"
         yield OUT / "Takes" / f"{rig}.aftake.json", f"Takes/{rig}.aftake.json"
@@ -61,7 +65,8 @@ def main():
             bundle.writestr("START HERE.txt", (
                 "Extract the entire archive. Open Godot/LiveBody.exe for Muscle Studio.\n"
                 "Use 1 to 6 for the rigs, P for the prop, and Space for playback.\n"
-                "Select up to five continuous walk cycles below the prop control.\n"
+                "Choose Muscles only to try up to five continuous walk cycles in any editor.\n"
+                "Walks contains 12 five-stride GLBs and editable projects. Open a project in Studio or Blender.\n"
                 "In Drive monitor, choose a joint. Export CSV saves the trace of all six channels.\n"
                 "Try Jump or Turning leap in Muscles only. Adjust Tension scale and scrub the timeline.\n"
                 "For a release, choose a prop and click Drop at apex during a jump.\n"

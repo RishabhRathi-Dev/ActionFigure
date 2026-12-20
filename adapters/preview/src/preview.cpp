@@ -33,6 +33,7 @@ void capture(const BodySession& session, const Pose& target, PhysicsClip& clip) 
     f.pose = target;
     auto& p = f.pose;
     p.duration = clip.duration;
+    p.travel = clip.travel;
     for (std::size_t i = 0; i < p.count; ++i) {
         p.joints[i].position = positions[i];
         p.joints[i].planted = p.joints[i].foot && report.contact[i].z > 1e-10;
@@ -44,9 +45,11 @@ void capture(const BodySession& session, const Pose& target, PhysicsClip& clip) 
 } // namespace
 
 bool simulate(const Controls& controls, const PhysicsSettings& settings, PhysicsClip& out,
-              std::span<const Key> keys, double speed, const MuscleRig* muscles) {
+              std::span<const Key> keys, double speed, const MuscleRig* muscles, int walkCycles) {
     if (!valid(controls) || !valid(settings) || !(speed >= .25 && speed <= 2)) return false;
     const bool walking = settings.movement == Movement::walk;
+    if (walkCycles < 1 || walkCycles > max_walk_cycles ||
+        (walkCycles > 1 && (!walking || !settings.muscleOnly))) return false;
     Take take;
     if (walking ? !take.replace(controls, keys) : (!keys.empty() || speed != 1)) return false;
     const auto sample = [&](double phase, Pose& p) {
@@ -63,38 +66,41 @@ bool simulate(const Controls& controls, const PhysicsSettings& settings, Physics
     Pose first, target;
     if (!sample(0, first)) return false;
     PhysicsClip clip;
-    clip.duration = first.duration;
-    clip.travel = first.travel;
-    if (!(clip.duration > 0 && clip.duration <= 30)) return false;
+    clip.cycles = walkCycles;
+    clip.duration = first.duration * walkCycles;
+    clip.travel = first.travel * walkCycles;
+    if (!(first.duration > 0 && first.duration <= 30 && clip.duration <= 120)) return false;
     auto planned = settings;
     if (!walking && !launchPlan(controls, first, planned)) return false;
-    clip.frames.reserve(steps + 1);
+    const auto frameCount = static_cast<std::size_t>(steps * walkCycles + 1);
+    clip.frames.reserve(frameCount);
 
     // Each attempt starts from the same authored pose. Resample its forward
     // difference at the new rate and keep a fixed dt through the entire clip.
-    // Integer strides preserve all 121 export times, including the kick.
+    // Preserve 120 uniform intervals per stride and kick once at 25% of the run.
     static_assert(steps % 4 == 0);
-    int stride = static_cast<int>(std::ceil(clip.duration * 240 / steps));
+    int stride = static_cast<int>(std::ceil(first.duration * 240 / steps));
     constexpr int maxRetries = 4;
     for (int attempt = 0; attempt <= maxRetries; ++attempt) {
-        clip.ticks = stride * steps;
-        const double dt = clip.duration / clip.ticks;
+        const int perCycle = stride * steps;
+        clip.ticks = perCycle * walkCycles;
+        const double dt = first.duration / perCycle;
         BodySession session;
         if (dt < 1.0 / 2000) return false;
         std::vector<Pose> cycle;
         if (!settings.assisted && settings.strength > 0 && settings.gravity > 0) {
             BodyModel model;
             if (!compileBody(controls.species, first, settings.loadScale, model)) return false;
-            cycle.resize(static_cast<std::size_t>(clip.ticks) + 1);
-            for (int t = 0; t <= clip.ticks; ++t)
-                if (!sample(static_cast<double>(t) / clip.ticks, cycle[t])) return false;
+            cycle.resize(static_cast<std::size_t>(perCycle) + 1);
+            for (int t = 0; t <= perCycle; ++t)
+                if (!sample(static_cast<double>(t) / perCycle, cycle[t])) return false;
             const auto plan = walking ? balanceWalk : balanceJump;
             if (!plan(model, dt, settings.gravity, cycle)) return false;
         }
         const auto& start = cycle.empty() ? first : cycle[0];
-        if (cycle.empty() && !sample(1.0 / clip.ticks, target)) return false;
+        if (cycle.empty() && !sample(1.0 / perCycle, target)) return false;
         if (!session.begin(controls.species, start, cycle.empty() ? target : cycle[1], planned, dt, muscles,
-                           cycle.empty() || !walking ? nullptr : &cycle[clip.ticks-1])) return false;
+                           cycle.empty() || !walking ? nullptr : &cycle[perCycle-1])) return false;
 
         clip.mass = session.model().totalMass;
         clip.propMass = session.model().propMass;
@@ -103,8 +109,17 @@ bool simulate(const Controls& controls, const PhysicsSettings& settings, Physics
         DriveLimit firstLimit{};
         int limitTick{}, limitPads{};
         for (int t = 1; t <= clip.ticks; ++t) {
-            if (!cycle.empty()) target = cycle[t];
-            else if (t > 1 && !sample(static_cast<double>(t) / clip.ticks, target)) return false;
+            // Do not restart the body or the activation filters at a seam.
+            // Targets retain one stride's duration for phase-based excitation.
+            // Only sampled poses carry the complete take's duration and travel.
+            const int lap = (t - 1) / perCycle;
+            const int local = t - lap * perCycle;
+            if (!cycle.empty()) target = cycle[local];
+            else if (t > 1 && !sample(static_cast<double>(local) / perCycle, target)) return false;
+            if (lap) {
+                for (std::size_t i = 0; i < target.count; ++i)
+                    target.joints[i].position.x += lap * first.travel;
+            }
             const Vec3 push = t == clip.ticks / 4 ? settings.push : Vec3{};
             if (!session.advance(t, target, push)) {
                 // Do not hide a malformed or discontinuous authored target
@@ -130,7 +145,7 @@ bool simulate(const Controls& controls, const PhysicsSettings& settings, Physics
                 frame.limitPads = limitPads;
             }
         }
-        if (clip.frames.size() == steps + 1) {
+        if (clip.frames.size() == frameCount) {
             out = std::move(clip);
             return true;
         }

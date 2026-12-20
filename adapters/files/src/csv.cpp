@@ -6,7 +6,9 @@
 
 namespace af {
 bool writePhysicsCsv(std::ostream& output, const PhysicsClip& clip) {
-    if (!output || clip.frames.size() != steps + 1 || !(clip.duration > 0 && clip.duration <= 30) ||
+    if (!output || clip.cycles < 1 || clip.cycles > max_walk_cycles ||
+        clip.frames.size() != static_cast<std::size_t>(steps * clip.cycles + 1) ||
+        !(clip.duration > 0 && clip.duration <= 120 && clip.duration <= 30 * clip.cycles) ||
         !std::isfinite(clip.duration) || !(clip.mass > 0) || !std::isfinite(clip.mass) ||
         !(clip.propMass >= 0 && clip.propMass < clip.mass)) return false;
 
@@ -34,7 +36,7 @@ bool writePhysicsCsv(std::ostream& output, const PhysicsClip& clip) {
         const auto row = [&](std::string_view name, int parent, Vec3 p, bool loaded) {
             if (!finite(p) || name.empty() || name.find_first_of(",\r\n\"") != name.npos ||
                 name.find_first_of("=+-@\t ") == 0) return false;
-            data << t << ',' << static_cast<double>(t) * clip.duration / steps << ',' << name << ',' << parent << ','
+            data << t << ',' << static_cast<double>(t) * clip.duration / (steps * clip.cycles) << ',' << name << ',' << parent << ','
                  << p.x << ',' << p.y << ',' << p.z << ',' << loaded << ',' << clip.mass << ','
                  << clip.propMass << ',' << f.com.x << ',' << f.com.y << ',' << f.com.z << ','
                  << f.groundForce.x << ',' << f.groundForce.y << ',' << f.groundForce.z << ','

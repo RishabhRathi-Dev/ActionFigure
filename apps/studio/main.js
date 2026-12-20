@@ -79,10 +79,12 @@ function start() {
     walked = 0;
   const ranges = {},
     rotation = [];
-  const currentStep = () => (trial ? Math.round(phase * steps) : stepAt(phase));
-  const finalStep = () => (trial ? steps : steps - 1);
+  const intervals = () => (trial ? trial.frames.length - 1 : steps);
+  const currentStep = () => (trial ? Math.round(phase * intervals()) : stepAt(phase));
+  const finalStep = () => (trial ? intervals() : steps - 1);
+  const authoredStep = () => currentStep() % steps;
   const changed = (s) => s.saved !== JSON.stringify(s.take);
-  const keyHere = (k) => k.joint === selected && k.step === currentStep();
+  const keyHere = (k) => k.joint === selected && k.step === authoredStep();
 
   document.querySelectorAll('[data-i]').forEach((b) => {
     b.insertAdjacentHTML('afterbegin', icon(b.dataset.i));
@@ -100,7 +102,7 @@ function start() {
     bytes,
     core,
     take: () => state.take,
-    step: currentStep,
+    step: authoredStep,
     commit,
     seek,
     notify,
@@ -122,13 +124,15 @@ function start() {
     change: (options, grouped, run) => commit({ ...state.take, physics: options }, grouped, run),
     publish(result, redraw = true) {
       const prior = trial;
+      // Pose keys and protected ranges always belong to one authored cycle.
+      if (prior?.cycles > 1 && !result) phase = authoredStep() / steps;
       trial = result;
       el('scrub').setAttribute('aria-valuemax', finalStep());
       el('export').disabled = physics && !trial;
       if (redraw && (trial || prior)) {
         playback(false);
         if (trial) {
-          phase = trial.movement ? 0.5 : 0.05;
+          phase = trial.movement ? 0.5 : 0.05 / trial.cycles;
           el('notice').hidden = true;
           walked = 0;
         }
@@ -151,7 +155,7 @@ function start() {
 
   function updateKeys() {
     const exists = state.take.keys.some(keyHere);
-    const locked = review.protectedAt(currentStep());
+    const locked = review.protectedAt(authoredStep());
     el('addKey').disabled = exists || locked;
     if (!posing) return;
     const angles = core.angles(selected, phase);
@@ -165,20 +169,21 @@ function start() {
 
   function show() {
     const t = state.take;
-    const i = Math.round(phase * steps);
+    const i = currentStep();
+    const position = trial ? i / intervals() : phase;
     const pose = trial ? frames[i] : core.sample(phase);
     if (trial) panel.show(pose, trial.movement, i);
     const route = physics ? muscles.show(pose) : null;
     view.compare(review.show(pose, phase, selected));
-    view.pose(pose, trial ? i / steps : phase, t.travel, posing ? selected : -1, walked, route);
-    showTime(trial ? i / steps : phase, seconds, currentStep());
+    view.pose(pose, position, t.travel, posing ? selected : -1, walked, route);
+    showTime(position, seconds, i);
     updateKeys();
   }
 
   function seek(step) {
     playback(false);
     const count = finalStep() + 1;
-    phase = (((step % count) + count) % count) / steps;
+    phase = (((step % count) + count) % count) / intervals();
     show();
   }
   function refreshReview() {
@@ -444,7 +449,7 @@ function start() {
       seek(currentStep());
       return;
     }
-    phase = trial ? (currentStep() === steps ? 0 : phase) : startPhase(phase, looping);
+    phase = trial ? (currentStep() === finalStep() ? 0 : phase) : startPhase(phase, looping);
     playback(true);
   };
   el('loop').onclick = () => {
@@ -524,7 +529,11 @@ function start() {
       const bytes = bake(core, state.take, trial);
       const label = trial ? '-' + ['walk', 'jump', 'leap'][trial.movement] + '-physics' : '';
       download(filename() + label + '.glb', new Blob([bytes], { type: 'model/gltf-binary' }));
-      notify(trial ? 'Exported 121 simulated samples.' : 'Baked one skeleton loop with 121 samples.');
+      notify(
+        trial
+          ? 'Exported ' + trial.frames.length + ' simulated samples.'
+          : 'Baked one skeleton loop with 121 samples.',
+      );
     } catch (error) {
       notify(error.message);
     }

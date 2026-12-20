@@ -158,6 +158,7 @@
         <option value="motors">Motors</option>
         <option value="muscles">Muscles only</option>
       </select>
+      <select id="walkCycles" aria-label="Continuous walk cycles" title="Carry body motion and activation across cycles in one simulation" hidden></select>
       <label class="switch"><span id="trialProp"></span><input type="checkbox" id="loaded"><span></span></label>
       <label class="switch">Root motion<input type="checkbox" id="trialTravel"><span></span></label>
       <div id="dynamics"></div>
@@ -227,7 +228,7 @@
               <label>Name<input id="muscleName" type="text" maxlength="64" required></label>
               <label>Start (%)<input type="number" id="muscleOnset" min="0" max="100" step="any" required></label>
               <label>Release (%)<input type="number" id="muscleRelease" min="0" max="100" step="any" required></label>
-              <p>Excitation runs between these points in the clip. Activation rises and fades with the response time.</p>
+              <p>Excitation runs between these points in each cycle. Activation rises and fades with the response time.</p>
             <label>Capacity (N)<input type="number" id="muscleCapacity" min="0" max="100000" step="any" required></label>
             <label>Response (ms)<input type="number" id="muscleResponse" min="1" max="2000" step="any" required></label>
             <label>Slack (mm)<input type="number" id="muscleRest" min="0.01" max="100000" step="any" required></label>
@@ -257,7 +258,7 @@
           <tbody id="driveRows"></tbody>
         </table>
         <p>End activation and mean pull for one solver tick. Axes rotate with the hips and chest.</p>
-        <button id="driveCSV" class="secondary" title="Export 120 sampled solver ticks for this joint">Export joint CSV</button>
+        <button id="driveCSV" class="secondary" title="Export all sampled solver ticks for this joint">Export joint CSV</button>
         <h3>First limit</h3>
         <p id="driveLimit"></p>
         <button id="seekLimit" class="secondary" title="Select the affected joint at the first timeline sample at or after the limit">Inspect sample</button>
@@ -298,13 +299,13 @@
       <button id="next" data-i="next" title="Next step (→)"></button>
       <button id="loop" aria-pressed="true" data-i="loop" title="Loop playback"></button>
     </div>
-    <div id="counter"><strong id="step"></strong> / 120</div>
+    <div id="counter"><strong id="step"></strong> / <span id="intervalCount">120</span></div>
     <small id="time"></small>
   </div>
   <div id="timeline">
-    <div class="lane"><span>Cycle</span><div id="ticks"></div></div>
+    <div class="lane"><span id="timelineLabel">Cycle</span><div id="ticks"></div></div>
     <div id="tracks"></div>
-    <div id="scrub" tabindex="0" role="slider" aria-label="Cycle step" aria-valuemin="0" aria-valuemax="119">
+    <div id="scrub" tabindex="0" role="slider" aria-label="Timeline step" aria-valuemin="0" aria-valuemax="119">
       <svg id="changedSteps" hidden viewBox="0 0 120 1" preserveAspectRatio="none" aria-hidden="true"><path/></svg>
       <div id="lockedSteps" hidden></div><div id="cursor"></div>
     </div>
@@ -339,6 +340,7 @@
   <p>Open Muscles to place a pull between two segments and add a guide. The selected path is pink. Change excitation to see tension, activation and work during playback. Save keeps the editable routes. Export pulls shares just the routes with Godot, Blender and the desktop editor. Import pulls replaces the routes for this rig and keeps your motion.</p>
   <p>Load anatomy replaces the custom pulls with regional examples for your rig. Estimate capacity from muscle mass, fibre length, pennation and stress. Apply force updates the selected pull. Undo restores the previous settings.</p>
   <p>In Physics, choose Muscles only to inspect the six generated channels at each joint or grip. Adjust local capacity and global response, then choose Apply. Inspect the first limit or export the selected joint’s sampled trace.</p>
+  <p>For Walk with Muscles only, choose up to five continuous cycles. Each cycle repeats the authored keys and excitation timing while carrying velocity and activation forward. The kick occurs once, a quarter of the way through the full trial. Export GLB includes every cycle.</p>
   <p>Review compares authored poses at the same cycle step. Capture A, edit B, then accept B or revert to A. The blue ghost includes A’s root motion and prop. Save keeps both versions. Export uses only the current take or trial.</p>
   <p>Protect a pose or one inclusive range of steps from 0 to 119. This locks walk settings and prevents edits that would change the protected curves. Physics can still simulate a different result.</p>
 </dialog>

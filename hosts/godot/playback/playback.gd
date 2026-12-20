@@ -20,6 +20,7 @@ const RIGS := {
 
 
 class Trial:
+    var intervals := INTERVALS
     var id: String
     var mode: String
     var assisted: bool
@@ -44,6 +45,7 @@ class Trial:
     var sum_squared := 0.0
 
     func _init(rig: String, movement: String, loaded: bool, drive: String) -> void:
+        intervals = INTERVALS * (5 if drive == "strides" else 1)
         mode = movement
         assisted = drive == "guided"
         var name := movement if assisted else (drive if movement == "walk" else drive + "-" + movement)
@@ -91,7 +93,7 @@ class Trial:
             return false
         var guided := false
         var landed := false
-        for frame in range(INTERVALS + 1):
+        for frame in range(intervals + 1):
             for i in range(point_count):
                 var row := file.get_csv_line()
                 if row.size() != header.size() or row[0] != str(frame):
@@ -109,12 +111,12 @@ class Trial:
                 if row[7] == "1":
                     if i not in feet or absf(row[6].to_float()) > 1e-6:
                         return false
-                    landed = landed or frame == INTERVALS
+                    landed = landed or frame == intervals
                 var normal := row[15].to_float()
                 var guide := row[16].to_float()
                 if normal < 0 or guide < 0 or (normal == 0 and guide != 0):
                     return false
-                if mode != "walk" and frame == INTERVALS and normal == 0:
+                if mode != "walk" and frame == intervals and normal == 0:
                     return false
                 if i == ROOT:
                     times.append(row[1].to_float())
@@ -135,8 +137,8 @@ class Trial:
         duration = times[-1]
         if duration < 0.1 or duration > 30.0:
             return false
-        for i in range(INTERVALS + 1):
-            if absf(times[i] - duration * i / INTERVALS) > 1e-7:
+        for i in range(intervals + 1):
+            if absf(times[i] - duration * i / intervals) > 1e-7:
                 return false
         return true
 
@@ -154,7 +156,7 @@ class Trial:
             if not is_finite(load_length) or load_length <= 0:
                 return false
         # Match the source sample grid. Default 30 Hz baking can smooth a landing.
-        motion = gltf.generate_scene(state, INTERVALS / duration, false, false)
+        motion = gltf.generate_scene(state, intervals / duration, false, false)
         if not motion:
             return false
         host.add_child(motion)
@@ -209,10 +211,10 @@ class Trial:
         var clearance := 0.0
         var airborne := 0
         var longest := 0
-        for frame in range(INTERVALS + 1):
+        for frame in range(intervals + 1):
             # Read composed scene transforms after the real animation mixer
             # has advanced. Do not interpolate the glTF channels independently.
-            player.advance(0.0 if frame == 0 else duration / INTERVALS)
+            player.advance(0.0 if frame == 0 else duration / intervals)
             if frame == 0:
                 start_x = nodes[ROOT].global_position.x
                 start_axis = hip_axis()
@@ -248,19 +250,21 @@ class Trial:
                     load_error = maxf(load_error, loss)
 
         var travel := nodes[ROOT].global_position.x - start_x
+        if intervals > INTERVALS and longest > 0:
+            return "lost support during a continuous walk"
         if mode == "jump":
             if absf(travel) > 0.05:
                 return "expected a standing jump"
         elif travel <= 0.1:
             return "missing forward travel"
-        var flight := maxi(0, longest - 1) * duration / INTERVALS
+        var flight := maxi(0, longest - 1) * duration / intervals
         if mode in ["jump", "leap"] and (clearance <= 0.03 or flight < 0.08):
             return "expected all feet airborne without ground force"
         var turn := rad_to_deg(start_axis.signed_angle_to(hip_axis(), Vector3.UP))
         if mode == "leap" and (not is_finite(turn) or absf(turn - 20.0) > 1.0):
             return "expected a 20 degree turning leap"
         var report := "AF_PLAYBACK_OK" if use_quaternions else "AF_PLAYBACK_RAW_OK"
-        report += " samples=%d points=%d clip=%s" % [INTERVALS + 1, point_count, id]
+        report += " samples=%d points=%d clip=%s" % [intervals + 1, point_count, id]
         report += " pelvis_travel_m=%.6f clearance_m=%.6f turn_deg=%.5f" % [travel, clearance, turn]
         report += " flight_s=%.6f" % flight
         report += " root_m=%.9f grip_m=%.9f prop_m=%.9f" % [root_error, grip_error, load_error]
@@ -288,12 +292,16 @@ func _ready() -> void:
     var peak := 0.0
     var squared := 0.0
     var calibrated := 0
+    var samples := 0
     var smallest_change := INF
     for rig in RIGS:
         for mode in ["walk", "jump", "leap"]:
             for loaded in [false, true]:
                 var plain := PackedVector3Array()
-                for drive in ["guided", "free", "muscle", "anatomy"]:
+                var drives := ["guided", "free", "muscle", "anatomy"]
+                if mode == "walk":
+                    drives.append("strides")
+                for drive in drives:
                     var trial := Trial.new(rig, mode, loaded, drive)
                     var error := trial.run(self)
                     if not error.is_empty():
@@ -315,11 +323,12 @@ func _ready() -> void:
                         calibrated += 1
                         smallest_change = minf(smallest_change, change)
                     clips += 1
+                    samples += trial.intervals + 1
                     points += trial.reference.size()
                     peak = maxf(peak, trial.peak)
                     squared += trial.sum_squared
     print("AF_PLAYBACK_ANATOMY_OK clips=%d min_peak_delta_m=%.9f" % [calibrated, smallest_change])
     var summary := "AF_PLAYBACK_MATRIX_OK clips=%d samples=%d point_samples=%d" % [
-        clips, clips * (INTERVALS + 1), points]
+        clips, samples, points]
     print(summary + " max_m=%.9f rms_m=%.9f" % [peak, sqrt(squared / points)])
     get_tree().quit()

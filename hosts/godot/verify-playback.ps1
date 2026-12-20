@@ -4,6 +4,7 @@ param(
     [string] $Physics = "$PSScriptRoot/../../build/native/Release/actionfigure-physics.exe",
     [string] $Build = "$PSScriptRoot/../../build/godot-playback",
     [string] $Examples = "$PSScriptRoot/../../out/PhysicsExamples",
+    [string] $Walks,
     [string] $Anatomy
 )
 
@@ -11,6 +12,8 @@ $ErrorActionPreference = 'Stop'
 $engine = (Resolve-Path -LiteralPath $Godot).Path
 $source = (Resolve-Path -LiteralPath $Examples).Path
 if (-not $Anatomy) { $Anatomy = Join-Path (Split-Path -Parent $source) 'Anatomy' }
+if (-not $Walks) { $Walks = Join-Path (Split-Path -Parent $source) 'Walks' }
+$continuous = (Resolve-Path -LiteralPath $Walks).Path
 $profiles = (Resolve-Path -LiteralPath $Anatomy).Path
 $solver = (Resolve-Path -LiteralPath $Physics).Path
 $project = (New-Item -ItemType Directory -Force -Path "$Build/project").FullName
@@ -25,7 +28,7 @@ function Invoke-PlaybackCheck {
     $output = & $Executable --headless --quit-after 8 --log-file $log @Options | Out-String -Stream
     $code = $LASTEXITCODE
     $output | Write-Host
-    $summary = @($output | Select-String '^AF_PLAYBACK_MATRIX_OK clips=144 samples=17424 point_samples=641784 ')
+    $summary = @($output | Select-String '^AF_PLAYBACK_MATRIX_OK clips=156 samples=24636 point_samples=907426 ')
     $calibrated = @($output | Select-String '^AF_PLAYBACK_ANATOMY_OK clips=36 ')
     $raw = @($output | Select-String '^AF_PLAYBACK_RAW_OK samples=121 points=25 clip=human-leap-prop ')
     if ($code -ne 0 -or $summary.Count -ne 1 -or $calibrated.Count -ne 1 -or $raw.Count -ne 1) {
@@ -33,9 +36,10 @@ function Invoke-PlaybackCheck {
     }
     $remaining = $cases.Clone()
     foreach ($line in $output) {
-        if ($line -cmatch '^AF_PLAYBACK_OK samples=121 points=(\d+) clip=([a-z-]+) ') {
-            $key = $Matches[2]
-            if (-not $remaining.ContainsKey($key) -or $remaining[$key] -ne [int] $Matches[1]) {
+        if ($line -cmatch '^AF_PLAYBACK_OK samples=(\d+) points=(\d+) clip=([a-z-]+) ') {
+            $key = $Matches[3]
+            $shape = "$($Matches[1])/$($Matches[2])"
+            if (-not $remaining.ContainsKey($key) -or $remaining[$key] -cne $shape) {
                 throw "$Label returned unexpected results for $key"
             }
             $remaining.Remove($key)
@@ -51,7 +55,10 @@ foreach ($scene in 'project.godot', 'playback.tscn', 'playback.gd', 'quaternion_
 }
 foreach ($rig in 'human', 'dinosaur', 'crocodile', 'cheetah', 'giraffe', 'elephant') {
     foreach ($movement in 'walk', 'jump', 'leap') {
-        foreach ($drive in 'guided', 'free', 'muscle', 'anatomy') {
+        $drives = @('guided', 'free', 'muscle', 'anatomy')
+        if ($movement -eq 'walk') { $drives += 'strides' }
+        foreach ($drive in $drives) {
+            $frames = if ($drive -eq 'strides') { 601 } else { 121 }
             $name = if ($drive -eq 'guided') { $movement } elseif ($movement -eq 'walk') { $drive } else { "$drive-$movement" }
             $command = @($rig, $movement)
             if ($drive -eq 'free') { $command += '--unassisted' }
@@ -60,15 +67,19 @@ foreach ($rig in 'human', 'dinosaur', 'crocodile', 'cheetah', 'giraffe', 'elepha
             foreach ($suffix in '', '-prop') {
                 $key = "$rig-$name$suffix"
                 $file = Join-Path $source "$key.glb"
+                if ($drive -eq 'strides') { $file = Join-Path $continuous "$rig$suffix.glb" }
                 if ($Clip -and $key -eq 'human-leap-prop') { $file = $Clip }
                 Copy-Item -LiteralPath $file -Destination "$project/$key.afclip" -Force
                 $options = $command
+                if ($drive -eq 'strides') {
+                    $options += @('--muscles', '--cycles', '5', '--profile', (Join-Path $continuous "$rig$suffix.af.json"))
+                }
                 if ($suffix) { $options += '--prop' }
                 [string[]] $samples = & $solver @options
-                if ($LASTEXITCODE -ne 0 -or $samples.Count -le 1 -or ($samples.Count - 1) % 121 -ne 0) {
+                if ($LASTEXITCODE -ne 0 -or $samples.Count -le 1 -or ($samples.Count - 1) % $frames -ne 0) {
                     throw "Incomplete physical reference for $key"
                 }
-                $cases[$key] = [int](($samples.Count - 1) / 121)
+                $cases[$key] = "$frames/$([int](($samples.Count - 1) / $frames))"
                 [IO.File]::WriteAllLines("$project/$key.afsample", $samples, [Text.UTF8Encoding]::new($false))
             }
         }

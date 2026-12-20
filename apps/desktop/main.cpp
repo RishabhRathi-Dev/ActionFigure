@@ -24,8 +24,10 @@ void exportClip(HWND window, const Session& session) {
     std::array<wchar_t, MAX_PATH> name{};
     const auto motion =
         std::array{L"walk", L"jump", L"leap"}.at(static_cast<std::size_t>(session.trial.physics.movement));
-    const auto suggestion = std::format(L"{}-{}-{}.csv", session.trial.preset().filename, motion,
-                                        session.trial.controls.acting ? L"act" : L"plain");
+    const int cycles = session.trial.cycles();
+    const auto suggestion = std::format(L"{}-{}-{}{}.csv", session.trial.preset().filename, motion,
+                                        session.trial.controls.acting ? L"act" : L"plain",
+                                        cycles > 1 ? std::format(L"-{}cycles", cycles) : L"");
     if (suggestion.size() < name.size()) std::copy(suggestion.begin(), suggestion.end(), name.begin());
     OPENFILENAMEW picker{};
     picker.lStructSize = sizeof picker;
@@ -73,7 +75,6 @@ class Window final {
     Point previous_{};
     float scale_{1};
     Clock::time_point last_{Clock::now()};
-    double cursor_{};
 
     void revise(bool fit = false) {
         if (auto request = ui_.session.revise(fit)) {
@@ -108,24 +109,8 @@ class Window final {
         const double elapsed = std::chrono::duration<double>(now - last_).count();
         last_ = now;
         if (!s.playing || IsIconic(hwnd)) return;
-        cursor_ += std::min(.1, elapsed) * af::steps / s.duration();
-        if (cursor_ >= af::steps) {
-            if (ui_.loop)
-                cursor_ = std::fmod(cursor_, double(af::steps));
-            else {
-                s.playing = false;
-                cursor_ = af::steps;
-            }
-        }
-        s.frame = static_cast<int>(cursor_);
+        s.advance(elapsed, ui_.loop);
         InvalidateRect(hwnd, nullptr, FALSE);
-    }
-
-    void seek(int frame) {
-        auto& s = ui_.session;
-        s.playing = false;
-        s.frame = std::clamp(frame, 0, af::steps);
-        cursor_ = s.frame;
     }
 
     void chooseJoint(HWND hwnd, Action id) {
@@ -292,6 +277,12 @@ class Window final {
             t.controls.acting = !t.controls.acting;
             revise();
             break;
+        case Action::cycles:
+            if (t.canRepeat() && t.walkCycles != index) {
+                t.walkCycles = index;
+                revise();
+            }
+            break;
         case Action::assisted:
         case Action::dynamic:
         case Action::muscles: {
@@ -324,7 +315,7 @@ class Window final {
             s.edits.condition = {};
             s.authored = false;
             ui_.resetView();
-            seek(6);
+            s.seek(6);
             revise();
             break;
         }
@@ -336,21 +327,17 @@ class Window final {
             ui_.loop = !ui_.loop;
             break;
         case Action::previous:
-            seek(s.frame - 1);
+            s.seek(s.frame - 1);
             break;
         case Action::next:
-            seek(s.frame + 1);
+            s.seek(s.frame + 1);
             break;
         case Action::rewind:
-            seek(0);
+            s.seek(0);
             break;
         case Action::play:
-            if (!s.playing) {
-                if (s.frame == af::steps) seek(0);
-                cursor_ = s.frame;
-                last_ = Clock::now();
-            }
-            s.playing = !s.playing;
+            if (!s.playing) last_ = Clock::now();
+            s.togglePlayback();
             break;
         default:
             edit(hwnd, id, index);
@@ -370,7 +357,7 @@ class Window final {
             } else {
                 const double u = std::clamp((p.X - drag_.area.X) / drag_.area.Width, 0.f, 1.f);
                 if (drag_.action == Action::scrub) {
-                    seek(static_cast<int>(std::round(af::steps * u)));
+                    ui_.session.scrub(u);
                 } else if (drag_.slider()) {
                     setValue(drag_, drag_.valueAt(u));
                 }
@@ -637,6 +624,96 @@ bool checkCalibration(Dashboard& ui, const auto& render) {
     return true;
 }
 
+bool checkWalkRuns(Dashboard& ui, const auto& render) {
+    auto& s = ui.session;
+    auto& t = s.trial;
+    t = {};
+    t.physics.assisted = false;
+    t.physics.muscleOnly = true;
+    t.walkCycles = af::max_walk_cycles;
+    const int last = af::steps * af::max_walk_cycles;
+    for (std::size_t i = 0; i < presets.size(); ++i) {
+        t.controls.species = static_cast<af::Species>(i);
+        if (!s.revise() || !s.edits.presetsFor(t.controls.species, true)) return false;
+        s.edits.condition = {};
+        auto& knee = s.edits.route();
+        knee.onset = .55;
+        knee.release = 1;
+        knee.activationTime = .15;
+        for (bool acting : {false, true}) {
+            t.controls.acting = acting;
+            const auto request = s.revise();
+            const double duration = s.duration(), travel = s.travel();
+            if (!request || s.clip() || s.lastFrame() != last || !s.accept(runTrial(*request)) || !s.clip() ||
+                s.duration() != duration || s.travel() != travel || (s.clip()->propMass > 0) != acting)
+                return false;
+            const auto& frames = s.clip()->frames;
+            s.seek(af::steps - 1);
+            const double dt = duration / last;
+            s.togglePlayback();
+            s.advance(2.5 * dt, false);
+            if (!s.playing || s.frame != af::steps + 1 || s.sample()->muscles[0].activation <= 0 ||
+                &s.reference(s.frame) != &s.reference(1))
+                return false;
+            s.seek(last - 1);
+            s.togglePlayback();
+            s.advance(2.5 * dt, false);
+            if (s.playing || s.frame != last || s.phase() != 1 || s.sample() != &frames.back() ||
+                &s.reference(s.frame) != &s.reference(af::steps))
+                return false;
+            s.togglePlayback();
+            if (s.frame != 0 || !s.playing) return false;
+            s.seek(last - 1);
+            s.togglePlayback();
+            s.advance(2.5 * dt, true);
+            if (!s.playing || s.frame != 1) return false;
+            s.scrub(.95);
+            if (s.playing || s.frame != last * 95 / 100 || s.sample() != &frames.at(s.frame)) return false;
+            if (i == 0) {
+                std::ostringstream csv;
+                if (!af::writePhysicsCsv(csv, *s.clip())) return false;
+                const auto rows = csv.view();
+                const auto count = frames.size() * (frames.front().pose.count + std::size_t(acting));
+                if (std::count(rows.begin(), rows.end(), '\n') != static_cast<std::ptrdiff_t>(count + 1) ||
+                    rows.find(std::format("\n{},", last)) == rows.npos)
+                    return false;
+                if (acting && (!render(Page::pull, L"cycles.png", Action::route) ||
+                               ui.hit({655, 30}).action != Action::cycles ||
+                               ui.hit({655, 30}).index != af::max_walk_cycles ||
+                               ui.hit({1245, 753}).action != Action::scrub))
+                    return false;
+            }
+        }
+    }
+
+    // Switching to a one-shot solver at a late frame preserves the local pose
+    // and clears the repeat count. Invalid counts leave the current trial intact.
+    const auto* prior = s.clip();
+    t.walkCycles = af::max_walk_cycles + 1;
+    if (s.revise() || !s.rejected() || s.clip() != prior || t.walkCycles != af::max_walk_cycles) return false;
+    const auto expected = s.frame % af::steps;
+    for (const auto mode :
+         {af::PhysicsSettings{}, af::PhysicsSettings{.assisted = false},
+          af::PhysicsSettings{.assisted = false, .movement = af::Movement::jump, .muscleOnly = true},
+          af::PhysicsSettings{.assisted = false, .movement = af::Movement::leap, .muscleOnly = true}}) {
+        t.physics = mode;
+        const auto request = s.revise();
+        if (!request || s.frame != expected || s.lastFrame() != af::steps || !s.accept(runTrial(*request)) ||
+            !s.clip() || s.clip()->cycles != 1)
+            return false;
+    }
+    t.physics.movement = af::Movement::walk;
+    if (!s.revise() || s.lastFrame() != af::steps || t.walkCycles != 1) return false;
+    for (int count = 2; count < af::max_walk_cycles; ++count) {
+        t.walkCycles = count;
+        const auto request = s.revise();
+        if (!request || !s.accept(runTrial(*request)) || !s.clip() || s.lastFrame() != count * af::steps ||
+            s.clip()->cycles != count)
+            return false;
+    }
+    return true;
+}
+
 bool checkEditor(Dashboard& ui, gd::Bitmap& bitmap, const CLSID& png, const fs::path& folder) {
     auto& s = ui.session;
     auto& e = s.edits;
@@ -735,7 +812,7 @@ bool checkEditor(Dashboard& ui, gd::Bitmap& bitmap, const CLSID& png, const fs::
         e.route().excitation != .1 || !e.changed)
         return false;
     s.markSaved();
-    return !e.changed && s.unsavedProfiles() && checkCalibration(ui, render);
+    return !e.changed && s.unsavedProfiles() && checkCalibration(ui, render) && checkWalkRuns(ui, render);
 }
 
 // The smoke path uses exactly the same trial transaction and GDI+ drawing

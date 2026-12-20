@@ -1,4 +1,4 @@
-import { healthyDrive, rigs, steps } from './core.js';
+import { healthyDrive, rigs } from './core.js';
 
 // Channels are always ordered by the incoming rod in the solver, including
 // the additional grip if loaded. The root has no actuator channels.
@@ -29,9 +29,10 @@ export function jointTrace(trial, point) {
     }),
   ];
   const rows = [header.join(',')];
-  for (let step = 1; step <= steps; ++step) {
+  const intervals = frames.length - 1;
+  for (let step = 1; step <= intervals; ++step) {
     const frame = frames[step];
-    const tick = (step * frame.stats.ticks) / steps;
+    const tick = (step * frame.stats.ticks) / intervals;
     const channels = frame.drive.subarray(offset(point), offset(point) + 12);
     rows.push(
       [
@@ -41,7 +42,7 @@ export function jointTrace(trial, point) {
         point,
         step,
         tick,
-        (frame.duration * step) / steps,
+        (frame.duration * step) / intervals,
         ...channels,
       ].join(','),
     );
@@ -138,7 +139,7 @@ export function createDriveMonitor({ el, slider, download, seek, change }) {
     const { tick, point } = trial.firstLimit;
     joint.value = point;
     chooseJoint();
-    seek(Math.ceil((tick * steps) / trial.frames[0].stats.ticks));
+    seek(Math.ceil((tick * (trial.frames.length - 1)) / trial.frames[0].stats.ticks));
   };
 
   function clear() {
