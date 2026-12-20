@@ -75,13 +75,19 @@ if(AF_BUILD_AUTHORING)
 endif()
 
 if(AF_BUILD_RUNTIME)
-    af_library(simulation core/simulation core/simulation/src/arm.cpp)
+    af_library(simulation core/simulation core/simulation/src/arm.cpp
+        core/simulation/src/dynamics.cpp core/simulation/src/constraints.cpp)
     target_link_libraries(af_simulation PUBLIC af_model)
 
-    af_library(runtime application/runtime application/runtime/src/runtime.cpp)
+    af_library(runtime application/runtime application/runtime/src/runtime.cpp
+        application/runtime/src/body_session.cpp)
     target_link_libraries(af_runtime PUBLIC af_model PRIVATE af_simulation)
 
     af_app(actionfigure-arm arm af_runtime)
     af_test(runtime af_runtime af_simulation)
     add_subdirectory(adapters/runtime)
+endif()
+
+if(AF_BUILD_AUTHORING AND AF_BUILD_RUNTIME)
+    af_test(physics af_runtime af_planning af_simulation)
 endif()

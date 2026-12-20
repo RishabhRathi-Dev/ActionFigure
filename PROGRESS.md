@@ -87,3 +87,9 @@ The design references in `docs/physics-animation` are preserved as supplied.
 - Added a checked, value-owned mechanical layout for the six built-in skeletons. Every node has positive mass. Each attachment adds one particle at its midpoint and one rod connected to the grip. The body budgets and payloads are illustrative animation parameters.
 - Reviewed all parent links, name and floor-pad bindings, lengths, finite inputs, units and rejected updates. Fixed-capacity storage holds no references to a source take.
 - Eight Release and AddressSanitizer suites passed. The model tests compile 24 trials over 241 poses, including unloaded rigs and payload scales of 0.1, 1 and 5. Existing walk and gesture tests stayed green.
+
+## 14. Forward dynamics and contact
+
+- Added an allocation-free body session with checked initialization, an atomic tick and independent checkpoints. Gravity and the commanded torso impulse change linear momentum. Internal drives remove rigid translation and rotation. The optional stance guide supplies a measured external torque only while pads bear load.
+- Projected the rod tree, distributed pad pressure and solved unilateral floor contact with Coulomb friction. A toe and a pad sharing a nearly horizontal link exposed slow convergence. Relaxation and redistribution of redundant axial impulse fixed the regression without loosening the contact law.
+- Nine suites passed in Release and AddressSanitizer. They include 18 walk, carry and action trials, 24 additional walk conditions, momentum and torque closure, free fall, impact, malformed state and rollback. Maximum nominal integrated loaded-pad slip was 1.71 mm and peak tracking error was 17.21 mm. Collapse or extreme inputs can still cause a rejected step. The previous state remains available.

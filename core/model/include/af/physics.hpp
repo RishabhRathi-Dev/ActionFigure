@@ -1,10 +1,16 @@
 #pragma once
 
 #include <af/body.hpp>
+#include <optional>
 
 namespace af {
 
 enum class Movement : std::uint8_t { walk, jump, leap };
+
+struct LaunchGoal {
+    Vec3 momentum{}; // angular momentum about COM at release (kg m^2/s)
+    double time{}; // seconds after the initial state
+};
 
 struct PhysicsSettings {
     double friction{0.8};
@@ -14,6 +20,7 @@ struct PhysicsSettings {
     bool assisted{true};
     double gravity{9.81};
     Movement movement{Movement::walk};
+    std::optional<LaunchGoal> launch{};
 };
 
 using PointVectors = std::array<Vec3, max_points>;
@@ -23,6 +30,7 @@ struct BodyState {
     PointVectors position{};
     PointVectors velocity{};
     PointVectors target{};
+    PointVectors targetVelocity{};
 };
 
 struct StepReport {
