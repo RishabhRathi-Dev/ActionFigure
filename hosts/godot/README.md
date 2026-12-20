@@ -60,3 +60,39 @@ CMake stages the scene under `build/godot-ninja/project`. Rebuild after editing 
 The 240 Hz physics callback changes the applied force from 10 N to 15 N at tick 25 and to −10 N at tick 49. The script checks the initial wrist velocity, the changed shoulder shortfall and separation from the shelf. On every tick it rejects a duplicate, an old tick, a skipped tick and a non-finite load. The resulting measurements must equal those of an independent instance that receives one valid update per tick.
 
 The p50 and p95 times cover the accepted GDScript-to-native call only. The microsecond timer can round short calls to zero. This short replay is a host integration check, with no frame-budget guarantee.
+
+## Live full-body comparison
+
+Build this second GDExtension using the same Windows toolchain as the arm. The build-time helper `af_godot_reference` samples a human walking with a sword at 250 Hz. It generates immutable world-space motor targets for 270 intervals over 1.08 s. The game DLL links the runtime, solver, model and Godot bindings. The planner runs only during the build. No solved trajectory is embedded.
+
+```powershell
+$cpp = (Resolve-Path build/godot-tools/godot-cpp-e4b7c25e721ce3435a029087e3917a30aa73f06b).Path
+cmake -G Ninja -S hosts/godot -B build/godot-ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_CONFIGURATION=Release "-DGODOT_CPP=$cpp"
+cmake --build build/godot-ninja --target af_godot_body --parallel 6
+./hosts/godot/verify-live.ps1
+```
+
+Open `build/godot-ninja/live-release/LiveBody.exe` with its sibling `LiveBody.pck` and `af_godot_body.dll`. The left panel shows a control and the right panel runs the same assisted walk with a lateral chest impulse. Press **Space** to kick on the next physics tick or **R** to reset. Without input, Godot chooses a new impulse each cycle. The graph displays the three-dimensional chest displacement between the two sessions in millimetres. The drawing uses a projected view with forward travel removed from both figures.
+
+### What the verification checks
+
+The script runs the headless project, exports Windows x64, then runs the standalone game. In both processes the host picks a tick between 70 and 165 after saving tick 24. At the chosen tick, it samples the sign and size of a 3–6 N·s impulse along Godot Z. It injects that impulse once through `AFBody.advance` and retains the exact input for replay. The control remains undisturbed.
+
+- Independent native sessions must agree before the event, respond at the event, retain the sword and keep all particles above the floor within 1 µm. Peak chest displacement must exceed 0.5 mm.
+- The disturbed session rejects 1,080 duplicate, stale, skipped or non-finite updates without changing its history or measurements. The probe also checks the limit at the end of the finite clip.
+- It restores tick 24 by value and compares all 246 replayed steps with the first run, including positions, velocities, target history, per-point impulses and reported work. Equality is checked in double precision within that process.
+- Each tick checks linear momentum against gravity, external input, contact impulses and explicit assistance. The maximum residual limits are 10⁻⁷ N·s for linear impulse, 10⁻⁸ J/kg for the work balance and 1 µm for link lengths.
+- Success requires `AF_LIVE_OK ticks=270 replayed=246 rejected=1080` from both processes. Logs in `build/godot-ninja/live-release` include the applied event, support, deviations, work and timings.
+
+### Measured run
+
+One Godot 4.4.1 release run applied +3.420851 N·s at tick 159. Peak separation was 1.8177 mm at the chest and 0.0031 mm at the hand. At least one foot carried load on all 270 steps. Peak vertical ground reaction was 1,423.58 N and peak summed guide force was 958.19 N. The kick contributed 1.098738 J. Peak residuals were below 10⁻¹² N·s for linear impulse and approximately 10⁻¹⁵ J/kg for work.
+
+| Timed segment, 270 samples | Median | p95 | p99 | Worst | Over 4 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| One disturbed GDScript-to-native advance | 12 µs | 16 µs | 18 µs | 21 µs | 0 |
+| Both advances, both position reads and disturbed measurements | 28 µs | 38 µs | 41 µs | 119 µs | 0 |
+
+Twenty further randomized release runs passed with no measured overruns in these segments. A separate native sweep tested all 96 event ticks at ±3 and ±6 N·s. All 384 variants finished. The minimum immediate chest response was 0.797 mm. The controller can keep the grip almost still despite a chest disturbance.
+
+This is a single assisted rig against a solver-owned floor. The reported cost excludes drawing, validation, rollback and the rest of a game frame. Godot collision coupling, production frame budgets and cross-machine determinism remain untested.

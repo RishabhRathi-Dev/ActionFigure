@@ -147,3 +147,9 @@ The design references in `docs/physics-animation` are preserved as supplied.
 
 - Added an explicit File → Import → ActionFigure Physics Trial operator. It runs only the selected local executable with bounded output, timeout and checked arguments. The GLB importer cannot launch a worker. The physics importer checks the entire response before creating an editable armature and separate Action.
 - Blender 4.5.3 LTS passed all 36 GLBs, all 36 matching native trials and both original 12-clip routes. The worst sampled endpoint differences were 0.005254 mm through GLB and 0.005043 mm through the direct physical route. The rollback and no-executable checks passed. Rebuilt the add-on ZIP.
+
+## 24. Packaged live host intervention
+
+- Added a second Godot extension for the sword walk. The build-time planner emits reference targets. The game links the runtime, simulation, model and native Godot bindings. An independent control and a disturbed human advance at 250 Hz. Space applies a new kick and R resets the comparison.
+- Both project and exported Windows game passed rollback from tick 24, including 246 repeated steps and 1,080 rejected invalid calls. Twenty additional randomized packaged runs and 384 native kick timings and magnitudes passed. A representative impulse of 3.420851 N s at tick 159 caused 1.8177 mm peak chest separation with support for all 270 ticks.
+- Reviewed history ownership, momentum, work and exact replay within one process. For two solver calls plus readback the representative p99 was 41 µs and worst was 119 µs. The comparison uses a solver-owned ground plane. Window controls and drawing callbacks were exercised headlessly.
