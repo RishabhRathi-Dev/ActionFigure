@@ -15,11 +15,18 @@ def contents():
         yield ROOT / name, name
     for name in ("ActionFigure.blend", "ActionFigure-Blender.zip"):
         yield OUT / name, name
-    for folder in ("hosts/blender", "adapters/worker"):
+    for folder in ("hosts/blender", "adapters/worker", "apps/desktop", "apps/audit", "apps/catch"):
         yield ROOT / folder / "README.md", folder + "/README.md"
-    for name in ("actionfigure", "actionfigure-arm", "actionfigure-worker"):
+    yield ROOT / "build/native/Release/actionfigure-lab.exe", "ActionFigure Lab.exe"
+    for name in ("actionfigure", "actionfigure-arm", "actionfigure-worker",
+                 "actionfigure-physics", "actionfigure-audit", "actionfigure-catch",
+                 "actionfigure-scenarios"):
         yield ROOT / "build/native/Release" / (name + ".exe"), "Tools/" + name + ".exe"
     for rig in RIGS:
+        for motion in ("walk", "jump", "leap"):
+            for suffix in ("", "-prop"):
+                name = f"PhysicsExamples/{rig}-{motion}{suffix}.glb"
+                yield OUT / name, name
         for suffix in ("-walk", ""):
             name = "Examples/" + rig + suffix + ".glb"
             yield OUT / name, name
@@ -35,12 +42,17 @@ def main():
     try:
         with ZipFile(temp, "w", ZIP_DEFLATED) as bundle:
             bundle.writestr("START HERE.txt", (
-                "Extract the archive. Open ActionFigure.html in Chrome or Edge. Press Space to play.\n"
+                "Extract the archive. Open ActionFigure Lab.exe for native Windows physics.\n"
+                "Press Space to play. Try Jump, Leap and the prop buttons. Export trial CSV saves joint data.\n\n"
+                "For bone editing and GLB export open ActionFigure.html offline in Chrome or Edge.\n"
+                "The Physics tab runs full-body trials. Mechanics lab has five interactive experiments.\n"
                 "Drag a bone to pose. Save writes an editable project. Export GLB bakes a clip.\n\n"
                 "ActionFigure.blend opens directly in Blender 4.5. Choose a scene for each example.\n"
                 "The optional Blender add-on is ActionFigure-Blender.zip. Leave that ZIP intact.\n"
                 "For direct worker generation select Tools/actionfigure-worker.exe.\n"
+                "For direct physical trials select Tools/actionfigure-physics.exe.\n"
                 "Examples contains six walk clips and six acting clips.\n"
+                "PhysicsExamples contains all 36 physical clips with root travel.\n"
                 "The native Windows tools use the x64 Visual C++ runtime.\n"
                 "Source and developer instructions are at https://github.com/RishabhRathi-Dev/ActionFigure\n"
             ))

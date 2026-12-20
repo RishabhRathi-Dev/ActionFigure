@@ -186,3 +186,22 @@ The design references in `docs/physics-animation` are preserved as supplied.
 
 - A worker cancellation could redraw a newly selected take with the old rig's visual objects. Deferred that redraw when a take swap is already about to rebuild the scene. Added a root-motion control in the Physics tab.
 - The offline browser test now toggles the payload on a completed trial, changes root motion, reopens an unrelated saved rig during physics playback, checks the resulting export and then exercises rapid rig changes. It passed along with Prettier and all 65 Node tests.
+
+## 31. Timeline and delivery checks
+
+- Made the last physical sample accessible to scrubbing, stepping and non-looping playback. The cursor, numeric readout and displayed state now use the same sample index. Authored loops retain the distinct 0–119 key range. Chrome verified the physical 0 → 120 → 0 boundary with loaded feet.
+- Final Windows Release and AddressSanitizer each passed 21 CTest suites. The isolated authoring build passed six suites and the runtime build passed eight. All 65 Node tests passed without skips. Rechecked formatting, browser interaction, GLB validation, application startup and the 36-case native rendering pass.
+- Rebuilt the add-on and retested both routes for 12 authored and 36 physical clips in Blender. Rebuilt both Godot native extensions and reran all three probes in the project and exported Windows builds. Arm, baked leap and live intervention passed.
+- Packaged the native Physics Lab, offline Studio, seven command-line tools, sample Blender project, add-on, guides and 48 GLBs. Verified all 67 entries, including a byte comparison of all source files.
+
+### Scope against the supplied milestones
+
+| Design area | Evidence in this build | Remaining limits |
+| --- | --- | --- |
+| Chapter 65.4, steps 1–3 | Reference lift, crank retargeting, checked GLBs, loaded arm, stale reply rejection and separate Blender Actions | Six predefined rigs and a compatible skeletal clip profile |
+| Chapter 65.4, step 4 | Packaged Godot arm, sword leap and live kick. Unreal standalone DLL helper passed 32 sessions | Unreal Engine and its build tools were unavailable. In-engine and packaged Unreal runs remain unverified |
+| Chapter 31, reference and delivery | The diagnostic scenes cover frame conversion, timing, capacity, load, catch, transfer, rotation, material history and wind. Both standalone front ends use the same C++ trial adapter | The reference cases are scoped models. They do not establish anatomical accuracy or arbitrary asset compatibility |
+| Chapter 31, interaction and continuation | Live core-owned contact in Godot, checkpoints, measured reactions, work accounting and a one-axis host handoff test | Full-body host-owned collision transfer and hybrid solver coupling remain unverified |
+| Chapter 31, extensions | Independent six-body timing, yielding strap, momentum-preserving separation and a hinged panel | General cloth, coupled crowds, network synchronization, unrestricted rig authoring and cross-engine determinism remain outside the verified build |
+
+The supplied design files were left unchanged. Generated packages and engine exports stay local. The editor HTML, source, command scripts and tests are tracked.

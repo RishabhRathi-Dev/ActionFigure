@@ -77,7 +77,8 @@ function start() {
     walked = 0;
   const ranges = {},
     rotation = [];
-  const currentStep = () => stepAt(phase);
+  const currentStep = () => (trial ? Math.round(phase * steps) : stepAt(phase));
+  const finalStep = () => (trial ? steps : steps - 1);
   const changed = (s) => s.saved !== JSON.stringify(s.take);
   const keyHere = (k) => k.joint === selected && k.step === currentStep();
 
@@ -101,6 +102,7 @@ function start() {
     publish(result, redraw = true) {
       const prior = trial;
       trial = result;
+      el('scrub').setAttribute('aria-valuemax', finalStep());
       el('export').disabled = physics && !trial;
       if (redraw && (trial || prior)) {
         playback(false);
@@ -142,13 +144,14 @@ function start() {
     const pose = trial ? frames[i] : core.sample(phase);
     if (trial) panel.show(pose, trial.movement, i);
     view.pose(pose, trial ? i / steps : phase, t.travel, posing ? selected : -1, walked);
-    showTime(phase, seconds);
+    showTime(trial ? i / steps : phase, seconds, currentStep());
     updateKeys();
   }
 
   function seek(step) {
     playback(false);
-    phase = (((step % steps) + steps) % steps) / steps;
+    const count = finalStep() + 1;
+    phase = (((step % count) + count) % count) / steps;
     show();
   }
   function setPanel(isPose, joint = selected, isPhysics = false) {
@@ -380,7 +383,7 @@ function start() {
       seek(currentStep());
       return;
     }
-    phase = startPhase(phase, looping);
+    phase = trial ? (currentStep() === steps ? 0 : phase) : startPhase(phase, looping);
     playback(true);
   };
   el('loop').onclick = () => {
@@ -549,7 +552,7 @@ function start() {
   document.addEventListener('visibilitychange', () => {
     last = performance.now();
   });
-  initializeTimeline(seek);
+  initializeTimeline(seek, finalStep);
   choose(0);
   playback(false);
   function animate(now) {

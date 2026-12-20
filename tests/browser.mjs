@@ -108,6 +108,12 @@ try {
   assert.match(await text('trialStatus'), /Turning leap · Airborne/);
   assert.equal(await text('guideForce'), '0 N');
   await capture('physics');
+  await click('home');
+  await click('prev');
+  assert.equal(await text('step'), '120');
+  assert.match(await text('trialStatus'), /loaded/);
+  await click('next');
+  assert.equal(await text('step'), '000');
   const trialFile = await download('save');
   assert.equal(JSON.parse(trialFile.toString()).physics.movement, 2);
   const physical = await download('export');

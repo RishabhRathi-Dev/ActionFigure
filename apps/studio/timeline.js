@@ -15,7 +15,7 @@ export function advancePhase(phase, elapsed, duration, looping) {
 const el = (id) => document.getElementById(id);
 const percent = (i) => (100 * i) / steps + '%';
 
-export function initializeTimeline(seek) {
+export function initializeTimeline(seek, finalStep = () => steps - 1) {
   for (let i = 0; i <= steps; i += 10) {
     const tick = document.createElement('span');
     tick.textContent = i;
@@ -25,7 +25,7 @@ export function initializeTimeline(seek) {
   const scrub = el('scrub');
   const set = (e) => {
     const rect = scrub.getBoundingClientRect();
-    seek(Math.max(0, Math.min(steps - 1, Math.round(((e.clientX - rect.left) * steps) / rect.width))));
+    seek(Math.max(0, Math.min(finalStep(), Math.round(((e.clientX - rect.left) * steps) / rect.width))));
   };
   scrub.onpointerdown = (e) => {
     scrub.setPointerCapture(e.pointerId);
@@ -77,8 +77,7 @@ export function drawTracks(frames, keys, selected) {
   }
 }
 
-export function showTime(phase, seconds) {
-  const step = stepAt(phase);
+export function showTime(phase, seconds, step = stepAt(phase)) {
   el('cursor').style.left = percent(steps * phase);
   el('scrub').setAttribute('aria-valuenow', step);
   el('step').textContent = String(step).padStart(3, '0');
