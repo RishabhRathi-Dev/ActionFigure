@@ -91,7 +91,7 @@ bool simulate(const Controls& controls, const PhysicsSettings& settings, Physics
         BodySession session;
         if (dt < 1.0 / 2000) return false;
         std::vector<Pose> cycle;
-        if (!settings.assisted && settings.strength > 0 && settings.gravity > 0) {
+        if ((!settings.assisted || !walking) && settings.strength > 0 && settings.gravity > 0) {
             BodyModel model;
             if (!compileBody(controls.species, first, settings.loadScale, model)) return false;
             cycle.resize(static_cast<std::size_t>(perCycle) + 1);

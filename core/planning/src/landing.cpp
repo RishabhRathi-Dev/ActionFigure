@@ -120,6 +120,7 @@ Vec3 center(const BodyModel& model, const PointVectors& x) noexcept {
 struct Stance {
     std::array<std::size_t, 8> site{};
     std::size_t count{};
+    bool compactTurn{};
 
     // Rotate about the authored COM, keeping the planted feet still.
     // Connecting the knees again also updates the true mass distribution.
@@ -184,8 +185,9 @@ struct Stance {
                     // and brake on the heels as the feet turn in flight.
                     const auto yaw = std::atan2(forward.y, forward.x);
                     const auto turn = yaw / jump_detail::turn;
+                    const double offset = compactTurn ? .10 : .20;
                     const double shift = path.front().origin.x - start.joints[i].position.x -
-                        .5*reach + (leap ? (2*turn-1)*reach*.20 : 0);
+                        .5*reach + (leap ? (2*turn-1)*reach*offset : 0);
                     for (auto k = i-1; k <= i+1; ++k) x[k] = x[k] + forward*shift;
                 }
             }
@@ -269,7 +271,8 @@ void loads(const Stance& stance, Sample& s, std::size_t row, Projection& system,
         for (std::size_t d = 0; d < axis.size(); ++d) {
             Shift column{};
             write(column, 0, -axis[d], -cross(arm, axis[d]));
-            const auto scale = (d == 2 ? .20 : .11) * sigma;
+            const double shear = stance.compactTurn ? .04 : .11;
+            const auto scale = (d == 2 ? .20 : shear) * sigma;
             if (recover) load = load + axis[d]*system.project(row, column, scale);
             else system.add(row, column, scale, -dot(load, axis[d]));
         }
@@ -331,25 +334,41 @@ bool balanceJump(const BodyModel& model, double dt, double gravity, std::span<Po
     if (world.size() < 121 || world.size() > 6001 || !(dt >= .0005 && dt <= 1./120) ||
         !(gravity > 0 && gravity <= 30) ||
         std::abs(dt*static_cast<double>(world.size()-1)-world.front().duration) > 1e-8) return false;
-    std::vector<Sample> path(world.size());
-    Stance stance;
+    std::vector<Sample> path;
     const double weight = gravity*dt*dt;
     const bool turningHuman = world.front().travel > 0 && model.species == Species::human;
-    const auto solve = [&](double crouch) {
-        return stance.prepare(model, world, path, weight, crouch * model.size) &&
-               plan(model, stance, path, {0,0,weight}, dt);
-    };
-    if (!solve(turningHuman ? .07 : 0)) {
-        // A light torso can demand more rotation than a fully extended leg
-        // permits. Retry from the unmodified targets with more knee reserve.
-        if (!turningHuman || !model.custom) return false;
-        stance = {};
-        std::fill(path.begin(), path.end(), Sample{});
-        if (!solve(.11)) return false;
+    // Without both forearms a small change in sole shear can spin the
+    // lighter torso fast enough to saturate the grip drive. Keep support
+    // closer to the middle of the foot, penalize shear in the projection
+    // and leave more knee flexion to accommodate the turn.
+    bool compactTurn = false;
+    if (turningHuman && model.custom) {
+        int wrists = 0;
+        const auto& start = world.front();
+        if (start.count > start.joints.size()) return false;
+        for (std::size_t i = 0; i < start.count; ++i) {
+            const auto role = sourceName(model.species, start, i);
+            if (role == "Left wrist" || role == "Right wrist") ++wrists;
+        }
+        compactTurn = wrists < 2;
     }
-    for (const auto& s : path)
-        for (std::size_t i = 0; i < model.count; ++i)
-            if (!finite(s.x[i]) || s.x[i].z < -1e-8) return false;
+    const auto solve = [&](double crouch, bool compact = false) {
+        path.assign(world.size(), Sample{});
+        Stance stance;
+        stance.compactTurn = compact;
+        if (!stance.prepare(model, world, path, weight, crouch * model.size) ||
+            !plan(model, stance, path, {0,0,weight}, dt)) return false;
+        for (const auto& s : path)
+            for (std::size_t i = 0; i < model.count; ++i)
+                if (!finite(s.x[i]) || s.x[i].z < -1e-8) return false;
+        return true;
+    };
+    // A shortened leg or a low attachment can make a deep crouch
+    // unreachable. Retain both ordinary fits as fallbacks for custom rigs.
+    bool solved = compactTurn && solve(.15, true);
+    if (!solved) solved = solve(turningHuman ? .07 : 0);
+    if (!solved && turningHuman && model.custom) solved = solve(.11);
+    if (!solved) return false;
     for (std::size_t t = 0; t < world.size(); ++t) {
         auto& pose = world[t];
         const auto& x = path[t].x;

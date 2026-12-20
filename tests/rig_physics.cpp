@@ -12,6 +12,7 @@
 #include <cmath>
 #include <iostream>
 #include <memory>
+#include <numbers>
 #include <stdexcept>
 #include <vector>
 
@@ -44,7 +45,7 @@ struct Peaks {
 
 void auditTick(const BodyModel& model, const PhysicsSettings& settings, double dt, const BodyState& before,
                const BodyState& after, const StepReport& report, Peaks& peaks) {
-    Vec3 linear{}, angular{}, floor{};
+    Vec3 linear{}, angular{}, floor{}, guide{};
     double mechanical = 0, applied = 0, power = 0;
     for (std::size_t i = 0; i < model.count; ++i) {
         const auto mass = model.points[i].mass;
@@ -55,6 +56,7 @@ void auditTick(const BodyModel& model, const PhysicsSettings& settings, double d
         linear = linear + internal;
         angular = angular + cross(before.position[i], internal);
         floor = floor + load;
+        guide = guide + report.assist[i];
         mechanical += mass * (.5 * (dot(v1, v1) - dot(v0, v0)) +
                               settings.gravity * (after.position[i].z - before.position[i].z));
         applied += .5 * dot(external + report.muscles.impulse[i] + report.locomotion.impulse[i], v0 + v1);
@@ -67,17 +69,21 @@ void auditTick(const BodyModel& model, const PhysicsSettings& settings, double d
         require(std::abs(load.x * v1.x + load.y * v1.y + friction * speed) <= 1e-6 * (1 + load.z),
                 "friction does not oppose sliding");
         if (load.z > 1e-10) require(std::abs(after.position[i].z) < 1e-7, "force above floor");
+        if (load.z > 1e-10 && settings.movement != Movement::walk)
+            require(model.points[i].foot || (i > 0 && model.points[i-1].foot), "non-foot impact");
     }
     const double mass = model.totalMass;
     require(length(linear) / mass < 1e-9, "linear impulse");
     require(length(angular) / mass < 1e-9, "angular impulse");
+    require(length(guide) / mass < 1e-9, "guide translated the body");
     require(length(floor / dt - report.groundForce) < 1e-6, "floor force");
     const auto& work = report.work;
     require(std::abs(mechanical - applied - work.motors - work.rods - work.integration) / mass < 1e-9,
             "energy balance");
     require(std::abs(power - report.muscles.work / dt) < 1e-7, "step-start muscle power");
     require(report.maxStretch < 1e-7, "rod length");
-    if (!settings.assisted) require(report.assistForce == 0, "unexpected guide");
+    if (!settings.assisted || !report.contacts)
+        require(report.assistForce == 0 && work.guide == 0, "unexpected guide");
     if (settings.muscleOnly) require(work.motors == 0, "unexpected motor");
     peaks.tracking = std::max(peaks.tracking, report.trackingError);
     peaks.slip = std::max(peaks.slip, report.slip);
@@ -107,7 +113,13 @@ Peaks replay(Controls c, PhysicsSettings settings, const MuscleRig* routes, cons
     if (flight) require(launchPlan(c, path.front(), settings), "launch");
     BodyModel model;
     require(compileBody(c.species, path.front(), 1, model), "body");
-    if (!settings.assisted) {
+    if (c.design && c.acting) {
+        const auto grip = static_cast<std::size_t>(c.design->grip);
+        require(model.points.at(grip).mass == c.design->bones.at(grip).mass, "changed grip mass");
+        if (c.species == Species::human)
+            require(model.prop == Prop::sword && model.propMass == 1.2, "changed sword mass");
+    }
+    if (!settings.assisted || flight) {
         const auto plan = flight ? balanceJump : balanceWalk;
         require(plan(model, dt, settings.gravity, path), "balance");
     }
@@ -127,10 +139,8 @@ Peaks replay(Controls c, PhysicsSettings settings, const MuscleRig* routes, cons
     }
     return peaks;
 }
-// Exercise one extra payload ratio explicitly. Keep this separate from the
-// required grid so a softer test cannot silently replace a failing input.
-void exercise(bool bare, int mode, int species, bool prop, Movement movement, double gripMass,
-              bool diagnoseOnly = false) {
+
+void exercise(bool bare, int mode, int species, bool prop, Movement movement, double gripMass) {
     Controls c{static_cast<Species>(species)};
     PhysicsSettings settings;
     settings.assisted = mode == 0;
@@ -143,15 +153,23 @@ void exercise(bool bare, int mode, int species, bool prop, Movement movement, do
     c.acting = prop;
     const auto* routes = bare ? &anatomy.rig : nullptr;
     PhysicsClip clip;
-    if (!simulate(c, settings, clip, {}, 1, routes)) {
-        if (!diagnoseOnly) throw std::runtime_error("simulation rejected");
-        std::cerr << "Extra 50 g sword grip probe rejected during the guided turning leap.\n";
-        return;
-    }
+    require(simulate(c, settings, clip, {}, 1, routes), "simulation rejected");
     const auto peaks = replay(c, settings, routes, clip);
-    if (diagnoseOnly) {
-        std::cerr << "Extra 50 g sword grip probe completed the guided turning leap.\n";
-        return;
+    if (movement != Movement::walk) {
+        require(peaks.tracking < (bare ? .003 : .001), "flight tracking error");
+        require(peaks.slip < (bare ? .02 : .001), "flight support slip");
+        if (settings.assisted && prop && c.species == Species::human && movement == Movement::leap)
+            require(peaks.tracking < .001 && peaks.slip < .001, "guided sword leap");
+        const auto& first = clip.frames.front();
+        const auto& last = clip.frames.back();
+        require(last.contacts > 0 && std::abs(last.com.x - first.com.x - clip.travel) < .003,
+                "missed landing");
+        // The left hip and pelvis span gives heading independently of COM travel.
+        const auto a = first.pose.joints[3].position - first.pose.joints[0].position;
+        const auto b = last.pose.joints[3].position - last.pose.joints[0].position;
+        const auto yaw = std::atan2(cross(a,b).z, a.x*b.x + a.y*b.y);
+        const auto target = movement == Movement::leap ? std::numbers::pi / 9 : 0;
+        require(std::abs(yaw - target) < std::numbers::pi / 180, "missed landing heading");
     }
     std::cout << bare << ',' << mode << ',' << species << ',' << prop << ',' << static_cast<int>(movement) << ',';
     if (bare) std::cout << gripMass;
@@ -163,11 +181,11 @@ int main() try {
     std::cout << "compact,drive,species,prop,motion,grip_kg,ticks,tracking_m,slip_m_s,vertical_N\n";
     for (bool bare : {false, true}) for (int mode : {0, 1, 2}) for (int s = 0; s < 6; ++s) {
         for (bool prop : {false, true}) for (auto movement : {Movement::walk, Movement::jump, Movement::leap}) {
-            const bool swordTurn = mode == 0 && prop && s == 0 && movement == Movement::leap;
-            exercise(bare, mode, s, prop, movement, swordTurn ? .1 : .05);
+            exercise(bare, mode, s, prop, movement, .05);
         }
     }
-    exercise(true, 0, 0, true, Movement::leap, .05, true);
+    // Keep the original 100 g grip covered alongside the 50 g matrix.
+    exercise(true, 0, 0, true, Movement::leap, .10);
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

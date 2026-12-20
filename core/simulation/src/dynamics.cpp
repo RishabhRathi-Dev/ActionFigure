@@ -25,7 +25,7 @@ double rollVelocity(const BodyModel& model, const BodyState& state, Vec3 com) no
     return -roll / (model.totalMass * std::max(.1, com.z));
 }
 
-// On a free stance the flat forefoot can oppose yaw by shearing against
+// On a planned stance the flat forefoot can oppose yaw by shearing against
 // the rear pad. Each request remains within the individual friction cone.
 void stanceDrive(const BodyModel& model, const BodyState& state, const PointVectors& goals,
                  const PhysicsSettings& settings, double dt, PointVectors& drive) noexcept {
@@ -247,7 +247,7 @@ bool driveBody(const BodyModel& model, const BodyState& state, const PointVector
         // With the command off, stored activation still decays.
         if (!settings.muscleOnly) return true;
         drive = {};
-    } else if (!settings.assisted)
+    } else if (!settings.assisted || settings.movement != Movement::walk)
         stanceDrive(model, state, goals, settings, dt, drive);
     else
         planSupport(model, state, goals, settings, dt, drive);
@@ -279,23 +279,10 @@ bool driveBody(const BodyModel& model, const BodyState& state, const PointVector
             if (norm(internal) > bound) scale = std::min(scale, bound/norm(internal));
         }
     }
-    // Blend towards the planned spin over the final 40 ms of support.
-    // Once the last pad separates the body must conserve its own spin.
-    Vec3 correction = angular;
-    if (settings.launch && supported && settings.assisted) {
-        const double remaining = settings.launch->time - static_cast<double>(state.tick) * dt;
-        if (remaining >= 0 && remaining < .04) {
-            Vec3 momentum{};
-            for (std::size_t i = 0; i < model.count; ++i) {
-                momentum = momentum + model.points[i].mass * cross(state.position[i]-c, state.velocity[i]);
-            }
-            Vec3 desired;
-            if (!inertia.solve(settings.launch->momentum - momentum, desired)) return false;
-            const double blend = std::min(1.0, (.04 - remaining) / .02);
-            correction = (1 - blend) * angular + blend * desired * std::min(1.0, dt / .008);
-        }
-    }
-    const auto guide = settings.assisted && supported ? limited(correction, 120 * dt * settings.strength) : Vec3{};
+    // The balanced targets already include the launch angular momentum.
+    // Driving toward the original authored spin as well would overcorrect
+    // after the planner moves the feet. Guide only the residual stance torque.
+    const auto guide = settings.assisted && supported ? limited(angular, 120 * dt * settings.strength) : Vec3{};
     for (std::size_t i = 0; i < model.count; ++i) {
         const auto r = state.position[i] - c;
         const double m = model.points[i].mass;

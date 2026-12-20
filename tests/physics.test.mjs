@@ -209,14 +209,13 @@ for (const { label, take, movement, assisted, muscleOnly = false } of variants) 
 // CSV is world space, forward-left-up in metres. WASM joint positions are
 // treadmill-relative and Y-up. Its COM statistics remain in native axes.
 function checkNative({ frames, take, movement }, args, world = true) {
-  // The nonlinear launch projection is sensitive to roundoff in finite
-  // differences. Compare its output in metres and newtons per kilogram.
-  const freeJump =
-    movement !== 0 &&
-    (args.includes('--unassisted') ||
-      args.includes('--muscles') ||
-      (args.includes('--project') && take.physics?.assisted === false));
-  const metres = freeJump ? 1e-6 : 1e-8;
+  // All powered launches share the nonlinear projection. Its finite differences
+  // are sensitive to roundoff, so compare in metres and newtons per kilogram.
+  const projected = movement !== 0 && (take.physics?.strength ?? defaults.strength) > 0;
+  const guided = args.includes('--project')
+    ? (take.physics?.assisted ?? defaults.assisted)
+    : !args.includes('--unassisted') && !args.includes('--muscles');
+  const metres = projected ? 1e-6 : 1e-8;
   const text = execFileSync(cli, args, { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
   const lines = text.trimEnd().split(/\r?\n/);
   const header = lines.shift();
@@ -260,7 +259,7 @@ function checkNative({ frames, take, movement }, args, world = true) {
       assert.equal(+parent, joint?.parent ?? prop.joint);
       // The two solvers can disagree on the first touching pad when the
       // whole ground reaction is below one millionth of body weight.
-      const touching = freeJump && Math.max(+force, frame.stats.force) < 1e-6 * +mass * 9.81;
+      const touching = projected && Math.max(+force, frame.stats.force) < 1e-6 * +mass * 9.81;
       if (!touching) assert.equal(+pad, Number(joint?.planted ?? false));
       else if (+pad || joint?.planted) assert.ok(joint?.foot && Math.abs(joint.p.y) < metres);
       const actual = new Vector3(+x, +z, -y);
@@ -273,13 +272,15 @@ function checkNative({ frames, take, movement }, args, world = true) {
       near(+cx, s.x - (world ? 0 : (frame.travel * index) / (frames.length - 1)), 'COM forward', metres);
       near(+cy, s.y, 'COM lateral', metres);
       near(+cz, s.z, 'COM vertical', metres);
-      near(+force, s.force, 'ground load', freeJump ? 1e-4 * s.mass : 1e-5);
-      near(+guide, s.guide, 'guide force', 1e-5);
+      const newtons = projected ? 1e-4 * s.mass : 1e-5;
+      near(+force, s.force, 'ground load', newtons);
+      if (!guided) assert.equal(s.guide, 0);
+      near(+guide, s.guide, 'guide force', guided ? newtons : 0);
       near(+error, s.error, 'tracking error', metres);
       near(+stretch, s.stretch, 'rod stretch');
       // The new calibrated and kicked launches include transient contacts.
       // Allow one micrometre per second only for those project imports.
-      near(+slip, s.slip, 'pad slip', freeJump && args.includes('--project') ? 1e-6 : 1e-8);
+      near(+slip, s.slip, 'pad slip', projected && args.includes('--project') ? 1e-6 : 1e-8);
       if (!touching) assert.equal(+contacts, frame.joints.filter((j) => j.planted).length);
     }
   }

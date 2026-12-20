@@ -108,8 +108,8 @@ bool planWalk(const WalkInput& walk, double speed, unsigned refinement, std::vec
            af::balanceWalk(model, first.duration / steps, settings.gravity, goals);
 }
 
-// The launch goal is measured on the authored arc, before the optional
-// stance and landing corrections. Keep the runtime independent of planning.
+// Preserve the authored launch metadata in the motion format. Both powered
+// flight modes need feasible support, takeoff and landing targets.
 bool planAir(af::Controls input, af::PhysicsSettings& settings, unsigned refinement,
              std::vector<af::Pose>& goals) {
     af::Pose first;
@@ -123,7 +123,7 @@ bool planAir(af::Controls input, af::PhysicsSettings& settings, unsigned refinem
         input.phase = static_cast<double>(i) / steps;
         if (!af::jumpTarget(input, settings, goals[i])) return false;
     }
-    if (settings.assisted || settings.strength == 0) return true;
+    if (settings.strength == 0) return true;
     af::BodyModel model;
     return af::compileBody(input.species, first, settings.loadScale, model) &&
            af::balanceJump(model, first.duration / steps, settings.gravity, goals);

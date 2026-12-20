@@ -87,6 +87,8 @@ void takeoff(const Case& scene, Movement movement, bool loaded) {
         }
         limit(norm(average(model, positions) - f.com), 5e-4, "airborne mass distribution");
         limit(f.maxStretch, 5e-4, "airborne rod stretch");
+        limit(f.trackingError, .001, "guided flight tracking");
+        limit(f.slip, .001, "guided pad slip");
         require(gap >= -1e-5, "landing below floor");
         highestGap = std::max(highestGap, gap);
         rise = std::max(rise, f.com.z - start.com.z);
@@ -119,6 +121,20 @@ void takeoff(const Case& scene, Movement movement, bool loaded) {
     else require(forward > .1, "leap lacks forward motion");
 }
 
+// A chest impulse should engage the stance guide even though deterministic
+// playback of a balanced flight requires almost no external correction.
+void disturbedLeap() {
+    PhysicsSettings settings{.push = {0, 1, 0}, .movement = Movement::leap};
+    PhysicsClip clip;
+    require(simulate(Controls{.acting = true}, settings, clip), "disturbed leap rejected");
+    double reaction = 0;
+    for (const auto& f : clip.frames) {
+        if (!f.contacts) require(f.assistForce == 0, "unsupported guide after push");
+        reaction = std::max(reaction, f.assistForce);
+    }
+    require(reaction > 1, "missing stance guide response");
+}
+
 } // namespace
 
 int main() {
@@ -137,5 +153,6 @@ int main() {
             run(scene.name, loaded ? "loaded leap" : "leap", [&] { takeoff(scene, Movement::leap, loaded); });
         }
     }
+    run("Human", "disturbed leap", disturbedLeap);
     return failures == 0 ? 0 : 1;
 }

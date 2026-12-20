@@ -63,7 +63,7 @@ bool writeMotion(const std::filesystem::path& folder, unsigned id, motion::Plan&
         }
         if (frame.count != pose.count) return false;
     }
-    if (!settings.assisted) {
+    if (!settings.assisted || !walking) {
         af::BodyModel model;
         if (!af::compileBody(c.species, pose, settings.loadScale, model)) return false;
         const bool planned = walking
