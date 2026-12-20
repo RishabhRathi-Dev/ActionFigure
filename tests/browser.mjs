@@ -83,7 +83,42 @@ try {
     console.log(name, 'walk and acting exported');
   }
   await click('rig0');
+  const ready = async () => {
+    await page.locator('#trialStatus[data-state="ready"]').waitFor();
+    assert.equal(await page.locator('#export').isEnabled(), true);
+  };
+  await click('physicsTab');
+  await ready();
+  assert.match(await text('takeName'), /Walk · Physics/);
+  await page.locator('#movement').selectOption('2');
+  await ready();
+  assert.match(await text('trialStatus'), /Turning leap · Airborne/);
+  assert.equal(await text('guideForce'), '0 N');
+  await capture('physics');
+  const trialFile = await download('save');
+  assert.equal(JSON.parse(trialFile.toString()).physics.movement, 2);
+  const physical = await download('export');
+  const { issues } = await validateBytes(physical, { format: 'glb' });
+  assert.equal(issues.numErrors + issues.numWarnings, 0);
+  await page.locator('#friction').fill('0.65');
+  assert.equal(await page.locator('#export').isDisabled(), true);
+  await click('clearTrial');
+  await ready();
+  await page
+    .locator('#file')
+    .setInputFiles({ name: 'trial.af.json', mimeType: 'application/json', buffer: trialFile });
+  await page.locator('#trialStatus[data-state="ready"]').filter({ hasText: 'Turning leap' }).waitFor();
+  assert.deepEqual(await download('export'), physical);
+  await click('clearTrial');
+  await ready();
+  await click('rig5');
+  await click('rig0');
+  await ready();
+  assert.match(await text('takeName'), /Human/);
+  await page.locator('#movement').selectOption('1');
   await click('poseTab');
+  assert.equal(await page.locator('#physics').isVisible(), false);
+  assert.ok(!(await text('takeName')).includes('Physics'));
   await page.locator('#joint').selectOption({ label: 'Right elbow' });
   await click('home');
   await click('addKey');

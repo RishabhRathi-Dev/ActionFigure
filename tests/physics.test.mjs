@@ -1,0 +1,305 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { validateBytes } from 'gltf-validator';
+import { AnimationMixer, LoopOnce, Vector3 } from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { Core, fresh, restoreVectors, rigs, steps } from '../apps/studio/core.js';
+import { bake } from '../apps/studio/glb.js';
+
+const wasm = readFileSync(new URL('../build/studio.wasm', import.meta.url));
+const exe = process.platform === 'win32' ? 'actionfigure-physics.exe' : 'actionfigure-physics';
+const cli = ['Release/', '']
+  .map((dir) => fileURLToPath(new URL(`../build/native/${dir}${exe}`, import.meta.url)))
+  .find(existsSync);
+const motions = ['walk', 'jump', 'leap'];
+const subjects = ['Human', 'Dinosaur', 'Crocodile', 'Cheetah', 'Giraffe', 'Elephant'];
+const matrix = subjects.flatMap((name, species) =>
+  motions.flatMap((motion, movement) =>
+    [false, true].map((acting) => ({
+      take: { ...fresh(species), acting, travel: true },
+      movement,
+      label: `${name} ${motion}${acting ? ' with ' + rigs[species][1] : ''}`,
+      args: [name.toLowerCase(), motion, ...(acting ? ['--prop'] : [])],
+    })),
+  ),
+);
+
+function near(actual, expected, label, tolerance = 1e-8) {
+  assert.ok(Math.abs(actual - expected) <= tolerance, `${label}: got ${actual}, expected ${expected}`);
+}
+
+function position(joint, frame, index, travel) {
+  const world = joint.p.clone();
+  if (travel) world.x += (frame.travel * index) / steps;
+  return world;
+}
+
+function checkPhysicalFrames({ frames, take, movement }) {
+  assert.equal(frames.length, steps + 1);
+  const start = frames[0];
+  assert.ok(start.duration > 0 && Number.isFinite(start.duration));
+  assert.ok(start.stats.mass > start.stats.propMass);
+  assert.equal(start.stats.propMass > 0, take.acting);
+  let airborne = 0;
+  for (const [index, frame] of frames.entries()) {
+    const { joints, prop, stats } = frame;
+    assert.ok(Object.values(stats).every(Number.isFinite));
+    assert.equal(stats.mass, start.stats.mass);
+    assert.equal(stats.propMass, start.stats.propMass);
+    assert.equal(frame.duration, start.duration);
+    assert.equal(frame.travel, start.travel);
+    assert.equal(joints.length, start.joints.length);
+    assert.equal(Boolean(prop), take.acting);
+    if (prop) {
+      assert.equal(prop.joint, start.prop.joint);
+      assert.equal(prop.kind, start.prop.kind);
+      near(prop.axis.length(), 1, 'attachment axis');
+    }
+    assert.ok(stats.stretch >= 0 && stats.stretch < 1e-6);
+    const pads = joints.filter((j) => j.foot);
+    assert.equal(pads.length, take.species < 2 ? 2 : 4);
+    for (const [i, joint] of joints.entries()) {
+      assert.ok(joint.p.toArray().every(Number.isFinite));
+      assert.ok(joint.p.y >= -1e-6, 'penetrating the floor');
+      if (joint.planted) {
+        assert.ok(joint.foot);
+        near(joint.p.y, 0, 'loaded pad height', 1e-6);
+      }
+      if (i > 0) {
+        const initial = start.joints[i];
+        const rest = initial.p.distanceTo(start.joints[initial.parent].p);
+        near(joint.p.distanceTo(joints[joint.parent].p), rest, 'rod length', 1e-6);
+      }
+    }
+    if (index && movement === 0)
+      assert.ok(
+        pads.some((j) => j.planted),
+        'missing support',
+      );
+    if (movement && pads.every((j) => j.p.y > 0.01)) {
+      ++airborne;
+      assert.equal(stats.force, 0);
+      assert.equal(stats.guide, 0);
+    }
+  }
+  if (movement) assert.ok(airborne > 3, 'no flight');
+  assert.ok(
+    frames.at(-1).joints.some((j) => j.planted),
+    'final pose lacks support',
+  );
+}
+
+// Read the GLB through a separate animation engine. Compare every sampled
+// world position, including the final root displacement and distal prop tip.
+async function checkBake(core, trial) {
+  const { take, frames } = trial;
+  const bytes = bake(core, take, trial);
+  const { issues } = await validateBytes(bytes, { format: 'glb' });
+  assert.equal(issues.numErrors + issues.numWarnings, 0, JSON.stringify(issues.messages));
+  const { scene, animations } = await new GLTFLoader().parseAsync(bytes.buffer, '');
+  assert.equal(animations.length, 1);
+  const [clip] = animations;
+  assert.equal(clip.duration, Math.fround(frames[0].duration));
+  const nodes = new Map();
+  scene.traverse((node) => {
+    if (node !== scene) nodes.set(node.userData.name, node);
+  });
+  assert.equal(nodes.size, frames[0].joints.length + Number(take.acting));
+  assert.equal(clip.tracks.length, 2 * nodes.size);
+  const times = clip.tracks[0].times;
+  assert.equal(times.length, steps + 1);
+  const mixer = new AnimationMixer(scene);
+  const action = mixer.clipAction(clip).setLoop(LoopOnce, 1);
+  action.clampWhenFinished = true;
+  action.play();
+  const check = (actual, expected, label) => near(actual.distanceTo(expected), 0, label, 3e-6);
+  try {
+    for (const [index, frame] of frames.entries()) {
+      near(times[index], (frame.duration * index) / steps, 'sample time', 1e-6);
+      mixer.setTime(times[index]);
+      scene.updateMatrixWorld(true);
+      for (const j of frame.joints) {
+        const node = nodes.get(j.name);
+        const p = new Vector3().setFromMatrixPosition(node.matrixWorld);
+        check(p, position(j, frame, index, take.travel), j.name);
+      }
+      if (frame.prop) {
+        const { joint, axis, length } = frame.prop;
+        const grip = frame.joints[joint];
+        const prop = nodes.get('Prop ' + rigs[take.species][1]);
+        assert.equal(prop.parent, nodes.get(grip.name));
+        const tip = new Vector3(0, prop.userData.length, 0).applyMatrix4(prop.matrixWorld);
+        check(tip, position(grip, frame, index, take.travel).addScaledVector(axis, length), 'prop tip');
+      }
+    }
+  } finally {
+    mixer.stopAllAction();
+    mixer.uncacheRoot(scene);
+  }
+}
+
+for (const { label, take, movement } of matrix) {
+  test(`${label} physical GLB round-trips every sample`, async () => {
+    const core = new Core(wasm);
+    const trial = core.simulate(take, { movement });
+    checkPhysicalFrames(trial);
+    await checkBake(core, trial);
+  });
+}
+
+// CSV is world space, forward-left-up in metres. WASM joint positions are
+// treadmill-relative and Y-up. Its COM statistics remain in native axes.
+function checkNative({ frames, take }, args) {
+  const text = execFileSync(cli, args, { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+  const lines = text.trimEnd().split(/\r?\n/);
+  const header = lines.shift();
+  assert.equal(
+    header,
+    'frame,time_s,point,parent,x_m,y_m,z_m,loaded_pad,mass_kg,prop_kg,com_x,com_y,com_z,floor_x_N,floor_y_N,floor_z_N,guide_N,tracking_m,stretch_m,slip_m_s,contacts',
+  );
+  const count = frames[0].joints.length + Number(take.acting);
+  assert.equal(lines.length, count * frames.length);
+  for (const [index, frame] of frames.entries()) {
+    for (let i = 0; i < count; i++) {
+      const [
+        sample,
+        seconds,
+        label,
+        parent,
+        x,
+        y,
+        z,
+        pad,
+        mass,
+        propMass,
+        cx,
+        cy,
+        cz,
+        ,
+        ,
+        force,
+        guide,
+        error,
+        stretch,
+        slip,
+        contacts,
+      ] = lines[index * count + i].split(',');
+      assert.equal(+sample, index);
+      const joint = frame.joints[i];
+      const prop = frame.prop;
+      const expected = position(joint ?? frame.joints[prop.joint], frame, index, true);
+      if (!joint) expected.addScaledVector(prop.axis, prop.length / 2);
+      assert.equal(label, joint?.name ?? 'Prop centre');
+      assert.equal(+parent, joint?.parent ?? prop.joint);
+      assert.equal(+pad, Number(joint?.planted ?? false));
+      const actual = new Vector3(+x, +z, -y);
+      near(actual.distanceTo(expected), 0, `${label} at frame ${index}`);
+      if (i !== 0) continue;
+      const s = frame.stats;
+      near(+seconds, (index * frame.duration) / steps, 'time');
+      near(+mass, s.mass, 'total mass');
+      near(+propMass, s.propMass, 'load');
+      near(+cx, s.x, 'COM forward');
+      near(+cy, s.y, 'COM lateral');
+      near(+cz, s.z, 'COM vertical');
+      near(+force, s.force, 'ground load', 1e-5);
+      near(+guide, s.guide, 'guide force', 1e-5);
+      near(+error, s.error, 'tracking error');
+      near(+stretch, s.stretch, 'rod stretch');
+      near(+slip, s.slip, 'pad slip');
+      assert.equal(+contacts, frame.joints.filter((j) => j.planted).length);
+    }
+  }
+}
+
+test(
+  'all 36 WASM physics clips agree with native CSV',
+  {
+    skip: !cli && 'Build actionfigure-physics for native parity checks',
+  },
+  () => {
+    const core = new Core(wasm);
+    for (const { label, take, movement, args } of matrix) {
+      try {
+        checkNative(core.simulate(take, { movement }), args);
+      } catch (error) {
+        throw new Error(`${label} parity failed`, { cause: error });
+      }
+    }
+  },
+);
+
+test('worker copies retain keyed load, kick and retimed in-place motion', async () => {
+  const core = new Core(wasm);
+  const take = { ...fresh(), acting: true, speed: 0.75 };
+  const base = core.simulate(take);
+  const hand = base.frames[0].prop.joint;
+  take.keys.push({ joint: hand, step: 40, degrees: [0, 10, 0] });
+  const trial = core.simulate(take, { kick: 0.1, load: 1.5 });
+  near(trial.frames[0].stats.propMass, base.frames[0].stats.propMass * 1.5, 'edited load');
+  assert.ok(trial.frames[0].prop.axis.distanceTo(base.frames[0].prop.axis) > 0.05);
+  const copy = restoreVectors(structuredClone(trial));
+  assert.deepEqual(copy, trial);
+  const unperturbed = core.simulate(take, { load: 1.5 });
+  assert.deepEqual(copy.frames[29], unperturbed.frames[29]);
+  assert.ok(copy.frames[30].stats.y > unperturbed.frames[30].stats.y);
+  await checkBake(core, copy);
+});
+
+test('invalid physics requests and stale bakes cannot corrupt a completed trial', () => {
+  const core = new Core(wasm);
+  const take = { ...fresh(5), acting: true };
+  const trial = core.simulate(take);
+  const original = structuredClone(trial);
+  for (const bad of [
+    { movement: -1 },
+    { movement: 3 },
+    { movement: 1.5 },
+    { assisted: 1 },
+    { strength: NaN },
+    { strength: 2.01 },
+    { strength: -1 },
+    { friction: Infinity },
+    { friction: -0.1 },
+    { friction: 2.01 },
+    { load: 0.09 },
+    { load: 5.01 },
+    { kick: -0.31 },
+    { kick: 0.31 },
+  ])
+    assert.throws(() => core.simulate(take, bad));
+  assert.throws(() => core.simulate({ ...take, speed: 0.8 }, { movement: 1 }));
+  assert.throws(() =>
+    core.simulate({ ...take, keys: [{ joint: 2, step: 1, degrees: [0, 0, 0] }] }, { movement: 2 }),
+  );
+  assert.throws(() => bake(core, { ...take, action: 0.4 }, trial));
+  assert.throws(() => bake(core, take, { ...trial, frames: trial.frames.slice(1) }));
+  assert.deepEqual(structuredClone(trial), original);
+  assert.deepEqual(core.simulate(take), trial);
+});
+
+test('physics project inputs are checked before replacing a loaded revision', () => {
+  const core = new Core(wasm);
+  const data = {
+    ...fresh(1),
+    acting: true,
+    physics: { movement: 1, friction: 0.8, strength: 1, assisted: true, kick: 0, load: 1 },
+  };
+  const active = core.load(data);
+  const before = core.sample(0.5);
+  for (const physics of [
+    false,
+    null,
+    [],
+    {},
+    { ...data.physics, strength: 2.2 },
+    { ...data.physics, kick: NaN },
+  ])
+    assert.throws(() => core.load({ ...fresh(0), physics }));
+  assert.throws(() => core.simulate({ ...fresh(0), speed: 2 }, { movement: 2 }));
+  assert.deepEqual(core.sample(0.5), before);
+  assert.equal(core.simulate(active).movement, 1);
+});

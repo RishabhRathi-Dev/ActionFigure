@@ -1,9 +1,19 @@
-#include <af/take.hpp>
+#include <af/preview.hpp>
+
+// No operating system streams are installed in the isolated reactor.
+// Convert fatal libc++abi diagnostics into a trap handled by its owner.
+extern "C" [[noreturn]] void __wrap___abort_message(const char*, ...) { __builtin_trap(); }
 
 // Exactly one writer per WebAssembly instance. Results are copied by the JS
-// adapter before the next call. The fixed buffers never resize or allocate.
+// adapter before the next call. A clip owns its 121 frames. No heap view crosses calls.
 namespace {
 af::Take take;
+af::Controls controls;
+af::PhysicsClip clip;
+std::array<double, 10> stats{};
+std::array<af::Key, af::max_keys> keys{};
+std::size_t keyCount{};
+bool ready{};
 std::array<af::Key, af::max_keys> staged{};
 std::size_t count{};
 bool overflow{};
@@ -31,8 +41,14 @@ AF_EXPORT(appendKey) bool appendKey(int joint, int step, double x, double y, dou
 AF_EXPORT(commitEdit) bool commitEdit(int species, double stride, double lift, double action, int acting) {
     if (overflow || species < 0 || species > static_cast<int>(af::Species::elephant) ||
         (acting != 0 && acting != 1)) return false;
-    return take.replace({static_cast<af::Species>(species), 0, stride, lift, action, acting != 0},
-                        std::span(staged).first(count));
+    af::Controls next{static_cast<af::Species>(species), 0, stride, lift, action, acting != 0};
+    if (!take.replace(next, std::span(staged).first(count))) return false;
+    controls = next;
+    keyCount = count;
+    keys = staged;
+    ready = true;
+    clip.frames.clear();
+    return true;
 }
 
 AF_EXPORT(angles) const double* angles(int joint, double phase) {
@@ -41,8 +57,7 @@ AF_EXPORT(angles) const double* angles(int joint, double phase) {
     return edit.data();
 }
 
-AF_EXPORT(evaluate) const double* evaluate(double phase) {
-    if (!take.evaluate(phase, frame)) return nullptr;
+static const double* pack() {
     const auto& prop = frame.prop;
     std::size_t pos = 0;
     const auto put = [&](double v) { output[pos++] = v; };
@@ -68,4 +83,38 @@ AF_EXPORT(evaluate) const double* evaluate(double phase) {
         put(static_cast<double>(j.name.size()));
     }
     return output.data();
+}
+
+AF_EXPORT(evaluate) const double* evaluate(double phase) {
+    return take.evaluate(phase, frame) ? pack() : nullptr;
+}
+
+AF_EXPORT(simulateBody) bool simulateBody(int movement, double mu, double load, double strength,
+                                         int assist, double kick, double speed) {
+    clip.frames.clear();
+    if (!ready || movement < 0 || movement > static_cast<int>(af::Movement::leap) ||
+        (assist != 0 && assist != 1) || !(kick >= -.3 && kick <= .3)) return false;
+    af::PhysicsSettings settings{.friction = mu, .loadScale = load, .strength = strength,
+        .assisted = assist != 0, .movement = static_cast<af::Movement>(movement)};
+    if (kick != 0) {
+        af::BodyModel model;
+        if (!take.evaluate(0, frame) || !af::compileBody(controls.species, frame, load, model)) return false;
+        settings.push = {0, model.totalMass * kick, 0};
+    }
+    return af::simulate(controls, settings, clip, std::span(keys).first(keyCount), speed);
+}
+
+AF_EXPORT(physicalFrame) const double* physicalFrame(unsigned i) {
+    if (i >= clip.frames.size()) return nullptr;
+    const auto& f = clip.frames[i];
+    frame = f.pose;
+    // Studio and glTF baking both expect treadmill coordinates.
+    for (std::size_t j = 0; j < frame.count; ++j) frame.joints[j].position.x -= clip.travel * i / af::steps;
+    stats = {clip.mass, clip.propMass, f.com.x, f.com.y, f.com.z, f.groundForce.z,
+             f.assistForce, f.trackingError, f.slip, f.maxStretch};
+    return pack();
+}
+
+AF_EXPORT(physicalStats) const double* physicalStats() {
+    return stats.data();
 }

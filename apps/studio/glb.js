@@ -1,5 +1,5 @@
 import { Vector3, Quaternion, Matrix4 } from 'three';
-import { rigs, steps } from './core.js';
+import { rigs, steps, movements } from './core.js';
 
 // Pick a single roll reference over the whole clip. A per-frame choice can
 // flip a bone as it crosses a principal axis, even if its tip moves smoothly.
@@ -30,11 +30,13 @@ function orientations(directions) {
   });
 }
 
-export function bake(core, take) {
-  core.load(take);
-  const frames = Array.from({ length: steps + 1 }, (_, i) => core.sample(i / steps));
+export function bake(core, take, trial = null) {
+  const loaded = core.load(take);
+  if (trial && (JSON.stringify(loaded) !== JSON.stringify(trial.take) || trial.frames.length !== steps + 1))
+    throw new Error('Run physics again after editing the take.');
+  const frames = trial?.frames ?? Array.from({ length: steps + 1 }, (_, i) => core.sample(i / steps));
   const rig = frames[0];
-  const seconds = rig.duration / take.speed;
+  const seconds = trial ? rig.duration : rig.duration / take.speed;
   const nodes = rig.joints.map((j) => ({ name: j.name }));
   if (rig.prop) nodes.push({ name: 'Prop ' + rigs[take.species][1], extras: { length: rig.prop.length } });
   const blocks = [],
@@ -97,7 +99,12 @@ export function bake(core, take) {
     }
   });
 
-  const name = rigs[take.species][0] + ' · ' + (take.acting ? rigs[take.species][2] : 'Walk');
+  const label = trial
+    ? movements[trial.movement] + ' · Physics'
+    : take.acting
+      ? rigs[take.species][2]
+      : 'Walk';
+  const name = rigs[take.species][0] + ' · ' + label;
   const json = {
     asset: { version: '2.0', generator: 'ActionFigure Studio' },
     scene: 0,

@@ -117,3 +117,9 @@ The design references in `docs/physics-animation` are preserved as supplied.
 - Added the independent chapter 43.3 event solver and a CSV tool. It distinguishes instantaneous impact impulse from continuous support. The small-angle bar can contact fixed palms, yielding hands or hands on a shared moving base.
 - Reviewed all active-contact combinations, finite input bounds, returning contacts and a second impact within one tick. Fixed the event capacity after a randomized sweep. All 100,000 trials then passed the split-step and hand-order comparison with the largest difference below 1.2e-10.
 - Release and AddressSanitizer reproduced the 3.6 and 2.4 N s simultaneous impulses. Lowering the left hand 3 mm gave the right hand 2.232558 N s at the first impact and the second event at 1.428330 ms. This is a small-angle vertical apparatus with effective hand masses.
+
+## 19. Offline WebAssembly Studio
+
+- Added a Physics inspector with walk, jump and turning leap, friction, motor strength, payload mass, lateral impulse and a stance guide switch. A disposable background worker runs the shared solver outside the 3D rendering loop. A cancelled job cannot publish late or export stale motion.
+- Physics settings travel with the editable take and undo history. Reopening a saved trial re-simulates it. Browser checks confirmed that a reopened sword leap exported a byte-identical GLB. Pose mode returns to the authored walk.
+- Rebuilt the standalone file, including the bundled worker and a WebAssembly reactor with zero host imports. Prettier and all 58 Node tests passed without skips. Compared all 36 native and WASM clips, including the actual joint and prop positions and diagnostics. The GLBs passed validation and 121-sample reconstruction in Three.js. Headless Chrome passed offline playback, cancellation, editing, stale export, save and reopen checks.

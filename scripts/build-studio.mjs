@@ -5,7 +5,16 @@ import { build } from 'esbuild';
 
 const sdk = process.env.WASI_SDK_PATH || 'build/tools/wasi-sdk-27.0-x86_64-windows';
 const compiler = resolve(sdk, 'bin', process.platform === 'win32' ? 'clang++.exe' : 'clang++');
-const modules = ['core/math', 'core/model', 'core/kinematics', 'core/planning', 'application/authoring'];
+const modules = [
+  'core/math',
+  'core/model',
+  'core/kinematics',
+  'core/planning',
+  'application/authoring',
+  'core/simulation',
+  'application/runtime',
+  'adapters/preview',
+];
 mkdirSync('build', { recursive: true });
 execFileSync(
   compiler,
@@ -15,17 +24,27 @@ execFileSync(
     '-Wextra',
     '-Wpedantic',
     '-Werror',
-    '-Oz',
+    '-O3',
     '-fno-exceptions',
+    // A browser reactor has no stderr. A fatal libc++ failure traps in the worker.
+    '-D_LIBCPP_VERBOSE_ABORT(...)=__builtin_trap()',
     '-fno-rtti',
     '-mexec-model=reactor',
-    '-Wl,-z,stack-size=262144',
+    '-Wl,-z,stack-size=1048576',
+    '-Wl,--wrap=__abort_message',
     '-Wl,--strip-all',
     ...modules.map((m) => '-I' + m + '/include'),
     'core/model/src/model.cpp',
     'core/kinematics/src/ik.cpp',
     'core/planning/src/motion.cpp',
     'application/authoring/src/take.cpp',
+    'core/model/src/body.cpp',
+    'core/model/src/physics.cpp',
+    'core/planning/src/jump.cpp',
+    'core/simulation/src/constraints.cpp',
+    'core/simulation/src/dynamics.cpp',
+    'application/runtime/src/body_session.cpp',
+    'adapters/preview/src/preview.cpp',
     'adapters/studio/bridge.cpp',
     '-o',
     'build/studio.wasm',
@@ -37,13 +56,24 @@ const imports = WebAssembly.Module.imports(new WebAssembly.Module(wasm));
 if (imports.length) throw new Error('Unexpected host imports ' + JSON.stringify(imports));
 if (process.argv.includes('--core')) process.exit(0);
 
+const worker = await build({
+  entryPoints: ['apps/studio/worker.js'],
+  write: false,
+  bundle: true,
+  minify: true,
+  target: 'es2022',
+});
+
 const bundle = await build({
   entryPoints: ['apps/studio/main.js'],
   write: false,
   bundle: true,
   minify: true,
   target: 'es2022',
-  define: { AF_WASM: JSON.stringify(wasm.toString('base64')) },
+  define: {
+    AF_WORKER: JSON.stringify(worker.outputFiles[0].text),
+    AF_WASM: JSON.stringify(wasm.toString('base64')),
+  },
 });
 const read = (path) => readFileSync(path, 'utf8');
 const html = read('apps/studio/index.html')

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; worker-src blob:">
   <title>ActionFigure · Motion Studio</title>
   <style>/*STYLES*/</style>
 </head>
@@ -23,7 +23,7 @@
   <button id="open" data-i="folder" title="Open project (Ctrl+O)">Open</button>
   <input type="file" id="file" accept=".json,.af,application/json" hidden>
   <button id="save" data-i="save" title="Save project (Ctrl+S)">Save</button>
-  <button id="export" class="primary" data-i="export" title="Export one loop as a glTF animation">Export GLB</button>
+  <button id="export" class="primary" data-i="export" title="Export the current animation as glTF">Export GLB</button>
   <button id="help" title="Shortcuts and help" data-i="help"></button>
 </header>
 <main>
@@ -67,6 +67,7 @@
     <div class="tabs">
       <button id="motionTab">Motion</button>
       <button id="poseTab">Pose</button>
+      <button id="physicsTab">Physics</button>
     </div>
     <section id="motion">
       <h3>Walk settings</h3>
@@ -87,6 +88,26 @@
         <button id="removeKey" title="Remove key at this step" data-i="trash"></button>
       </div>
       <p>Sliders key the current step. One key applies to the whole loop. Add another to animate between poses.</p>
+    </section>
+    <section id="physics" hidden>
+      <h3>Full-body trial</h3>
+      <select id="movement" aria-label="Trial movement">
+        <option value="0">Walk</option><option value="1">Jump</option><option value="2">Turning leap</option>
+      </select>
+      <label class="switch"><span id="trialProp"></span><input type="checkbox" id="loaded"><span></span></label>
+      <div id="dynamics"></div>
+      <label class="switch">Stance guide<input type="checkbox" id="assisted" checked><span></span></label>
+      <div class="row"><button id="runTrial" class="primary">Run trial</button>
+        <button id="clearTrial" class="secondary">Defaults</button></div>
+      <p id="trialStatus" role="status"></p>
+      <dl id="measures" hidden>
+        <dt>Mass with load</dt><dd id="bodyMass"></dd>
+        <dt>Floor force</dt><dd id="reaction"></dd>
+        <dt>Guide effort</dt><dd id="guideForce"></dd>
+        <dt>Tracking error</dt><dd id="tracking"></dd>
+        <dt>Foot slip</dt><dd id="slip"></dd>
+      </dl>
+      <p>Motion returns to your editable walk. Save keeps the take and trial settings. Export GLB bakes the current result.</p>
     </section>
     <section id="readout">
       <h3>Take info</h3>
@@ -124,7 +145,7 @@
     <dt>Save or open a project</dt><dd>Ctrl S &nbsp; / &nbsp; Ctrl O</dd>
   </dl>
   <p>Each rig keeps its edits during the session. Save downloads the active editable take. Export GLB bakes one skeleton loop and any prop socket, without the preview shapes.</p>
-  <p>Colored strips show planted feet. Pose edits can lift feet off their marks. This preview uses authored motion.</p>
+  <p>In Motion, strips show planned footfalls. Physics shows loaded pads from the simulated trial. Use Root motion to include travel in the viewport and export. Jump and turning leap need 1× speed and a take without pose keys.</p>
 </dialog>
 <div id="fatal" hidden></div>
 <script>/*STUDIO*/</script>

@@ -263,13 +263,14 @@ section {
 }
 .tabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: 3px;
   padding: 3px;
   background: #121318;
   border-radius: 8px;
 }
 .tabs button {
+  padding-inline: 3px;
   min-height: 30px;
   font-size: 13px;
   color: var(--muted);
@@ -280,6 +281,7 @@ section {
   box-shadow: 0 1px 3px #0005;
 }
 #motion,
+#physics,
 #pose {
   margin-top: 0;
   border: 0;
@@ -392,6 +394,7 @@ input[type='range']::-moz-range-track {
 #effort:has(:disabled) {
   opacity: 0.48;
 }
+#movement,
 #pose select {
   width: 100%;
   background: #292b34;
@@ -854,4 +857,38 @@ dialog dl {
   #time {
     display: none;
   }
+}
+#physics .switch {
+  margin-block: 14px;
+}
+#physics .range {
+  margin-bottom: 10px;
+}
+#physics .row {
+  gap: 8px;
+}
+#runTrial {
+  flex: 1;
+}
+#physics p {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+#physics #trialStatus {
+  color: var(--gold);
+  font-weight: 600;
+}
+#physics #trialStatus[data-state='ready'] {
+  color: var(--mint);
+}
+#measures {
+  font-variant-numeric: tabular-nums;
+  gap: 6px;
+}
+#measures dd {
+  white-space: nowrap;
+}
+#physics [hidden] {
+  display: none;
 }

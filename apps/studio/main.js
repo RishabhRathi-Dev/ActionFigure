@@ -1,4 +1,5 @@
-import { Core, fresh, rigs, steps } from './core.js';
+import { TrialPanel } from './trials.js';
+import { Core, fresh, rigs, steps, movements } from './core.js';
 import { bake } from './glb.js';
 import { Viewport } from './viewport.js';
 import { icon, miniature } from './icons.js';
@@ -50,7 +51,8 @@ function slider(parent, id, title, min, max, step, format, apply) {
 }
 
 function start() {
-  const core = new Core(Uint8Array.from(atob(AF_WASM), (c) => c.charCodeAt(0)));
+  const bytes = Uint8Array.from(atob(AF_WASM), (c) => c.charCodeAt(0));
+  const core = new Core(bytes);
   const view = new Viewport(el('view'), el('axes'), () => {
     el('camera').value = 'orbit';
   });
@@ -86,6 +88,31 @@ function start() {
     }
   });
 
+  let physics = false;
+  let trial = null;
+  const panel = new TrialPanel({
+    el,
+    slider,
+    bytes,
+    act,
+    take: () => state.take,
+    change: (options, grouped, run) => commit({ ...state.take, physics: options }, grouped, run),
+    publish(result) {
+      const prior = trial;
+      trial = result;
+      el('export').disabled = physics && !trial;
+      if (trial || prior) {
+        playback(false);
+        if (trial) {
+          phase = trial.movement ? 0.5 : 0.05;
+          el('notice').hidden = true;
+          walked = 0;
+        }
+        refresh({ fit: true });
+      }
+    },
+  });
+
   function updateHistory() {
     el('undo').disabled = state.undo.length === 0;
     el('redo').disabled = state.redo.length === 0;
@@ -110,8 +137,10 @@ function start() {
 
   function show() {
     const t = state.take;
-    const pose = core.sample(phase);
-    view.pose(pose, phase, t.travel, posing ? selected : -1, walked);
+    const i = Math.round(phase * steps);
+    const pose = trial ? frames[i] : core.sample(phase);
+    if (trial) panel.show(pose, trial.movement, i);
+    view.pose(pose, trial ? i / steps : phase, t.travel, posing ? selected : -1, walked);
     showTime(phase, seconds);
     updateKeys();
   }
@@ -121,14 +150,19 @@ function start() {
     phase = (((step % steps) + steps) % steps) / steps;
     show();
   }
-  function setPanel(isPose, joint = selected) {
+  function setPanel(isPose, joint = selected, isPhysics = false) {
+    physics = isPhysics;
+    panel.cancel();
+    press('physicsTab', physics);
+    el('physics').hidden = !physics;
+    el('readout').hidden = physics;
     if (isPose) seek(currentStep());
     selected = joint;
     posing = isPose;
     press('poseTab', posing);
-    press('motionTab', !posing);
+    press('motionTab', !posing && !physics);
     el('pose').hidden = !posing;
-    el('motion').hidden = posing;
+    el('motion').hidden = posing || physics;
     el('joint').value = selected;
     const { joints } = frames[0];
     const parent = joints[selected].parent;
@@ -138,12 +172,16 @@ function start() {
         : 'Pivot at ' + joints[parent].name + ' · Followers rotate with the bone.';
     drawTracks(frames, state.take.keys, posing ? selected : -1);
     show();
+    if (physics) panel.run();
   }
 
   function refresh({ rebuild = false, fit = false, resetCamera = false } = {}) {
     const t = state.take;
     const [name, prop, action] = rigs[t.species];
-    el('takeName').textContent = name + ' / ' + (t.acting ? action : 'Walk cycle');
+    el('takeName').textContent =
+      name + ' / ' + (trial ? movements[trial.movement] + ' · Physics' : t.acting ? action : 'Walk cycle');
+    el('trialProp').textContent = prop;
+    el('loaded').checked = t.acting;
     el('propLabel').textContent = prop;
     el('actName').textContent = action;
     el('travel').checked = t.travel;
@@ -153,9 +191,9 @@ function start() {
     press('act', t.acting);
     for (const [key, set] of Object.entries(ranges)) set(t[key]);
     rigs.forEach((_, i) => press('rig' + i, t.species === i));
-    frames = Array.from({ length: steps + 1 }, (_, i) => core.sample(i / steps));
+    frames = trial?.frames ?? Array.from({ length: steps + 1 }, (_, i) => core.sample(i / steps));
     const rig = frames[0];
-    seconds = rig.duration / t.speed;
+    seconds = trial ? rig.duration : rig.duration / t.speed;
     el('duration').textContent = seconds.toFixed(2) + ' s';
     el('distance').textContent = rig.travel.toFixed(2) + ' m';
     el('keyCount').textContent = t.keys.length;
@@ -173,12 +211,12 @@ function start() {
     view.bounds(frames, t.travel);
     if (resetCamera) el('camera').value = 'orbit';
     if (fit) view.fit(el('camera').value);
-    drawTracks(frames, t.keys, posing ? selected : -1);
+    drawTracks(frames, trial ? [] : t.keys, posing ? selected : -1);
     updateHistory();
     show();
   }
 
-  function commit(data, grouped = false) {
+  function commit(data, grouped = false, run = true) {
     const old = state.take;
     let next;
     try {
@@ -194,9 +232,11 @@ function start() {
     }
     ++serial;
     state.redo.length = 0;
+    if (physics) panel.cancel();
     state.take = next;
     const rebuild = old.acting !== next.acting;
     refresh({ rebuild, fit: rebuild || old.travel !== next.travel });
+    if (physics && run) panel.run();
     return true;
   }
 
@@ -209,12 +249,15 @@ function start() {
     from.pop();
     ++serial;
     const fit = next.acting !== state.take.acting || next.travel !== state.take.travel;
+    if (physics) panel.cancel();
     state.take = next;
     refresh({ rebuild: fit, fit });
+    if (physics) panel.run();
   }
 
-  function choose(species, loaded) {
+  function choose(species, loaded, reopenTrial = false) {
     ++serial;
+    panel.cancel();
     state = rigsState[species];
     if (loaded) {
       state.undo.push(state.take);
@@ -229,7 +272,7 @@ function start() {
     selected = 1;
     posing = false;
     refresh({ rebuild: true, fit: true, resetCamera: true });
-    setPanel(false);
+    setPanel(false, selected, loaded ? reopenTrial : physics);
   }
   function key(change, grouped = false) {
     if (!posing) setPanel(true);
@@ -302,6 +345,7 @@ function start() {
   el('redo').onclick = () => history(false);
   el('motionTab').onclick = () => setPanel(false);
   el('poseTab').onclick = () => setPanel(true);
+  el('physicsTab').onclick = () => setPanel(false, selected, true);
   el('joint').onchange = (e) => setPanel(true, Number(e.target.value));
   el('reset').onclick = () => {
     commit(fresh(state.take.species));
@@ -352,9 +396,9 @@ function start() {
   const filename = () =>
     rigs[state.take.species][0].toLowerCase() + (state.take.acting ? '-action' : '-walk');
   el('save').onclick = () => {
-    const text = JSON.stringify(state.take);
+    const text = JSON.stringify(physics ? { ...state.take, preview: 'physics' } : state.take);
     download(filename() + '.af.json', new Blob([text], { type: 'application/json' }));
-    state.saved = text;
+    state.saved = JSON.stringify(state.take);
     updateHistory();
     notify('Editable take sent to Downloads.');
   };
@@ -373,7 +417,7 @@ function start() {
       }
       const loaded = core.load(data);
       playback(false);
-      choose(loaded.species, loaded);
+      choose(loaded.species, loaded, data.preview === 'physics');
       notify('Take opened. Undo restores the previous take for this rig.');
     } catch (error) {
       notify(error instanceof SyntaxError ? 'Invalid project JSON.' : error.message);
@@ -381,9 +425,10 @@ function start() {
   };
   el('export').onclick = () => {
     try {
-      const bytes = bake(core, state.take);
-      download(filename() + '.glb', new Blob([bytes], { type: 'model/gltf-binary' }));
-      notify('Baked one skeleton loop with 121 samples.');
+      const bytes = bake(core, state.take, trial);
+      const label = trial ? '-' + ['walk', 'jump', 'leap'][trial.movement] + '-physics' : '';
+      download(filename() + label + '.glb', new Blob([bytes], { type: 'model/gltf-binary' }));
+      notify(trial ? 'Exported 121 simulated samples.' : 'Baked one skeleton loop with 121 samples.');
     } catch (error) {
       notify(error.message);
     }
@@ -492,7 +537,10 @@ function start() {
     }
   });
   window.addEventListener('pagehide', (e) => {
-    if (!e.persisted) view.dispose();
+    if (!e.persisted) {
+      panel.cancel();
+      view.dispose();
+    }
   });
   document.addEventListener('visibilitychange', () => {
     last = performance.now();
@@ -505,7 +553,7 @@ function start() {
       const next = advancePhase(phase, (now - last) / 1000, seconds, looping);
       if (next.wrapped) walked = view.wrapGrid(walked + frames[0].travel);
       if (next.ended) playback(false);
-      phase = next.phase;
+      phase = next.ended && trial ? 1 : next.phase;
       show();
     }
     last = now;

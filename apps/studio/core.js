@@ -9,6 +9,18 @@ export const rigs = [
   ['Elephant', 'Tree', 'Tree lift'],
 ];
 export const steps = 120;
+export const movements = ['Walk', 'Jump', 'Turning leap'];
+export const defaults = { movement: 0, friction: 0.8, load: 1, strength: 1, assisted: true, kick: 0 };
+
+// Worker messages carry plain coordinates. Restore only the vector methods
+// used by rendering and baking, on the receiving side of that boundary.
+export function restoreVectors(trial) {
+  for (const frame of trial.frames) {
+    for (const joint of frame.joints) joint.p = new Vector3().copy(joint.p);
+    if (frame.prop) frame.prop.axis = new Vector3().copy(frame.prop.axis);
+  }
+  return trial;
+}
 export const fresh = (species = 0) => ({
   version: 1,
   species,
@@ -23,7 +35,29 @@ export const fresh = (species = 0) => ({
 
 const integer = (x, max) => Number.isInteger(x) && x >= 0 && x < max;
 
+export function trialOptions(data) {
+  if (data == null || typeof data !== 'object' || Array.isArray(data))
+    throw new Error('Invalid physics options.');
+  const { movement, friction, load, strength, assisted, kick } = data;
+  if (
+    !integer(movement, movements.length) ||
+    typeof assisted !== 'boolean' ||
+    ![friction, load, strength, kick].every(Number.isFinite) ||
+    friction < 0 ||
+    friction > 2 ||
+    load < 0.1 ||
+    load > 5 ||
+    strength < 0 ||
+    strength > 2 ||
+    kick < -0.3 ||
+    kick > 0.3
+  )
+    throw new Error('Invalid physics options.');
+  return { movement, friction, load, strength, assisted, kick };
+}
+
 export class Core {
+  #active;
   #api;
   #labels = new Map();
   #decoder = new TextDecoder('utf-8', { fatal: true });
@@ -54,6 +88,7 @@ export class Core {
       reject();
 
     const { species, stride, lift, action, speed, acting, travel } = data;
+    const physics = data.physics === undefined ? undefined : trialOptions(data.physics);
     const api = this.#api;
     api.beginEdit();
     const keys = Array.from(data.keys, (k) => {
@@ -70,7 +105,10 @@ export class Core {
       return { joint: k.joint, step: k.step, degrees: [...k.degrees] };
     });
     if (!api.commitEdit(species, stride, lift, action, Number(acting))) reject();
-    return { version: 1, species, stride, lift, action, speed, acting, travel, keys };
+    const take = { version: 1, species, stride, lift, action, speed, acting, travel, keys };
+    if (physics) take.physics = physics;
+    this.#active = structuredClone(take);
+    return take;
   }
 
   angles(joint, phase) {
@@ -80,8 +118,40 @@ export class Core {
 
   // Convert the core's (forward, left, up) to glTF's right-handed Y-up.
   sample(phase) {
+    return this.#unpack(this.#api.evaluate(phase));
+  }
+
+  simulate(data, options = data?.physics ?? {}) {
+    const previous = this.#active;
+    try {
+      return this.#trial(data, trialOptions({ ...defaults, ...options }));
+    } finally {
+      if (previous && previous !== this.#active) this.load(previous);
+    }
+  }
+
+  #trial(data, { movement, friction, load, strength, assisted, kick }) {
+    const take = this.load(data);
+    if (movement && (take.keys.length || take.speed !== 1))
+      throw new Error('Jumps need 1× speed and a take without pose keys.');
     const api = this.#api;
-    const ptr = api.evaluate(phase);
+    if (!api.simulateBody(movement, friction, load, strength, Number(assisted), kick, take.speed))
+      throw new Error('Trial rejected. Try a smaller adjustment or reset physics.');
+    const frames = Array.from({ length: steps + 1 }, (_, i) => {
+      const frame = this.#unpack(api.physicalFrame(i));
+      const [mass, propMass, x, y, z, force, guide, error, slip, stretch] = new Float64Array(
+        api.memory.buffer,
+        api.physicalStats(),
+        10,
+      );
+      frame.stats = { mass, propMass, x, y, z, force, guide, error, slip, stretch };
+      return frame;
+    });
+    return { frames, movement, take };
+  }
+
+  #unpack(ptr) {
+    const api = this.#api;
     if (!ptr) throw new Error('The requested pose is outside the rig limits.');
     const mem = api.memory.buffer;
     const d = new Float64Array(mem, ptr, 9 * 81);
