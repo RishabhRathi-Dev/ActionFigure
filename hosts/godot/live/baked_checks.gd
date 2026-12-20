@@ -3,6 +3,94 @@ extends RefCounted
 const Clip = preload("res://baked_clip.gd")
 
 
+# Export into a unique local test file. Both root motion choices must
+# leave the playhead and live simulation untouched, even on failure.
+static func _exports(s, root: String, path: String) -> bool:
+    var projects := preload("res://projects.gd")
+    var peak := 0.0
+    var count := 0
+    var frames := 0
+    for id in range(12):
+        var name: String = Clip.RIGS[id >> 1].to_lower()
+        var suffix := "-prop" if id % 2 else ""
+        var key_path := "KeyedWalks/" + name + suffix
+        var base := Clip.new()
+        if not base.read(root.path_join(key_path + ".glb")):
+            return false
+        for item in [key_path, "Walks/" + name + suffix, "Projects/" + name + "-jump" + suffix,
+                     "Projects/" + name + "-leap" + suffix]:
+            if not s.import_project(projects.read(root.path_join(item + ".af.json"))) or not s.replay(7):
+                return false
+            var body: AFBody = s.test
+            var history := body.get_history()
+            var travelling := Clip.new()
+            if not s.project_travel[id >> 1]:
+                s.project_action(s.ProjectItem.TRAVEL)
+            s.document = s.Document.BAKED
+            s.dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+            s.file_chosen(path)
+            if not travelling.read(path) or travelling.species != id >> 1 or travelling.loaded != bool(id % 2):
+                return false
+            if travelling.times.size() != 1 + 120 * s.cycles:
+                return false
+            count += 1
+            frames += travelling.times.size()
+            if item == key_path:
+                s.project_action(s.ProjectItem.TRAVEL)
+                var fixed := Clip.new()
+                if not s.export_bake(path) or not fixed.read(path):
+                    return false
+                if fixed.times != base.times or travelling.times != base.times:
+                    return false
+                for i in range(base.times.size()):
+                    var time := base.times[i]
+                    var source := base.sample(time)
+                    var a := travelling.sample(time)
+                    var b := fixed.sample(time)
+                    var offset := Vector3(body.get_travel() * i / 120.0, 0, 0)
+                    if a.size() != source.size() or b.size() != source.size():
+                        return false
+                    for j in range(a.size()):
+                        peak = maxf(peak, a[j].distance_to(source[j]))
+                        peak = maxf(peak, a[j].distance_to(b[j] + offset))
+                count += 1
+                frames += fixed.times.size()
+                s.project_action(s.ProjectItem.TRAVEL)
+            if s.current != 7 or s.test != body or history != body.get_history():
+                return false
+            var digest := FileAccess.get_sha256(path)
+            if digest.is_empty() or AFWalkCompiler.new().bake_project("{}", ProjectSettings.globalize_path(path)):
+                return false
+            s.impulses[8] = Vector3(0, 0, 0.1)
+            if s.export_bake(path):
+                return false
+            s.impulses.clear()
+            if s.export_bake(path + ".json") or FileAccess.get_sha256(path) != digest:
+                return false
+            if DirAccess.remove_absolute(ProjectSettings.globalize_path(path)) != OK:
+                return false
+    if peak > 0.00001 or count != 60:
+        push_error("Exported GLB drift %.9f" % peak)
+        return false
+    print("AF_GLB_EXPORT_OK variants=12 clips=%d frames=%d max_error_m=%.9f" % [count, frames, peak])
+    return true
+
+
+static func exports(s, root: String) -> bool:
+    var path := "user://bake-%d-%d-Δ.glb" % [OS.get_process_id(), Time.get_ticks_usec()]
+    if FileAccess.file_exists(path):
+        return false
+    var ok := _exports(s, root, path)
+    if FileAccess.file_exists(path):
+        DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+    s.profiles.clear()
+    s.project_travel.clear()
+    s.walk_recipes.clear()
+    s.dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+    s.movement = s.Movement.WALK
+    return ok and s.select_rig(1, {}, s.Drive.MUSCLES)
+
+
 static func _guards(path: String) -> bool:
     var source := FileAccess.get_file_as_bytes(path)
     if source.size() < 28 or Clip.new().decode(source.slice(0, -1)):

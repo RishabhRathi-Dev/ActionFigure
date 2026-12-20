@@ -106,7 +106,7 @@ var walk_editor := preload("res://walk_editor.gd").new()
 var walk_button: Button
 var pose_preview := PackedVector3Array()
 var project_menu := MenuButton.new()
-enum ProjectItem { OPEN, SAVE, TRAVEL, BAKED }
+enum ProjectItem { OPEN, SAVE, TRAVEL, BAKED, EXPORT }
 const BakedView = preload("res://baked_view.gd")
 var baked_view: BakedView
 
@@ -161,7 +161,9 @@ func draw_shell() -> void:
     popup.add_item("Save project…", ProjectItem.SAVE, KEY_MASK_CTRL | KEY_MASK_SHIFT | KEY_S)
     popup.add_check_item("Export root motion", ProjectItem.TRAVEL)
     popup.add_item("Open baked GLB…", ProjectItem.BAKED)
-    popup.set_item_tooltip(ProjectItem.TRAVEL, "Use forward travel in Studio and Blender exports. The live camera follows the rig.")
+    popup.add_item("Export baked GLB…", ProjectItem.EXPORT)
+    popup.set_item_tooltip(ProjectItem.EXPORT, "Solve the portable project at 120 sample intervals per stride. Live impulses and releases require Save take.")
+    popup.set_item_tooltip(ProjectItem.TRAVEL, "Use forward travel in project and GLB exports. The live camera follows the rig.")
     popup.id_pressed.connect(project_action)
     mode_text = label("", 400, 21, 340, 14, TEAL)
     button("Open take", 749, 16, 116, 38, open_file.bind(false, Document.LIVE))
@@ -978,18 +980,19 @@ func project_action(item: int) -> void:
     match item:
         ProjectItem.BAKED:
             open_file(false, Document.BAKED)
+        ProjectItem.EXPORT:
+            open_file(true, Document.BAKED)
         ProjectItem.OPEN, ProjectItem.SAVE:
             open_file(item == ProjectItem.SAVE, Document.PROJECT)
         ProjectItem.TRAVEL:
             var index := variant >> 1
             project_travel[index] = not project_travel.get(index, true)
             project_menu.get_popup().set_item_checked(item, project_travel[index])
-            notice("Studio and Blender exports will use " + ("forward travel." if project_travel[index] else "in-place motion."))
+            notice("Project and GLB exports will use " + ("forward travel." if project_travel[index] else "in-place motion."))
 
 
 func open_file(save: bool, kind := Document.PROFILE) -> void:
-    if kind == Document.PROJECT and save and (drop_at_apex or not impulses.is_empty()):
-        notice(Projects.LIVE_ONLY, true)
+    if save and kind in [Document.PROJECT, Document.BAKED] and not portable_ready():
         return
     dialog.filters = PackedStringArray(["*.glb ; ActionFigure GLB" if kind == Document.BAKED else "*.json ; ActionFigure JSON"])
     document = kind
@@ -1002,7 +1005,11 @@ func open_file(save: bool, kind := Document.PROFILE) -> void:
         dialog.title = "Save live take" if save else "Open live take"
         dialog.current_file = RIGS[variant >> 1].to_lower() + ".aftake.json" if save else ""
     elif kind == Document.BAKED:
-        dialog.title = "Play a baked ActionFigure GLB"
+        dialog.title = "Bake project to GLB   ·   Offline solver" if save else "Play a baked ActionFigure GLB"
+        if save:
+            var motion := ["walk", "jump", "leap"][movement] as String
+            var suffix := "-prop" if variant % 2 else ""
+            dialog.current_file = "%s-%s%s.glb" % [RIGS[variant >> 1].to_lower(), motion, suffix]
     elif kind == Document.PROJECT:
         dialog.title = "Save Studio project" if save else "Open Studio project"
         dialog.current_file = RIGS[variant >> 1].to_lower() + "-project.af.json" if save else ""
@@ -1024,9 +1031,36 @@ func import_project(data: Dictionary) -> bool:
     return true
 
 
-func save_project(path: String) -> bool:
+func portable_ready() -> bool:
     if not impulses.is_empty() or drop_at_apex:
         notice(Projects.LIVE_ONLY, true)
+        return false
+    if walk_editor.visible and walk_editor.changed:
+        notice("Apply or revert the walk draft before exporting.", true)
+        return false
+    if pending_edit:
+        notice("Finish the muscle edit before exporting.", true)
+        return false
+    return true
+
+
+func export_bake(path: String) -> bool:
+    if not portable_ready():
+        return false
+    if not path.is_absolute_path() or not path.to_lower().ends_with(".glb"):
+        notice("Choose a file with the .glb extension.", true)
+        return false
+    var text := Projects.encode(test, names, impulses, drop_at_apex, project_travel.get(variant >> 1, true))
+    var ok := not text.is_empty() and AFWalkCompiler.new().bake_project(text, ProjectSettings.globalize_path(path))
+    if ok:
+        notice("Project baked to GLB. Choose Open baked GLB to view it.")
+    else:
+        notice("GLB export failed. Check the motion and destination.", true)
+    return ok
+
+
+func save_project(path: String) -> bool:
+    if not portable_ready():
         return false
     if not path.to_lower().ends_with(".af.json"):
         notice("Save the project with the .af.json extension.", true)
@@ -1063,7 +1097,9 @@ func file_chosen(path: String) -> void:
     var kind := document
     document = Document.PROFILE
     if kind == Document.BAKED:
-        if not open_bake(path):
+        if dialog.file_mode == FileDialog.FILE_MODE_SAVE_FILE:
+            export_bake(path)
+        elif not open_bake(path):
             notice("Choose a valid ActionFigure GLB. The live take is unchanged.", true)
         return
     if kind == Document.PROJECT:
@@ -1436,7 +1472,9 @@ func refresh() -> void:
             reference_view.camera.size = trial_view.camera.size
             reference_view.camera.transform = trial_view.camera.transform
     var max_error := 0.0
-    for i in range(reference.size()):
+    # A dropped prop no longer has a matching point in the edited body.
+    # A failed optional reference has no points to compare.
+    for i in range(mini(reference.size(), actual.size())):
         max_error = maxf(max_error, actual[i].distance_to(reference[i]))
     displacement.text = "Peak point difference   %.2f mm" % (max_error * 1000)
     if not baseline:
@@ -1501,6 +1539,8 @@ func run_ui_checks() -> void:
             references = arg.trim_prefix("--samples-dir=")
     if not bakes.is_empty() and not preload("res://baked_checks.gd").verify(self, bakes, references):
         return fatal("Baked playback")
+    if not bakes.is_empty() and not preload("res://baked_checks.gd").exports(self, bakes):
+        return fatal("Project GLB export")
     if not bakes.is_empty() and not preload("res://walk_checks.gd").verify(self, bakes):
         return fatal("Live keyed walks")
     if not preload("res://walk_editor_checks.gd").verify(self):

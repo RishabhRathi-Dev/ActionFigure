@@ -2,10 +2,12 @@
 
 #include <af/muscle_profile.hpp>
 #include <nlohmann/json.hpp>
+#include <string_view>
 
 namespace af::files {
 using Json = nlohmann::json;
 double number(const Json&);
+Json decode(std::string_view);
 Json read(const std::filesystem::path&);
 bool validProfile(const MuscleProfile&);
 bool readProfile(const Json&, Species, MuscleProfile&);

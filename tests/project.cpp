@@ -60,6 +60,9 @@ void roundtrip(const fs::path& path, Species species, bool acting, Movement move
     require(saveProject(path, p), "save failed");
     Project loaded;
     require(loadProject(path, loaded) && encode(loaded) == saved, "changed project");
+    const auto framed = "prefix" + saved + "suffix";
+    require(decodeProject(std::string_view(framed).substr(6, saved.size()), loaded) &&
+            encode(loaded) == saved && !loaded.reviewed, "in-memory project changed");
     PhysicsClip replay, expected;
     require(simulateProject(loaded, replay), "replay failed");
     if (movement == Movement::walk) {
@@ -104,6 +107,8 @@ void invalid(const fs::path& path) {
     require(saveProject(path, p), "initial save");
     const auto original = encode(p);
     Project loaded;
+    require(decodeProject("{\"review\":{}," + original.substr(1), loaded) &&
+            loaded.reviewed, "lost review marker");
     require(loadProject(path, loaded), "initial read");
     PhysicsClip clip;
     require(simulateProject(loaded, clip), "initial trial");
@@ -126,8 +131,11 @@ void invalid(const fs::path& path) {
     bad(p.kick, -.301);
     bad(p.keys, std::vector<Key>{p.keys[0], p.keys[0]});
     for (const auto& corrupt : {std::string("{}"), original + "tail", original + char(0),
-                               "{\"speed\":1," + original.substr(1), std::string(1048577, ' '),
+                               "{\"speed\":1," + original.substr(1), original + std::string(1048576, ' '),
+                               original + std::string(1, '\0') + original,
                                std::string(60, '[') + original + std::string(60, ']')}) {
+        require(!decodeProject(corrupt, loaded) && encode(loaded) == original,
+                "bad in-memory project accepted or replaced previous project");
         std::ofstream file(path, std::ios::binary | std::ios::trunc);
         file << corrupt;
         file.close();

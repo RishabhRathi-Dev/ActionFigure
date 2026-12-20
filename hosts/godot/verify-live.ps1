@@ -67,6 +67,9 @@ function Invoke-LiveTrial {
     if ($ui -and -not ($lines -match '^AF_ANATOMY_OK variants=36 regions=89 steps=16484 ')) {
         throw "Calibration matrix failed"
     }
+    if ($ui -and $Baked -and -not ($lines -match '^AF_GLB_EXPORT_OK variants=12 clips=60 ')) {
+        throw "Project GLB export failed"
+    }
     if ($ui -and -not ($lines -match '^AF_WALK_KICK_OK variants=12$')) {
         throw "Project walk kick checks failed"
     }

@@ -56,7 +56,8 @@ MuscleAnchor anchor(const Json& value) {
     return {static_cast<int>(joint), number(value.at("fraction"))};
 }
 
-Json decode(const std::string& text) {
+Json decode(std::string_view text) {
+    if (text.empty() || text.size() > maxBytes || text.find('\0') != text.npos) return {};
     std::vector<std::set<std::string>> fields;
     std::size_t events = 0;
     return Json::parse(text, [&](int depth, Json::parse_event_t event, Json& parsed) {
@@ -106,7 +107,7 @@ files::Json files::read(const std::filesystem::path& path) {
     if (size <= 0 || size > static_cast<std::streamoff>(maxBytes)) return {};
     std::string text(static_cast<std::size_t>(size), '\0');
     if (!input.seekg(0).read(text.data(), static_cast<std::streamsize>(size)) ||
-        input.peek() != std::char_traits<char>::eof() || input.bad() || text.find('\0') != text.npos) return {};
+        input.peek() != std::char_traits<char>::eof() || input.bad()) return {};
     return decode(text);
 }
 

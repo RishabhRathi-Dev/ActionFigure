@@ -44,7 +44,7 @@ if(AF_BUILD_AUTHORING AND AF_BUILD_RUNTIME)
     af_target(af_godot_compiler)
     target_include_directories(af_godot_compiler SYSTEM PRIVATE
         "$<TARGET_PROPERTY:godot::cpp,INTERFACE_INCLUDE_DIRECTORIES>")
-    target_link_libraries(af_godot_compiler PRIVATE af_authoring af_planning godot::cpp)
+    target_link_libraries(af_godot_compiler PRIVATE af_authoring af_planning af_csv godot::cpp)
     set_target_properties(af_godot_compiler PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}/live>"
         PREFIX "")

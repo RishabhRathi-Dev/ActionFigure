@@ -61,10 +61,8 @@ bool prepare(const Project& p, PhysicsSettings& settings) {
     }
     return true;
 }
-} // namespace
 
-bool loadProject(const std::filesystem::path& path, Project& out) noexcept try {
-    const auto data = files::read(path);
+bool readProject(const Json& data, Project& out) {
     if (!data.is_object() || number(data.at("version")) != 1) return false;
     Project candidate;
     auto& c = candidate.controls;
@@ -93,6 +91,15 @@ bool loadProject(const std::filesystem::path& path, Project& out) noexcept try {
     if (!prepare(candidate, settings)) return false;
     out = std::move(candidate);
     return true;
+}
+} // namespace
+
+bool decodeProject(std::string_view text, Project& out) noexcept try {
+    return readProject(files::decode(text), out);
+} catch (...) { return false; }
+
+bool loadProject(const std::filesystem::path& path, Project& out) noexcept try {
+    return readProject(files::read(path), out);
 } catch (...) { return false; }
 
 bool writeProject(std::ostream& output, const Project& p) noexcept try {

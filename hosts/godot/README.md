@@ -1,5 +1,13 @@
 # Godot integration checks
 
+## Export a baked GLB from Muscle Studio
+
+Apply the current edits and choose **Project → Export baked GLB…**. Choose a local `.glb` file. The editor passes a validated project to the same C++ solver and glTF writer as the batch tool. It writes the file only after a successful bake. The solver retains the muscle profile, drive, walk timing and scheduled project impulse. Uncheck **Export root motion** for an in-place clip that preserves physical drift.
+
+The offline solver samples every action at 120 intervals per stride or flight. It excludes the extra live landing hold. The editor pauses at the current tick without seeking either live body. **Save take** retains manually timed impulses and a prop release. To bake a project with those events removed, clear the manual impulses and switch off Drop at apex first.
+
+Both release and project checks require `AF_GLB_EXPORT_OK variants=12 clips=60`. They export and re-read each keyed walk with both travel choices, a five-stride walk, a jump and a turning leap. They also check that invalid input leaves a previous GLB intact.
+
 ## Baked playback in Muscle Studio
 
 Open **Project → Open baked GLB…** and pick an ActionFigure clip from Studio, Lab, Blender or the physics CLI. Space pauses or resumes, the arrow keys step through samples, Home and End seek, and F fits the camera. Esc returns to the paused live take. To change a muscle or contact, reopen the editable project in its authoring tool and export a new GLB. Events recorded only in a live take remain in that file.

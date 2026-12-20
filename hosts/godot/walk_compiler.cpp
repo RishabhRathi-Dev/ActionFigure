@@ -1,6 +1,8 @@
 #include "motion_format.hpp"
 
 #include <af/balance.hpp>
+#include <af/glb.hpp>
+#include <af/project.hpp>
 #include <af/take.hpp>
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/core/class_db.hpp>
@@ -12,6 +14,7 @@
 #include <array>
 #include <charconv>
 #include <cstring>
+#include <filesystem>
 #include <limits>
 #include <span>
 #include <string_view>
@@ -118,6 +121,7 @@ protected:
     static void _bind_methods() {
         ClassDB::bind_method(D_METHOD("parse_number", "text"), &AFWalkCompiler::parse_number);
         ClassDB::bind_method(D_METHOD("format_number", "value"), &AFWalkCompiler::format_number);
+        ClassDB::bind_method(D_METHOD("bake_project", "text", "absolute_path"), &AFWalkCompiler::bake_project);
         ClassDB::bind_method(D_METHOD("angles", "id", "recipe", "joint", "step"), &AFWalkCompiler::angles);
         ClassDB::bind_method(D_METHOD("pose_walk", "id", "recipe", "step"), &AFWalkCompiler::pose_walk);
         ClassDB::bind_method(D_METHOD("compile_walk", "id", "recipe", "refinement"),
@@ -150,6 +154,29 @@ public:
         char token[64]{};
         const auto result = std::to_chars(token, token + sizeof(token) - 1, value);
         return result.ec == std::errc{} ? String::utf8(token) : String{};
+    }
+
+    // Bake the portable project using the same clock and atomic file
+    // publication as the batch tool. Neither live body is advanced here.
+    bool bake_project(const String& text, const String& absolute_path) const try {
+        constexpr std::int64_t maxBytes = 256 * 1024; // Projects.MAX_BYTES
+        if (text.is_empty() || text.length() > maxBytes || absolute_path.is_empty() ||
+            absolute_path.length() > 32767 || absolute_path.get_extension().nocasecmp_to("glb") != 0)
+            return false;
+        const std::u32string_view name(absolute_path.ptr(), static_cast<std::size_t>(absolute_path.length()));
+        if (name.find(U'\0') != name.npos || name.find(U':', 2) != name.npos) return false;
+        const std::filesystem::path destination(name);
+        if (!destination.is_absolute() || !destination.has_extension()) return false;
+
+        const auto utf8 = text.utf8();
+        if (utf8.length() <= 0 || utf8.length() > maxBytes) return false;
+        const std::string_view json(utf8.get_data(), static_cast<std::size_t>(utf8.length()));
+        af::Project project;
+        af::PhysicsClip clip;
+        return af::decodeProject(json, project) && !project.reviewed &&
+               af::simulateProject(project, clip) && af::saveGlb(destination, clip, project.travel);
+    } catch (...) {
+        return false;
     }
 
     PackedFloat64Array angles(std::int64_t index, const PackedFloat64Array& values,

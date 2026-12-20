@@ -73,6 +73,7 @@ def main():
                 "Press K to edit pose keys, timing and physics. Apply before switching tabs.\n"
                 "Projects contains 36 editable walks, jumps and turning leaps for all four editors.\n"
                 "In Godot choose Project > Open project for .af.json or Open take for .aftake.json.\n"
+                "Choose Project > Export baked GLB to bake the project on the offline solver clock.\n"
                 "For baked playback use Project > Open baked GLB. Press Esc to return to live.\n"
                 "KeyedWalks pairs 12 editable projects for live use in all four editors with baked GLBs.\n"
                 "Choose Muscles only to try up to five continuous walk cycles in any editor.\n"
