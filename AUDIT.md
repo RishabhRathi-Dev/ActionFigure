@@ -19,7 +19,7 @@ Slip measures horizontal speed of the fastest loaded pad at that step. It exclud
 
 ## Remaining boundaries from stress testing
 
-- Very light blades still stress the compact human grip. At 10% of the normal sword load a guided turn at nominal lift completed with roughly 111 mm sampled tracking error. Check the result before baking.
+- A 0.12 kg sword on the 50 g fin previously reached 111.55 mm guided tracking error. The compact turning planner now keeps the blade direction relative to the moving grip during balance. At nominal lift the measured errors were 0.91 mm guided and 1.26 mm or less on both unassisted drives.
 - At half lift and 1.2× stride, some stock and fully populated custom rigs can slip or reject an infeasible turn. With uniform masses on a full human carrying a prop, for example, the muscle-only solve can fail. Reduce stride or increase lift. The equal-mass support-frame tests cover a different distribution.
 - A video can ask for a pose beyond the available reach, friction or muscle capacity. A slower solve can improve tracking but cannot guarantee support. Check the warning, correct misplaced landmarks and reduce influence when necessary. One camera cannot uniquely determine depth or limb twist.
 

@@ -646,3 +646,9 @@ The supplied design files were left unchanged. Generated packages and engine exp
 - Included an original two-second animated arm raise, the captured 96-key project and the physics GLB in `fixtures/video`. The extracted-package test now sends the video through the actual offline detector and checks both wrists rise and lower before the seam. The initial extraction predated this fixture and failed the new file check, so the archive manifest now includes all three files.
 - Independent maths and physics reviewers verified the recorded motion. At mid-cycle the wrists sit 234 and 248 mm above their shoulders. The solved upper body plays over the rig's walk. The peak sampled solver error was 0.824 mm. All 2,904 decoded GLB joint positions agreed with simulation within 0.1 µm.
 - The cross-host replay now covers 14 video cases across Godot, native and WASM, with and without props. The 1,694 frames and 59,411 point comparisons passed within 1 nm. For a new take, select the intended prop before capturing to include its effect on the underlying arm motion.
+
+## 99. Light blade on a compact turning human
+
+- Preserved the blade's authored direction at the translating grip inside every balance fit. The projection still includes the blade mass and torque. The physical solver and actuator limits are unchanged.
+- The 10% sword on the 50 g fin improved from 111.55 mm to 0.91 mm guided and from 95.66 mm to 1.26 mm or less without assistance. Both maths and physics reviewers checked the grip constraint, balance derivatives, inertia and load tests.
+- Native rig design, flight, landing and the full six-rig audit passed with and without props (217 trials, 82,440 ticks). Extra replay covered 36 fin, load and drive combinations across 12,960 ticks with work, friction and impulse checks.

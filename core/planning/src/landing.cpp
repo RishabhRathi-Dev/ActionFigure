@@ -142,6 +142,15 @@ struct Stance {
             if (!solveTwoLink(out[i-3], out[i-1], s.pole[j/2], model.points[i-2].rest,
                               model.points[i-1].rest, out[i-2])) return false;
         }
+        // On a compact torso the balance correction can whip a light
+        // blade past the drive limit. Keep its authored turning direction
+        // relative to the moving grip. Do this inside every fit so the
+        // projection still accounts for the blade's inertia and moment.
+        if (compactTurn && model.prop == Prop::sword) {
+            const auto blade = model.count - 1;
+            const auto grip = static_cast<std::size_t>(model.points[blade].parent);
+            out[blade] = out[grip] + (s.reference[blade] - s.reference[grip]);
+        }
         return true;
     }
 

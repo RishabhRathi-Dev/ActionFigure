@@ -262,6 +262,35 @@ void shortHumanTurn() {
                         "compact low turn grip or tracking");
         }
     }
+
+    c.acting = true;
+    c.lift = c.stride = 1;
+    for (int drive : {0, 1, 2}) for (double load : {.1, .2, 1., 5.}) {
+        settings.assisted = drive == 0;
+        settings.muscleOnly = drive == 2;
+        settings.loadScale = load;
+        PhysicsClip clip;
+        require(simulate(c, settings, clip, {}, 1, &anatomy.rig) && clip.frames.size() == 121,
+                "compact sword turn");
+        require(std::abs(clip.propMass - 1.2 * load) < 1e-10 &&
+                std::abs(clip.travel - .62 * rig.size) < 1e-10 &&
+                std::abs(clip.frames.back().com.x - clip.frames.front().com.x - clip.travel) < .003,
+                "compact sword mass or travel changed");
+        require(!clip.frames[60].contacts && clip.frames.back().contacts > 0,
+                "compact sword takeoff or landing");
+        auto authored = c;
+        for (std::size_t i = 0; i < clip.frames.size(); ++i) {
+            const auto& frame = clip.frames[i];
+            authored.phase = static_cast<double>(i) / 120;
+            Pose target;
+            require(jumpTarget(authored, settings, target) && frame.pose.prop.joint == rig.grip &&
+                    length(frame.pose.prop.axis - target.prop.axis) < .01,
+                    "compact sword lost grip or authored turn");
+            require(frame.trackingError < .003 && frame.slip < .02 && !frame.limitTick &&
+                    frame.maxStretch < 1e-7 && (settings.assisted || frame.assistForce == 0),
+                    "compact sword tracking or support");
+        }
+    }
 }
 
 void rootGrip() {
