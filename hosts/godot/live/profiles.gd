@@ -1,5 +1,7 @@
 extends RefCounted
 
+const ExactJson = preload("res://exact_json.gd")
+const MAX_BYTES := 1024 * 1024
 const STRIDE := 14
 const ANCHORS := ["origin", "insertion", "guide"]
 const COEFFICIENTS := ["capacity", "excitation", "restLength", "stiffness", "damping",
@@ -23,29 +25,31 @@ static func document(species: int, names: PackedStringArray, values: PackedFloat
 
 
 static func encode(species: int, names: PackedStringArray, values: PackedFloat64Array, prop := false) -> String:
-    return JSON.stringify(document(species, names, values, prop), "  ", true, true)
+    if species < 0 or species > 5 or names.size() > 32 or values.size() != names.size() * STRIDE:
+        return ""
+    for title in names:
+        if not valid_name(title):
+            return ""
+    for i in range(values.size()):
+        var value := values[i]
+        if not is_finite(value):
+            return ""
+        # Match AFBody's joint index domain before the integer conversion.
+        if i % STRIDE in [0, 2, 4] and (value < -1 or value >= 80 or floor(value) != value):
+            return ""
+    return ExactJson.format_document(document(species, names, values, prop), AFWalkCompiler.new())
 
 
 static func numeric(x: Variant) -> bool:
     return (x is float or x is int) and is_finite(x)
 
 
-# The JSON parser drops escaped NUL characters. Remove escaped backslash
-# pairs first so a literal backslash followed by "u0000" is preserved.
-static func has_nul_escape(text: String) -> bool:
-    return text.replace("\\\\", "").contains("\\u0000")
-
-
 # Accept a local preset or the muscle array in a Studio take for this rig.
 # Native set_profile checks the full model before any state is replaced.
 static func decode(text: String, species: int) -> Dictionary:
-    var empty := {}
-    var source := JSON.new()
-    if has_nul_escape(text) or source.parse(text) != OK:
-        return empty
-    var parsed: Variant = source.data
-    if not parsed is Dictionary:
-        return empty
+    # A review wrapper can include numeric data outside the muscle array.
+    # Even one-digit numbers require a separator in a valid document.
+    var parsed := ExactJson.parse_document(text, MAX_BYTES, MAX_BYTES >> 1)
     if parsed.has("take") and parsed.take is Dictionary:
         parsed = parsed.take
     return from_document(parsed, species)
@@ -95,7 +99,7 @@ static func valid_name(title: String) -> bool:
 
 
 static func read(path: String, species: int) -> Dictionary:
-    return decode(read_text(path, 1048576), species)
+    return decode(read_text(path, MAX_BYTES), species)
 
 
 static func read_text(path: String, limit: int) -> String:

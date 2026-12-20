@@ -188,11 +188,18 @@ func verify_muscles(body: AFBody, species: int) -> bool:
     if imported.is_empty() or imported.names != names:
         return false
     var decoded: PackedFloat64Array = imported["values"]
-    if decoded.size() != saved.size():
+    if decoded.to_byte_array() != saved.to_byte_array():
         return false
-    for i in range(saved.size()):
-        if absf(decoded[i] - saved[i]) > 1e-12 * maxf(1.0, absf(saved[i])):
-            return false
+    var invalid_joint := saved.duplicate()
+    invalid_joint[2] += 0.5
+    if not Profiles.encode(species, names, invalid_joint).is_empty():
+        return false
+    if not Profiles.encode(species, names, saved.slice(1)).is_empty():
+        return false
+    if not Profiles.decode(text.trim_suffix("}") + ",}", species).is_empty():
+        return false
+    if not Profiles.decode('{"species":0,' + text.substr(1), species).is_empty():
+        return false
     if not Profiles.decode(text.replace(names[0], "a\\u0000b"), species).is_empty():
         return false
     var literal := Profiles.decode(text.replace(names[0], "a\\\\u0000b"), species)

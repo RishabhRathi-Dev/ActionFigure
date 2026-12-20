@@ -1,5 +1,6 @@
 extends RefCounted
 
+const ExactJson = preload("res://exact_json.gd")
 # Default projects select a bundled motion. Custom actions carry the editor
 # inputs through to a separate compiler, never a solved pose sequence.
 const Profiles = preload("res://profiles.gd")
@@ -32,84 +33,7 @@ static func _only(data: Dictionary, allowed: Array) -> bool:
 
 
 static func _safe_json(text: String) -> bool:
-    return Takes.safe_json(text, MAX_BYTES)
-
-
-# The engine's decimal conversion can move a speed across a tick-count
-# boundary. Replace unquoted numbers with small integer slots and let the
-# JSON parser read the structure. Restore binary64 values by slot, without
-# depending on dictionary order or treating a quoted number as numeric.
-static func _restore_numbers(container: Variant, numbers: PackedFloat64Array) -> bool:
-    var keys: Array = range(container.size()) if container is Array else container.keys()
-    for key in keys:
-        var item: Variant = container[key]
-        if item is Array or item is Dictionary:
-            if not _restore_numbers(item, numbers):
-                return false
-        elif item is float or item is int:
-            if not _index(item, 0, numbers.size() - 1):
-                return false
-            container[key] = numbers[int(item)]
-    return true
-
-
-static func _parse_project(text: String) -> Dictionary:
-    if not _safe_json(text):
-        return {}
-    var compiler := AFWalkCompiler.new()
-    var parts := PackedStringArray()
-    var numbers := PackedFloat64Array()
-    var i := 0
-    var start := 0
-    while i < text.length():
-        var ch := text[i]
-        if ch == '"':
-            i += 1
-            while i < text.length() and text[i] != '"':
-                i += 2 if text[i] == "\\" else 1
-            i += 1
-            continue
-        if ch in "{}[],: \r\n\t":
-            i += 1
-            continue
-        var token_start := i
-        while i < text.length() and text[i] not in "{}[],: \r\n\t":
-            i += 1
-        var token := text.substr(token_start, i - token_start)
-        if token in ["false", "true", "null"]:
-            continue
-        if numbers.size() >= MAX_NUMBERS:
-            return {}
-        var value := compiler.parse_number(token)
-        if not is_finite(value):
-            return {}
-        parts.append(text.substr(start, token_start - start))
-        parts.append(str(numbers.size()))
-        numbers.append(value)
-        start = i
-    parts.append(text.substr(start))
-    var parser := JSON.new()
-    if parser.parse("".join(parts)) != OK or not parser.data is Dictionary:
-        return {}
-    return parser.data if _restore_numbers(parser.data, numbers) else {}
-
-
-# Serialize only a freshly generated project. Keep string escaping and
-# boolean formatting native to Godot and use shortest round-trip doubles.
-static func _project_text(value: Variant, compiler: AFWalkCompiler, indent := "") -> String:
-    if value is float:
-        return compiler.format_number(value)
-    if not value is Dictionary and not value is Array:
-        return JSON.stringify(value)
-    var object := value is Dictionary
-    var keys: Array = value.keys() if object else range(value.size())
-    var parts := PackedStringArray()
-    var pad := indent + "  "
-    for key in keys:
-        var prefix := JSON.stringify(key) + ": " if object else ""
-        parts.append(pad + prefix + _project_text(value[key], compiler, pad))
-    var body := "" if parts.is_empty() else "\n" + ",\n".join(parts) + "\n" + indent
-    return "{" + body + "}" if object else "[" + body + "]"
+    return ExactJson.safe_json(text, MAX_BYTES)
 
 
 static func _recipe(data: Dictionary, p: Dictionary) -> PackedFloat64Array:
@@ -158,7 +82,7 @@ static func _apply_recipe(take: Dictionary, p: Dictionary, recipe: PackedFloat64
 
 
 static func decode(text: String) -> Dictionary:
-    var data := _parse_project(text)
+    var data := ExactJson.parse_document(text, MAX_BYTES, MAX_NUMBERS)
     if data.is_empty():
         return {"error": INVALID}
     if data.get("format") == Takes.FORMAT:
@@ -278,7 +202,7 @@ static func encode(body: AFBody, names: PackedStringArray, events: Dictionary, d
     take.physics = physics
     take.preview = "physics"
     take.travel = travel
-    var text := _project_text(take, AFWalkCompiler.new())
+    var text := ExactJson.format_document(take, AFWalkCompiler.new())
     var round_trip := decode(text)
     if round_trip.has("error") or round_trip.names != names or values != round_trip["values"]:
         return ""

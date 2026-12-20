@@ -1,5 +1,6 @@
 extends RefCounted
 
+const ExactJson = preload("res://exact_json.gd")
 const Projects = preload("res://projects.gd")
 const Profiles = preload("res://profiles.gd")
 const Takes = preload("res://takes.gd")
@@ -16,6 +17,9 @@ static func verify(studio) -> bool:
                 push_error("Project round trip failed on motion %d, muscles=%s" % [id, muscle_only])
                 return false
             cases += 1
+    if not _profile_precision():
+        push_error("Muscle profile precision")
+        return false
     if not _recipe_precision() or not _custom_codecs() or not _kick_codecs():
         push_error("Custom walk codecs")
         return false
@@ -33,6 +37,21 @@ static func verify(studio) -> bool:
         return false
     print("AF_PROJECTS_OK variants=%d cycles=5" % cases)
     return cases == 108
+
+
+static func _profile_precision() -> bool:
+    var text := Profiles.read_text("res://crocodile-fish.af.json", Projects.MAX_BYTES)
+    var project := Projects.decode(text)
+    if project.has("error"):
+        return false
+    var saved := Profiles.encode(2, project.names, project["values"], true)
+    for document in [text, saved, '{"take":' + text + ',"note":"0.1"}']:
+        var profile := Profiles.decode(document, 2)
+        if profile.is_empty() or profile.names != project.names:
+            return false
+        if profile["values"].to_byte_array() != project["values"].to_byte_array():
+            return false
+    return true
 
 
 static func _trial(s, id: int, assisted: bool, muscles: bool) -> bool:
@@ -57,6 +76,9 @@ static func _trial(s, id: int, assisted: bool, muscles: bool) -> bool:
         s.apply_condition(point, 3, 0.9375, 1.875)
     var input: PackedFloat64Array = s.values
     var text := Projects.encode(s.test, s.names, s.impulses, s.drop_at_apex, loaded)
+    var preset := Profiles.decode(text, variant >> 1)
+    if preset.is_empty() or preset.names != titles or preset["values"].to_byte_array() != input.to_byte_array():
+        return false
     if text.is_empty() or not s.replay(s.test.get_steps()):
         return false
     var positions: PackedVector3Array = s.test.get_positions()
@@ -265,7 +287,7 @@ static func _air_codecs() -> bool:
             var kick := -0.0123456789012345 if muscles else 0.0
             project.physics = {"movement": movement, "assisted": guide, "muscleOnly": muscles,
                                "friction": 0.9, "load": 1.25, "strength": 1.125, "kick": kick}
-            var data := Projects.decode(Projects._project_text(project, compiler))
+            var data := Projects.decode(ExactJson.format_document(project, compiler))
             if data.get("id") != id or data.get("recipe") != expected or data.get("kick", 0.0) != kick:
                 return false
             var body := AFBody.new()

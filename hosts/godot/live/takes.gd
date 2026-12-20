@@ -1,5 +1,6 @@
 extends RefCounted
 
+const ExactJson = preload("res://exact_json.gd")
 # V1 identifies a motor-driven take. V2 adds the muscle-only drive and
 # its force capacity. V3 includes a local reduction or response change.
 # V4 stores a multi-cycle walk and the exact drive condition.
@@ -35,64 +36,6 @@ const FIELDS := ["format", "version", "id", "species", "loaded", "assisted",
                  "names", "values_f64le", "impulses"]
 const MUSCLE_FIELDS := ["muscle_only", "capacity_f64le"]
 const RECIPE_FIELDS := ["recipe_f64le", "refinement", "walk_cycles", "condition_f64le"]
-
-
-# Godot accepts duplicate object fields and trailing commas. Inspect keys
-# before parsing, so a later value cannot silently replace an earlier one.
-static func safe_json(text: String, limit: int) -> bool:
-    if text.is_empty() or text.length() > limit or text.to_utf8_buffer().size() > limit:
-        return false
-    if Profiles.has_nul_escape(text):
-        return false
-    var objects: Array[Dictionary] = []
-    var depth := 0
-    var comma := false
-    var i := 0
-    while i < text.length():
-        var ch := text[i]
-        i += 1
-        if ch in " \t\n\r":
-            continue
-        if ch == '"':
-            var start := i
-            while i < text.length() and text[i] != '"':
-                if text.unicode_at(i) < 32:
-                    return false
-                if text[i] == "\\":
-                    i += 1
-                i += 1
-            if i >= text.length():
-                return false
-            var end := i
-            i += 1
-            while i < text.length() and text[i] in " \t\n\r":
-                i += 1
-            if i < text.length() and text[i] == ":":
-                var key := text.substr(start, end - start)
-                if "\\" in key: # Decode escaped Unicode in field names.
-                    var decoded: Variant = JSON.parse_string('"' + key + '"')
-                    if not decoded is String:
-                        return false
-                    key = decoded
-                if objects.is_empty() or objects[-1].has(key):
-                    return false
-                objects[-1][key] = true
-        elif ch in "{[":
-            depth += 1
-            if depth > 16:
-                return false
-            if ch == "{":
-                objects.append({})
-        elif ch in "}]":
-            depth -= 1
-            if depth < 0 or comma:
-                return false
-            if ch == "}":
-                if objects.is_empty():
-                    return false
-                objects.pop_back()
-        comma = ch == ","
-    return depth == 0
 
 
 static func _index(x: Variant, minimum: int, maximum: int) -> bool:
@@ -247,7 +190,7 @@ static func encode(id: int, tick: int, body: AFBody, names: PackedStringArray,
 
 
 static func decode(text: String) -> Dictionary:
-    if not safe_json(text, MAX_BYTES):
+    if not ExactJson.safe_json(text, MAX_BYTES):
         return {}
     var source := JSON.new()
     if source.parse(text) != OK or not source.data is Dictionary:
