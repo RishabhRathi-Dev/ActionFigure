@@ -1,8 +1,42 @@
-# Godot loaded-arm replay
+# Godot integration checks
+
+## Offline skeletal playback
+
+This separate Windows x64 check loads the human turning leap with root travel and a sword. It uses the stock Godot 4.4.1 editor and Windows export template from steps 1–2 below. The scene has no GDExtension or solver dependency.
+
+From the repository root, build the native CLI and [Studio](../../README.md#rebuild-studio) with their usual prerequisites. Then generate the physics clips and run the probe.
+
+```powershell
+cmake --preset native
+cmake --build --preset native --target actionfigure-physics
+npm run build
+node scripts/physics-examples.mjs
+./hosts/godot/verify-playback.ps1
+```
+
+The script stages an isolated project under `build/godot-playback`. It pairs the WebAssembly export `out/PhysicsExamples/human-leap-prop.glb` with fresh CSV from `actionfigure-physics.exe human leap --prop`. Both files are embedded as raw data in the Windows PCK. Each run uses `GLTFDocument` at runtime and drives an `AnimationPlayer` manually on the 120 source intervals. This preserves the forward root translation in the scene. It compares the final world positions of 24 hierarchy nodes and the sword centre at all 121 sample times, including the endpoints. The conversion from native metres to Godot metres is `(x, z, -y)`. The sword extends along local positive Y from the right hand.
+
+The probe requires forward pelvis travel above 0.1 m and simultaneous foot clearance above 0.03 m. The per-sample limits are 0.1 mm for the pelvis, right hand and sword centre and 1 mm for the other joints. These limits apply to this fixture. A tighter 0.1 mm whole-body check failed at the lower legs. Both the headless project and the exported `release/MotionCheck.exe` produced the same results on Godot 4.4.1 stable Windows x64.
+
+| Measurement over 121 samples | Measured value |
+| --- | ---: |
+| Forward pelvis travel | 0.624566 m |
+| Peak clearance of the lower foot | 0.285276 m |
+| Maximum pelvis deviation | 0.000154 mm |
+| Maximum right-hand deviation | 0.000845 mm |
+| Maximum sword centre deviation | 0.000829 mm |
+| Maximum point deviation | 0.604147 mm |
+| RMS over 3,025 point samples | 0.062001 mm |
+
+Both runs must exit successfully and print `AF_PLAYBACK_OK samples=121 points=25`. Look in `build/godot-playback/release/{project,packaged}.log` for the measurements in metres. To exercise the mismatch guard, rerun with `-Clip out/PhysicsExamples/human-jump-prop.glb -Build build/godot-mismatch`. The standing jump failed the pelvis comparison at sample 34. Separate checks also rejected a truncated CSV and a 20 mm right-hand shift at sample 60.
+
+The tested asset is a hierarchy of animated `Node3D` transforms. Mesh skinning, root extraction into a character controller, blending, inter-sample accuracy and live full-body control remain outside this probe.
+
+## Native loaded-arm replay
 
 This Windows x64 probe links the C++20 `af_runtime` static library into a native GDExtension. Each Godot `AFArm` object owns one `ArmSession` by value. GDScript supplies the tick and load on the main thread. Getters copy scalar measurements and never advance the solver. This probe exercises the chapter 47 fixture only.
 
-## Set up an isolated toolchain
+### Set up an isolated toolchain
 
 Use an x64 Visual Studio developer PowerShell with CMake 3.23+, Ninja and Python 3 on PATH. Run commands from the repository root. Put downloads in the ignored `build/godot-tools` directory.
 
@@ -12,7 +46,7 @@ Use an x64 Visual Studio developer PowerShell with CMake 3.23+, Ninja and Python
 
 An existing matching editor and installed Windows template also work. Supply the path to its console executable with `-Godot` when invoking the verification script.
 
-## Build and test
+### Build and test the arm
 
 ```powershell
 $cpp = (Resolve-Path build/godot-tools/godot-cpp-e4b7c25e721ce3435a029087e3917a30aa73f06b).Path

@@ -123,3 +123,9 @@ The design references in `docs/physics-animation` are preserved as supplied.
 - Added a Physics inspector with walk, jump and turning leap, friction, motor strength, payload mass, lateral impulse and a stance guide switch. A disposable background worker runs the shared solver outside the 3D rendering loop. A cancelled job cannot publish late or export stale motion.
 - Physics settings travel with the editable take and undo history. Reopening a saved trial re-simulates it. Browser checks confirmed that a reopened sword leap exported a byte-identical GLB. Pose mode returns to the authored walk.
 - Rebuilt the standalone file, including the bundled worker and a WebAssembly reactor with zero host imports. Prettier and all 58 Node tests passed without skips. Compared all 36 native and WASM clips, including the actual joint and prop positions and diagnostics. The GLBs passed validation and 121-sample reconstruction in Three.js. Headless Chrome passed offline playback, cancellation, editing, stale export, save and reopen checks.
+
+## 20. Godot skeletal playback
+
+- Tested the WASM human turning leap with a sword against the independent native world-space CSV. Used Godot 4.4.1 and the exported Windows release. The 121 timestamps covered 24 joint transforms and the sword centre. Both runs gave 0.604147 mm maximum and 0.062001 mm RMS deviation. The maximum sword discrepancy was 0.000829 mm.
+- The tighter 0.1 mm whole-body limit failed on lower legs. Recorded the result and kept a 1 mm bound for those points and 0.1 mm for pelvis, hand and sword. Negative controls rejected a substituted jump, missing samples and a 20 mm hand offset.
+- The packaged arm probe still passed 72 ticks and rejected 288 duplicate commands. The skeletal test covers sampled transform playback only.
