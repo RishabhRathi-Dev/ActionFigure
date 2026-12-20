@@ -163,7 +163,8 @@ bool account(const BodyModel& model, const BodyState& state, const PointVectors&
         const auto motor = m * (free[i] - before - g*dt) - external - report.assist[i];
         w.kinetic += .5 * m * (dot(after, after) - dot(before, before));
         w.potential += m * gravity * (next.position[i].z - state.position[i].z);
-        w.motors += dot(motor, mean);
+        w.motors += dot(motor - report.muscles.impulse[i], mean);
+        w.muscle += dot(report.muscles.impulse[i], mean);
         w.guide += dot(report.assist[i], mean);
         w.floor += dot(report.contact[i], mean);
         w.push += dot(external, mean);
@@ -184,7 +185,8 @@ bool account(const BodyModel& model, const BodyState& state, const PointVectors&
 } // namespace
 
 bool trialBody(const BodyModel& model, const BodyState& state, const PhysicsSettings& settings,
-               double dt, const Pose& target, Vec3 impulse, BodyState& next, StepReport& report) noexcept {
+               double dt, const Pose& target, Vec3 impulse, BodyState& next, StepReport& report,
+               const CompiledMuscles* muscles) noexcept {
     if (&state == &next || !valid(settings) || !(dt >= .0005 && dt <= 1.0/120) ||
         state.tick == std::numeric_limits<std::uint64_t>::max() ||
         !finite(impulse) || dot(impulse, impulse) > 1e10 ||
@@ -199,6 +201,13 @@ bool trialBody(const BodyModel& model, const BodyState& state, const PhysicsSett
     PointVectors free{};
     report = {};
     if (!driveBody(model, state, next.target, settings, dt, free, report)) return false;
+    next.muscles = state.muscles;
+    if (muscles && muscles->count()) {
+        if (!muscles->matches(model) ||
+            !stepMuscles(*muscles, state.position, state.velocity, dt, next.muscles, report.muscles)) return false;
+        for (std::size_t i = 0; i < model.count; ++i)
+            free[i] = free[i] + report.muscles.impulse[i] / model.points[i].mass;
+    }
     // The validated torso layout always places the chest at index two.
     free[2] = free[2] + impulse / model.points[2].mass;
     if (!constrain(model, state.position, free, dt, settings.friction, next.velocity, report)) return false;
@@ -211,7 +220,7 @@ bool trialBody(const BodyModel& model, const BodyState& state, const PhysicsSett
             // The proposed contact was separating. Re-solve without a guide.
             auto passive = settings;
             passive.assisted = false;
-            return trialBody(model, state, passive, dt, target, impulse, next, report);
+            return trialBody(model, state, passive, dt, target, impulse, next, report, muscles);
         }
     }
     next.tick = state.tick + 1;

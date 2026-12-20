@@ -1,6 +1,6 @@
 #pragma once
 
-#include <af/body.hpp>
+#include <af/muscle.hpp>
 #include <optional>
 
 namespace af {
@@ -23,14 +23,13 @@ struct PhysicsSettings {
     std::optional<LaunchGoal> launch{};
 };
 
-using PointVectors = std::array<Vec3, max_points>;
-
 struct BodyState {
     std::uint64_t tick{};
     PointVectors position{};
     PointVectors velocity{};
     PointVectors target{};
     PointVectors targetVelocity{};
+    MuscleState muscles{};
 };
 
 // Joules over one accepted tick. Work uses the midpoint velocity dotted
@@ -38,11 +37,11 @@ struct BodyState {
 // can dissipate or add numerical energy, so both remain separate.
 struct WorkBalance {
     double kinetic{}, potential{}; // endpoint changes
-    double motors{}, guide{}, floor{}, push{};
+    double motors{}, guide{}, floor{}, push{}, muscle{};
     double rods{}, integration{};
 
     [[nodiscard]] double residual() const noexcept {
-        return kinetic + potential - motors - guide - floor - push - rods - integration;
+        return kinetic + potential - motors - muscle - guide - floor - push - rods - integration;
     }
 };
 
@@ -57,6 +56,7 @@ struct StepReport {
     double assistForce{};   // sum of guide force magnitudes (N)
     int contacts{};         // loaded pads
     WorkBalance work{};
+    MuscleReport muscles{};
 };
 
 [[nodiscard]] bool valid(const PhysicsSettings& settings) noexcept;

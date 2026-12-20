@@ -35,6 +35,32 @@ export const fresh = (species = 0) => ({
 
 const integer = (x, max) => Number.isInteger(x) && x >= 0 && x < max;
 
+function anchors(m) {
+  const values = [];
+  for (const a of [m?.origin, m?.insertion, m?.guide]) {
+    if ((!integer(a?.joint, 80) && a?.joint !== -1) || !Number.isFinite(a?.fraction))
+      throw new Error('Invalid muscle attachment.');
+    values.push(a.joint, a.fraction);
+  }
+  return values;
+}
+
+function decodeMuscle(name, d) {
+  const anchor = (i) => ({ joint: d[i], fraction: d[i + 1] });
+  return {
+    name,
+    origin: anchor(0),
+    insertion: anchor(2),
+    guide: anchor(4),
+    capacity: d[6],
+    excitation: d[7],
+    restLength: d[8],
+    stiffness: d[9],
+    damping: d[10],
+    activationTime: d[11],
+  };
+}
+
 export function trialOptions(data) {
   if (data == null || typeof data !== 'object' || Array.isArray(data))
     throw new Error('Invalid physics options.');
@@ -65,6 +91,28 @@ export class Core {
   constructor(bytes) {
     this.#api = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
     this.#api._initialize();
+  }
+
+  musclePresets(species) {
+    if (!integer(species, rigs.length)) throw new Error('Invalid skeleton.');
+    const api = this.#api;
+    const presets = [];
+    for (let slot = 0; slot < 32; slot++) {
+      const ptr = api.presetMuscle(species, slot);
+      if (!ptr) break;
+      const buffer = api.memory.buffer;
+      const d = new Float64Array(buffer, ptr, 14);
+      presets.push(decodeMuscle(this.#decoder.decode(new Uint8Array(buffer, d[12], d[13])), d));
+    }
+    if (!presets.length) throw new Error('Muscle presets unavailable.');
+    return presets;
+  }
+
+  fitMuscle(species, muscle) {
+    if (!integer(species, rigs.length)) throw new Error('Invalid skeleton.');
+    const length = this.#api.fitRoute(species, ...anchors(muscle));
+    if (!length) throw new Error('Choose distinct attachment points on the skeleton.');
+    return length;
   }
 
   // Only commit a whole, validated revision. Returning a clean copy keeps
@@ -104,9 +152,27 @@ export class Core {
         reject();
       return { joint: k.joint, step: k.step, degrees: [...k.degrees] };
     });
+    let muscles;
+    if (data.muscles !== undefined) {
+      if (!Array.isArray(data.muscles) || data.muscles.length > 32) reject();
+      muscles = Array.from(data.muscles, (m) => {
+        const endpoints = anchors(m);
+        const params = [m.capacity, m.excitation, m.restLength, m.stiffness, m.damping, m.activationTime];
+        if (
+          typeof m.name !== 'string' ||
+          !m.name.trim() ||
+          m.name.length > 64 ||
+          !params.every(Number.isFinite) ||
+          !api.appendMuscle(...endpoints, ...params)
+        )
+          reject();
+        return decodeMuscle(m.name, [...endpoints, ...params]);
+      });
+    }
     if (!api.commitEdit(species, stride, lift, action, Number(acting))) reject();
     const take = { version: 1, species, stride, lift, action, speed, acting, travel, keys };
     if (physics) take.physics = physics;
+    if (muscles) take.muscles = muscles;
     this.#active = structuredClone(take);
     return take;
   }
@@ -145,6 +211,15 @@ export class Core {
         11,
       );
       frame.stats = { mass, propMass, x, y, z, force, guide, error, slip, stretch, ticks };
+      if (take.muscles?.length) {
+        const ptr = api.physicalMuscles(i);
+        const samples = new Float64Array(api.memory.buffer, ptr, 1 + 6 * take.muscles.length);
+        frame.muscleScale = samples[0];
+        frame.muscles = take.muscles.map((_, j) => {
+          const [length, rate, tension, activation, work, momentArm] = samples.subarray(1 + 6 * j, 7 + 6 * j);
+          return { length, rate, tension, activation, work, momentArm };
+        });
+      }
       return frame;
     });
     return { frames, movement, take };

@@ -5,6 +5,7 @@
 namespace af {
 
 inline constexpr std::size_t max_points = max_joints + 1;
+using PointVectors = std::array<Vec3, max_points>;
 
 struct BodyPoint {
     int parent{-1};

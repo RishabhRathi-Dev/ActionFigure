@@ -211,3 +211,9 @@ The supplied design files were left unchanged. Generated packages and engine exp
 - The screenshot showed the unbuilt HTML template at apps/studio/index.html. Moved the build input to studio.template.html. Both index.html and apps/studio/index.html now open the checked-in standalone editor, including in file mode with no server.
 - Chrome opened both entry points, verified the styled grid, all six rig controls and live playback, then ran the full editor regression. All checks passed offline.
 - Godot is the primary engine target. Unreal is parked for future consideration and excluded from this phase and subsequent acceptance checks.
+
+## 33. Editable muscle routes and forward simulation
+
+- Added value-owned muscle definitions, presets and an optional routing point, body-bound compilation, exact activation history, tensile loading and signed work accounting in BodySession. The motor, muscle, guide and floor ledgers are separate. Studio's WASM boundary validates and copies the entire optional route array before committing a take.
+- Independent review checked 1,620 routes using finite differences and virtual work. Fixed cross-skeleton binding, stale initial activation and interval averaging of the force. The old endpoint rule overestimated the first active impulse by 96.6% at 240 Hz and a 40 ms time constant.
+- Release and ASan passed muscle, muscle_session, physics and preview. All 12 walk variants reproduce the inactive baseline exactly. The active knee changes peak positions by 1.46–3.26 mm. Seven WASM tests cover fitting, guided attachments, malformed edits, save/reload and loaded and unloaded movement. These are cable actuators with an acceleration limiter, not anatomically calibrated tissue.

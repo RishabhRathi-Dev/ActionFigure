@@ -3,7 +3,7 @@
 
 namespace af {
 bool BodySession::begin(Species species, const Pose& start, const Pose& next,
-                        const PhysicsSettings& settings, double dt) noexcept {
+                        const PhysicsSettings& settings, double dt, const MuscleRig* muscles) noexcept {
     BodyModel model;
     BodyState state;
     PointVectors forward{};
@@ -21,6 +21,9 @@ bool BodySession::begin(Species species, const Pose& start, const Pose& next,
         if (length(state.velocity[i]) > 200) return false;
         report.com = report.com + p * (model.points[i].mass / model.totalMass);
     }
+    CompiledMuscles routes;
+    if (muscles && !compileMuscles(model, *muscles, routes)) return false;
+    muscles_ = routes;
     model_ = model;
     settings_ = settings;
     dt_ = dt;
@@ -33,7 +36,7 @@ bool BodySession::advance(std::uint64_t tick, const Pose& target, Vec3 impulse) 
     if (tick == 0 || tick - 1 != state_.tick) return false;
     BodyState next;
     StepReport report;
-    if (!trialBody(model_, state_, settings_, dt_, target, impulse, next, report)) return false;
+    if (!trialBody(model_, state_, settings_, dt_, target, impulse, next, report, &muscles_)) return false;
     state_ = next;
     report_ = report;
     return true;

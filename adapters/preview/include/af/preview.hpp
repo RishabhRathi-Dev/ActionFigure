@@ -14,6 +14,8 @@ struct PhysicsFrame {
     double slip{};
     double assistForce{};
     int contacts{};
+    std::array<MuscleSample, max_muscles> muscles{};
+    double muscleScale{1};
 };
 
 struct PhysicsClip {
@@ -28,5 +30,6 @@ struct PhysicsClip {
 // Offline only. Failure leaves out unchanged. Frames own their data and use
 // the built-in rig's static joint labels. Includes the last physical sample.
 [[nodiscard]] bool simulate(const Controls& controls, const PhysicsSettings& settings,
-                            PhysicsClip& out, std::span<const Key> keys = {}, double speed = 1);
+                            PhysicsClip& out, std::span<const Key> keys = {}, double speed = 1,
+                            const MuscleRig* muscles = nullptr);
 } // namespace af

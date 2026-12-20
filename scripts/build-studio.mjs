@@ -40,6 +40,7 @@ execFileSync(
     'application/authoring/src/take.cpp',
     'core/model/src/body.cpp',
     'core/model/src/physics.cpp',
+    'core/model/src/muscle.cpp',
     'core/planning/src/jump.cpp',
     'core/simulation/src/constraints.cpp',
     'core/simulation/src/dynamics.cpp',

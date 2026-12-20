@@ -1,4 +1,5 @@
 #include <af/preview.hpp>
+#include <af/motion.hpp>
 #include <af/experiments.hpp>
 
 // No operating system streams are installed in the isolated reactor.
@@ -11,6 +12,15 @@ namespace {
 af::Take take;
 af::Controls controls;
 af::PhysicsClip clip;
+af::MuscleRig stagedRig, activeRig;
+std::array<double, 14> route{};
+std::array<double, 1 + 6 * af::max_muscles> muscleStats{};
+
+bool reference(int species, af::Pose& pose, af::BodyModel& body) {
+    if (species < 0 || species > static_cast<int>(af::Species::elephant)) return false;
+    const auto id = static_cast<af::Species>(species);
+    return af::sample({id}, pose) && af::compileBody(id, pose, 1, body);
+}
 std::array<double, 11> stats{};
 std::array<af::Key, af::max_keys> keys{};
 std::size_t keyCount{};
@@ -26,8 +36,45 @@ std::array<double, 3> edit{};
 #define AF_EXPORT(name) extern "C" __attribute__((export_name(#name)))
 
 AF_EXPORT(beginEdit) void beginEdit() {
+    stagedRig = {};
     count = 0;
     overflow = false;
+}
+
+AF_EXPORT(presetMuscle) const double* presetMuscle(int species, unsigned slot) {
+    af::Pose pose;
+    af::BodyModel body;
+    af::MuscleRig rig;
+    if (!reference(species, pose, body) || !af::defaultMuscles(body, pose, rig) || slot >= rig.count)
+        return nullptr;
+    const auto& m = rig.muscles[slot];
+    const auto name = af::muscleName(slot);
+    route = {static_cast<double>(m.origin.joint), m.origin.fraction,
+             static_cast<double>(m.insertion.joint), m.insertion.fraction,
+             static_cast<double>(m.guide.joint), m.guide.fraction,
+             m.capacity, m.excitation, m.restLength, m.stiffness, m.damping, m.activationTime,
+             static_cast<double>(reinterpret_cast<std::uintptr_t>(name.data())), static_cast<double>(name.size())};
+    return route.data();
+}
+
+AF_EXPORT(fitRoute) double fitRoute(int species, int a, double u, int b, double v, int g, double w) {
+    af::Pose pose;
+    af::BodyModel body;
+    af::Muscle m{{a, u}, {b, v}};
+    m.guide = {g, w};
+    return reference(species, pose, body) && af::fitMuscle(body, pose, m) ? m.restLength : 0;
+}
+
+AF_EXPORT(appendMuscle) bool appendMuscle(int a, double u, int b, double v, int g, double w,
+                                         double capacity, double excitation, double restLength,
+                                         double stiffness, double damping, double time) {
+    if (stagedRig.count >= af::max_muscles) {
+        overflow = true;
+        return false;
+    }
+    stagedRig.muscles[stagedRig.count++] =
+        {{a, u}, {b, v}, capacity, excitation, restLength, stiffness, damping, time, {g, w}};
+    return true;
 }
 
 AF_EXPORT(appendKey) bool appendKey(int joint, int step, double x, double y, double z) {
@@ -43,7 +90,15 @@ AF_EXPORT(commitEdit) bool commitEdit(int species, double stride, double lift, d
     if (overflow || species < 0 || species > static_cast<int>(af::Species::elephant) ||
         (acting != 0 && acting != 1)) return false;
     af::Controls next{static_cast<af::Species>(species), 0, stride, lift, action, acting != 0};
+    stagedRig.species = next.species;
+    if (stagedRig.count) {
+        af::Pose pose;
+        af::BodyModel body;
+        af::CompiledMuscles routes;
+        if (!reference(species, pose, body) || !af::compileMuscles(body, stagedRig, routes)) return false;
+    }
     if (!take.replace(next, std::span(staged).first(count))) return false;
+    activeRig = stagedRig;
     controls = next;
     keyCount = count;
     keys = staged;
@@ -102,7 +157,8 @@ AF_EXPORT(simulateBody) bool simulateBody(int movement, double mu, double load, 
         if (!take.evaluate(0, frame) || !af::compileBody(controls.species, frame, load, model)) return false;
         settings.push = {0, model.totalMass * kick, 0};
     }
-    return af::simulate(controls, settings, clip, std::span(keys).first(keyCount), speed);
+    return af::simulate(controls, settings, clip, std::span(keys).first(keyCount), speed,
+                        activeRig.count ? &activeRig : nullptr);
 }
 
 AF_EXPORT(physicalFrame) const double* physicalFrame(unsigned i) {
@@ -114,6 +170,23 @@ AF_EXPORT(physicalFrame) const double* physicalFrame(unsigned i) {
     stats = {clip.mass, clip.propMass, f.com.x, f.com.y, f.com.z, f.groundForce.z,
              f.assistForce, f.trackingError, f.slip, f.maxStretch, static_cast<double>(clip.ticks)};
     return pack();
+}
+
+AF_EXPORT(physicalMuscles) const double* physicalMuscles(unsigned i) {
+    if (i >= clip.frames.size()) return nullptr;
+    const auto& f = clip.frames[i];
+    muscleStats[0] = f.muscleScale;
+    std::size_t n = 1;
+    for (std::size_t j = 0; j < activeRig.count; ++j) {
+        const auto& m = f.muscles[j];
+        muscleStats[n++] = m.length;
+        muscleStats[n++] = m.rate;
+        muscleStats[n++] = m.tension;
+        muscleStats[n++] = m.activation;
+        muscleStats[n++] = m.work;
+        muscleStats[n++] = af::length(m.momentArm);
+    }
+    return muscleStats.data();
 }
 
 AF_EXPORT(physicalStats) const double* physicalStats() {

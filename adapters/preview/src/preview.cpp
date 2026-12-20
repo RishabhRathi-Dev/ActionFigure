@@ -48,6 +48,8 @@ void capture(const BodySession& session, const Pose& target, PhysicsClip& clip) 
     f.com = report.com;
     f.groundForce = report.groundForce;
     f.contacts = report.contacts;
+    f.muscles = report.muscles.samples;
+    f.muscleScale = report.muscles.scale;
     f.maxStretch = report.maxStretch;
     f.trackingError = report.trackingError;
     f.slip = report.slip;
@@ -66,7 +68,7 @@ void capture(const BodySession& session, const Pose& target, PhysicsClip& clip) 
 } // namespace
 
 bool simulate(const Controls& controls, const PhysicsSettings& settings, PhysicsClip& out,
-              std::span<const Key> keys, double speed) {
+              std::span<const Key> keys, double speed, const MuscleRig* muscles) {
     if (!valid(controls) || !valid(settings) || !(speed >= .25 && speed <= 2)) return false;
     const bool walking = settings.movement == Movement::walk;
     Take take;
@@ -102,7 +104,7 @@ bool simulate(const Controls& controls, const PhysicsSettings& settings, Physics
         const double dt = clip.duration / clip.ticks;
         BodySession session;
         if (dt < 1.0 / 2000 || !sample(1.0 / clip.ticks, target) ||
-            !session.begin(controls.species, first, target, planned, dt)) return false;
+            !session.begin(controls.species, first, target, planned, dt, muscles)) return false;
 
         clip.mass = session.model().totalMass;
         clip.propMass = session.model().propMass;
