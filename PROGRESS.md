@@ -553,3 +553,9 @@ The supplied design files were left unchanged. Generated packages and engine exp
 - Studio's 12 topics include a searchable index, diagrams of the six rigs, direct links to controls and contextual help from the Mechanics lab. Verified desktop and phone navigation, recovery from empty searches, shortcut isolation, muscle drafts and frozen playback. A test caught Esc also switching Pose to Motion. The dialog now consumes the key. Checked layout widths from 340 to 1440 px. All 305 JavaScript tests passed.
 - Lab passed 44 offscreen page layouts across 11 topics, input checks and 36 trials. Blender 4.5.3 verified the packaged add-on's 13 topics, scaling, session state and cleanup. The 12 keyed and retimed projects, bakes, drive traces and 48 GLB exports passed with peak endpoint error 3.007 µm.
 - Separate maths and physics reviews checked the guides against the implementation. Corrected the wording for stride-relative excitation, drift after travel removal, sample rounding and the effect of lift on airtime. No simulation equations changed.
+
+## 84. Give each command-line tool a runnable example
+
+- Added examples to all seven tools and explicit `--help` handling for the audit and streaming worker. With no arguments the worker still responds to AF1 input without any extra output. Both the native test suite and the Windows package verifier require successful help output.
+- Separate maths and physics reviews checked the parameters, units, ranges and coordinate conventions. Clarified the distinction between 120 output intervals and internal solver steps, plus the muscle-only requirement and parameter ranges for drive conditioning.
+- All 47 native tests passed. Ran each example from the help text. The crocodile trace contained 361 samples, the matrix covered 36 cases and the one-pose worker reply ended with the correct revision. An additional whole-group conditioning trial also passed.

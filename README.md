@@ -13,6 +13,8 @@ Each editor includes an offline **Help** section. For a first exercise, play the
 
 To keep editing across applications, save a physical project as `.af.json`. Use a `.glb` for baked playback. Keep a separate Godot `.aftake.json` for live events such as releasing a prop. Press **Esc** to close the guide in Godot, Studio or Lab.
 
+**Command-line tools.** In the extracted `Tools` folder open PowerShell and run `./actionfigure-physics.exe --help` for examples. Try `./actionfigure-physics.exe human leap --prop > leap.csv` to save a sword leap. Every tool accepts `--help`, including [the streaming worker](adapters/worker/README.md).
+
 ## Try a project
 
 **Start with [Godot Muscle Studio](hosts/godot/README.md#muscle-studio).** In this checkout run `build/godot-player/live-release/LiveBody.exe`. For the Windows package, extract the entire archive and run `Godot/LiveBody.exe`. Keep the PCK and both DLLs beside it. The human starts walking with a sword, using **Muscles only**. Change **Tension scale** to compare the edited rig against a full-strength reference. Open **Drive monitor** to inspect individual pulls, weaken a joint or slow activation, then click the first limiting tick to inspect it. **Export CSV** saves the selected joint’s activation and tension at every physics tick. **Motors** and **Motors + guide** remain available in the Drive menu. Drag to orbit, scroll to zoom and press **F** to fit. **Space** pauses playback, **1–6** select a rig and **P** toggles the prop. Choose up to five continuous walk cycles under the prop control. Use the motion menu to jump or perform a turning leap.

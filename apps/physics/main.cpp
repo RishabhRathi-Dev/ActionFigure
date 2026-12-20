@@ -35,9 +35,16 @@ constexpr Text help =
     "Species: human, dinosaur, crocodile, cheetah, giraffe, elephant\n"
     "Project CSV is in world coordinates. --glb and --bake follow the project root motion setting.\n"
     "Use --prop with --action and --load. A push applies an impulse in N s at 25%.\n"
+    "Use --cycles only with walk --muscles. Each cycle has 120 output intervals.\n"
     "Use --muscles --trace point to write a joint or grip drive CSV (1-based, root excluded).\n"
+    "Use --condition with --muscles. Choose channel 0..5 or -1 for the whole group,\n"
+    "capacity scale 0..1 and response time 1..50 ms.\n"
     "Writes world-space particle CSV to stdout. --matrix instead writes measured\n"
-    "metrics and simulation wall times for 36 default clips with and without props.\n";
+    "metrics and simulation wall times for 36 default clips with and without props.\n"
+    "Examples from the executable directory\n"
+    "  ./actionfigure-physics human leap --prop > sword.csv\n"
+    "  ./actionfigure-physics crocodile walk --muscles --prop --cycles 3 --trace 5 > drive.csv\n"
+    "  ./actionfigure-physics --matrix --muscles > matrix.csv\n";
 
 struct Subject { Text name; Species id; };
 struct Motion { Text name; Movement id; };

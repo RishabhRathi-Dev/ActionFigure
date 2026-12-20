@@ -42,6 +42,11 @@ function(af_app name dir dependency)
     add_executable(${name} apps/${dir}/main.cpp)
     af_target(${name})
     target_link_libraries(${name} PRIVATE ${dependency})
+    if(BUILD_TESTING)
+        add_test(NAME help_${dir} COMMAND "${CMAKE_COMMAND}"
+            "-DPROGRAM=$<TARGET_FILE:${name}>" "-DNAME=${name}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_help.cmake")
+    endif()
 endfunction()
 
 function(af_test name)

@@ -22,7 +22,9 @@ constexpr Text help =
     "Defaults: 3 kg bar, 1.2 m long, speed -2 m/s, level, gravity 9.81 m/s^2.\n"
     "Hands start at x = -0.30 and +0.45 m. Positive gap lowers a hand.\n"
     "Omitted hand/base masses mean zero mobility. Default duration is 1/240 s.\n"
-    "Outputs an event CSV. Upward and counterclockwise are positive.\n";
+    "Outputs an event CSV. Upward and counterclockwise are positive.\n"
+    "Example with the left hand 3 mm lower\n"
+    "  ./actionfigure-catch --left-gap 0.003 > staggered.csv\n";
 
 struct Request {
     CatchModel model{};

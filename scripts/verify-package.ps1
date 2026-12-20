@@ -15,6 +15,13 @@ try {
 } finally {
     $addon.Dispose()
 }
+foreach ($name in 'actionfigure', 'actionfigure-arm', 'actionfigure-worker', 'actionfigure-physics',
+                  'actionfigure-audit', 'actionfigure-catch', 'actionfigure-scenarios') {
+    $usage = & "$folder/Tools/$name.exe" --help | Out-String
+    if ($LASTEXITCODE -ne 0 -or -not $usage.StartsWith("Usage: $name") -or -not $usage.Contains("./$name")) {
+        throw "Missing command-line help or example in $name"
+    }
+}
 $game = Join-Path $folder 'Godot/LiveBody.exe'
 $profiles = (Join-Path $folder 'Profiles').Replace('\', '/')
 $takes = (Join-Path $folder 'Takes').Replace('\', '/')

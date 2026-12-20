@@ -17,6 +17,13 @@ constexpr double hz = 240;
 constexpr double dt = 1 / hz;
 constexpr double budgetUs = 767; // chapter 31 example budget for a whole group
 constexpr std::array subjects{"human","dinosaur","crocodile","cheetah","giraffe","elephant"};
+constexpr std::string_view help =
+    "Usage: actionfigure-audit [ticks from 120 to 144000]\n"
+    "Measure all six rigs individually and together, with and without props.\n"
+    "Each row covers the requested ticks at 240 Hz (default 2400 ticks, 10 s).\n"
+    "Writes timing, tracking and energy measurements to stdout as CSV.\n"
+    "Example for a one-second trial per row\n"
+    "  ./actionfigure-audit 240 > audit.csv\n";
 
 struct Walker {
     Controls control{};
@@ -118,12 +125,18 @@ int main(int argc, char** argv) try {
     int ticks = 2400;
     if (argc == 2) {
         const std::string_view text{argv[1]};
+        if (text == "--help") {
+            std::cout << help;
+            return std::cout.flush() ? 0 : 1;
+        }
         const auto end = text.data() + text.size();
         const auto result = std::from_chars(text.data(), end, ticks);
-        if (result.ec != std::errc{} || result.ptr != end || ticks < 120 || ticks > 144000)
+        if (result.ec != std::errc{} || result.ptr != end || ticks < 120 || ticks > 144000) {
+            std::cerr << help;
             return 2;
+        }
     } else if (argc != 1) {
-        std::cerr << "Usage: actionfigure-audit [ticks from 120 to 144000]\n";
+        std::cerr << help;
         return 2;
     }
     std::cout << "rig,loaded,ticks,walker_bytes,setup_us,first_us,p50_us,p95_us,p99_us,max_us,"

@@ -21,7 +21,8 @@ void usage(std::ostream& out) {
         out << "  " << info.name << "  " << info.input << "  " << info.low << ".." << info.high
             << "  (" << info.seconds << " s)  " << info.channels << '\n';
     }
-    out << "Example: actionfigure-scenarios catch 3 > staggered.csv\n"
+    out << "Example with the left hand 3 mm lower\n"
+           "  ./actionfigure-scenarios catch 3 > staggered.csv\n"
            "Catch impulses include impact and continuous support up to each sample.\n"
            "Door and reach show ideal force allocation and required joint moments.\n"
            "Strap extension peaks at 0.5 s. Cape wind turns off at 0.5 s.\n";

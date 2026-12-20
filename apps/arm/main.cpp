@@ -17,7 +17,9 @@ constexpr std::string_view help =
     "  --capacity    Shoulder active force at full activation (default 270 N)\n"
     "  --excitation  Shoulder command (default 1)\n"
     "  --friction    Shelf friction coefficient (default 0.30)\n"
-    "  --substeps    Equal intervals within the same tick (default 1)\n";
+    "  --substeps    Equal intervals within the same tick (default 1)\n"
+    "Example with lower shelf friction and two substeps\n"
+    "  ./actionfigure-arm --friction 0.08 --substeps 2\n";
 
 template<class T>
 bool readNumber(std::string_view text, T& out) noexcept {

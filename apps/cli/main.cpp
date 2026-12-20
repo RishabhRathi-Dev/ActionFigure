@@ -10,7 +10,11 @@ constexpr std::string_view help =
     "Usage: actionfigure <species> walk|act [--frames 1..600 | --phase 0..1]\n"
     "       [--stride 0.5..1.2] [--lift 0.5..1.5] [--action 0..1] [--travel]\n"
     "Species: human, dinosaur, crocodile, cheetah, giraffe, elephant\n"
-    "Writes CSV to stdout. A cycle includes its endpoint (default 60 intervals).\n";
+    "Use walk for an empty rig or act for its prop gesture. --travel adds forward motion.\n"
+    "Writes joint CSV to stdout. A cycle includes its endpoint (default 60 intervals).\n"
+    "Examples from the executable directory\n"
+    "  ./actionfigure human act --frames 120 --travel > sword.csv\n"
+    "  ./actionfigure crocodile walk --phase 0.25 > pose.csv\n";
 }
 
 int main(int argc, char** argv) try {
