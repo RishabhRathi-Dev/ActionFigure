@@ -2,6 +2,15 @@
 
 Edit ActionFigure physical projects, export GLBs for Godot and import Studio GLBs as editable armatures and Actions. Tested with Blender 4.5.3 LTS.
 
+## Find help inside Blender
+
+With the add-on enabled, move the pointer over the **3D Viewport**, press **N** to open the sidebar and choose **ActionFigure → Help**. Pick a topic from the menu or use the arrows to change pages. Collapse **Help** to return to the controls. Reading a guide needs no executable or network connection.
+
+- **First walk** takes you from a human rig to an editable sword animation. **Find the tools** explains where to select the local programs.
+- **Import a GLB** works without either program. **Open a project** shows how to change a simulation before baking it.
+- **Kick recovery** compares two bakes of `Recovery/slow-crocodile-fish.af.json`. Find it in the extracted Windows package or under `out/Recovery/` in a checkout with generated examples.
+- **Save and export** explains which edits belong in the Blender file, an editable project or a baked GLB.
+
 ## Try the examples
 
 Open `out/ActionFigure.blend` with **Load UI** enabled. No add-on is needed for playback. The file starts in Pose Mode on **01 Human · Walk**. Press **Space** to play. Use the scene selector at the top right to switch between 12 walk and acting clips. Press **Numpad 0** to leave or restore the framed view.
@@ -43,7 +52,7 @@ The add-on checks the local executable name, runs one bounded process without a 
 
 ## Open, edit and save a physical project
 
-1. Install add-on 0.9.0 and choose the matching trusted local `actionfigure-physics.exe` in **3D Viewport → N → ActionFigure → Muscle Editor**. Click **Open Project** and choose a Studio or Lab version 1 `.af.json` file. Try `Walks/human-prop.af.json`. The editor selects the rig and loads its trial, muscles and pose keys. An authored walk without physics starts with guided motors and uses an empty route list if the file has no muscles.
+1. Install add-on 0.10.0 and choose the matching trusted local `actionfigure-physics.exe` in **3D Viewport → N → ActionFigure → Muscle Editor**. Click **Open Project** and choose a Studio or Lab version 1 `.af.json` file. Try `Walks/human-prop.af.json`. The editor selects the rig and loads its trial, muscles and pose keys. An authored walk without physics starts with guided motors and uses an empty route list if the file has no muscles.
 2. For walks, expand **Walk Pose Keys**. Click **Add**, pick a joint, choose a step from 0 to 119 and edit additive X, Y and Z angles in degrees. The pivot is the parent joint. Pelvis turns the whole figure. A single key affects the entire loop. More keys interpolate within the loop. Use one key per joint and step, up to 256 keys. Changing rigs by loading new presets clears the previous rig’s keys.
 3. In **Physics Trial**, set **Speed** between 0.25× and 2× and choose **Gravity** from 0 to 30 m/s². Turn **Root motion** off to subtract planned forward travel from the baked positions. The physical simulation and sampled forces stay the same. Jumps and turning leaps use 1× speed, 9.81 m/s² gravity and no walk keys. Switching to either motion keeps the walk overrides until you return to Walk or click **Clear Keys and Reset Speed + Gravity**.
 4. Click **Bake Muscle Trial** in Object Mode to add a new Action. **Refresh Drive** uses the same complete project for a selected joint. Each command submits a temporary, bounded copy to the local physics program. The copy is removed when the worker finishes.
@@ -92,6 +101,7 @@ Run these commands at the repository root after building Studio. Use Python 3.10
 
 ```powershell
 python scripts/pack-blender.py
+blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python hosts/blender/test_help.py
 node scripts/examples.mjs build/blender-examples
 $clips = (Get-ChildItem -Path build/blender-examples -Filter *.glb).FullName
 blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python hosts/blender/test_import.py -- $clips
@@ -99,7 +109,7 @@ blender --background --factory-startup --disable-autoexec --python-exit-code 1 -
 blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python scripts/build-blender.py -- build/blender-examples
 ```
 
-The test loads the ZIP in a factory session. It checks every evaluated bone head, tail and roll against the GLB hierarchy at every exported key, with a position tolerance of 0.1 mm. It also checks repeated import, preservation of an existing Action, malformed input and cleanup after a failed bake.
+The Help test loads the ZIP in a factory session and checks panel registration, topic navigation, text wrapping, session settings and cleanup. The import test checks every evaluated bone head, tail and roll against the GLB hierarchy at every exported key, with a position tolerance of 0.1 mm. It also checks repeated import, preservation of an existing Action, malformed input and cleanup after a failed bake.
 
 The optional `--worker` run requires the native build. It also compares direct worker endpoints with the GLB samples, exercises travel and rejects stale or oversized responses. A deliberately stale reply produces an expected error report during this test. The last command regenerates `out/ActionFigure.blend`. Save your edits under another name first.
 

@@ -70,6 +70,7 @@ class DrawingRuntime final {
 class Paint final {
     gd::Graphics& surface_;
     gd::FontFamily fonts_{L"Segoe UI"};
+    bool complete_{true};
 
   public:
     explicit Paint(gd::Graphics& g, float scale) : surface_(g) {
@@ -145,5 +146,20 @@ class Paint final {
     void right(std::wstring_view text, Box b, float size = 13, RGB32 color = ink, bool bold = false) {
         label(text, b, size, color, bold, gd::StringAlignmentFar);
     }
+    // Instructions must wrap, never silently truncate to a single label.
+    void paragraph(std::wstring_view text, Box b, float size, RGB32 color) {
+        gd::SolidBrush brush(color);
+        gd::Font font(&fonts_, size, gd::FontStyleRegular, gd::UnitPixel);
+        gd::StringFormat format;
+        format.SetFormatFlags(gd::StringFormatFlagsLineLimit);
+        gd::RectF bounds;
+        int fitted = 0;
+        const auto count = static_cast<int>(text.size());
+        if (surface_.MeasureString(text.data(), count, &font, b, &format, &bounds, &fitted) != gd::Ok ||
+            fitted != count)
+            complete_ = false;
+        surface_.DrawString(text.data(), count, &font, b, &format, &brush);
+    }
+    bool paragraphsFit() const noexcept { return complete_; }
 };
 } // namespace lab

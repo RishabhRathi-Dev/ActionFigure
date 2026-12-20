@@ -3,7 +3,7 @@
 bl_info = {
     "name": "ActionFigure Studio",
     "author": "ActionFigure",
-    "version": (0, 9, 0),
+    "version": (0, 10, 0),
     "blender": (4, 5, 0),
     "location": "3D View > Sidebar > ActionFigure and File > Import",
     "description": "Author muscles and bake ActionFigure trials to editable armatures or GLB clips",
@@ -19,6 +19,7 @@ from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProp
 from bpy_extras.io_utils import ImportHelper
 from mathutils import Matrix, Quaternion
 
+from . import help as help_panel
 from . import muscles, worker
 from .reader import read_clip
 
@@ -316,6 +317,7 @@ def _import_menu(self, context):
 
 
 def register():
+    help_panel.register()
     muscles.register()
     bpy.utils.register_class(IMPORT_OT_actionfigure)
     bpy.utils.register_class(IMPORT_OT_actionfigure_worker)
@@ -329,3 +331,4 @@ def unregister():
     bpy.utils.unregister_class(IMPORT_OT_actionfigure_worker)
     bpy.utils.unregister_class(IMPORT_OT_actionfigure)
     muscles.unregister()
+    help_panel.unregister()

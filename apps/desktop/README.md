@@ -2,6 +2,12 @@
 
 Physics Lab is an offline Windows editor for walk poses, muscles and physical trials on the six built-in rigs. It runs the C++ simulation locally and draws an orbitable skeleton with Win32 and GDI+. Lab opens and saves Studio physical projects. Use Studio to manage review history.
 
+## Get help in Lab
+
+Click **Help** in the top bar or press **F1**. The guide works offline. Choose a topic in the left column, use the arrow keys or scroll. **Home** opens the first walkthrough and **End** opens the shortcut list. **Esc**, **F1** or **Close** returns to the same trial and pose preview. Playback pauses while you read and resumes if it was running.
+
+Start with **First walk** to try a sword slash or **Choose an editor** to decide when to switch to Studio, Godot or Blender. For a worked recovery example, choose **Kick recovery** and open `Recovery/slow-crocodile-fish.af.json` from the Windows package after closing Help. **Overlay** shows the planned motion alongside the simulation. The vertical gold mark on the timeline shows when the kick occurs.
+
 ## Run a trial
 
 Build from the repository root with the Visual Studio generator and both native libraries enabled.
@@ -16,6 +22,7 @@ The human opens mid-stride. Press **Space** to play and **P** to add the sword. 
 
 | Control | Action |
 | --- | --- |
+| F1 | Open or close the offline Help guide |
 | 1–6 | Select human, dinosaur, crocodile, cheetah, giraffe or elephant |
 | P | Toggle the rig's prop |
 | K | Open the walk pose editor or return to trial settings |
@@ -112,5 +119,7 @@ To see a limit, try the human walk with a sword and set **All capacities** to 0.
 ```powershell
 ctest --preset native -R '^desktop$'
 ```
+
+The smoke test renders all 11 Help topics at four window widths and checks text fit, keyboard and scroll navigation, blocked editor input and preservation of the trial and pose preview. Review the pages in `build/native/native-views/editor/help-01.png` through `help-11.png`.
 
 The test renders all 36 rig, motion and prop combinations in `build/native/native-views` and the muscle and pose editor panels in its `editor` subdirectory. It runs the full matrix with assisted motion, generated muscle drive, an excited route with local channel scaling and an anatomical profile with a changed knee capacity. It checks timing, grip removal, route limits, refitting, rejected edits, per-rig state, rapid resubmission and stale results. Export checks cover joint and grip rows, first-limit navigation and preservation of the previous file when replacement fails. Five-cycle trials cover all six rigs with and without props, including scrubbing and playback across seams. A separate matrix opens and saves 36 physical projects and checks the exported GLB for each trial. A keyed three-cycle trial checks rig and motion switches, stale results, malformed files and rollback after a rejected simulation. The test compares both root motion settings, checks the previous animation survives a failed edit and verifies the saved bytes of `editor/project.glb`. The matching `editor/project.png` shows world travel and pose keys. The `editor/cycles.png` view shows a five-cycle muscle trace. The `editor/pose.png` view shows a head rotation preview. The pose tests add, update, save, reopen and delete head keys on each rig with and without props. They also exercise rejected knee edits, invalid angles, step 119, the closing sample and the 256-key limit. To run without saving images, invoke the executable with `--smoke` and omit the output folder.

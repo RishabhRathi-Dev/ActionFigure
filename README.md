@@ -1,5 +1,20 @@
 # ActionFigure
 
+## Find the right workflow
+
+Each editor includes an offline **Help** section. For a first exercise, play the human walk, add the sword and compare the motion. Then try **Kick recovery** with the crocodile and fish.
+
+| I want to… | Open | Find help |
+| --- | --- | --- |
+| Run a live simulation, compare a change or play a baked clip | [Godot Muscle Studio](hosts/godot/README.md) | **Help** or **F1** in live and baked playback |
+| Pose a skeleton, add keys or compare two edits | [Studio](ActionFigure.html) in Chrome or Edge | **Help**, **F1** or **?**. Search and choose **Go to** to open the controls for a topic. |
+| Inspect contact forces, test a kick or export a trace | [Windows Physics Lab](apps/desktop/README.md) | **Help** or **F1**. Use the arrow keys to change topics. |
+| Bake a project into an Action or use a GLB in a scene | [Blender add-on](hosts/blender/README.md) | In the 3D Viewport press **N**, then open **ActionFigure → Help**. |
+
+To keep editing across applications, save a physical project as `.af.json`. Use a `.glb` for baked playback. Keep a separate Godot `.aftake.json` for live events such as releasing a prop. Press **Esc** to close the guide in Godot, Studio or Lab.
+
+## Try a project
+
 **Start with [Godot Muscle Studio](hosts/godot/README.md#muscle-studio).** In this checkout run `build/godot-player/live-release/LiveBody.exe`. For the Windows package, extract the entire archive and run `Godot/LiveBody.exe`. Keep the PCK and both DLLs beside it. The human starts walking with a sword, using **Muscles only**. Change **Tension scale** to compare the edited rig against a full-strength reference. Open **Drive monitor** to inspect individual pulls, weaken a joint or slow activation, then click the first limiting tick to inspect it. **Export CSV** saves the selected joint’s activation and tension at every physics tick. **Motors** and **Motors + guide** remain available in the Drive menu. Drag to orbit, scroll to zoom and press **F** to fit. **Space** pauses playback, **1–6** select a rig and **P** toggles the prop. Choose up to five continuous walk cycles under the prop control. Use the motion menu to jump or perform a turning leap.
 
 **Try kick recovery.** Choose **Open project** and select `Recovery/slow-crocodile-fish.af.json` in the package or `out/Recovery/slow-crocodile-fish.af.json` in this checkout. Enable **Compare** and press **Space**. The crocodile walks three strides at 0.465×. The other 12 projects in that folder walk five strides and take a single lateral chest kick a quarter of the way through playback. Empty rigs receive +0.10 m/s and loaded rigs receive −0.10 m/s. Press **K** to change the kick under **Timing & physics**.

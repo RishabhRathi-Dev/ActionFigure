@@ -25,7 +25,7 @@
   <input type="file" id="file" accept=".json,.af,application/json" hidden>
   <button id="save" data-i="save" title="Save project (Ctrl+S)">Save</button>
   <button id="export" class="primary" data-i="export" title="Export the current animation as glTF">Export GLB</button>
-  <button id="help" title="Shortcuts and help" data-i="help"></button>
+  <button id="help" title="Studio help (F1 or ?)" aria-label="Help" aria-haspopup="dialog" aria-controls="guide" data-i="help"><span>Help</span></button>
 </header>
 <main>
   <aside id="library">
@@ -312,7 +312,7 @@
   </div>
 </footer>
 <dialog id="bench" aria-labelledby="benchTitle">
-  <h2 id="benchTitle">Mechanics lab<button id="dismissBench" data-i="close" title="Close experiments"></button></h2>
+  <h2 id="benchTitle">Mechanics lab<span class="row"><button id="benchHelp" data-i="help" aria-haspopup="dialog" aria-controls="guide">Help</button><button id="dismissBench" data-i="close" title="Close experiments"></button></span></h2>
   <div id="cases" class="tabs"></div>
   <p id="caseNote"></p>
   <label class="range"><span class="rangeHead"><span id="parameterName"></span><output id="parameterValue"></output></span>
@@ -325,24 +325,149 @@
   <div class="row"><button id="caseReset" data-i="reset">Reset</button>
     <button id="traceExport" class="primary" data-i="export">Export trace</button></div>
 </dialog>
-<dialog id="guide">
-  <h2>Studio shortcuts<button id="close" title="Close" data-i="close"></button></h2>
-  <p>Drag a bone to set a pose key, or click it to edit precise angles. Drag empty space to orbit, pan with the right mouse button, and zoom with the wheel.</p>
-  <dl>
-    <dt>Play or pause</dt><dd>Space</dd><dt>Step through loop</dt><dd>← &nbsp; →</dd>
-    <dt>Insert or remove selected key</dt><dd>K &nbsp; / &nbsp; Delete</dd>
-    <dt>Frame rig or focus viewport</dt><dd>F &nbsp; / &nbsp; V</dd>
-    <dt>Undo or redo</dt><dd>Ctrl Z &nbsp; / &nbsp; Ctrl Y</dd>
-    <dt>Save or open a project</dt><dd>Ctrl S &nbsp; / &nbsp; Ctrl O</dd>
-  </dl>
-  <p>Each rig keeps its edits during the session. Save downloads the active editable take. Export GLB bakes one skeleton loop and any prop socket, without the preview shapes.</p>
-  <p>In Motion, strips show planned footfalls. Physics shows loaded pads from the simulated trial. Use Root motion to include travel in the viewport and export. Jump and turning leap need 1× speed and a take without pose keys.</p>
-  <p>Open Muscles to place a pull between two segments and add a guide. The selected path is pink. Change excitation to see tension, activation and work during playback. Save keeps the editable routes. Export pulls shares just the routes with Godot, Blender and the desktop editor. Import pulls replaces the routes for this rig and keeps your motion.</p>
-  <p>Load anatomy replaces the custom pulls with regional examples for your rig. Estimate capacity from muscle mass, fibre length, pennation and stress. Apply force updates the selected pull. Undo restores the previous settings.</p>
-  <p>In Physics, choose Muscles only to inspect the six generated channels at each joint or grip. Adjust local capacity and global response, then choose Apply. Inspect the first limit or export the selected joint’s sampled trace.</p>
-  <p>For Walk with Muscles only, choose up to five continuous cycles. Each cycle repeats the authored keys and excitation timing while carrying velocity and activation forward. The kick occurs once, a quarter of the way through the full trial. Export GLB includes every cycle.</p>
-  <p>Review compares authored poses at the same cycle step. Capture A, edit B, then accept B or revert to A. The blue ghost includes A’s root motion and prop. Save keeps both versions. Export uses only the current take or trial.</p>
-  <p>Protect a pose or one inclusive range of steps from 0 to 119. This locks walk settings and prevents edits that would change the protected curves. Physics can still simulate a different result.</p>
+<dialog id="guide" aria-labelledby="guideTitle">
+  <div class="guideHead">
+    <h2 id="guideTitle" data-i="help">Studio help</h2>
+    <input type="search" id="guideSearch" placeholder="Search help" aria-label="Search help" maxlength="100" autocomplete="off">
+    <button id="close" title="Close help (Esc)" data-i="close" autofocus></button>
+  </div>
+  <nav id="guideTopics" aria-label="Help topics"></nav>
+  <select id="guidePicker" aria-label="Help topic"></select>
+  <div id="guideBody" tabindex="0" role="region" aria-label="Help instructions">
+    <div id="guideEmpty" hidden>
+      <h3>No topics found</h3>
+      <p>Try a control name, a file type or a shorter search.</p>
+      <button id="guideClear" class="secondary">Show all topics</button>
+    </div>
+    <article data-title="Get started" data-icon="walk" data-panel="motionTab">
+      <h3>Make your first walk</h3>
+      <div id="guideRigs" aria-hidden="true"></div>
+      <ol>
+        <li>Choose a skeleton in the <strong>Rig library</strong>. Start with Human and press <kbd>Space</kbd> to play or pause.</li>
+        <li>In <strong>Motion</strong>, adjust Speed, Stride length and Step height. Turn on Root motion to see the character travel forward.</li>
+        <li>Choose <strong>Sword slash</strong> under Performance. Adjust Intensity to change the swing. Choose Walk cycle to put the sword away.</li>
+        <li>Use <strong>Save</strong> to keep editing later, or <strong>Export GLB</strong> to take the animation into another app.</li>
+      </ol>
+      <p>Drag empty space to orbit. Right-drag to pan, use the wheel to zoom and press <kbd>F</kbd> to fit the rig.</p>
+    </article>
+    <article data-title="Choose an editor" data-icon="cube">
+      <h3>Where should I work?</h3>
+      <p>Choose the workflow that fits what you want to make. The Windows package includes all four editors or their add-ons.</p>
+      <ul>
+        <li><strong>Studio · ActionFigure.html</strong> runs offline in your browser. Pose a rig, compare two authored walks, then bake a GLB.</li>
+        <li><strong>Godot · Godot/LiveBody.exe</strong> runs the simulation live. Compare a reference against your edits, apply a push or release a prop. Open a baked GLB to play a finished clip.</li>
+        <li><strong>Physics Lab · ActionFigure Lab.exe</strong> is the native Windows editor. Run a trial, inspect the forces and export the result or a CSV trace.</li>
+        <li><strong>Blender · ActionFigure-Blender.zip</strong> adds an ActionFigure sidebar. Bake a project using the native physics tool, or import a finished GLB for animation work.</li>
+      </ul>
+      <p>Use an editable <strong>.af.json</strong> project to switch editors. Save separate copies of Studio reviews and Godot live takes.</p>
+    </article>
+    <article data-title="Pose & keys" data-icon="key" data-panel="poseTab">
+      <h3>Animate a bone</h3>
+      <ol>
+        <li>Pause and open <strong>Pose</strong>. Click a bone or use Selected bone. Scrub to the start and press <kbd>K</kbd> to add a key at the current angle.</li>
+        <li>Move to a later step. Drag the bone or change Roll, Pitch or Yaw. Studio keys the new angle automatically.</li>
+        <li>Press <kbd>Space</kbd> to see the motion between keys. A single key holds one offset for the entire loop.</li>
+        <li>To remove a key, select its bone and step, then press <kbd>Delete</kbd>. Use Undo to restore it.</li>
+      </ol>
+      <p>Pose keys belong to the 120-step walk. Check Review if a step is protected. Root rotation at the pelvis moves the whole rig.</p>
+    </article>
+    <article data-title="Physics & jumps" data-icon="spark" data-panel="physicsTab">
+      <h3>Run a physical trial</h3>
+      <ol>
+        <li>Open <strong>Physics</strong> and choose Walk, Jump or Turning leap. For either flight, use <strong>1× speed</strong>, gravity of 9.81 m/s² and no pose keys.</li>
+        <li>Pick a drive. <strong>Motors + stance guide</strong> adds balancing torque. <strong>Motors</strong> removes that help. <strong>Muscles only</strong> drives movement through tension.</li>
+        <li>Toggle the prop, adjust Floor friction or Prop mass, then choose <strong>Run trial</strong>. Play the result or step through takeoff and landing.</li>
+        <li>Check Floor force, Tracking error and Foot slip. The timeline shows which foot pads carry load in the trial. Motion shows planned footfalls.</li>
+      </ol>
+      <p>Switch back to Motion to edit the walk. Export GLB uses the preview you have open.</p>
+    </article>
+    <article data-title="Kick recovery" data-icon="play" data-panel="physicsTab">
+      <h3>See a rig regain balance</h3>
+      <ol>
+        <li>In <strong>Physics</strong>, choose Walk and <strong>Muscles only</strong>. Select 5 continuous cycles to carry velocity and activation between strides.</li>
+        <li>Set <strong>Lateral kick</strong> to +0.10 m/s and click <strong>Run trial</strong>. The push hits the chest once at 25% of the run, sample 150 of 600.</li>
+        <li>Scrub around the kick and watch the next foot placement. Repeat with the prop or reverse the sign. A recovered walk can finish to one side.</li>
+      </ol>
+      <p>In the Windows package, open <strong>Recovery/slow-crocodile-fish.af.json</strong> for a three-stride example at 0.465×. Open it in Godot for a live side-by-side comparison.</p>
+    </article>
+    <article data-title="Custom muscles" data-icon="bone" data-panel="muscleTab">
+      <h3>Time a muscle pull</h3>
+      <ol>
+        <li>Open <strong>Muscles</strong>. Choose <strong>Load anatomy</strong> for regional examples with a knee pulse. This replaces the current pulls. Undo restores them.</li>
+        <li>Choose a muscle and follow its pink path. Under <strong>Attachments</strong>, place the ends along their segments. A guide redirects the pull. Changing an attachment refits the slack length.</li>
+        <li>Raise <strong>Excitation</strong>. In Muscle settings, set Start to 20% and Release to 50%. Scrub through the cycle to see activation rise, then fade.</li>
+        <li>Use <strong>Capacity estimator</strong> to explore force estimates. Apply force copies the estimate to the selected muscle. Only the applied capacity is saved.</li>
+      </ol>
+      <p>Export pulls shares your routes. Import pulls replaces only the routes on the matching species and keeps its motion.</p>
+    </article>
+    <article data-title="Drive limits" data-icon="sliders" data-panel="physicsTab">
+      <h3>Find a weak joint</h3>
+      <p>Custom pulls are the routes you draw in Muscles. The generated muscle drive supplies the pulls used to control movement at each joint.</p>
+      <ol>
+        <li>Choose <strong>Physics → Muscles only</strong>. Scroll to Muscle drive and select a joint or grip to inspect six channels of activation and pull.</li>
+        <li>Under <strong>Drive condition</strong>, select a channel, reduce Local capacity and press Apply. The adjustment replaces the previous one. Tension scale affects the whole rig.</li>
+        <li>Check <strong>First limit</strong>. Choose Inspect sample to select that joint at the first sample at or after the limit.</li>
+        <li>Choose <strong>Export joint CSV</strong> for the sampled trace. Reset in Drive condition restores the channels and response.</li>
+      </ol>
+    </article>
+    <article data-title="Review & protect" data-icon="layers" data-panel="reviewTab">
+      <h3>Compare two versions</h3>
+      <ol>
+        <li>Start in Motion or Pose. Open <strong>Review</strong> and choose <strong>Capture reference A</strong>. Edit the current version, B.</li>
+        <li>Enable <strong>Show ghost A</strong>. Scrub the loop to compare the same step. Look for the largest joint shift and changes in foot contact.</li>
+        <li>Choose <strong>Accept B</strong> to keep your edits and reference, or <strong>Revert to A</strong> to restore the earlier take.</li>
+        <li>Use <strong>Protect current pose</strong> or enter an inclusive range from 0 to 119. Unlock before changing protected motion or timing.</li>
+      </ol>
+      <p>Review compares authored poses. Physics can still move a protected joint. Save keeps both versions and protection. Export GLB bakes only the current result.</p>
+    </article>
+    <article data-title="Mechanics lab" data-icon="sliders" data-panel="experiments">
+      <h3>Try a mechanics experiment</h3>
+      <p>The lab runs small experiments independently of your current character.</p>
+      <ol>
+        <li>Open <strong>Mechanics lab</strong> under the Rig library. Choose Catch, Door, Reach, Strap or Cape.</li>
+        <li>Try <strong>Catch</strong>. Increase Left palm gap to make the bar hit one hand first. Compare the loads and spin on the graphs.</li>
+        <li>Drag <strong>Sample time</strong> or click a graph to inspect the same instant across the plots.</li>
+        <li>Use <strong>Export trace</strong> to save the data. Reset restores that experiment’s starting values.</li>
+      </ol>
+    </article>
+    <article data-title="Save & export" data-icon="save">
+      <h3>Choose a file format</h3>
+      <ul>
+        <li><strong>Save · .af.json</strong> downloads the active rig’s editable take, including keys, muscles and trial settings. Use Open to continue. Each rig keeps its own edits during the session.</li>
+        <li><strong>Export GLB · .glb</strong> bakes the displayed walk or completed trial, including all cycles and any prop socket. It contains the skeleton animation without the preview shapes. Turn on Root motion for forward travel.</li>
+        <li><strong>Muscles → Export pulls</strong> saves a reusable muscle profile for the selected species. Use Import pulls to apply it to another take.</li>
+        <li><strong>Export joint CSV</strong> records the selected joint’s simulated drive data. Mechanics lab has its own Export trace.</li>
+      </ul>
+      <p>Keep a Studio copy of reviews and protected poses. For a portable copy, remove the reference and unlock the range before saving. Open <strong>.aftake.json</strong> recordings in the matching Godot player.</p>
+    </article>
+    <article data-title="Troubleshooting" data-icon="help">
+      <h3>Get back to editing</h3>
+      <ul>
+        <li><strong>Missing panels?</strong> Press <kbd>V</kbd> to leave viewport focus. Close Review to bring back the Rig library. Press <kbd>F</kbd> to reframe a rig.</li>
+        <li><strong>Jump rejected?</strong> Save your keyed draft from Pose first. For a fresh flight, reset that rig using the circular arrow in Inspector and select Jump at 1× speed.</li>
+        <li><strong>Export unavailable?</strong> After adjusting physics sliders, choose Run trial. If the simulation fails, reduce the kick or use Defaults to reset trial settings.</li>
+        <li><strong>Edits locked?</strong> Open Review and check the protected steps. Choose Unlock to edit them.</li>
+        <li><strong>File rejected?</strong> Open an editable Studio project up to 256 KiB. Import pulls accepts a matching profile up to 1 MiB. Use Godot for saved live takes.</li>
+      </ul>
+    </article>
+    <article data-title="Shortcuts" data-icon="key">
+      <h3>Keyboard shortcuts</h3>
+      <dl>
+        <dt>Play or pause</dt><dd>Space</dd>
+        <dt>Previous or next step</dt><dd>← / →</dd>
+        <dt>First step</dt><dd>Home</dd>
+        <dt>Add or remove a key in Pose</dt><dd>K / Delete</dd>
+        <dt>Frame rig or focus viewport</dt><dd>F / V</dd>
+        <dt>Undo or redo</dt><dd>Ctrl Z / Ctrl Y</dd>
+        <dt>Save or open</dt><dd>Ctrl S / Ctrl O</dd>
+        <dt>Open help</dt><dd>? / F1</dd>
+        <dt>Close help</dt><dd>Esc</dd>
+      </dl>
+      <p>On Mac, use Command in place of Ctrl. Click outside text and number fields before using editing shortcuts.</p>
+    </article>
+  </div>
+  <button id="guideGo" class="primary"></button>
+  <span id="guideStatus" role="status"></span>
 </dialog>
 <div id="fatal" hidden></div>
 <script>/*STUDIO*/</script>

@@ -7,6 +7,7 @@ const Projects = preload("res://projects.gd")
 const Takes = preload("res://takes.gd")
 const Trace = preload("res://trace.gd")
 const Walks = preload("res://walks.gd")
+const HelpPanel = preload("res://help_panel.gd")
 const RIGS := ["Human", "Dinosaur", "Crocodile", "Cheetah", "Giraffe", "Elephant"]
 const PROPS := ["Sword slash", "Stone lift", "Fish shake", "Fish snatch", "Grass pluck", "Tree lift"]
 const INTRO := "Drag to orbit   ·   Wheel to zoom   ·   F to fit"
@@ -110,12 +111,17 @@ var project_menu := MenuButton.new()
 enum ProjectItem { OPEN, SAVE, TRAVEL, BAKED, EXPORT }
 const BakedView = preload("res://baked_view.gd")
 var baked_view: BakedView
+var guide := HelpPanel.new()
+var help_button: Button
 
 
 func _ready() -> void:
     exercise = "--exercise-ui" in OS.get_cmdline_user_args()
     set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
     draw_shell()
+    guide.hide()
+    place(guide, 0, 0, 1440, 900)
+    guide.closed.connect(close_help)
     add_child(dialog)
     dialog.access = FileDialog.ACCESS_FILESYSTEM
     dialog.filters = PackedStringArray(["*.json ; ActionFigure JSON"])
@@ -150,7 +156,7 @@ func draw_shell() -> void:
     project_menu.flat = false
     project_menu.tooltip_text = "Share the motion, rig and muscle settings with Studio, Lab or Blender."
     style_button(project_menu)
-    place(project_menu, 258, 16, 122, 38)
+    place(project_menu, 248, 16, 110, 38)
     var popup := project_menu.get_popup()
     var skin := surface(TILE, LINE)
     skin.set_content_margin_all(8)
@@ -166,12 +172,14 @@ func draw_shell() -> void:
     popup.set_item_tooltip(ProjectItem.EXPORT, "Solve the portable project at 120 sample intervals per stride. Live impulses and releases require Save take.")
     popup.set_item_tooltip(ProjectItem.TRAVEL, "Use forward travel in project and GLB exports. The live camera follows the rig.")
     popup.id_pressed.connect(project_action)
-    mode_text = label("", 400, 21, 340, 14, TEAL)
-    button("Open take", 749, 16, 116, 38, open_file.bind(false, Document.LIVE))
-    button("Save take", 876, 16, 116, 38, open_file.bind(true, Document.LIVE))
-    button("Open profile", 1003, 16, 130, 38, open_file.bind(false))
-    button("Save profile", 1144, 16, 130, 38, open_file.bind(true))
-    button("Reset rig", 1285, 16, 132, 38, reset_profile)
+    mode_text = label("", 372, 21, 326, 14, TEAL)
+    button("Open take", 704, 16, 100, 38, open_file.bind(false, Document.LIVE))
+    button("Save take", 812, 16, 100, 38, open_file.bind(true, Document.LIVE))
+    button("Open profile", 920, 16, 116, 38, open_file.bind(false))
+    button("Save profile", 1044, 16, 116, 38, open_file.bind(true))
+    button("Reset rig", 1168, 16, 106, 38, reset_profile)
+    help_button = button("Help   ·   F1", 1282, 16, 135, 38, open_help)
+    help_button.tooltip_text = "Explore workflows, tutorials and keyboard shortcuts."
     draw_library()
     place(reference_view, 238, 136, 428, 543)
     place(trial_view, 668, 136, 428, 543)
@@ -445,7 +453,7 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive, resize_wa
         group = int(record.id / 12)
         mode = Drive.GUIDED if group in ASSISTED_GROUPS else (Drive.MUSCLES if record.muscle_only else Drive.MOTORS)
     var jumping := group >= 2
-    var guide := mode == Drive.GUIDED
+    var guided := mode == Drive.GUIDED
     var muscles := mode == Drive.MUSCLES
     var scale_factor: float = record.get("capacity", capacity) if muscles else 1.0
     var clip := id + RIGS.size() * 2 * group
@@ -552,7 +560,7 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive, resize_wa
     var acting := bool(id % 2)
     drop_at_apex = record.get("drop_at_apex", false)
     released = packet
-    drop_button.disabled = not acting or guide or not jumping
+    drop_button.disabled = not acting or guided or not jumping
     update_drop()
     var labels := test.get_labels()
     presets = pair.presets
@@ -1122,6 +1130,7 @@ func open_bake(path: String) -> bool:
     baked_view = BakedView.new()
     baked_view.clip = clip
     baked_view.closed.connect(close_bake)
+    baked_view.help_requested.connect(open_help)
     place(baked_view, 0, 0, 1440, 900)
     return true
 
@@ -1235,8 +1244,47 @@ func operate_camera(event: InputEvent) -> void:
         view.update_camera()
 
 
+func open_help() -> void:
+    if guide.visible or dialog.visible or trace_dialog.visible or editor.visible or estimator.visible or anatomy_prompt.visible:
+        return
+    var topic := HelpPanel.Topic.START
+    if baked_view:
+        topic = HelpPanel.Topic.BAKED
+        baked_view.set_process(false)
+    elif walk_editor.visible:
+        topic = HelpPanel.Topic.FLIGHT if walk_editor.flight else HelpPanel.Topic.WALK
+    elif monitor.visible:
+        topic = HelpPanel.Topic.DRIVE
+    elif movement != Movement.WALK:
+        topic = HelpPanel.Topic.FLIGHT
+    project_menu.set_disable_shortcuts(true)
+    move_child(guide, -1)
+    guide.choose(topic)
+    guide.show()
+
+
+func close_help() -> void:
+    guide.hide()
+    project_menu.set_disable_shortcuts(baked_view != null)
+    if baked_view:
+        baked_view.set_process(true)
+
+
+func _input(event: InputEvent) -> void:
+    if not event is InputEventKey:
+        return
+    # Intercept shortcuts before menus, focused spin boxes and playback.
+    if guide.visible:
+        get_viewport().set_input_as_handled()
+        guide.key(event)
+    elif event.keycode == KEY_F1 and event.pressed and not event.echo:
+        if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+            open_help()
+            get_viewport().set_input_as_handled()
+
+
 func _unhandled_key_input(event: InputEvent) -> void:
-    if dialog.visible or trace_dialog.visible or editor.visible or estimator.visible or anatomy_prompt.visible:
+    if guide.visible or dialog.visible or trace_dialog.visible or editor.visible or estimator.visible or anatomy_prompt.visible:
         return
     if not event is InputEventKey or not event.pressed or event.echo:
         return
@@ -1420,7 +1468,7 @@ func replay(target: int) -> bool:
 
 
 func _physics_process(delta: float) -> void:
-    if playing and not exercise and not trace_dialog.visible and test:
+    if playing and not exercise and not trace_dialog.visible and not guide.visible and test:
         simulate_time(delta)
 
 
@@ -1447,7 +1495,7 @@ func simulate_time(delta: float) -> void:
 
 
 func _process(_delta: float) -> void:
-    if baked_view:
+    if baked_view or guide.visible:
         return
     if not test:
         return
@@ -1618,6 +1666,8 @@ func run_ui_checks() -> void:
             bakes = arg.trim_prefix("--baked-dir=")
         if arg.begins_with("--samples-dir="):
             references = arg.trim_prefix("--samples-dir=")
+    if not preload("res://help_checks.gd").verify(self, bakes):
+        return fatal("Help navigation or modal input")
     if not bakes.is_empty() and not preload("res://baked_checks.gd").verify(self, bakes, references):
         return fatal("Baked playback")
     await get_tree().process_frame

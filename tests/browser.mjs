@@ -61,6 +61,60 @@ try {
   assert.equal(await page.locator('#fatal').isVisible(), false, await text('fatal'));
   assert.equal(await text('takeName'), 'Human / Walk cycle');
   assert.equal(await page.locator('#muscleTab').isVisible(), true);
+  // The offline guide can be opened mid-playback, including over another dialog.
+  await click('help');
+  const index = page.locator('#guideTopics button');
+  const search = page.locator('#guideSearch');
+  assert.equal(await index.count(), 12);
+  assert.equal(await text('guideStatus'), 'Get started');
+  assert.equal(await page.locator('#guideRigs svg').count(), rigs.length);
+  await capture('help');
+  for (const button of await index.all()) {
+    await button.click();
+    const article = page.locator('#guide article:visible');
+    assert.equal(await article.count(), 1);
+    assert.equal(await article.getAttribute('data-title'), await button.textContent());
+    assert.equal(await page.locator('#guideGo').isVisible(), !!(await article.getAttribute('data-panel')));
+  }
+  await search.fill('kick');
+  assert.equal(await text('guideStatus'), 'Kick recovery');
+  await search.fill('no-such-help-page');
+  assert.equal(await page.locator('#guideEmpty').isVisible(), true);
+  await click('guideClear');
+  assert.equal(await page.locator('#guideTopics button:visible').count(), 12);
+  await search.fill('pose keys');
+  await click('guideGo');
+  assert.equal(await page.locator('#poseTab').getAttribute('aria-pressed'), 'true');
+  const poseStep = await text('step');
+  await page.keyboard.press('?');
+  assert.equal(await text('guideStatus'), 'Pose & keys');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('k');
+  assert.equal(await text('step'), poseStep);
+  assert.equal(await page.locator('#undo').isDisabled(), true);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#poseTab').getAttribute('aria-pressed'), 'true');
+  await click('motionTab');
+  await click('play');
+  await page.keyboard.press('F1');
+  const frozen = await text('step');
+  await capture('help-playing');
+  assert.equal(await text('step'), frozen);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction((before) => document.querySelector('#step').textContent !== before, frozen);
+  await click('play');
+  await page.setViewportSize({ width: 390, height: 670 });
+  await click('help');
+  await page.locator('#guidePicker').selectOption({ label: 'Custom muscles' });
+  await capture('help-phone');
+  assert.equal(await text('guideStatus'), 'Custom muscles');
+  for (const id of ['guide', 'guideBody']) {
+    assert.ok(await page.locator('#' + id).evaluate((node) => node.scrollWidth <= node.clientWidth));
+  }
+  await click('guideGo');
+  assert.equal(await page.locator('#muscleTab').getAttribute('aria-pressed'), 'true');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(studioURL);
   await click('muscleTab');
   await page.locator('#trialStatus[data-state="ready"]').waitFor();
   assert.equal(await text('musclePresets'), 'Load 9 presets');
@@ -70,6 +124,11 @@ try {
   assert.match(await text('estimateSource'), /Left knee/);
   assert.equal(await value('estimatePennation'), '15');
   await page.locator('#estimateMass').fill('0.106');
+  await page.keyboard.press('F1');
+  assert.equal(await text('guideStatus'), 'Custom muscles');
+  await click('guideGo');
+  assert.equal(await value('estimateMass'), '0.106');
+  assert.equal(await page.locator('#muscleTab').getAttribute('aria-pressed'), 'true');
   await page.locator('#estimateFibre').fill('100');
   await page.locator('#estimateStress').fill('300');
   await page.locator('#estimatePennation').fill('90');
@@ -153,6 +212,13 @@ try {
   await page.locator('#parameter').fill('0');
   await page.locator('#moment').fill('0');
   assert.match(await page.locator('.trace strong').first().textContent(), /3.600/);
+  await click('benchHelp');
+  assert.equal(await text('guideStatus'), 'Mechanics lab');
+  assert.equal(await page.locator('#guideGo').isVisible(), false);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#bench').isVisible(), true);
+  assert.equal(await value('moment'), '0');
+  console.log('Studio help passed 12 topics, search, shortcuts, phone, playback, muscles and mechanics');
   const trace = await download('traceExport');
   assert.equal(trace.toString().trim().split('\n').length, 122);
   await click('dismissBench');

@@ -73,6 +73,10 @@ The p50 and p95 times cover the accepted GDScript-to-native call only. The micro
 
 ## Muscle Studio
 
+Choose **Help** or press **F1** in live or baked playback. Follow **First steps** to compare a walk with and without a prop, or pick **Kick recovery** to open the packaged slow crocodile example. If you are editing motion, watching the drive monitor or reviewing a GLB, the guide opens on the relevant topic. Arrow keys change topics. Page Up and Page Down scroll. **Esc** or **F1** closes the guide and returns to the same playback state. Unapplied edits stay in place.
+
+The headless `--exercise-ui` check sends mouse and key events to the guide and checks playback, motion drafts and shortcuts underneath. With `-Baked out` it also checks the GLB viewer. Look for `AF_HELP_OK topics=10`.
+
 In **Custom muscles**, press **Load anatomy** to install estimated muscle groups for the current rig. This replaces the custom layer. **Estimate** opens mass (kg), fibre length (mm), pennation (degrees) and fibre stress (kPa) for a named region. **Apply force** writes the calculated capacity in N. A custom label starts with a 300 N example. The estimator inputs are temporary. See [calibration assumptions](../../README.md#calibrate-a-muscle).
 
 The included left knee pulse lets you compare the reference and edited runs immediately. At high excitation, check **Drive scale** for force limiting. These custom pulls share a 20 m/s² acceleration limit. **Drive monitor** traces the separate tension pairs that control balance and locomotion. Exercise mode checks all 36 motion and payload combinations and reopens the resulting takes.

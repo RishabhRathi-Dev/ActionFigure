@@ -1,3 +1,4 @@
+import { createHelp } from './help.js';
 import { TrialPanel } from './trials.js';
 import { createMuscles } from './muscles.js';
 import { createReview } from './review.js';
@@ -460,11 +461,15 @@ function start() {
   el('prev').onclick = () => seek(currentStep() - 1);
   el('next').onclick = () => seek(currentStep() + 1);
   createBench(core, el, download, () => playback(false));
-  el('help').onclick = () => {
-    playback(false);
-    el('guide').showModal();
-  };
-  el('close').onclick = () => el('guide').close();
+  const openHelp = createHelp(el, (target) => {
+    if (document.body.classList.contains('focus')) focus();
+    if (target === 'reviewTab' && physics) setPanel(false);
+    if (target === 'motionTab' && el('library').hidden) el('closeReview').click();
+    const button = el(target);
+    // Some of the tab actions toggle when selected a second time.
+    if (button.getAttribute('aria-pressed') !== 'true') button.click();
+    if (!el('bench').open) button.focus();
+  });
 
   const filename = () =>
     rigs[state.take.species][0].toLowerCase() + (state.take.acting ? '-action' : '-walk');
@@ -607,7 +612,17 @@ function start() {
     el('hover').hidden = true;
   });
   window.addEventListener('keydown', (e) => {
-    if (el('guide').open || el('bench').open || e.altKey) return;
+    if (e.altKey) return;
+    if (
+      !e.ctrlKey &&
+      !e.metaKey &&
+      (e.key === 'F1' || (e.key === '?' && !e.target.matches('input,textarea')))
+    ) {
+      e.preventDefault();
+      openHelp();
+      return;
+    }
+    if (el('guide').open || el('bench').open) return;
     if (e.target.matches('input[type=text],input[type=number]')) return;
     const k = e.key.toLowerCase();
     if (
@@ -634,7 +649,6 @@ function start() {
             v: 'expand',
             k: 'addKey',
             delete: 'removeKey',
-            '?': 'help',
             escape: document.body.classList.contains('focus') ? 'expand' : 'motionTab',
           };
     const id = Object.hasOwn(bindings, k) && bindings[k];
@@ -662,7 +676,9 @@ function start() {
   choose(0);
   playback(false);
   function animate(now) {
-    if (playing) {
+    // Freeze at the exact subframe. A trial that finishes under the dialog
+    // still owns its normal pause and playhead reset.
+    if (playing && !el('guide').open) {
       const next = advancePhase(phase, (now - last) / 1000, seconds, looping);
       if (next.wrapped) walked = view.wrapGrid(walked + frames[0].travel);
       if (next.ended) playback(false);

@@ -9,6 +9,12 @@ if ((Get-Content -LiteralPath "$archive.sha256" -Raw).Trim() -cne "$hash  Action
 $folder = Join-Path $root "build/package-check/$hash"
 if (Test-Path -LiteralPath $folder) { $folder += "-" + [guid]::NewGuid().ToString('N') }
 [IO.Compression.ZipFile]::ExtractToDirectory($archive, $folder)
+$addon = [IO.Compression.ZipFile]::OpenRead((Join-Path $folder 'ActionFigure-Blender.zip'))
+try {
+    if (-not $addon.GetEntry('actionfigure_glb/help.py')) { throw 'Missing Blender Help module' }
+} finally {
+    $addon.Dispose()
+}
 $game = Join-Path $folder 'Godot/LiveBody.exe'
 $profiles = (Join-Path $folder 'Profiles').Replace('\', '/')
 $takes = (Join-Path $folder 'Takes').Replace('\', '/')
@@ -26,6 +32,7 @@ if ($LASTEXITCODE -ne 0 -or $ui -notmatch 'AF_PROFILES_OK variants=6 steps=2260'
     $ui -notmatch 'AF_AIR_EDITOR_OK variants=24 releases=12 ' -or
     $ui -notmatch 'AF_WALK_KICK_OK variants=12' -or
     $ui -notmatch 'AF_WALK_EDITOR_OK variants=12' -or
+    $ui -notmatch 'AF_HELP_OK topics=10' -or
     $ui -notmatch 'AF_SLOW_COMPARE_OK variants=2' -or
     $ui -notmatch 'AF_LIVE_KEYS_OK variants=12 frames=1452 ' -or
     $ui -notmatch 'AF_BAKED_KEYS_OK variants=12' -or
@@ -152,6 +159,9 @@ if ($LASTEXITCODE -ne 0 -or $rows.Count -ne 361 -or
 & "$folder/ActionFigure Lab.exe" --smoke "$folder/native-views" | Out-String | Write-Host
 if ($LASTEXITCODE -ne 0 -or @(Get-ChildItem -LiteralPath "$folder/native-views" -File -Filter '*.png').Count -ne 36) {
     throw 'Physics Lab rendering check failed'
+}
+if (@(Get-ChildItem -LiteralPath "$folder/native-views/editor" -File -Filter 'help-*.png').Count -ne 11) {
+    throw 'Physics Lab Help did not render all 11 topics'
 }
 Push-Location -LiteralPath $root
 try {

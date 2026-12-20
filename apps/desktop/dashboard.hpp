@@ -1,5 +1,6 @@
 #pragma once
 
+#include "help.hpp"
 #include "scene.hpp"
 
 #include <format>
@@ -11,6 +12,8 @@ constexpr std::array channelNames{L"+X", L"−X", L"+Y", L"−Y", L"+Z", L"−Z"
 
 enum class Action {
     none,
+    help,
+    helpTopic,
     rig,
     movement,
     cycles,
@@ -209,6 +212,9 @@ class Dashboard {
     static constexpr float top = 60, left = 216, sidebar = 252, footer = 148;
     float width_{}, height_{};
     Extent bounds_;
+    bool helpOpen_{};
+    int topic_{}, wheel_{};
+    static constexpr int topicCount = static_cast<int>(std::size(helpTopics));
 
     void button(Paint& g, Action id, Box b, std::wstring_view title, bool active = false, int index = 0,
                 bool enabled = true) {
@@ -278,11 +284,69 @@ class Dashboard {
                             : clip             ? L"Trial ready"
                                                : L"Trial rejected";
         const auto color = session.rejected() ? apricot : session.busy() ? gold : clip ? mint : apricot;
-        g.oval(circle({width_ - 398, 30}, 4), color);
-        g.label(status, {width_ - 387, 0, 125, top}, 13, color);
+        // At the smallest logical width make room for Help and keep the
+        // full trial status visible while a computation is pending.
+        const bool tight = width_ < (compact ? 1160 : 1390);
+        const float dot = width_ - (tight ? 335 : 398);
+        button(g, Action::help, {dot - (tight ? 66 : 80), 13, tight ? 53.f : 67.f, 34},
+               tight ? L"Help" : L"Help   F1");
+        g.oval(circle({dot, 30}, 4), color);
+        g.label(status, {dot + 11, 0, tight ? 110.f : 125.f, top}, 13, color);
         const bool ready = clip && !session.busy();
-        button(g, Action::exportGlb, {width_ - 251, 13, 97, 34}, L"Export GLB", ready, 0, ready);
-        button(g, Action::exportCsv, {width_ - 144, 13, 126, 34}, L"Export trial CSV", false, 0, ready);
+        button(g, Action::exportGlb, {width_ - (tight ? 210 : 251), 13, tight ? 84.f : 97.f, 34},
+               L"Export GLB", ready, 0, ready);
+        button(g, Action::exportCsv, {width_ - (tight ? 119 : 144), 13, tight ? 101.f : 126.f, 34},
+               tight ? L"Export CSV" : L"Export trial CSV", false, 0, ready);
+    }
+
+    void helpPanel(Paint& g) {
+        // The editor remains visible through the scrim but owns no hits.
+        hits_.clear();
+        g.block({0, 0, width_, height_}, 0xb3090a11);
+        constexpr float w = 986, h = 666, sidebarWidth = 238;
+        const float x = (width_ - w) / 2, y = (height_ - h) / 2;
+        const float body = x + sidebarWidth + 32, right = x + w - 32;
+        const float nav = x + 14;
+        const auto& topic = helpTopics[topic_];
+        g.card({x, y + 6, w, h}, 0x5e000000, 14);
+        g.card({x, y, w, h}, panel, 14, 0xff47495d);
+        g.line({x + sidebarWidth, y + 1}, {x + sidebarWidth, y + h - 1}, rule);
+        g.ring(circle({x + 36, y + 47}, 13), lilac, 2);
+        g.centered(L"?", {x + 23, y + 32, 26, 28}, 17, lilac, true);
+        g.label(L"Physics Lab Help", {x + 60, y + 26, 168, 40}, 18, ink, true);
+        for (int i = 0; i < topicCount; ++i) {
+            const Box row{nav, y + 90 + i * 45.f, sidebarWidth - 28, 39};
+            hits_.push_back({Action::helpTopic, row, i});
+            const bool active = topic_ == i;
+            const bool over = hover.action == Action::helpTopic && hover.index == i;
+            if (active || over) g.card(row, active ? focus : tile, 7);
+            g.label(std::format(L"{:02}", i + 1), {nav + 12, row.Y, 29, row.Height}, 13,
+                    active ? lilac : muted);
+            g.label(helpTopics[i].name, {nav + 43, row.Y, row.Width - 51, row.Height},
+                    15, active ? lilac : ink, active);
+        }
+        g.label(topic.title, {body, y + 25, right - body - 128, 43}, 25, ink, true);
+        button(g, Action::help, {right - 108, y + 30, 108, 33}, L"Close   Esc");
+        g.paragraph(topic.intro, {body, y + 77, right - body, 46}, 16, soft);
+        g.line({body, y + 128}, {right, y + 128}, rule);
+        int number = 0;
+        for (const auto& step : topic.steps) {
+            const float topY = y + 150 + number * 108.f;
+            const float textX = body + 46;
+            g.oval(circle({body + 15, topY + 15}, 15), 0xff203a40);
+            g.centered(std::to_wstring(++number), {body, topY, 30, 29}, 15, mint, true);
+            g.label(step.title, {textX, topY, right - textX, 29}, 17, ink, true);
+            g.paragraph(step.text, {textX, topY + 32, right - textX, 71}, 16, soft);
+        }
+        const float footerY = y + h - 73;
+        g.line({x + 1, footerY}, {x + w - 1, footerY}, rule);
+        g.label(std::format(L"Topic {} of {}", topic_ + 1, topicCount),
+                {x + 27, footerY, 170, 73}, 14, lilac, true);
+        g.label(L"Arrow keys or scroll to change topics", {body, footerY, 360, 73}, 14, soft);
+        button(g, Action::helpTopic, {right - 240, footerY + 19, 114, 35}, L"‹   Previous",
+               false, topic_ - 1, topic_ > 0);
+        button(g, Action::helpTopic, {right - 115, footerY + 19, 115, 35}, L"Next   ›",
+               true, topic_ + 1, topic_ + 1 < topicCount);
     }
 
     void library(Paint& g) {
@@ -805,6 +869,44 @@ class Dashboard {
     Hit hover;
     bool loop{true};
 
+    bool helpOpen() const noexcept { return helpOpen_; }
+    int helpTopic() const noexcept { return topic_; }
+    void toggleHelp() {
+        helpOpen_ = !helpOpen_;
+        wheel_ = 0;
+        // Do not reuse hits from the previous layer before the next paint.
+        hits_.clear();
+        hover = {};
+    }
+    void selectTopic(int index) {
+        if (!helpOpen_) return;
+        topic_ = std::clamp(index, 0, topicCount - 1);
+        hover = {};
+    }
+    void scrollHelp(int delta) {
+        wheel_ += delta;
+        if (const int steps = wheel_ / WHEEL_DELTA) selectTopic(topic_ - steps);
+        wheel_ %= WHEEL_DELTA;
+    }
+    bool helpKey(WPARAM key, bool repeat) {
+        if (key == VK_F1 || (helpOpen_ && key == VK_ESCAPE)) {
+            if (!repeat) toggleHelp();
+            return true;
+        }
+        if (!helpOpen_) return false;
+        switch (key) {
+        case VK_HOME: selectTopic(0); break;
+        case VK_END: selectTopic(topicCount - 1); break;
+        case VK_LEFT:
+        case VK_UP:
+        case VK_PRIOR: selectTopic(topic_ - 1); break;
+        case VK_RIGHT:
+        case VK_DOWN:
+        case VK_NEXT: selectTopic(topic_ + 1); break;
+        }
+        return true; // Consume all other editor shortcuts while modal.
+    }
+
     bool musclePage() const { return page != Page::trial && page != Page::pose; }
 
     void resetView() {
@@ -840,6 +942,7 @@ class Dashboard {
         library(g);
         controls(g);
         timeline(g);
+        if (helpOpen_) helpPanel(g);
     }
 };
 } // namespace lab

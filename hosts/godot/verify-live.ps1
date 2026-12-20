@@ -59,6 +59,9 @@ function Invoke-LiveTrial {
         return
     }
     $ui = $Options -contains '--exercise-ui'
+    if ($ui -and -not ($lines -match '^AF_HELP_OK topics=10$')) {
+        throw "$Label failed Help navigation or playback isolation. See $log"
+    }
     if ($ui -and -not ($lines -match '^AF_STAGE_OK binds=36 meshes=2 peak_nodes=\d+$')) {
         throw "$Label failed repeated rig switching. See $log"
     }

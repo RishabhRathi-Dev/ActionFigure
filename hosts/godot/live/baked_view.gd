@@ -1,6 +1,7 @@
 extends "res://kit.gd"
 
 signal closed
+signal help_requested
 
 const Clip = preload("res://baked_clip.gd")
 
@@ -8,6 +9,7 @@ var clip: Clip
 var stage := preload("res://stage.gd").new()
 var clock: Label
 var play: Button
+var help_button: Button
 var scrub: HSlider
 var position_s := 0.0
 var playing := false
@@ -18,9 +20,10 @@ func _ready() -> void:
     mouse_filter = Control.MOUSE_FILTER_STOP
     panel(0, 0, 1440, 900)
     label("BAKED PLAYBACK", 28, 23, 175, 15, TEAL)
-    label(clip.title, 214, 23, 904, 21)
-    button("Fit camera", 1130, 17, 116, 40, fit_camera)
-    button("Back to live", 1258, 17, 156, 40, close)
+    label(clip.title, 214, 23, 782, 21)
+    button("Fit camera", 1008, 17, 116, 40, fit_camera)
+    button("Back to live", 1132, 17, 142, 40, close)
+    help_button = button("Help   ·   F1", 1282, 17, 135, 40, help_requested.emit)
     place(stage, 20, 74, 1400, 695)
     stage.gui_input.connect(orbit)
     stage.bind_rig(clip.rig, clip.species, clip.loaded)

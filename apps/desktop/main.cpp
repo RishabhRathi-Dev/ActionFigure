@@ -176,6 +176,9 @@ class Window final {
     }
 
     void tick(HWND hwnd) {
+        // Leave the playback cursor and any pending worker result intact.
+        // Closing Help starts a fresh time interval before the next tick.
+        if (ui_.helpOpen()) return;
         auto& s = ui_.session;
         const bool opening = s.opening();
         if (auto result = worker_.collect(); result && s.accept(std::move(*result))) {
@@ -405,6 +408,13 @@ class Window final {
         auto& s = ui_.session;
         auto& t = s.trial;
         switch (id) {
+        case Action::help:
+            ui_.toggleHelp();
+            last_ = Clock::now();
+            break;
+        case Action::helpTopic:
+            ui_.selectTopic(index);
+            break;
         case Action::openProject:
         case Action::saveProject:
             exchangeProject(hwnd, id == Action::saveProject);
@@ -635,12 +645,20 @@ class Window final {
             }
             return 0;
         case WM_MOUSEWHEEL:
-            ui_.orbit.zoom =
-                std::clamp(ui_.orbit.zoom * std::pow(1.12, GET_WHEEL_DELTA_WPARAM(key) / 120.), .25, 5.);
+            if (ui_.helpOpen())
+                ui_.scrollHelp(GET_WHEEL_DELTA_WPARAM(key));
+            else
+                ui_.orbit.zoom =
+                    std::clamp(ui_.orbit.zoom * std::pow(1.12, GET_WHEEL_DELTA_WPARAM(key) / 120.), .25, 5.);
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         case WM_KEYDOWN:
             if (drag_.action != Action::none || ui_.session.opening()) return 0;
+            if (ui_.helpKey(key, (data & (LPARAM{1} << 30)) != 0)) {
+                last_ = Clock::now();
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
             if (GetKeyState(VK_CONTROL) & 0x8000) {
                 if ((data & (LPARAM{1} << 30)) == 0) {
                     if (key == 'O') activate(hwnd, Action::openProject);
@@ -1333,6 +1351,75 @@ bool checkEditor(Dashboard& ui, gd::Bitmap& bitmap, const CLSID& png, const fs::
     return !e.changed && s.unsavedProfiles() && checkCalibration(ui, render) && checkWalkRuns(ui, render);
 }
 
+bool checkHelp(const fs::path& folder, const CLSID& png) {
+    Dashboard ui;
+    auto& s = ui.session;
+    s.trial.physics.assisted = false;
+    s.trial.physics.muscleOnly = true;
+    const auto request = s.revise();
+    if (!request || !s.accept(runTrial(*request)) || !s.clip()) return false;
+    ui.fit();
+    const auto* trial = s.clip();
+    const auto project = projectText(s.project());
+    const auto frame = s.frame;
+    s.playing = true;
+    if (!ui.helpKey(VK_F1, false) || !ui.helpKey(VK_F1, true) || !ui.helpOpen() ||
+        !ui.helpKey(VK_SPACE, false) || !ui.helpKey('P', false) || !ui.helpKey(VK_ESCAPE, false) ||
+        ui.helpOpen() || !s.playing || ui.helpKey(VK_SPACE, false)) return false;
+    s.playing = false;
+    ui.page = Page::pose;
+    s.keyEdit.degrees.y = 1;
+    if (!folder.empty()) fs::create_directories(folder / "editor");
+    // Cover both header layouts and the smallest supported drawing scale.
+    for (const auto width : {1080, 1280, 1320, 1440}) {
+        const float scale = width == 1080 ? .75f : 1.f;
+        const float w = static_cast<float>(width);
+        const bool tight = width == 1080 || width == 1320;
+        const Point help{w - (tight ? 376 : 445), 28};
+        gd::Bitmap bitmap(static_cast<int>(w * scale), static_cast<int>(800 * scale), PixelFormat32bppPARGB);
+        const auto render = [&] {
+            gd::Graphics surface(&bitmap);
+            Paint paint(surface, scale);
+            ui.paint(paint, w, 800);
+            return paint.paragraphsFit() && surface.GetLastStatus() == gd::Ok;
+        };
+        if (!render() || ui.hit(help).action != Action::help ||
+            ui.hit({655, 30}).action != Action::cycles ||
+            ui.hit({w - 167, 28}).action != Action::exportGlb ||
+            ui.hit({w - 70, 28}).action != Action::exportCsv) {
+            std::fprintf(stderr, "Header hit test failed at width %d\n", width);
+            return false;
+        }
+        ui.toggleHelp();
+        if (ui.hit({24, 119}).action != Action::none || !ui.helpKey(VK_HOME, false)) return false;
+        const float x = (w - 986) / 2;
+        for (int topic = 0; topic < static_cast<int>(std::size(helpTopics)); ++topic) {
+            if (!render() || ui.helpTopic() != topic || ui.hit({24, 119}).action != Action::none ||
+                ui.hit({w - 100, 30}).action != Action::none ||
+                ui.hit({x + 900, 114}).action != Action::help) {
+                std::fprintf(stderr, "Help topic %d failed at width %d\n", topic + 1, width);
+                return false;
+            }
+            const auto row = ui.hit({x + 48, 177 + 45.f * topic});
+            if (row.action != Action::helpTopic || row.index != topic) return false;
+            if (!folder.empty() && width == 1280 &&
+                bitmap.Save((folder / "editor" / std::format(L"help-{:02}.png", topic + 1)).c_str(),
+                            &png, nullptr) != gd::Ok) return false;
+            if (!ui.helpKey(VK_RIGHT, false)) return false;
+        }
+        const int last = static_cast<int>(std::size(helpTopics)) - 1;
+        if (ui.helpTopic() != last) return false;
+        ui.scrollHelp(WHEEL_DELTA / 2);
+        if (ui.helpTopic() != last) return false;
+        ui.scrollHelp(WHEEL_DELTA / 2);
+        if (ui.helpTopic() != last - 1 || !ui.helpKey(VK_ESCAPE, false) || ui.helpOpen() ||
+            ui.hit({x + 900, 114}).action != Action::none || !render() ||
+            ui.hit(help).action != Action::help) return false;
+    }
+    return ui.page == Page::pose && s.keyEdit.degrees.y == 1 && !s.playing && s.frame == frame &&
+           s.clip() == trial && projectText(s.project()) == project;
+}
+
 // The smoke path uses exactly the same trial transaction and GDI+ drawing
 // code as the interactive application. No HWND or desktop session is needed.
 int smoke(std::wstring_view args) {
@@ -1346,6 +1433,7 @@ int smoke(std::wstring_view args) {
     Dashboard ui;
     gd::Bitmap bitmap(1280, 800, PixelFormat32bppPARGB);
     const CLSID png{0x557cf406, 0x1a04, 0x11d3, {0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e}};
+    if (!checkHelp(folder, png)) return 14;
     if (!checkProjects(folder, png)) return 12;
     if (!checkPoseEditor(folder, png)) return 13;
     auto& s = ui.session;
