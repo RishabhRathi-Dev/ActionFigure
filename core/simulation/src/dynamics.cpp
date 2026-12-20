@@ -13,6 +13,18 @@ bool isBiped(const BodyModel& model) noexcept {
     return model.species == Species::human || model.species == Species::dinosaur;
 }
 
+// A chest impulse induces roll as well as translation. About the floor
+// point directly under the COM, the roll component is Hx - M*h*vy.
+// Express the roll due to velocity errors as extra lateral drift.
+double rollVelocity(const BodyModel& model, const BodyState& state, Vec3 com) noexcept {
+    double roll = 0;
+    for (std::size_t i = 0; i < model.count; ++i) {
+        const auto dv = state.velocity[i] - state.targetVelocity[i];
+        roll += model.points[i].mass * cross(state.position[i] - com, dv).x;
+    }
+    return -roll / (model.totalMass * std::max(.1, com.z));
+}
+
 // On a free stance the flat forefoot can oppose yaw by shearing against
 // the rear pad. Each request remains within the individual friction cone.
 void stanceDrive(const BodyModel& model, const BodyState& state, const PointVectors& goals,
@@ -63,7 +75,7 @@ void stanceDrive(const BodyModel& model, const BodyState& state, const PointVect
             const auto delta = com.y - center(model, state.target).y;
             const auto drift = center(model, state.velocity).y - center(model, state.targetVelocity).y;
             constexpr double captureRate = 50; // s^-1
-            const auto demand = captureRate * (omega * (offset - delta) - drift);
+            const auto demand = captureRate * (omega * (offset - delta) - drift - rollVelocity(model, state, com));
             const auto change = dt * model.totalMass * (demand + rate*rate*delta + 2*rate*drift);
             required.y += change;
             moment = moment + cross(com, {0, change, 0});
@@ -160,19 +172,23 @@ bool driveBody(const BodyModel& model, const BodyState& state, const PointVector
     const bool biped = isBiped(model);
     const bool stepping = balancing && (settings.muscleOnly || biped);
     Vec3 landing{}, translation{}, drift{};
+    double pathCenter = 0;
     if (stepping) {
         // Linear inverted pendulum capture point relative to the plan.
         // Lead the swinging foot, leaving the actual landing to contact.
         const auto velocity = center(model, state.velocity) - center(model, state.targetVelocity);
         const double horizon = std::sqrt(std::max(0., c.z) / std::max(.1, settings.gravity));
-        const auto displacement = c - center(model, state.target);
+        const auto planned = center(model, state.target);
+        const auto displacement = c - planned;
         if (biped) {
             // Track the upper body relative to its displaced COM. Bound
             // only the additional reach, leaving room to take another
             // step even after moving far from the authored path.
             translation = {displacement.x, displacement.y, 0};
             drift = {velocity.x, velocity.y, 0};
-            landing = translation + limited(drift * horizon, model.height * .10);
+            pathCenter = planned.y;
+            const auto capture = drift + Vec3{0, rollVelocity(model, state, c), 0};
+            landing = translation + limited(capture * horizon, model.height * .10);
         } else {
             landing = displacement + velocity * horizon;
             landing = limited({landing.x,landing.y,0}, model.height * .15);
@@ -197,7 +213,16 @@ bool driveBody(const BodyModel& model, const BodyState& state, const PointVector
                 if (ankle || model.points[i].foot || toe) {
                     const auto pad = ankle ? i+1 : toe ? i-1 : i;
                     if (goals[pad].z > 1e-6) {
-                        dx = dx + landing;
+                        auto reach = landing;
+                        if (biped) {
+                            // Bias toward the midline for the next support transfer.
+                            // Spend at most a quarter of the lateral lead, keeping
+                            // total extra reach within 0.125 body heights.
+                            const auto side = state.target[pad].y - pathCenter;
+                            const auto lateral = std::abs(landing.y - translation.y) * .25;
+                            reach.y -= std::clamp(side, -lateral, lateral);
+                        }
+                        dx = dx + reach;
                         dv = dv + drift;
                     } else if (!ankle) {
                         dx.x = dx.y = 0;
