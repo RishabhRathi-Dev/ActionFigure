@@ -22,6 +22,7 @@ struct PhysicsClip {
     double mass{}; // includes prop
     double propMass{};
     double travel{}; // planned forward travel, used for treadmill view
+    int ticks{}; // successful fixed-rate integration intervals, dt = duration / ticks
 };
 
 // Offline only. Failure leaves out unchanged. Frames own their data and use

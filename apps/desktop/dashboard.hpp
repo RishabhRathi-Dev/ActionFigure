@@ -174,7 +174,9 @@ class Dashboard {
         slider(g, Action::gravity, x, y += spacing, w, L"Gravity", 0, 30, .01, L" m/s²", session.walking());
         slider(g, Action::load, x, y += spacing, w, L"Prop mass", .1, 5, .05, L"×", t.controls.acting);
         slider(g, Action::kick, x, y += spacing, w, L"Lateral kick", -.3, .3, .01, L" m/s");
-        g.label(L"One impulse at 25% of the trial.", {x, y + 48, w, 23}, 12, muted);
+        const auto* result = session.clip();
+        g.label(result ? std::format(L"Kick at 25%  ·  {} steps", result->ticks) : L"One impulse at 25% of the trial.",
+                {x, y + 48, w, 23}, 12, muted);
         if (const auto* clip = session.clip()) {
             g.label(std::format(L"{:.1f} kg total  ·  {:.2f} kg prop", clip->mass, clip->propMass),
                     {x, y + 72, w, 20}, 12, soft);

@@ -1,3 +1,4 @@
+#include <af/body_session.hpp>
 #include <af/csv.hpp>
 #include <af/preview.hpp>
 
@@ -28,10 +29,13 @@ void close(double actual, double expected, const char* name) {
     }
 }
 
-PhysicsClip walk(Controls c, PhysicsSettings settings = {}, double speed = 1) {
+PhysicsClip preview(Controls c, PhysicsSettings settings = {}, double speed = 1) {
     PhysicsClip clip;
     require(simulate(c, settings, clip, {}, speed), "valid preview rejected");
     require(clip.frames.size() == steps + 1 && clip.duration > 0, "incomplete preview");
+    require(clip.ticks > 0 && clip.ticks % steps == 0, "invalid integration stride");
+    require(clip.duration / clip.ticks >= 1.0 / 2000 && clip.duration / clip.ticks <= 1.0 / 240,
+            "integration interval outside supported bounds");
     const auto& start = clip.frames.front().pose;
     for (const auto& f : clip.frames) {
         const auto& p = f.pose;
@@ -138,13 +142,13 @@ void checkCsv(const PhysicsClip& clip) {
 void checkEdits() {
     for (auto rig : {Species::human, Species::dinosaur, Species::crocodile, Species::cheetah,
                      Species::giraffe, Species::elephant}) {
-        const auto plain = walk({.species = rig});
+        const auto plain = preview({.species = rig});
         const Controls acting{.species = rig, .acting = true};
-        const auto base = walk(acting);
+        const auto base = preview(acting);
         require(plain.propMass == 0 && base.propMass > 0, "missing load");
         close(base.mass, plain.mass + base.propMass, "total mass");
         for (double scale : {.1, 5.}) {
-            const auto edited = walk(acting, {.loadScale = scale});
+            const auto edited = preview(acting, {.loadScale = scale});
             close(edited.propMass, scale * base.propMass, "scaled prop mass");
             close(edited.mass, plain.mass + edited.propMass, "scaled total mass");
             require(length(edited.frames.front().com - base.frames.front().com) > 1e-6,
@@ -153,10 +157,10 @@ void checkEdits() {
         checkCsv(base);
     }
 
-    const auto plain = walk({});
+    const auto plain = preview({});
     checkCsv(plain);
     for (double speed : {.25, 1.25, 1.85, 2.}) {
-        const auto clip = walk({.acting = speed == 1.25}, {}, speed);
+        const auto clip = preview({.acting = speed == 1.25}, {}, speed);
         close(clip.duration * speed, plain.duration, "retimed duration");
         close(clip.travel, plain.travel, "retimed distance");
         const double travel = clip.frames.back().pose.joints[0].position.x -
@@ -165,7 +169,7 @@ void checkEdits() {
     }
 
     const Controls human{.acting = true};
-    const auto original = walk(human);
+    const auto original = preview(human);
     const auto grip = original.frames.front().pose.prop.joint;
     std::array keys{Key{grip, 0, {}}, Key{grip, steps / 2, {0, 20, 0}}};
     PhysicsClip edited;
@@ -182,10 +186,10 @@ void checkPush() {
     // after one known impulse even as the limbs and contacts keep changing.
     const Controls c{.acting = true};
     PhysicsSettings settings{.friction = 0};
-    const auto reference = walk(c, settings);
+    const auto reference = preview(c, settings);
     constexpr double dv = .1;
     settings.push.y = dv * reference.mass;
-    const auto pushed = walk(c, settings);
+    const auto pushed = preview(c, settings);
     const auto frameDt = pushed.duration / steps;
     const auto at = steps / 4;
     const auto displacement = [&](int i) {
@@ -199,12 +203,72 @@ void checkPush() {
     checkCsv(pushed);
 }
 
+// Independently run the chosen fixed rate. Even a late failed attempt must
+// leave no prefix of an earlier integration or extra impulse in the clip.
+void replay(const PhysicsClip& clip, Controls controls, const PhysicsSettings& settings) {
+    Take take;
+    require(take.replace(controls, {}), "could not prepare reference");
+    const auto target = [&](int t) {
+        const double phase = static_cast<double>(t) / clip.ticks;
+        Pose p;
+        require(take.evaluate(phase, p), "reference sample rejected");
+        for (std::size_t i = 0; i < p.count; ++i) p.joints[i].position.x += phase * p.travel;
+        return p;
+    };
+    BodySession body;
+    const auto initial = target(0);
+    close(clip.duration, initial.duration, "replay duration");
+    require(body.begin(controls.species, initial, target(1), settings, clip.duration / clip.ticks),
+            "replay initialization failed");
+    const int stride = clip.ticks / steps;
+    for (int t = 0; t <= clip.ticks; ++t) {
+        const auto kick = t == stride * (steps / 4) ? settings.push : Vec3{};
+        if (t > 0) require(body.advance(t, target(t), kick), "fixed-rate replay failed");
+        if (t % stride != 0) continue;
+        const auto& f = clip.frames.at(t / stride);
+        const auto& r = body.report();
+        close(length(f.com - r.com), 0, "replay centre of mass");
+        close(length(f.groundForce - r.groundForce), 0, "replay contact force");
+        close(f.trackingError, r.trackingError, "replay tracking error");
+        close(f.slip, r.slip, "replay slip");
+        require(f.contacts == r.contacts, "replay support mismatch");
+        for (std::size_t i = 0; i < f.pose.count; ++i) {
+            close(length(f.pose.joints[i].position - body.state().position[i]), 0, "replay pose");
+        }
+    }
+}
+
+void checkRetries() {
+    for (auto rig : {Species::human, Species::dinosaur, Species::crocodile, Species::cheetah,
+                     Species::giraffe, Species::elephant}) {
+        for (auto movement : {Movement::walk, Movement::jump, Movement::leap}) {
+            for (bool loaded : {false, true}) {
+                const Controls input{.species = rig, .acting = loaded};
+                const PhysicsSettings settings{.assisted = false, .movement = movement};
+                const auto clip = preview(input, settings);
+                for (const auto& f : clip.frames) {
+                    require(f.assistForce == 0 && finite(f.com) && finite(f.groundForce) &&
+                            f.maxStretch <= 1e-6, "invalid unassisted result");
+                }
+            }
+        }
+    }
+    const Controls input{.species = Species::dinosaur, .acting = true};
+    const auto defaultRate = preview(input);
+    const PhysicsSettings settings{.push = {0, .1 * defaultRate.mass, 0}, .assisted = false};
+    const auto retried = preview(input, settings);
+    require(retried.ticks >= defaultRate.ticks, "retry coarsened the time grid");
+    replay(retried, input, settings);
+}
+
 void checkRejection() {
-    PhysicsClip clip = walk({.acting = true});
+    PhysicsClip clip = preview({.acting = true});
     const auto snapshot = csv(clip);
     const auto* storage = clip.frames.data();
+    const auto ticks = clip.ticks;
     const auto rejected = [&](bool success) {
-        require(!success && clip.frames.data() == storage, "rejected preview replaced previous data");
+        require(!success && clip.frames.data() == storage && clip.ticks == ticks,
+                "rejected preview replaced previous data");
     };
     for (double speed : {nanValue, 0., .249, 2.001}) rejected(simulate({}, {}, clip, {}, speed));
     rejected(simulate({.phase = nanValue}, {}, clip));
@@ -250,6 +314,7 @@ int main() {
     try {
         checkEdits();
         checkPush();
+        checkRetries();
         checkRejection();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

@@ -10,7 +10,7 @@ namespace {
 af::Take take;
 af::Controls controls;
 af::PhysicsClip clip;
-std::array<double, 10> stats{};
+std::array<double, 11> stats{};
 std::array<af::Key, af::max_keys> keys{};
 std::size_t keyCount{};
 bool ready{};
@@ -111,7 +111,7 @@ AF_EXPORT(physicalFrame) const double* physicalFrame(unsigned i) {
     // Studio and glTF baking both expect treadmill coordinates.
     for (std::size_t j = 0; j < frame.count; ++j) frame.joints[j].position.x -= clip.travel * i / af::steps;
     stats = {clip.mass, clip.propMass, f.com.x, f.com.y, f.com.z, f.groundForce.z,
-             f.assistForce, f.trackingError, f.slip, f.maxStretch};
+             f.assistForce, f.trackingError, f.slip, f.maxStretch, static_cast<double>(clip.ticks)};
     return pack();
 }
 

@@ -135,3 +135,10 @@ The design references in `docs/physics-animation` are preserved as supplied.
 - Each physical tick now accounts for changes in kinetic and potential energy, motor work, the guide, the floor, the external push and numerical work from the rods and gravity integration. A reverse pass reconstructs axial rod impulses. Independent momentum and endpoint work tests passed in Release and AddressSanitizer.
 - Ran actionfigure-audit with 2,400 ticks per row at 240 Hz on an AMD Ryzen 5 7600X, Windows build 26100, x64 Release. The six simultaneous loaded walkers took 168.4 µs median, 250 µs p99 and 444.6 µs worst in this run. The unloaded group took 134.8 µs median, 221.9 µs p99 and 797.5 µs worst. The illustrative 767 µs budget was missed once unloaded and zero times loaded.
 - Each group had 14,400 supported body ticks. Maximum absolute work residual was below 2e-15 J/kg per step. Timings include sampling, integration and diagnostics on one CPU thread. They exclude rendering and host overhead. No hard real-time guarantee is inferred.
+
+## 22. Step refinement and failure handling
+
+- On a numerical rejection, offline trials can restart from the initial pose at a finer fixed rate up to four times, with a 2,000 Hz ceiling. Invalid inputs and discontinuous goals fail directly. Each attempt resamples its starting velocity, preserves frame times and submits one push at frame 30. Both front ends report the accepted tick count.
+- All 36 assisted trials ran at the initial rate. All 36 unassisted cases and 36 unassisted cases with a lateral 0.1 m/s kick completed in native and WebAssembly with zero guide force. A replay from the accepted rate reproduced the exported poses and forces. All 432 walk-speed combinations completed.
+- Unassisted rigs can tumble, with deviations up to 6.17 m in stress tests. Turning every motor off resulted in 30 rejected non-human pileups in the 36-case passive sweep. No partial clip was published. A successful solve does not imply balance.
+- All 16 native suites passed in Release and AddressSanitizer. Prettier, 59 Node tests, the browser scenario and 36 fresh GLB exports passed.

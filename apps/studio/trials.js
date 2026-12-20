@@ -125,5 +125,7 @@ export class TrialPanel {
     el('guideForce').textContent = Math.round(guide).toLocaleString() + ' N';
     el('tracking').textContent = (error * 1000).toFixed(1) + ' mm';
     el('slip').textContent = (slip * 1000).toFixed(1) + ' mm/s';
+    el('substeps').textContent =
+      frame.stats.ticks + ' · ' + Math.round(frame.stats.ticks / frame.duration) + ' Hz';
   }
 }

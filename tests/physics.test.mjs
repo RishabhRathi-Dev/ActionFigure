@@ -232,6 +232,22 @@ test(
   },
 );
 
+test('unassisted trajectories complete with zero guide and bounded fixed rates', () => {
+  const core = new Core(wasm);
+  for (const { take, movement } of matrix)
+    for (const kick of [0, 0.1]) {
+      const { frames } = core.simulate(take, { movement, kick, assisted: false });
+      const { ticks } = frames[0].stats;
+      assert.equal(ticks % steps, 0);
+      assert.ok(ticks / frames[0].duration >= 240 - 1e-7 && ticks / frames[0].duration <= 2000);
+      for (const { stats } of frames) {
+        assert.equal(stats.ticks, ticks);
+        assert.equal(stats.guide, 0);
+        assert.ok(Number.isFinite(stats.error) && stats.stretch <= 1e-6);
+      }
+    }
+});
+
 test('worker copies retain keyed load, kick and retimed in-place motion', async () => {
   const core = new Core(wasm);
   const take = { ...fresh(), acting: true, speed: 0.75 };

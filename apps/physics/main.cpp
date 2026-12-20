@@ -115,7 +115,7 @@ bool measure(const Subject& subject, const Motion& motion, bool loaded) {
               << clip.propMass << ',' << clip.duration << ',' << clip.frames.size() << ','
               << elapsed.count() << ',' << clip.travel << ',' << clip.frames.back().com.x - origin.x
               << ',' << rise << ',' << clearance << ',' << force << ',' << assist << ','
-              << tracking << ',' << stretch << ',' << slip << '\n';
+              << tracking << ',' << stretch << ',' << slip << ',' << clip.ticks << '\n';
     return std::cout.good();
 }
 
@@ -123,7 +123,7 @@ bool matrix() {
     std::cout << std::setprecision(10)
               << "species,movement,loaded,mass_kg,prop_kg,duration_s,frames,simulation_ms,"
                  "planned_travel_m,com_dx_m,com_rise_m,all_pads_clearance_m,peak_floor_z_N,"
-                 "peak_guide_N,max_tracking_m,max_stretch_m,max_slip_m_s\n";
+                 "peak_guide_N,max_tracking_m,max_stretch_m,max_slip_m_s,ticks\n";
     for (const auto& subject : subjects) {
         for (const auto& motion : motions) {
             for (bool loaded : {false, true}) {

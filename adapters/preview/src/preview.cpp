@@ -2,6 +2,7 @@
 #include <af/body_session.hpp>
 #include <af/jump.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -86,26 +87,48 @@ bool simulate(const Controls& controls, const PhysicsSettings& settings, Physics
     clip.duration = first.duration / speed;
     clip.travel = first.travel;
     if (!(clip.duration > 0 && clip.duration <= 30)) return false;
-    // Land on each export frame exactly, with a step no longer than 1/240 s.
-    const int stride = static_cast<int>(std::ceil(clip.duration * 240 / steps));
-    const int ticks = stride * steps;
-    BodySession session;
     auto planned = settings;
     if (!walking && !launchPlan(controls, first, planned)) return false;
-    if (!sample(1.0 / ticks, target) ||
-        !session.begin(controls.species, first, target, planned, clip.duration / ticks)) return false;
-
-    clip.mass = session.model().totalMass;
-    clip.propMass = session.model().propMass;
     clip.frames.reserve(steps + 1);
-    capture(session, first, clip);
-    for (int t = 1; t <= ticks; ++t) {
-        const Vec3 push = t == ticks / 4 ? settings.push : Vec3{};
-        if ((t > 1 && !sample(static_cast<double>(t) / ticks, target)) ||
-            !session.advance(t, target, push)) return false;
-        if (t % stride == 0) capture(session, target, clip);
+
+    // Each attempt starts from the same authored pose. Resample its forward
+    // difference at the new rate and keep a fixed dt through the entire clip.
+    // Integer strides preserve all 121 export times, including the kick.
+    static_assert(steps % 4 == 0);
+    int stride = static_cast<int>(std::ceil(clip.duration * 240 / steps));
+    constexpr int maxRetries = 4;
+    for (int attempt = 0; attempt <= maxRetries; ++attempt) {
+        clip.ticks = stride * steps;
+        const double dt = clip.duration / clip.ticks;
+        BodySession session;
+        if (dt < 1.0 / 2000 || !sample(1.0 / clip.ticks, target) ||
+            !session.begin(controls.species, first, target, planned, dt)) return false;
+
+        clip.mass = session.model().totalMass;
+        clip.propMass = session.model().propMass;
+        clip.frames.clear();
+        capture(session, first, clip);
+        for (int t = 1; t <= clip.ticks; ++t) {
+            if (t > 1 && !sample(static_cast<double>(t) / clip.ticks, target)) return false;
+            const Vec3 push = t == clip.ticks / 4 ? settings.push : Vec3{};
+            if (!session.advance(t, target, push)) {
+                // Do not hide a malformed or discontinuous authored target
+                // by skipping it on another time grid.
+                PointVectors points{};
+                if (!bodyTargets(session.model(), target, points)) return false;
+                for (std::size_t i = 0; i < session.model().count; ++i) {
+                    if (length(points[i] - session.state().target[i]) > 200 * dt) return false;
+                }
+                break;
+            }
+            if (t % stride == 0) capture(session, target, clip);
+        }
+        if (clip.frames.size() == steps + 1) {
+            out = std::move(clip);
+            return true;
+        }
+        stride += std::max(1, stride / 2);
     }
-    out = std::move(clip);
-    return true;
+    return false;
 }
 } // namespace af

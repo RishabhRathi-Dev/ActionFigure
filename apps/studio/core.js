@@ -139,12 +139,12 @@ export class Core {
       throw new Error('Trial rejected. Try a smaller adjustment or reset physics.');
     const frames = Array.from({ length: steps + 1 }, (_, i) => {
       const frame = this.#unpack(api.physicalFrame(i));
-      const [mass, propMass, x, y, z, force, guide, error, slip, stretch] = new Float64Array(
+      const [mass, propMass, x, y, z, force, guide, error, slip, stretch, ticks] = new Float64Array(
         api.memory.buffer,
         api.physicalStats(),
-        10,
+        11,
       );
-      frame.stats = { mass, propMass, x, y, z, force, guide, error, slip, stretch };
+      frame.stats = { mass, propMass, x, y, z, force, guide, error, slip, stretch, ticks };
       return frame;
     });
     return { frames, movement, take };
