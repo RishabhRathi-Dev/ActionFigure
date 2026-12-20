@@ -47,6 +47,12 @@ The joint list includes the root. X, Y and Z apply additive rotations in degrees
 
 Each walk supports 256 keys, one per joint and step. Steps 0–119 repeat each stride, with the closing sample returning to step 0. Gold diamonds mark the selected joint's keys and lilac diamonds mark other keyed steps. Leg edits can interrupt ground contact and cause a trial rejection. Start with small head or spine rotations. Jump and leap use their built-in poses.
 
+### Keep a toe edit in the swing
+
+Open `KeyedWalks/human-prop.af.json` from the Windows package and press **K**. Use **Select key** to choose the left toe at step 88. The Y rotation is −10°. The neighbouring keys at 74 and 99 bring it back to level for stance. Try −5°, apply and export with **Ctrl+E**.
+
+In a balanced walk the default toe is level. Toe or claw keys can change its pitch and heading. The controller counts ground support only for sites touching the floor across the interval. It rejects a plan that needs a single support point or goes through the floor. Holding a claw raised during stance can still cause drift or a fall, especially under load. Watch **Max drift** across the whole take.
+
 ## Exchange a physical project
 
 Use **Open project** or **Ctrl+O** and choose a Studio `.af.json` file. In compact windows the buttons read **Open** and **Save**. Lab selects the incoming rig and simulates a new take in its background worker. The current preview stays visible until the simulation succeeds. If the file contains Studio review history, Lab warns before loading the current physical take. Use a new filename to keep the original review data.

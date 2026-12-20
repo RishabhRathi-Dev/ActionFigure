@@ -69,7 +69,31 @@ static func _controls(studio, path: String) -> bool:
     return not studio.baked_view and studio.current == tick and studio.test.get_history() == history
 
 
+static func _keyed_walks(root: String) -> bool:
+    var count := 0
+    for rig in range(6):
+        for loaded in [false, true]:
+            var name: String = Clip.RIGS[rig].to_lower() + ("-prop" if loaded else "")
+            var clip := Clip.new()
+            if not clip.read(root.path_join("KeyedWalks/" + name + ".glb")):
+                return false
+            if clip.species != rig or clip.loaded != loaded or clip.times.size() != 121:
+                return false
+            var start := clip.sample(0)
+            var pose := clip.sample(clip.times[88])
+            var direction := (pose[7] - pose[6]).normalized()
+            var pitch := rad_to_deg(asin(clampf(direction.y, -1, 1)))
+            if absf(start[7].y - start[6].y) > 0.00001 or absf(pitch - 10) > 2:
+                push_error("%s baked toe pitch %.4f" % [name, pitch])
+                return false
+            count += 1
+    print("AF_BAKED_KEYS_OK variants=%d" % count)
+    return true
+
+
 static func verify(studio, root: String, references: String) -> bool:
+    if not _keyed_walks(root):
+        return false
     var frames := 0
     var points := 0
     var clips := 0

@@ -1,4 +1,5 @@
 #include <af/balance.hpp>
+#include <af/motion.hpp>
 #include "locomotion.hpp"
 #include <af/body_session.hpp>
 #include <af/preview.hpp>
@@ -232,6 +233,60 @@ void auditIntegration(const PhysicsClip& clip, const BodyModel& model, const Tak
     }
 }
 
+// At the vertical the heading flips by pi. A tiny edit must still produce
+// a tiny change in the levelled target, including on the closing cycle.
+Vec3 uprightToe(const Controls& controls, double offset) {
+    const auto pitch = walkToeElevation * 180 / std::numbers::pi - 90 + offset;
+    const std::array keys{Key{7, 74, {}}, Key{7, 88, {0, pitch, 0}}, Key{7, 99, {}}};
+    Take take;
+    require(take.replace(controls, keys), "vertical keys");
+    std::vector<Pose> poses;
+    constexpr int ticks = steps * 4;
+    for (int i = 0; i <= ticks; ++i) poses.push_back(reference(take, i, ticks));
+    BodyModel model;
+    require(compileBody(controls.species, poses.front(), 1, model) &&
+            balanceWalk(model, poses.front().duration / ticks, 9.81, poses), "vertical toe plan");
+    const auto& joints = poses.at(88 * 4).joints;
+    return normalized(joints[7].position - joints[6].position);
+}
+
+void toeKeys(const Rig& rig, bool loaded, bool muscleOnly) {
+    const Controls controls{.species = rig.species, .acting = loaded};
+    const PhysicsSettings settings{.assisted = false, .muscleOnly = muscleOnly};
+    if (!muscleOnly) {
+        for (const double offset : {-1e-6, 0., 1e-6})
+            require(length(uprightToe(controls, offset) - Vec3{0, 0, 1}) < 2e-8, "vertical toe flipped");
+    }
+    const std::array turn{Key{7, 0, {0, 0, 12}}};
+    const std::array lift{Key{7, 74, {}}, Key{7, 88, {0, -10, 0}}, Key{7, 99, {}}};
+    PhysicsClip clip;
+    for (const auto keys : {std::span<const Key>(turn), std::span<const Key>(lift)}) {
+        require(simulate(controls, settings, clip, keys), "toe trial failed");
+        const bool yaw = keys.size() == 1;
+        const int step = yaw ? 0 : 88;
+        const auto& joints = clip.frames[step].pose.joints;
+        const auto unit = normalized(joints[7].position - joints[6].position);
+        const auto angle = (yaw ? std::atan2(unit.y, unit.x) : std::asin(unit.z)) * 180 / std::numbers::pi;
+        require(std::abs(angle - (yaw ? 12 : 10)) < (yaw ? 1e-7 : 2.), "ignored toe direction");
+        for (std::size_t i = 1; i < clip.frames.size(); ++i) {
+            const auto& frame = clip.frames[i];
+            require(frame.contacts > 0 && frame.assistForce == 0 &&
+                    (!muscleOnly || frame.motorWork == 0), "toe edit lost free stance");
+            require(frame.pose.joints[7].position.z >= -1e-8 && frame.maxStretch < 1.1e-9,
+                    "toe penetration or stretch");
+        }
+    }
+    const auto* retained = clip.frames.data();
+    const std::array down{Key{7, 0, {0, 4, 0}}};
+    require(!simulate(controls, settings, clip, down) && retained == clip.frames.data(),
+            "accepted subterranean toe target");
+    if (rig.pads == 2) {
+        const std::array heelOnly{Key{7, 0, {0, -1, 0}}};
+        require(!simulate(controls, settings, clip, heelOnly) && retained == clip.frames.data(),
+                "missing one-point support guard");
+    }
+}
+
 void walk(const Rig& rig, bool loaded, bool muscleOnly) {
     const Controls controls{.species = rig.species, .acting = loaded};
     const PhysicsSettings settings{.assisted = false, .muscleOnly = muscleOnly};
@@ -291,6 +346,7 @@ int main(int argc, char** argv) {
         for (const bool loaded : {false, true}) {
             try {
                 walk(rig, loaded, muscleOnly);
+                toeKeys(rig, loaded, muscleOnly);
             } catch (const std::exception& error) {
                 ++failed;
                 std::cerr << rig.label << (loaded ? " with prop" : " empty")

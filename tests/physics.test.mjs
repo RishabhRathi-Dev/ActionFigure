@@ -8,6 +8,7 @@ import { AnimationMixer, LoopOnce, Vector3 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Core, defaults, fresh, restoreVectors, rigs, steps } from '../apps/studio/core.js';
 import { bake } from '../apps/studio/glb.js';
+import { keyedWalk } from '../scripts/keyed-walk.mjs';
 import { jointTrace } from '../apps/studio/drive.js';
 
 const wasm = readFileSync(new URL('../build/studio.wasm', import.meta.url));
@@ -409,6 +410,35 @@ test(
     }
   },
 );
+
+test('Keyed toe lift survives a spine edit in native and Studio muscle walks', { skip: !cli }, async () => {
+  const folder = mkdtempSync('build/toe-');
+  const path = folder + '/lift.af.json';
+  const core = new Core(wasm);
+  try {
+    for (const { take, movement } of matrix) {
+      if (movement) continue;
+      const data = keyedWalk({
+        ...take,
+        physics: { ...defaults, assisted: false, muscleOnly: true },
+        muscles: core.anatomy(take.species).muscles,
+      });
+      const trial = core.simulate(data);
+      const { joints } = trial.frames[88];
+      const axis = joints[7].p.clone().sub(joints[6].p).normalize();
+      near((Math.asin(axis.y) * 180) / Math.PI, 10, 'toe lift', 2);
+      assert.ok(trial.frames.slice(1).every((f) => f.joints.some((j) => j.planted)));
+      writeFileSync(path, JSON.stringify(data));
+      checkNative(trial, ['--project', path], true);
+      await checkBake(core, trial);
+      const down = [{ joint: 7, step: 0, degrees: [0, 4, 0] }];
+      assert.throws(() => core.simulate({ ...data, keys: down }));
+    }
+  } finally {
+    if (existsSync(path)) unlinkSync(path);
+    rmdirSync(folder);
+  }
+});
 
 test('Native joint traces agree with Studio for limbs and grips', { skip: !cli }, () => {
   const core = new Core(wasm);

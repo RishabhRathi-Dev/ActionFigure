@@ -67,6 +67,9 @@ function Invoke-LiveTrial {
     if ($ui -and -not ($lines -match '^AF_ANATOMY_OK variants=36 regions=89 steps=16484 ')) {
         throw "Calibration matrix failed"
     }
+    if ($ui -and $Baked -and -not ($lines -match '^AF_BAKED_KEYS_OK variants=12$')) {
+        throw "$Label failed the keyed walk playback check. See $log"
+    }
     if ($ui -and $Baked -and -not ($lines -match '^AF_BAKED_OK clips=156 frames=24636 points=907426 ')) {
         throw "$Label failed the baked clip check. See $log"
     }

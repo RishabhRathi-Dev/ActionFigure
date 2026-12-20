@@ -29,6 +29,8 @@ All four support the six bundled skeletons, prop selection, walks, jumps, turnin
 
 For baked playback, choose **Export GLB** in Studio or Lab (**Ctrl+E** in Lab), or **Export Physical GLB** in Blender. In Godot, use **Project → Open baked GLB…**. Press **Space** to pause, use **←** and **→** for individual samples and **Esc** to return to the live take. Try `PhysicsExamples/human-anatomy-leap-prop.glb` in the Windows package. The baked player reads the skeletal tracks and prop socket. Keep the project file to edit the physics again.
 
+For a keyed example, open `KeyedWalks/human-prop.af.json` in Lab, Studio or Blender. The left toe lifts at step 88 between two level poses at 74 and 99. There are matching projects for each rig with and without its prop. In Godot open the paired `.glb` from **Project → Open baked GLB…**. To bake an edited project from the command line, run the following from the checkout.
+
 ```powershell
 ./build/native/Release/actionfigure-physics.exe --project out/Projects/human-leap-prop.af.json --glb out/sword.glb
 ```

@@ -1,5 +1,6 @@
 #include <af/balance.hpp>
 #include <af/ik.hpp>
+#include <af/motion.hpp>
 #include <af/retime.hpp>
 #include <af/support.hpp>
 
@@ -61,6 +62,31 @@ struct Stance {
         return {std::cos(angle)*r.x - std::sin(angle)*r.y, std::cos(angle)*r.y + std::sin(angle)*r.x, r.z};
     }
 
+    // Level the neutral forefoot without deleting a keyed heading or
+    // pitch change. Fade the levelling rotation near the vertical,
+    // where even a tiny edit can reverse the horizontal heading.
+    static bool toeTarget(Vec3 authored, double rest, Vec3& offset) noexcept {
+        const auto c = std::cos(walkToeElevation);
+        const auto s = std::sin(walkToeElevation);
+        if (length(authored - Vec3{rest*c, 0, rest*s}) < 1e-12) {
+            offset = {rest, 0, 0};
+            return true;
+        }
+        const auto horizontal = std::hypot(authored.x, authored.y);
+        if (horizontal <= 1e-12 * rest) {
+            offset = authored;
+            return true;
+        }
+        const auto u = std::min(1., horizontal / (2 * s * rest));
+        const auto correction = walkToeElevation * u*u * (3 - 2*u);
+        const auto cosine = std::cos(correction);
+        const auto sine = std::sin(correction);
+        const auto scale = (horizontal*cosine + authored.z*sine) / horizontal;
+        const auto height = authored.z*cosine - horizontal*sine;
+        offset = {authored.x*scale, authored.y*scale, std::abs(height) < 1e-12 ? 0 : height};
+        return finite(offset);
+    }
+
     Vec3 ankle(const Pose& original, std::size_t foot) const noexcept {
         const Vec3 pad = original.joints[foot].position;
         auto r = original.joints[foot-1].position - pad;
@@ -93,7 +119,10 @@ struct Stance {
             for (std::size_t j = 0; j < count; ++j) {
                 const auto i = feet[j];
                 x[i] = original.joints[i].position + Vec3{stepOffset, 0, 0};
-                x[i+1] = x[i] + Vec3{model.points[i+1].rest, 0, 0};
+                Vec3 toe;
+                if (!toeTarget(original.joints[i+1].position - original.joints[i].position,
+                               model.points[i+1].rest, toe)) return false;
+                x[i+1] = x[i] + toe;
                 x[i-1] = ankle(original, i);
                 const auto axis = normalized(original.joints[i-1].position - original.joints[i-3].position);
                 const auto thigh = original.joints[i-2].position - original.joints[i-3].position;
@@ -169,10 +198,15 @@ bool balanceWalk(const BodyModel& model, double dt, double gravity, std::span<Po
                 moment = moment + cross(x, demand);
                 if (model.points[i].foot && x.z <= 1e-9 && next[i].z <= 1e-9) {
                     pads.point[pads.count++] = x;
-                    pads.point[pads.count++] = s.x[i+1];
+                    // Match the contact horizon used by stance drive.
+                    // A raised toe cannot carry the pressure of its heel.
+                    if (s.x[i+1].z <= 1e-9 && next[i+1].z <= 1e-9)
+                        pads.point[pads.count++] = s.x[i+1];
                 }
             }
-            if (!pads.count || !(height > 0)) return false;
+            // This walking controller needs at least a support segment.
+            // Balancing on a single point requires a different controller.
+            if (pads.count < 2 || !(height > 0)) return false;
             if (pass == 0) {
                 const auto normal = std::max(force.z, .1 * model.totalMass * gravity);
                 s.pressure = pads.project({-moment.y / normal, moment.x / normal, 0},

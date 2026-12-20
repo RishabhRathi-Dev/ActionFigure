@@ -33,7 +33,8 @@ Rotation rotation(Vec3 degrees) noexcept {
 // All built-in legs are mount -> bend -> ankle -> pad -> toe. Preserve
 // the original swing as well as stance so the two meet without a snap.
 // The solver still integrates the resulting targets without pinning feet.
-bool preserveFeet(const Pose& base, std::span<const Key> keys, Pose& pose) noexcept {
+bool preserveFeet(const Pose& base, std::span<const Key> keys, const Take& take,
+                  double phase, Pose& pose) noexcept {
     std::array<bool, max_joints> keyed{};
     for (const auto& key : keys) keyed[static_cast<std::size_t>(key.joint)] = true;
     const auto& b = base.joints;
@@ -43,11 +44,18 @@ bool preserveFeet(const Pose& base, std::span<const Key> keys, Pose& pose) noexc
         if (i < 3 || i + 1 >= pose.count) return false;
         for (auto j = i - 2; j <= i + 1; ++j)
             if (b[j].parent != static_cast<int>(j - 1)) return false;
-        if (keyed[i-2] || keyed[i-1] || keyed[i] || keyed[i+1]) continue;
+        if (keyed[i-2] || keyed[i-1] || keyed[i]) continue;
+        // The toe rotates about the pad. Its own channel survives an
+        // upstream torso edit without moving the ankle or breaking stance.
+        const auto toe = keyed[i+1]
+            ? rotation(take.angles(static_cast<int>(i + 1), phase)).apply(b[i+1].position - b[i].position)
+            : b[i+1].position - b[i].position;
         // Leave unrelated branches (such as a keyed head) bit-for-bit alone.
         if (length(b[i-1].position - q[i-1].position) <= 1e-12 &&
-            length(b[i].position - q[i].position) <= 1e-12 &&
-            length(b[i+1].position - q[i+1].position) <= 1e-12) continue;
+            length(b[i].position - q[i].position) <= 1e-12) {
+            if (keyed[i+1]) q[i+1].position = q[i].position + toe;
+            continue;
+        }
         const auto root = q[i-3].position;
         const auto thigh = q[i-2].position - root;
         const auto axis = normalized(q[i-1].position - root);
@@ -58,6 +66,7 @@ bool preserveFeet(const Pose& base, std::span<const Key> keys, Pose& pose) noexc
         q[i-1] = b[i-1];
         q[i] = b[i];
         q[i+1] = b[i+1];
+        if (keyed[i+1]) q[i+1].position = q[i].position + toe;
     }
     return true;
 }
@@ -141,7 +150,7 @@ bool Take::evaluate(double phase, Pose& out, FootPlacement feet) const noexcept 
         }
     }
     if (feet == FootPlacement::preserveGait &&
-        !preserveFeet(base, std::span(keys_).first(count_), result)) return false;
+        !preserveFeet(base, std::span(keys_).first(count_), *this, phase, result)) return false;
     out = result;
     return true;
 }

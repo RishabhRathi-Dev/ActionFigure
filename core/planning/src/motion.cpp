@@ -168,7 +168,7 @@ void placeLeg(Skeleton& rig, const Motion& m, const Side& side, Node mount,
     const Node joint = rig.add(front ? side.wrist : side.ankle, knee, ankle - bend, leg.radius * .79);
     const Node sole = rig.add(front ? side.paw : side.foot, joint, pad - ankle, leg.radius * .71,
                               true, planted);
-    rig.add(front ? side.claw : side.toe, sole, aim(.05) * leg.toe, leg.radius * .64);
+    rig.add(front ? side.claw : side.toe, sole, aim(walkToeElevation) * leg.toe, leg.radius * .64);
 }
 
 struct Body {

@@ -39,6 +39,8 @@ def contents(godot):
             for extension in (".af.json", ".glb"):
                 walk = f"Walks/{rig}{suffix}{extension}"
                 yield OUT / walk, walk
+                keyed = f"KeyedWalks/{rig}{suffix}{extension}"
+                yield OUT / keyed, keyed
         yield OUT / "Anatomy" / f"{rig}.af.json", f"Anatomy/{rig}.af.json"
         yield OUT / "Profiles" / f"{rig}.af.json", f"Profiles/{rig}.af.json"
         yield OUT / "Takes" / f"{rig}.aftake.json", f"Takes/{rig}.aftake.json"
@@ -70,6 +72,8 @@ def main():
                 "Use 1 to 6 for the rigs, P for the prop, and Space for playback.\n"
                 "Projects contains 36 editable walks, jumps and turning leaps for all four editors.\n"
                 "In Godot choose Project > Open project for .af.json or Open take for .aftake.json.\n"
+                "For baked playback use Project > Open baked GLB. Press Esc to return to live.\n"
+                "KeyedWalks pairs 12 GLBs for Godot with editable projects for Studio, Lab and Blender.\n"
                 "Choose Muscles only to try up to five continuous walk cycles in any editor.\n"
                 "Walks contains 12 five-stride GLBs and editable projects. Open a project in Studio or Blender.\n"
                 "In Drive monitor, choose a joint. Export CSV saves the trace of all six channels.\n"
@@ -83,6 +87,7 @@ def main():
                 "Watch the edited side pull, then relax. Each file also opens in ActionFigure.html.\n\n"
                 "Open ActionFigure Lab.exe for native Windows physics.\n"
                 "Press Space to play. Try Jump, Leap and the prop buttons. Export trial CSV saves joint data.\n"
+                "On a walk, press K to edit a pose key, Enter to apply and Ctrl+E to export the GLB.\n"
                 "Press M, open Drive and select Run with muscles if needed. Use Monitor and Export joint CSV.\n\n"
                 "For bone editing and GLB export open ActionFigure.html offline in Chrome or Edge.\n"
                 "Choose Muscles in Studio or press M in Lab to edit and exchange muscle profiles.\n"

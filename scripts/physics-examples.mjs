@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { validateBytes } from 'gltf-validator';
 import { Core, defaults, fresh, rigs } from '../apps/studio/core.js';
+import { keyedWalk } from './keyed-walk.mjs';
 import { bake } from '../apps/studio/glb.js';
 
 const core = new Core(readFileSync('build/studio.wasm'));
@@ -10,6 +11,8 @@ const anatomyFolder = 'out/Anatomy';
 mkdirSync(anatomyFolder, { recursive: true });
 const projects = 'out/Projects';
 mkdirSync(projects, { recursive: true });
+const keyed = 'out/KeyedWalks';
+mkdirSync(keyed, { recursive: true });
 let count = 0;
 for (const [species, [label]] of rigs.entries()) {
   const { muscles } = core.anatomy(species);
@@ -39,6 +42,16 @@ for (const [species, [label]] of rigs.entries()) {
         };
         const path = directory + '/' + label.toLowerCase() + '-' + name + (acting ? '-prop' : '') + '.glb';
         const trial = core.simulate(take);
+        if (calibrated && !movement) {
+          const project = keyedWalk(trial.take);
+          const result = core.simulate(project);
+          const stem = keyed + '/' + label.toLowerCase() + (acting ? '-prop' : '');
+          const glb = bake(core, result.take, result);
+          const { issues } = await validateBytes(glb);
+          if (issues.numErrors || issues.numWarnings) throw new Error(stem + ' ' + JSON.stringify(issues));
+          writeFileSync(stem + '.af.json', JSON.stringify(project, null, 2) + '\n');
+          writeFileSync(stem + '.glb', glb);
+        }
         if (calibrated) {
           const file =
             projects + '/' + label.toLowerCase() + '-' + motion + (acting ? '-prop' : '') + '.af.json';
