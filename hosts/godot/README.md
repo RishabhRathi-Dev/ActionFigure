@@ -63,7 +63,9 @@ Use the same Windows toolchain as the arm. The build helper `af_godot_reference`
 $cpp = (Resolve-Path build/godot-tools/godot-cpp-e4b7c25e721ce3435a029087e3917a30aa73f06b).Path
 cmake -G Ninja -S hosts/godot -B build/godot-ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_CONFIGURATION=Release "-DGODOT_CPP=$cpp"
 cmake --build build/godot-ninja --target af_godot_body --parallel 6
-./hosts/godot/verify-live.ps1
+$engine = "./build/godot-tools/godot/Godot_v4.4.1-stable_win64_console.exe"
+& $engine --headless --path build/godot-ninja/live --script (Resolve-Path hosts/godot/generate-takes.gd).Path -- (Resolve-Path out).Path
+./hosts/godot/verify-live.ps1 -Profiles out/Profiles -Takes out/Takes
 ```
 
 Open `build/godot-ninja/live-release/LiveBody.exe` with its sibling `LiveBody.pck` and `af_godot_body.dll`. For a different build folder, use that same path for `cmake -B`, `cmake --build` and `verify-live.ps1 -Build`.
@@ -84,7 +86,13 @@ Choose a route, then raise excitation to see activation, tension and step work. 
 
 Use **Parameters** to set onset and release as fractions of the motion. For example, onset 0.18 and release 0.55 drive the muscle from 18% to 55%. The strip below the timeline marks the selected window within the action. The landing hold is outside this window. Activation decays after release according to the time constant. Older profiles without these fields use the full interval.
 
-The application retains edits per species for this session. **Save profile** writes local Studio version 1 JSON with the muscle array, selected rig and prop, default walking controls and no keys. **Open profile** reads only the muscle array from a matching profile or Studio take of up to 1 MiB and selects the first route with nonzero excitation. Save to a separate profile so you retain the original take's animation and timing. Impulses are session-only.
+The application retains edits per species for this session. **Save profile** writes local Studio version 1 JSON with the muscle array, selected rig and prop, default walking controls and no keys. **Open profile** reads only the muscle array from a matching profile or Studio take of up to 1 MiB and selects the first route with nonzero excitation. Save to a separate profile so you retain the original take's animation and timing. This profile format leaves out impulses and releases.
+
+### Save or reopen a live take
+
+Use **Save take** (Ctrl+S) to record the motion, rig, load, balance mode, muscle routes, playhead, timed chest impulses and planned release. **Open take** (Ctrl+O) restores it paused on the saved step. Press Space to continue. Each packaged example in `Takes` opens with an active muscle selected and a midair impulse and release scheduled. Generate the examples from the six profiles with the command above, after running `node scripts/profile-examples.mjs` at the repository root.
+
+The versioned `.aftake.json` format identifies a bundled motion by ID and SHA-256. Muscle values retain their binary64 representation. The reader checks the clock, bindings, ordered events and ranges, then re-simulates on a separate pair of bodies before replacing the displayed take. Future impulses can still cause a live step rejection. Regenerating a motion can invalidate older takes. Exact replay is tested within a matching build. Keep a GLB for playback independent of the solver.
 
 ### Release a prop
 

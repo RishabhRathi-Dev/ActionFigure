@@ -1,7 +1,8 @@
 param(
     [string] $Godot = "$PSScriptRoot/../../build/godot-tools/godot/Godot_v4.4.1-stable_win64_console.exe",
     [string] $Build = "$PSScriptRoot/../../build/godot-ninja",
-    [string] $Profiles = ''
+    [string] $Profiles = '',
+    [string] $Takes = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -13,6 +14,11 @@ $uiOptions = @('--exercise-ui')
 if ($Profiles) {
     $folder = (Resolve-Path -LiteralPath $Profiles).Path.Replace('\', '/')
     $uiOptions += "--profiles-dir=$folder"
+}
+
+if ($Takes) {
+    $folder = (Resolve-Path -LiteralPath $Takes).Path.Replace('\', '/')
+    $uiOptions += "--takes-dir=$folder"
 }
 
 function Invoke-LiveTrial {
@@ -34,6 +40,12 @@ function Invoke-LiveTrial {
     $walks = @($lines | Select-String '^AF_WALKS_OK variants=24 steps=9040$')
     $flight = @($lines | Select-String '^AF_FLIGHT_OK variants=48 steps=17280 ')
     $landing = @($lines | Select-String '^AF_LANDING_OK variants=24 steps=[1-9][0-9]* ')
+    if ($ui -and -not ($lines -match '^AF_TAKES_OK variants=72 steps=29644$')) {
+        throw "$Label did not replay all 72 saved motions. See $log"
+    }
+    if ($ui -and $Takes -and -not ($lines -match '^AF_EXAMPLE_TAKES_OK variants=6$')) {
+        throw "$Label failed to play the example live takes. See $log"
+    }
     if ($ui -and $Profiles -and -not ($lines -match '^AF_PROFILES_OK variants=6 steps=2260$')) {
         throw "$Label did not complete all six Studio examples. See $log"
     }

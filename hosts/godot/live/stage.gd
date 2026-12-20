@@ -73,10 +73,21 @@ func _ready() -> void:
 
 func update_camera() -> void:
     var aspect := maxf(0.1, size.x / maxf(1, size.y))
-    camera.size = maxf(height_m, width_m / aspect) * 1.14 / zoom
+    var aim := focus
+    var width := maxf(width_m, height_m * aspect)
+    # Widen toward the flying payload while keeping the character in view.
+    if show_load and is_instance_valid(released) and released.visible:
+        var side := Vector3(cos(yaw), 0, -sin(yaw))
+        var x := (released.position - aim).dot(side)
+        var extra := maxf(0, absf(x) + released.scale.x - width / 2)
+        aim += 0.5 * signf(x) * extra * side
+        width += extra
+        var up := Vector3(-sin(pitch) * sin(yaw), cos(pitch), -sin(pitch) * cos(yaw))
+        width = maxf(width, 2 * aspect * (absf((released.position - aim).dot(up)) + released.scale.x))
+    camera.size = width / aspect * 1.14 / zoom
     var view := Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch))
-    camera.position = focus + view * 20.0
-    camera.look_at(focus)
+    camera.position = aim + view * 20.0
+    camera.look_at(aim)
 
 
 func shape(color: Color, ball := false, overlay := false) -> MeshInstance3D:
@@ -212,7 +223,6 @@ func draw_release(packet: PackedFloat64Array, elapsed: float) -> void:
 func pose(points: PackedVector3Array, distance: float, route: PackedFloat64Array,
           packet := PackedFloat64Array(), elapsed := 0.0) -> void:
     focus = Vector3(distance + MID_X[species], height_m * 0.46, 0)
-    update_camera()
     for i in range(nodes.size()):
         nodes[i].position = points[i]
         if i > 0:
@@ -228,6 +238,7 @@ func pose(points: PackedVector3Array, distance: float, route: PackedFloat64Array
             draw_release(packet, elapsed)
         else:
             draw_prop(points[parents[-1]], points[-1])
+    update_camera()
     for item in anchors + cables:
         item.visible = false
     if route.size() < 6:

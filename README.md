@@ -2,6 +2,8 @@
 
 **Start with [Godot Muscle Studio](hosts/godot/README.md#muscle-studio).** Extract the full Windows package and run `Godot/LiveBody.exe`. Keep the PCK and DLL beside it. The human starts walking with a sword, with the external balance guide off. Drag to orbit, scroll to zoom and press **F** to fit. **Space** pauses playback, **1–6** select a rig and **P** toggles the prop. Use the motion menu to jump or perform a turning leap.
 
+**Open a recorded take.** Choose **Open take**, select `Takes/human.aftake.json` from the package and press **Space**. Compare the sword carrier with a second run that receives a chest impulse and releases the load. **Save take** preserves the playhead, rig, motion, impulses, release and muscle settings.
+
 **Try a release.** Keep the sword, select **Turning leap**, leave balance on **Unassisted** and click **Drop at apex**. The reference keeps the sword. On the edited side, a gold sphere tracks its released mass. Pause and scrub through takeoff, separation and landing.
 
 **Try a timed pull.** With Human selected, open `Profiles/human.af.json`. Compare the original and edited sides. The right elbow muscle activates at 18% and releases at 55% of the clip. Adjust excitation, switch a segment attachment or add a guide point. Save the profile under a new name. Each character has a matching example. Godot imports only the muscle array for the selected skeleton, so keep any full Studio project separately.
@@ -98,7 +100,7 @@ The UI regression uses locally installed Chrome. Set `CHROME_CHANNEL=msedge` to 
 
 ## Package for Windows
 
-Build the native tools, Studio and examples above. Run the [Blender packaging commands](hosts/blender/README.md), then build and verify [Godot Muscle Studio](hosts/godot/README.md#muscle-studio). With the default SDK paths and the Godot build in `build/godot-ninja`, run these commands.
+Build the native tools, Studio and examples above. Run the [Blender packaging commands](hosts/blender/README.md), then build [Godot Muscle Studio](hosts/godot/README.md#muscle-studio), generate its six example takes and verify them. With the default SDK paths and the Godot build in `build/godot-ninja`, run these commands.
 
 ```powershell
 $cppLicense = (Get-Item build/godot-tools/godot-cpp-*/LICENSE.md).FullName
@@ -109,6 +111,6 @@ python scripts/package-windows.py --godot build/godot-ninja/live-release
 ./scripts/verify-package.ps1
 ```
 
-Generated archives, checksums and examples go under `out/` and stay out of source control. The package includes the Godot editor, six editable profiles, native Physics Lab, offline Studio, seven command-line tools, Blender files, 12 authored GLBs and 72 physical GLBs.
+Generated archives, checksums and examples go under `out/` and stay out of source control. The package includes the Godot editor, six editable profiles, six Godot takes, native Physics Lab, offline Studio, seven command-line tools, Blender files, 12 authored GLBs and 72 physical GLBs.
 
 See [PROGRESS.md](PROGRESS.md) for review findings and measured results. The [original design](docs/physics-animation/README.md) remains separate from the implementation record.

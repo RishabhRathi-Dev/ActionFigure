@@ -69,6 +69,8 @@ protected:
         ClassDB::bind_method(D_METHOD("get_travel"), &AFBody::get_travel);
         ClassDB::bind_method(D_METHOD("get_dt"), &AFBody::get_dt);
         ClassDB::bind_method(D_METHOD("get_height"), &AFBody::get_height);
+        ClassDB::bind_method(D_METHOD("matches_motion", "bytes"), &AFBody::matches_motion);
+        ClassDB::bind_method(D_METHOD("get_motion_id"), &AFBody::get_motion_id);
         ClassDB::bind_method(D_METHOD("get_action_steps"), &AFBody::get_action_steps);
         ClassDB::bind_method(D_METHOD("get_steps"), &AFBody::get_steps);
         ClassDB::bind_method(D_METHOD("get_hold_drift"), &AFBody::get_hold_drift);
@@ -231,6 +233,8 @@ public:
     double get_dt() const { return motion_ ? motion_->dt() : 0; }
     double get_height() const { return live_.body.report().com.z; }
     double get_travel() const { return motion_ ? motion_->start().travel : 0; }
+    bool matches_motion(const PackedByteArray& bytes) const { return motion_ && motion_->matches(bytes); }
+    std::int64_t get_motion_id() const { return motion_ ? static_cast<std::int64_t>(motion_->id()) : -1; }
     std::int64_t get_action_steps() const { return motion_ ? motion_->steps() : 0; }
     std::int64_t get_steps() const {
         if (!motion_ || settings_.assisted || settings_.movement == af::Movement::walk)

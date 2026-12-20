@@ -11,14 +11,16 @@ if (Test-Path -LiteralPath $folder) { $folder += "-" + [guid]::NewGuid().ToStrin
 [IO.Compression.ZipFile]::ExtractToDirectory($archive, $folder)
 $game = Join-Path $folder 'Godot/LiveBody.exe'
 $profiles = (Join-Path $folder 'Profiles').Replace('\', '/')
+$takes = (Join-Path $folder 'Takes').Replace('\', '/')
 $live = & $game --headless --quit-after 600 --fixed-fps 250 --log-file "$folder/live.log" -- --expect-release | Out-String
 if ($LASTEXITCODE -ne 0 -or $live -notmatch 'AF_WALKS_OK variants=24 steps=9040' -or
     $live -notmatch 'AF_FLIGHT_OK variants=48 steps=17280' -or
     $live -notmatch 'AF_LANDING_OK variants=24 steps=3324' -or $live -notmatch 'AF_LIVE_OK ticks=270 replayed=246') {
     throw "Godot motion check failed. See $folder/live.log"
 }
-$ui = & $game --headless --quit-after 600 --fixed-fps 250 --log-file "$folder/ui.log" -- --expect-release --exercise-ui "--profiles-dir=$profiles" | Out-String
+$ui = & $game --headless --quit-after 600 --fixed-fps 250 --log-file "$folder/ui.log" -- --expect-release --exercise-ui "--profiles-dir=$profiles" "--takes-dir=$takes" | Out-String
 if ($LASTEXITCODE -ne 0 -or $ui -notmatch 'AF_PROFILES_OK variants=6 steps=2260' -or
+    $ui -notmatch 'AF_TAKES_OK variants=72 steps=29644' -or $ui -notmatch 'AF_EXAMPLE_TAKES_OK variants=6' -or
     $ui -notmatch 'AF_RECOVERY_OK variants=48 steps=23928 ' -or $ui -notmatch 'AF_STUDIO_OK variants=72') {
     throw "Godot profile check failed. See $folder/ui.log"
 }

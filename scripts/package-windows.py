@@ -30,6 +30,7 @@ def contents(godot):
         yield ROOT / "build/native/Release" / (name + ".exe"), "Tools/" + name + ".exe"
     for rig in RIGS:
         yield OUT / "Profiles" / f"{rig}.af.json", f"Profiles/{rig}.af.json"
+        yield OUT / "Takes" / f"{rig}.aftake.json", f"Takes/{rig}.aftake.json"
         for motion in ("walk", "free", "jump", "free-jump", "leap", "free-leap"):
             for suffix in ("", "-prop"):
                 name = f"PhysicsExamples/{rig}-{motion}{suffix}.glb"
@@ -56,6 +57,8 @@ def main():
                 "Use 1 to 6 for the rigs, P for the prop, and Space for playback.\n"
                 "Try Jump or Turning leap. Toggle Assisted or Unassisted and scrub the timeline.\n"
                 "For a release, try Unassisted with a prop and click Drop at apex during a jump.\n"
+                "Click Open take and select a file in Takes. Press Space to replay the jump and release.\n"
+                "Save take keeps the motion, muscle profile, playhead, chest impulses and release.\n"
                 "In a walk, click Open profile and select the matching file in Profiles.\n"
                 "Watch the edited side pull, then relax. Each file also opens in ActionFigure.html.\n\n"
                 "Open ActionFigure Lab.exe for native Windows physics.\n"

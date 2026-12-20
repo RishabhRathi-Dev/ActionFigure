@@ -2,6 +2,7 @@ extends "res://kit.gd"
 
 const Stage = preload("res://stage.gd")
 const Profiles = preload("res://profiles.gd")
+const Takes = preload("res://takes.gd")
 const RIGS := ["Human", "Dinosaur", "Crocodile", "Cheetah", "Giraffe", "Elephant"]
 const PROPS := ["Sword slash", "Stone lift", "Fish shake", "Fish snatch", "Grass pluck", "Tree lift"]
 const INTRO := "Drag to orbit   ·   Wheel to zoom   ·   F to fit"
@@ -75,6 +76,7 @@ var controls := {}
 var readings := {}
 var live_values: Array[Label] = []
 var dialog := FileDialog.new()
+var live_file := false
 
 
 func _ready() -> void:
@@ -106,7 +108,9 @@ func draw_shell() -> void:
     add_child(mark)
     label("ActionFigure", 60, 20, 180, 23)
     label("Muscle Studio", 258, 21, 175, 18, MUTED)
-    mode_text = label("", 464, 21, 508, 15, TEAL)
+    mode_text = label("", 414, 21, 326, 14, TEAL)
+    button("Open take", 749, 16, 116, 38, open_file.bind(false, true))
+    button("Save take", 876, 16, 116, 38, open_file.bind(true, true))
     button("Open profile", 1003, 16, 130, 38, open_file.bind(false))
     button("Save profile", 1144, 16, 130, 38, open_file.bind(true))
     button("Reset rig", 1285, 16, 132, 38, reset_profile)
@@ -236,44 +240,68 @@ func toggle_assisted() -> void:
         assisted = not assisted
 
 
-func select_rig(id: int) -> bool:
+func select_rig(id: int, record: Dictionary = {}) -> bool:
     var index := id >> 1
-    var jumping := movement != Movement.WALK
     var group: int = ASSISTED_GROUPS[movement] if assisted else UNASSISTED_GROUPS[movement]
+    if not record.is_empty():
+        if record.id % 12 != id:
+            return false
+        group = int(record.id / 12)
+    var jumping := group >= 2
+    var guide := group in ASSISTED_GROUPS
     var clip := id + RIGS.size() * 2 * group
     var bytes := FileAccess.get_file_as_bytes("res://%d.afmotion" % clip)
     var a := AFBody.new()
     var b := AFBody.new()
-    if not a.load_motion(clip, bytes, assisted) or not b.load_motion(clip, bytes, assisted):
+    if not a.load_motion(clip, bytes, guide) or not b.load_motion(clip, bytes, guide):
         notice("Motion unavailable. Previous rig retained.", true)
         return false
     var new_defaults := b.get_profile()
-    if profiles.has(index) and not b.set_profile(profiles[index]["values"]):
+    var start_height := b.get_height()
+    var packet := PackedFloat64Array()
+    # Recreate a take on independent bodies. Do not discard the open trial
+    # until every recorded step through the playhead has been accepted.
+    if not record.is_empty():
+        if not b.set_profile(record["values"]):
+            return false
+        for tick in range(1, record.tick + 1):
+            if not step_pair(a, b, tick, record.impulses, record.drop_at_apex, packet).is_empty():
+                return false
+        assisted = guide
+        movement = (Movement.WALK if not jumping else (Movement.JUMP if group % 2 == 0 else Movement.LEAP))
+        motion_menu.select(movement)
+        profiles[index] = {"values": record["values"].duplicate(), "names": record.names.duplicate()}
+    elif profiles.has(index) and not b.set_profile(profiles[index]["values"]):
         notice("This profile is incompatible with the selected rig.", true)
         return false
-    if test and current == test.get_steps():
+    if not record.is_empty():
+        playing = false
+        play.text = "Replay" if record.tick == b.get_steps() else "Play"
+    elif test and current == test.get_steps():
         playing = true
         play.text = "Pause"
     baseline = a
     test = b
     seconds_per_tick = b.get_dt()
     remaining = 0.0
-    initial_height = b.get_height()
+    initial_height = start_height
     variant = id
     notice_until = 1
     defaults = new_defaults
     values = test.get_profile()
     pending_edit = false
     pending_seek = -1
-    current = 0
+    current = record.get("tick", 0)
+    impulses = record.get("impulses", {}).duplicate()
     hit_tick = -1
-    impulses.clear()
+    for tick in impulses:
+        hit_tick = maxi(hit_tick, tick)
     slider_time.set_block_signals(true)
     slider_time.max_value = test.get_steps()
     slider_time.set_block_signals(false)
     var acting := bool(id % 2)
-    drop_at_apex = false
-    released.clear()
+    drop_at_apex = record.get("drop_at_apex", false)
+    released = packet
     drop_button.disabled = not acting or assisted or not jumping
     update_drop()
     var labels := test.get_labels()
@@ -286,6 +314,12 @@ func select_rig(id: int) -> bool:
             anchors[i].add_item("None")
         for j in range(1, labels.size()):
             anchors[i].add_item(labels[j])
+    if not record.is_empty():
+        selected = 0
+        for i in range(names.size()):
+            if values[i * STRIDE + 7] > 0:
+                selected = i
+                break
     choose_muscle(selected)
     for i in range(rig_cards.size()):
         accent(rig_cards[i], i == index)
@@ -297,7 +331,7 @@ func select_rig(id: int) -> bool:
     assistance.tooltip_text = "Toggle external assistance on the ground. Flight is always ballistic."
     accent(assistance, assisted)
     mode_text.text = "%s    ·    %.1f Hz    ·    %.2f kg" % [assistance.text, 1 / seconds_per_tick, test.get_mass()]
-    trial_view.bind_rig(test, index, acting)
+    trial_view.bind_rig(baseline, index, acting)
     reference_view.bind_rig(baseline, index, acting)
     fit_camera()
     layout_stage()
@@ -500,16 +534,31 @@ func apply_parameters() -> void:
     commit_profile(edited, titles)
 
 
-func open_file(save: bool) -> void:
+func open_file(save: bool, take := false) -> void:
+    live_file = take
     playing = false
     play.text = "Play"
     dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE if save else FileDialog.FILE_MODE_OPEN_FILE
     dialog.title = "Save muscles" if save else "Open muscles or Studio take"
     dialog.current_file = RIGS[variant >> 1].to_lower() + "-muscles.json" if save else ""
+    if take:
+        dialog.title = "Save live take" if save else "Open live take"
+        dialog.current_file = RIGS[variant >> 1].to_lower() + ".aftake.json" if save else ""
     dialog.popup_centered_ratio(0.7)
 
 
 func file_chosen(path: String) -> void:
+    if live_file:
+        live_file = false
+        if dialog.file_mode == FileDialog.FILE_MODE_SAVE_FILE:
+            var text := Takes.encode(test.get_motion_id(), current, test, names, impulses, drop_at_apex)
+            var saved := Takes.write(path, text)
+            notice("Saved live take." if saved else "Could not save the live take.", not saved)
+        else:
+            var data := Takes.read(path)
+            var ok := not data.is_empty() and select_rig(data.id % 12, data)
+            notice("Restored live take." if ok else "Incompatible or invalid take. No changes applied.", not ok)
+        return
     if dialog.file_mode == FileDialog.FILE_MODE_SAVE_FILE:
         var ok := Profiles.write(path, variant >> 1, names, values, bool(variant % 2))
         notice("Saved muscle profile." if ok else "Could not save the profile.", not ok)
@@ -560,6 +609,7 @@ func show_route() -> void:
 
 
 func fit_camera() -> void:
+    dirty = true
     for view in [trial_view, reference_view]:
         view.yaw = -0.5 if variant < 4 else 0.4
         view.pitch = 0.2
@@ -568,6 +618,7 @@ func fit_camera() -> void:
 
 
 func operate_camera(event: InputEvent) -> void:
+    dirty = true
     for view in [trial_view, reference_view]:
         if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
             view.yaw -= event.relative.x * 0.01
@@ -585,6 +636,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
         return
     match event.keycode:
         KEY_SPACE: toggle_play()
+        KEY_O, KEY_S:
+            if event.ctrl_pressed:
+                open_file(event.keycode == KEY_S, true)
         KEY_P: toggle_prop()
         KEY_F: fit_camera()
         KEY_LEFT: step(-1)
@@ -642,31 +696,35 @@ func toggle_play() -> void:
     play.text = "Pause" if playing else "Play"
 
 
+static func step_pair(a: AFBody, b: AFBody, tick: int, events: Dictionary,
+                      drop: bool, packet: PackedFloat64Array) -> String:
+    # Both previews publish the same tick or roll back to the previous pair.
+    if not a.save_checkpoint() or not b.save_checkpoint():
+        return "Cannot checkpoint this rig."
+    var problem := ""
+    if not a.advance(tick, Vector3.ZERO) or not b.advance(tick, events.get(tick, Vector3.ZERO)):
+        problem = "Step %d rejected. Reduce the load or reset this rig." % tick
+    elif drop and tick == b.get_action_steps() >> 1:
+        var handoff := b.drop_prop()
+        if handoff.size() == 8:
+            packet.append_array(handoff)
+        else:
+            problem = "No clear flight at the apex. Turn off Drop at apex or reset the rig."
+    if not problem.is_empty():
+        a.restore_checkpoint()
+        b.restore_checkpoint()
+    return problem
+
+
 func advance() -> bool:
     var t := current + 1
-    var impulse: Vector3 = impulses.get(t, Vector3.ZERO)
-    # No partial frame is displayed if either member of the pair fails.
-    baseline.save_checkpoint()
-    test.save_checkpoint()
-    if not baseline.advance(t, Vector3.ZERO) or not test.advance(t, impulse):
-        baseline.restore_checkpoint()
-        test.restore_checkpoint()
+    var problem := step_pair(baseline, test, t, impulses, drop_at_apex, released)
+    if not problem.is_empty():
         playing = false
         play.text = "Play"
-        notice("Step %d rejected. Reduce the load or reset this rig." % t, true)
+        notice(problem, true)
         dirty = true
         return false
-    if drop_at_apex and t == test.get_action_steps() >> 1:
-        var packet := test.drop_prop()
-        if packet.size() != 8:
-            baseline.restore_checkpoint()
-            test.restore_checkpoint()
-            playing = false
-            play.text = "Play"
-            notice("No clear flight at the apex. Turn off Drop at apex or reset the rig.", true)
-            dirty = true
-            return false
-        released = packet
     current = t
     dirty = true
     return true
@@ -746,11 +804,14 @@ func refresh() -> void:
     var distance := test.get_travel() * mini(current, test.get_action_steps()) / test.get_action_steps()
     var elapsed := (current - (test.get_action_steps() >> 1)) * seconds_per_tick
     trial_view.pose(actual, distance, route, released, elapsed)
-    var release_info := "" if released.is_empty() else "    ·    %.2f kg released" % released[0]
-    mode_text.text = "%s    ·    %.1f Hz    ·    %.2f kg%s" % [
+    var release_info := "" if released.is_empty() else "  ·  −%.2f kg" % released[0]
+    mode_text.text = "%s  ·  %.1f Hz  ·  %.2f kg%s" % [
         assistance.text, 1 / seconds_per_tick, test.get_mass(), release_info]
     if comparison:
         reference_view.pose(reference, distance, PackedFloat64Array())
+        if not released.is_empty():
+            reference_view.camera.size = trial_view.camera.size
+            reference_view.camera.transform = trial_view.camera.transform
     var max_error := 0.0
     for i in range(actual.size()):
         max_error = maxf(max_error, actual[i].distance_to(reference[i]))
@@ -873,12 +934,89 @@ func run_ui_checks() -> void:
         compare()
         refresh()
         await get_tree().process_frame
+    if not check_takes():
+        return fatal("Live take round trip")
     for argument in OS.get_cmdline_user_args():
         if argument.begins_with("--profiles-dir="):
             if not check_examples(argument.trim_prefix("--profiles-dir=")):
                 return fatal("Studio example profile")
+        if argument.begins_with("--takes-dir="):
+            if not check_saved_takes(argument.trim_prefix("--takes-dir=")):
+                return fatal("Saved example take")
     print("AF_STUDIO_OK variants=72")
     get_tree().quit()
+
+
+# Replay serialized inputs through fresh solver pairs, including a branch
+# with a release. No state snapshot is read from the saved document.
+func check_takes() -> bool:
+    profiles.clear()
+    var count := 0
+    for id in range(72):
+        assisted = id < 12 or (id >= 24 and id < 48)
+        movement = Movement.WALK if id < 24 else (Movement.JUMP if (id / 12) % 2 == 0 else Movement.LEAP)
+        if not select_rig(id % 12):
+            return false
+        if id >= 48:
+            impulses[test.get_action_steps() >> 1] = Vector3(0, 0, test.get_mass() * 0.01)
+            if id % 2:
+                toggle_drop()
+        if not replay(test.get_steps()):
+            return false
+        var end := test.get_history()
+        var base := baseline.get_history()
+        var sample := released.duplicate()
+        var text := Takes.encode(id, current, test, names, impulses, drop_at_apex)
+        var data := Takes.decode(text)
+        if data.is_empty() or not select_rig(id % 12, data):
+            push_error("Replay failed for variant %d" % id)
+            return false
+        if end != test.get_history() or base != baseline.get_history() or sample != released:
+            push_error("Take diverged on variant %d" % id)
+            return false
+        count += current
+        if id == 61:
+            var source: Dictionary = JSON.parse_string(text)
+            var broken := source.duplicate(true)
+            broken.motion_sha256 = "0".repeat(64)
+            if not Takes.decode(JSON.stringify(broken)).is_empty():
+                return false
+            broken = source.duplicate(true)
+            broken.impulses.append(broken.impulses[0])
+            if not Takes.decode(JSON.stringify(broken)).is_empty():
+                return false
+            # A numerically impossible first step must leave the old pair live.
+            data.impulses[1] = Vector3(100000, 0, 0)
+            if select_rig(id % 12, data) or end != test.get_history() or base != baseline.get_history():
+                return false
+            var file := "user://take-%d-%d.json" % [OS.get_process_id(), Time.get_ticks_usec()]
+            if FileAccess.file_exists(file) or not Takes.write(file, text):
+                return false
+            data = Takes.read(file)
+            var removed := DirAccess.remove_absolute(ProjectSettings.globalize_path(file))
+            if removed != OK or data.is_empty() or not select_rig(0):
+                return false
+            if not select_rig(data.id % 12, data) or end != test.get_history():
+                return false
+    print("AF_TAKES_OK variants=72 steps=%d" % count)
+    return true
+
+
+func check_saved_takes(folder: String) -> bool:
+    for rig in range(RIGS.size()):
+        var path := folder.path_join(RIGS[rig].to_lower() + ".aftake.json")
+        live_file = true
+        dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+        file_chosen(path)
+        if test.get_motion_id() != 61 + 2 * rig or not drop_at_apex or current != 0 or playing:
+            return false
+        if values[selected * STRIDE + 7] <= 0 or not replay(test.get_steps()) or not test.is_standing() or released.size() != 8:
+            return false
+        if test.get_hold_drift() > 0.02 or impulses.size() != 1:
+            return false
+        refresh()
+    print("AF_EXAMPLE_TAKES_OK variants=6")
+    return true
 
 
 func check_examples(folder: String) -> bool:

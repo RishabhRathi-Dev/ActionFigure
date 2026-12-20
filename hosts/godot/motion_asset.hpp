@@ -24,6 +24,11 @@ class Asset final {
 
 public:
     const af::Pose& start() const noexcept { return start_; }
+    bool matches(const godot::PackedByteArray& other) const noexcept {
+        return bytes_.size() == other.size() &&
+               std::memcmp(bytes_.ptr(), other.ptr(), static_cast<std::size_t>(bytes_.size())) == 0;
+    }
+    std::size_t id() const noexcept { return id_; }
     unsigned steps() const noexcept { return plans[id_].steps; }
     double dt() const noexcept {
         return movement(id_) == af::Movement::walk ? 1.0 / walkRate : start_.duration / steps();
