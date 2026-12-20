@@ -59,6 +59,14 @@ Use **Save As** to write a separate `.af.json` profile and **Open** to read a pr
 
 Select a route and click **Estimate Route Force** beneath **Force (N)**. The dialog starts with the rig's values for that route name. Custom labels start at 0.106 kg, 100 mm fibre length, 0° pennation and 300 kPa specific tension. For example, changing that angle to 60° gives a 10 cm² cross section and 150 N along the route. **Apply Force** sends the inputs to the native estimator, reports the area and updates only the selected force capacity. The profile stores the resulting force. Reopening the dialog starts again from the rig or custom defaults.
 
+### Inspect a muscle drive
+
+1. Choose **Muscles only** in **Physics Trial**, then open **Drive Monitor**. Search for a joint such as **Left ankle**. The pelvis has no incoming drive. With a prop loaded, enable **Monitor … grip** to inspect the grip instead. Monitoring a point leaves your local weakening settings unchanged.
+2. Click **Refresh Drive** to run one native simulation using the same settings as **Bake Muscle Trial**. The monitor creates no armature or Action. Drag **Step** to inspect 120 samples per cycle, starting at step 1. The six rows show endpoint activation and mean tension in newtons for the sampled solver tick along the moving body axes. Short spikes between sampled ticks can be missed.
+3. Choose **Export Drive CSV** to write all samples for this point. The 19 columns match Studio's numeric trace format. They identify the rig, movement, load state, point, step, solver tick and time in seconds, followed by activation and tension pairs in +X, −X, +Y, −Y, +Z, −Z order.
+
+Blender keeps one sampled trace in memory. Scrubbing and exporting reuse the checked samples. Changing the point, rig, trial, routes or executable hides unmatched results and prevents stale exports. Refresh after edits. The monitor accepts at most 600 samples and 308,914 bytes of CSV.
+
 ## What transfers
 
 The add-on reads Studio's animation-only GLB format. Each named segment becomes a bone from the parent joint to its endpoint. The pelvis is a short root control. A held prop becomes a bone at the grip with the exported direction and length. The first pose defines the rest pose.
@@ -102,4 +110,4 @@ Run the editor tests against the packaged add-on and the native physics executab
 blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python hosts/blender/test_muscles.py -- build/native/Release/actionfigure-physics.exe
 ```
 
-These tests compare fitted lengths with the native presets, round-trip a timed three-point route, exercise local weakening and check the force estimator. They bake 36 edited and 36 anatomical trials on six rigs walking, jumping and leaping with and without props. They also cover both motor modes, temporary profile cleanup and deliberate invalid inputs that produce expected error reports.
+These tests compare fitted lengths with the native presets, round-trip a timed three-point route, exercise local weakening and check the force estimator. They bake and sample 36 edited, 36 anatomical and 12 five-cycle trials on all six rigs with and without props. They also check both motor modes, drive CSV export, stale and malformed sample rejection, temporary profile cleanup and deliberate invalid inputs that produce expected error reports.

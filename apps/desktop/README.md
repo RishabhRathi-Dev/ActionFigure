@@ -53,6 +53,14 @@ Select a route and open **Estimate**. Edit muscle mass in kg, fibre length in mm
 
 **Apply force** copies the axial force into **Pull → Capacity** and runs a new trial. Only the applied force goes into the profile. Switching routes or rigs resets the estimator inputs.
 
+## Inspect a drive limit
+
+Select **Muscles** and open **Muscle editor → Drive**. **Edit** sets the joint or grip that receives a local capacity change. **Monitor** independently selects which joint or grip to inspect. Changing **Monitor** reads the existing trial without moving a reduction or starting a new simulation. Orange rows mark reduced channels when monitoring the affected point.
+
+To see a limit, try the human walk with a sword and set **All capacities** to 0.45×. **First limit** pauses at the first sample at or after the earliest missed force anywhere on the rig. It switches **Monitor** to the limited joint and keeps **Edit** and all drive settings unchanged. The readout identifies the affected joint and exact solver tick. The button stays disabled when the trial has no limit.
+
+**Export joint CSV** writes the monitored point's six drive channels over the whole run. Each row reports activation at the sample and mean tension in newtons over the last solver interval. Sample zero has no preceding interval and is omitted. A five-cycle walk gives 600 data rows. The default filename ends in `-joint-<point>.csv` or `-grip.csv`. Use **Export trial CSV** for the full rig's positions and contact measurements.
+
 ## Read the measurements
 
 - The gold marker shows the center of mass. The green arrow shows ground reaction, scaled to 70 display units per Earth body weight and capped at twice that length.
@@ -67,4 +75,4 @@ Select a route and open **Estimate**. Edit muscle mass in kg, fibre length in mm
 ctest --preset native -R '^desktop$'
 ```
 
-The test renders all 36 rig, motion and prop combinations in `build/native/native-views` and the four editor panels in its `editor` subdirectory. It runs the full matrix with assisted motion, generated muscle drive, an excited route with local channel scaling and an anatomical profile with a changed knee capacity. It checks timing, grip removal, route limits, refitting, rejected edits, per-rig state, rapid resubmission, stale results and CSV preparation. Five-cycle trials cover all six rigs with and without props, including scrubbing and playback across seams. The `editor/cycles.png` view shows a five-cycle muscle trace. To run without saving images, invoke the executable with `--smoke` and omit the output folder.
+The test renders all 36 rig, motion and prop combinations in `build/native/native-views` and the four editor panels in its `editor` subdirectory. It runs the full matrix with assisted motion, generated muscle drive, an excited route with local channel scaling and an anatomical profile with a changed knee capacity. It checks timing, grip removal, route limits, refitting, rejected edits, per-rig state, rapid resubmission and stale results. Export checks cover joint and grip rows, first-limit navigation and preservation of the previous file when replacement fails. Five-cycle trials cover all six rigs with and without props, including scrubbing and playback across seams. The `editor/cycles.png` view shows a five-cycle muscle trace. To run without saving images, invoke the executable with `--smoke` and omit the output folder.

@@ -30,6 +30,9 @@ inline constexpr int max_walk_cycles = 5;
 
 struct PhysicsClip {
     std::vector<PhysicsFrame> frames;
+    Species species{};
+    Movement movement{};
+    bool muscleOnly{};
     double duration{};
     double mass{}; // includes prop
     double propMass{};

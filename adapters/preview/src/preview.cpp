@@ -66,6 +66,9 @@ bool simulate(const Controls& controls, const PhysicsSettings& settings, Physics
     Pose first, target;
     if (!sample(0, first)) return false;
     PhysicsClip clip;
+    clip.species = controls.species;
+    clip.movement = settings.movement;
+    clip.muscleOnly = settings.muscleOnly;
     clip.cycles = walkCycles;
     clip.duration = first.duration * walkCycles;
     clip.travel = first.travel * walkCycles;

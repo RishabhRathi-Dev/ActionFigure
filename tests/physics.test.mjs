@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -294,6 +294,97 @@ test(
     }
   },
 );
+
+test('Native joint traces agree with Studio for limbs and grips', { skip: !cli }, () => {
+  const core = new Core(wasm);
+  for (const { label, take, movement, args } of matrix) {
+    for (const cycles of movement ? [1] : [1, 5]) {
+      const trial = core.simulate(take, { movement, assisted: false, muscleOnly: true, cycles });
+      const first = trial.frames[0];
+      const point = take.acting ? first.joints.length : 5;
+      const command = [...args, '--muscles', '--trace', String(point)];
+      if (cycles > 1) command.push('--cycles', String(cycles));
+      const native = execFileSync(cli, command, { encoding: 'utf8' }).trim().split(/\r?\n/);
+      const web = jointTrace(trial, point).trim().split(/\r?\n/);
+      assert.equal(native.shift(), web.shift());
+      assert.equal(native.length, steps * cycles);
+      assert.equal(native.length, web.length);
+      for (const [index, row] of native.entries()) {
+        const a = row.split(',').map(Number);
+        const b = web[index].split(',').map(Number);
+        assert.equal(a.length, 19);
+        assert.deepEqual(a.slice(0, 6), b.slice(0, 6));
+        near(a[6], b[6], 'elapsed seconds', 1e-12);
+        for (let i = 7; i < 19; i++) {
+          // Compare tension in N/kg to allow for different body sizes.
+          near(a[i], b[i], label + ' channel ' + i, i % 2 ? 2e-6 : 1e-4 * first.stats.mass);
+        }
+      }
+    }
+  }
+});
+
+test('Drive export rejects malformed samples, incomplete trials and unavailable points', () => {
+  const core = new Core(wasm);
+  const trial = core.simulate(fresh(), { assisted: false, muscleOnly: true });
+  const last = trial.frames.at(-1);
+  for (const ticks of [steps, 100 * steps]) {
+    const frames = trial.frames.map((f) => ({ ...f, stats: { ...f.stats, ticks } }));
+    assert.throws(() => jointTrace({ ...trial, frames }, 1));
+  }
+  for (const change of [
+    { cycles: 2 },
+    { muscleOnly: false },
+    { movement: -1 },
+    { frames: trial.frames.slice(1) },
+  ])
+    assert.throws(() => jointTrace({ ...trial, ...change }, 1));
+  for (const [field, key, value] of [
+    [last.stats, 'ticks', 1],
+    [last.stats, 'routes', 0],
+    [last, 'duration', 1000],
+    [last.drive, 0, NaN],
+    [last.drive, 0, 1.001],
+    [last.drive, 1, Infinity],
+    [last.drive, 1, -0.1],
+  ]) {
+    const saved = field[key];
+    field[key] = value;
+    assert.throws(() => jointTrace(trial, 1));
+    field[key] = saved;
+  }
+  if (!cli) return;
+  const zero = execFileSync(
+    cli,
+    ['human', 'walk', '--muscles', '--prop', '--condition', '16', '5', '-0', '2', '--trace', '16'],
+    { encoding: 'utf8' },
+  );
+  assert.doesNotMatch(zero, /,-/);
+  assert.ok(
+    zero
+      .trim()
+      .split(/\r?\n/)
+      .slice(1)
+      .every((line) => line.endsWith(',0,0')),
+  );
+  const grip = String(last.joints.length);
+  for (const flags of [
+    ['--trace', '5'],
+    ['--unassisted', '--trace', '1'],
+    ...['0', '-1', '1.5', '1e1', '81', grip, '', '4294967297'].map((point) => [
+      '--muscles',
+      '--trace',
+      point,
+    ]),
+    ['--muscles', '--trace', '1', '--trace', '1'],
+    ['--muscles', '--trace'],
+  ]) {
+    const result = spawnSync(cli, ['human', 'walk', ...flags], { encoding: 'utf8' });
+    assert.equal(result.status, 2);
+    assert.equal(result.stdout, '');
+    assert.ok(result.stderr);
+  }
+});
 
 const continuous = { ...defaults, assisted: false, muscleOnly: true, cycles: 5 };
 for (const { take, movement, args, label } of matrix) {

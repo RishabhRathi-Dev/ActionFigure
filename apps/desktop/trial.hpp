@@ -234,6 +234,15 @@ class Session final {
     std::unique_ptr<const af::PhysicsClip> clip_;
     bool busy_{};
     double cursor_{};
+    // Inspection is independent of the local reduction. This UI selection
+    // never enters either the solver request or a saved muscle profile.
+    std::size_t monitored_{};
+
+    bool validMonitor(std::size_t point) const noexcept {
+        if (!point || reference_.empty()) return false;
+        const auto& pose = reference_.front();
+        return point < pose.count || (point == pose.count && pose.prop.kind != af::Prop::none);
+    }
 
     // A seam is the preceding stride's endpoint in the preview adapter.
     static int localFrame(int position) noexcept { return position > 0 ? 1 + (position - 1) % af::steps : 0; }
@@ -315,6 +324,16 @@ class Session final {
             return std::nullopt;
         }
         staged_.swap(reference_);
+        if (trial.index() != accepted_.index() || !validMonitor(monitored_)) {
+            const auto& pose = reference_.front();
+            monitored_ = 1;
+            for (std::size_t i = 1; i < pose.count; ++i) {
+                if (pose.joints[i].name == "Left ankle") {
+                    monitored_ = i;
+                    break;
+                }
+            }
+        }
         const auto& prior = profiles_.at(accepted_.index());
         if (trial.index() != accepted_.index() || edits.selected != prior.selected ||
             edits.profile.rig.count != prior.profile.rig.count ||
@@ -366,6 +385,42 @@ class Session final {
         return clip_ ? clip_->duration : reference(0).duration * trial.cycles() / trial.speed;
     }
     double travel() const { return clip_ ? clip_->travel : reference(0).travel * trial.cycles(); }
+
+    std::size_t monitorPoint() const noexcept { return monitored_; }
+    bool monitor(std::size_t point) noexcept {
+        if (!validMonitor(point)) return false;
+        monitored_ = point;
+        return true;
+    }
+    bool canExportJoint() const noexcept {
+        return clip_ && clip_->muscleOnly && !clip_->frames.empty() && validMonitor(monitored_);
+    }
+    struct Channels {
+        std::array<double, 6> activation{}, tension{};
+    };
+    std::optional<Channels> monitoredChannels() const {
+        if (!canExportJoint() || !frame) return std::nullopt;
+        const auto& f = *sample();
+        return Channels{f.activation.at(monitored_), f.tension.at(monitored_)};
+    }
+
+    int firstLimitFrame() const noexcept {
+        if (!clip_ || clip_->frames.empty() || !clip_->muscleOnly) return 0;
+        // Each exported sample ends an integral number of solver intervals.
+        // Round up so a limit between samples is already visible when we seek.
+        const auto first = clip_->frames.back().limitTick;
+        const auto end = lastFrame();
+        if (first <= 0 || first > clip_->ticks || end <= 0 || clip_->ticks % end) return 0;
+        return 1 + (first - 1) / (clip_->ticks / end);
+    }
+
+    void seekFirstLimit() noexcept {
+        if (const auto sampleIndex = firstLimitFrame()) {
+            if (!monitor(clip_->frames.back().limit.point)) return;
+            authored = false;
+            seek(sampleIndex);
+        }
+    }
 
     void seek(int position) noexcept {
         playing = false;

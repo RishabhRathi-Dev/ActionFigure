@@ -1,6 +1,8 @@
 #include <af/csv.hpp>
 
+#include <cmath>
 #include <iomanip>
+#include <limits>
 #include <locale>
 #include <sstream>
 
@@ -61,6 +63,55 @@ bool writePhysicsCsv(std::ostream& output, const PhysicsClip& clip) {
             if (grip >= count || !row("Prop centre", prop.joint, pose.joints[grip].position +
                                       prop.axis * (.5 * prop.length), false)) return false;
         }
+    }
+    const auto text = data.view();
+    output.write(text.data(), static_cast<std::streamsize>(text.size()));
+    return output.good();
+}
+
+bool writeDriveCsv(std::ostream& output, const PhysicsClip& clip, std::size_t point) {
+    if (!output || !clip.muscleOnly || clip.species > Species::elephant ||
+        clip.movement > Movement::leap || clip.cycles < 1 || clip.cycles > max_walk_cycles ||
+        (clip.cycles > 1 && clip.movement != Movement::walk) ||
+        !(clip.duration > 0 && clip.duration <= 120 && clip.duration <= 30 * clip.cycles)) return false;
+    const int intervals = steps * clip.cycles;
+    if (clip.frames.size() != static_cast<std::size_t>(intervals + 1) ||
+        clip.ticks <= 0 || clip.ticks % intervals != 0) return false;
+    const double dt = clip.duration / clip.ticks;
+    if (dt < 1. / 2000 - 1e-12 || dt > 1. / 240 + 1e-12) return false;
+    const auto& first = clip.frames.front().pose;
+    const bool loaded = first.prop.kind != Prop::none;
+    if (!first.count || first.count > max_joints || first.prop.kind > Prop::tree ||
+        (loaded && static_cast<std::size_t>(first.prop.joint) >= first.count) ||
+        !point || point >= first.count + loaded) return false;
+    const int routes = 6 * static_cast<int>(first.count + loaded - 1);
+
+    // Keep the schema synchronized with Studio's jointTrace. Frame zero has
+    // no preceding solver interval, so its activation and force are omitted.
+    std::ostringstream data;
+    data.imbue(std::locale::classic());
+    data << std::setprecision(std::numeric_limits<double>::max_digits10)
+         << "species,movement,loaded,point,step,tick,seconds,"
+            "activation_pos_X,mean_tension_N_pos_X,activation_neg_X,mean_tension_N_neg_X,"
+            "activation_pos_Y,mean_tension_N_pos_Y,activation_neg_Y,mean_tension_N_neg_Y,"
+            "activation_pos_Z,mean_tension_N_pos_Z,activation_neg_Z,mean_tension_N_neg_Z\n";
+    for (int step = 1; step <= intervals; ++step) {
+        const auto& f = clip.frames[static_cast<std::size_t>(step)];
+        if (f.routes != routes || f.pose.count != first.count ||
+            f.pose.prop.kind != first.prop.kind || f.pose.prop.joint != first.prop.joint ||
+            (point < first.count && (f.pose.joints[point].parent != first.joints[point].parent ||
+                                     f.pose.joints[point].name != first.joints[point].name))) return false;
+        data << static_cast<int>(clip.species) << ',' << static_cast<int>(clip.movement) << ','
+             << loaded << ',' << point << ',' << step << ',' << step * (clip.ticks / intervals)
+             << ',' << clip.duration * step / intervals;
+        for (std::size_t k = 0; k < f.activation[point].size(); ++k) {
+            const double a = f.activation[point][k], t = f.tension[point][k];
+            if (!(a >= 0 && a <= 1 && t >= 0) || !std::isfinite(t)) return false;
+            // Scale -0 is valid. Emit canonical unsigned zeros for every host.
+            data << ',' << (a == 0 ? 0. : a) << ',' << (t == 0 ? 0. : t);
+        }
+        data << '\n';
+        if (!data) return false;
     }
     const auto text = data.view();
     output.write(text.data(), static_cast<std::streamsize>(text.size()));

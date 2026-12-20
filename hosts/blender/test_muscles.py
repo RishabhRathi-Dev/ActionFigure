@@ -210,6 +210,90 @@ def trial(state, movement, prop, *, calibrated=False, cycles=1):
     bpy.data.objects.remove(obj, do_unlink=True)
     bpy.data.actions.remove(action)
     bpy.data.armatures.remove(armature)
+    monitor(state)
+
+
+def monitor(state):
+    state.monitor_joint = "Left knee"
+    state.monitor_grip = state.acting
+    point = len(state.joints) if state.acting else state.joints.find("Left knee")
+    original = worker._run
+    replies = []
+
+    def inspect(path, program, arguments):
+        snapshot = Path(arguments[arguments.index("--profile") + 1])
+        require(json.loads(snapshot.read_bytes()) == muscles._snapshot(state), "Trace ignored profile edits")
+        require(arguments[arguments.index("--trace") + 1] == str(point), "Wrong drive point")
+        replies.append(original(path, program, arguments))
+        return replies[-1]
+
+    count = worker.STEPS * state.cycles
+    with patch.object(worker, "_run", side_effect=inspect):
+        require("FINISHED" in bpy.ops.actionfigure.refresh_drive(), "Drive refresh failed")
+        trace = muscles._cached_trace(str(exe), state)
+        require(trace and len(trace.samples) == count, "Missing drive samples")
+        state.monitor_step = 600
+        require(state.monitor_step == count, "Monitor step exceeded the sample count")
+        require(len(trace.samples[-1].channels) == 6 and trace.samples[-1].tick == count * trace.samples[0].tick,
+                "Incorrect drive channels or time grid")
+        require(any(t > 0 for sample in trace.samples for _, t in sample.channels), "Inactive drive trace")
+        for step in (1, count // 2, count):
+            state.monitor_step = step
+            require(muscles._cached_trace(str(exe), state) is trace, "Scrubbing lost the trace")
+        with TemporaryDirectory() as folder:
+            output = Path(folder) / "monitor.csv"
+            bpy.ops.actionfigure.export_drive(filepath=str(output))
+            require(output.read_bytes() == trace.csv and
+                    trace.csv.replace(b"\r\n", b"\n") == replies[0].replace(b"\r\n", b"\n"),
+                    "CSV export changed native samples")
+        require(len(replies) == 1, "Scrubbing or exporting restarted the worker")
+
+
+def check_monitor_errors(state, folder):
+    ops = bpy.ops.actionfigure
+    state.species = "human"
+    ops.presets()
+    state.acting, state.drive, state.movement, state.cycles = False, "MUSCLES", "walk", 1
+    state.monitor_joint = "Left ankle"
+    ops.refresh_drive()
+    valid = muscles._cached_trace(str(exe), state)
+    output = Path(folder) / "keep.csv"
+    output.write_bytes(b"existing")
+    with patch.object(worker, "_run", side_effect=AssertionError("Stale display launched a worker")):
+        state.routes[0].excitation = .2
+        rejected(lambda: ops.export_drive(filepath=str(output)), "Refresh")
+        require(output.read_bytes() == b"existing", "Stale export replaced an existing file")
+        state.routes[0].excitation = 0
+        require(muscles._cached_trace(str(exe), state) is valid, "Restored controls lost matching trace")
+        state.monitor_joint = "Chest"
+        require(muscles._cached_trace(str(exe), state) is None, "Stale joint displayed")
+        state.monitor_joint = "Left ankle"
+        state.strength = .9
+        require(muscles._cached_trace(str(exe), state) is None, "Stale settings displayed")
+        state.strength = 1
+        for point in (0, True, 24, -1):
+            rejected(lambda: worker.simulate(str(exe), "human", "walk", assisted=False,
+                                             muscle_only=True, trace_point=point), "active joint")
+        rejected(lambda: worker.simulate(str(exe), "human", "walk", trace_point=1), "Muscles only")
+        state.monitor_joint = "Pelvis"
+        rejected(ops.refresh_drive, "non-root")
+    state.monitor_joint = "Left ankle"
+    lines = valid.csv.decode("ascii").splitlines()
+    invalid = [valid.csv[:-2], valid.csv.replace(b"tick", b"bad", 1), b"x" * (worker.MAX_TRACE + 1)]
+    for column, bad in ((0, "3"), (1, "1"), (2, "1"), (3, "4"), (4, "1"), (5, "999"), (6, ".2"),
+                        (7, "nan"), (8, "-1"), (9, "1.1"), (10, "99999999"), (12, "=2+2"), (18, "1e999")):
+        cells = lines[2].split(",")
+        cells[column] = bad
+        invalid.append(("\n".join([*lines[:2], ",".join(cells), *lines[3:]]) + "\n").encode("ascii"))
+    for payload in invalid:
+        with patch.object(worker, "_run", return_value=payload):
+            rejected(ops.refresh_drive, "drive trace")
+            require(muscles._monitor_cache is None, "Failed refresh retained old data")
+    with patch.object(worker, "MAX_TRACE", 128):
+        rejected(ops.refresh_drive, "exceeds")
+    ops.route(operation="CLEAR")
+    ops.refresh_drive()
+    require(muscles._cached_trace(str(exe), state) is not None, "Empty route list prevented drive sampling")
 
 
 def continuous(state, profile):
@@ -297,10 +381,12 @@ def main():
                 continuous(state, Path(folder) / f"{species}-walk.af.json")
             other_drives(state)
             check_cycle_requests()
+            check_monitor_errors(state, folder)
         print("Passed 36 edited, 36 anatomical and 12 five-cycle trials for all six rigs with and without props")
     finally:
         addon.unregister()
     require(not hasattr(bpy.types.Scene, "actionfigure"), "Leaked editor registration")
+    require(muscles._monitor_cache is None, "Unregister retained a drive trace")
 
 
 if __name__ == "__main__":

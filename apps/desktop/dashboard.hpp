@@ -24,6 +24,8 @@ enum class Action {
     fit,
     reset,
     exportCsv,
+    exportJointCsv,
+    firstLimit,
     play,
     previous,
     next,
@@ -71,6 +73,7 @@ enum class Action {
     resetEstimate,
     applyEstimate,
     point,
+    monitor,
     channel,
     localScale,
     responseMs,
@@ -286,7 +289,7 @@ class Dashboard {
             button(g, Action::muscles, {x, 249, w, 33}, L"Run with muscles", true);
             return;
         }
-        button(g, Action::point, {x, 147, w, 30}, pointName(c.point) + L"  ▾");
+        button(g, Action::point, {x, 147, w, 30}, L"Edit · " + pointName(c.point) + L"  ▾");
         button(g, Action::channel, {x, 183, w, 30},
                c.channel < 0 ? L"All six channels  ▾"
                              : std::format(L"Channel {}  ▾", channelNames.at(c.channel)),
@@ -294,23 +297,30 @@ class Dashboard {
         slider(g, Action::localScale, x, 220, w, L"Local capacity", 0, 1, .01, L"%", c.point != 0, 100);
         slider(g, Action::strength, x, 265, w, L"All capacities", 0, 2, .01, L"×");
         slider(g, Action::responseMs, x, 310, w, L"All responses", 1, 50, .1, L" ms");
-        const auto* f = session.sample();
-        if (c.point && f && session.frame) {
+        const auto watched = session.monitorPoint();
+        button(g, Action::monitor, {x, 354, w, 28}, L"Monitor · " + pointName(watched) + L"  ▾");
+        if (const auto readings = session.monitoredChannels()) {
             for (std::size_t i = 0; i < channelNames.size(); ++i) {
-                const auto a = f->activation.at(c.point)[i];
-                const float y = 360 + 23 * static_cast<float>(i);
-                const auto color = c.channel < 0 || static_cast<std::size_t>(c.channel) == i ? mint : muted;
-                g.label(channelNames[i], {x, y, 24, 20}, 12, color, true);
-                g.card({x + 26, y + 7, 53, 6}, rule, 3);
-                g.card({x + 26, y + 7, 53 * static_cast<float>(a), 6}, color, 3);
-                g.right(std::format(L"{:.1f}%", 100 * a), {x + 81, y, 47, 20}, 12, color);
-                g.right(std::format(L"{:.1f} N", f->tension.at(c.point)[i]), {x + 129, y, w - 129, 20}, 12);
+                const auto a = readings->activation[i];
+                const float y = 386 + 17 * static_cast<float>(i);
+                const bool reduced = watched == c.point && c.scale < 1 &&
+                                     (c.channel < 0 || static_cast<std::size_t>(c.channel) == i);
+                const auto color = reduced ? apricot : mint;
+                g.label(channelNames[i], {x, y, 24, 17}, 12, color, true);
+                g.card({x + 26, y + 5, 53, 6}, rule, 3);
+                g.card({x + 26, y + 5, 53 * static_cast<float>(a), 6}, color, 3);
+                g.right(std::format(L"{:.1f}%", 100 * a), {x + 81, y, 47, 17}, 12, color);
+                g.right(std::format(L"{:.1f} N", readings->tension[i]), {x + 129, y, w - 129, 17}, 12);
             }
         } else {
-            g.centered(!c.point ? L"Select a joint to see activity" : L"No interval at this sample",
-                       {x, 368, w, 88}, 13, soft);
+            g.centered(L"No interval at this sample", {x, 386, w, 88}, 13, soft);
         }
-        button(g, Action::resetDrive, {x, 510, w, 30}, L"Restore drive settings");
+        const auto first = session.firstLimitFrame();
+        button(g, Action::firstLimit, {x, 492, 115, 29},
+               first ? std::format(L"First limit · {}", first) : L"First limit", false, 0, first != 0);
+        button(g, Action::resetDrive, {x + 121, 492, w - 121, 29}, L"Reset drive");
+        button(g, Action::exportJointCsv, {x, 526, w, 29}, L"Export joint CSV", session.canExportJoint(), 0,
+               session.canExportJoint());
     }
 
     void estimateEditor(Paint& g, float x, float w) {

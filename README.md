@@ -63,6 +63,12 @@ In **Review**, capture A before editing B in Motion or Pose. Enable the ghost to
 
 Open the **Muscles** tab in the Studio inspector to load presets or add a route. Origin, optional guide and insertion are located along bone segments. Change excitation and set Start and Release in percent in Muscle settings. Response sets the time constant in milliseconds. The preview shows the selected path, interval tension, activation, length, rate, moment arm and work. A routing guide redirects a cable internally. The separate balance guide applies an external torque.
 
+### Compare a joint across editors
+
+Use **Muscles only** and select the same joint or attached prop grip. In Studio open the drive monitor under **Physics**. In Lab press **M**, open **Drive**, choose **Monitor**, then click **Export joint CSV**. In Blender choose the point in **Drive Monitor**, click **Refresh Drive** and then **Export Drive CSV**. Refresh again after an edit.
+
+These three editors and the CLI export 120 rows per cycle. The root is point 0 and has no drive. The grip follows the last joint. Each row gives the sample step, solver tick, seconds and six pairs of activation and mean tension in newtons. Activation is measured at the sample. Tension covers the last solver interval ending at that sample. The axes are local to the moving hip or chest frame. Use **First limit** in Lab to visit the sample at or just after a missed force. For the intervening ticks, use Godot’s full-rate **Export CSV**.
+
 The authored walk uses two-link inverse kinematics. The simulator advances a point mass at every joint with fixed-length links, a payload at the prop midpoint and frictional contact against a level floor. Free walking replans stance, body shift and biped yaw before simulation. Free jumps and turning leaps plan the torso and foot loads together, then use actual floor contact for takeoff and braking. Godot continues the final stance for half a second and shows center of mass drift and speed. Each preview attempt keeps a fixed rate of at least 240 Hz. A failed numerical trial may restart at a finer rate up to 2,000 Hz. Rejected results are never exported. Sampling can miss force peaks between frames. Disable looping to inspect the end of a nonperiodic action.
 
 These are animation fixtures. Masses and jump heights are illustrative. The model lacks measured muscle data, volumetric self-collision, terrain and arbitrary mesh import. Unassisted rigs can fall. Very weak or disabled routes can cause different fall paths or rejected trials across native and WebAssembly builds. Use the same build and assets for replay. Setting motor strength to zero can cause a rejected collapse. A guide force is visible in the readout and separate from the floor reaction. An assisted trajectory does not establish an animal's real jumping ability.
@@ -92,6 +98,7 @@ With a Visual Studio generator the executables are in `build/native/Release`. Wi
 ./build/native/Release/actionfigure-physics.exe elephant walk --prop --load 2 > tree.csv
 ./build/native/Release/actionfigure-physics.exe --matrix > matrix.csv
 ./build/native/Release/actionfigure-physics.exe human walk --prop --muscles --cycles 5 --profile human.af.json > strides.csv
+./build/native/Release/actionfigure-physics.exe human walk --prop --muscles --cycles 5 --trace 5 > joint.csv
 ./build/native/Release/actionfigure-physics.exe human leap --muscles --capacity 1 --prop > muscle-leap.csv
 ./build/native/Release/actionfigure-physics.exe --matrix --muscles > muscle-matrix.csv
 ./build/native/Release/actionfigure-scenarios.exe door 50 > door.csv

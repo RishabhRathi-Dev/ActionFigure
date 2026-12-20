@@ -1,8 +1,10 @@
 """Bounded local AF1 and physics clients. No Blender data is mutated here."""
 
+from dataclasses import dataclass
 from itertools import count
 import math
 from pathlib import Path
+import re
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import Timer
@@ -24,6 +26,12 @@ STEPS = 120
 MAX_WALK_CYCLES = 5
 MAX_REPLY = 4 * 1024 * 1024
 MAX_PHYSICS_ROW = 512
+TRACE_CHANNELS = ("+X", "-X", "+Y", "-Y", "+Z", "-Z")
+TRACE_HEADER = "species,movement,loaded,point,step,tick,seconds" + "".join(
+    f",activation_{sign}_{axis},mean_tension_N_{sign}_{axis}"
+    for axis in "XYZ" for sign in ("pos", "neg"))
+MAX_TRACE = (STEPS * MAX_WALK_CYCLES + 1) * (MAX_PHYSICS_ROW + 2)
+_DECIMAL = re.compile(r"[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
 HEADER = ("frame,seconds,phase,joint,parent,name,x_m,y_m,z_m,radius_m,foot,planted,"
           "prop,axis_x,axis_y,axis_z,length_m")
 PHYSICS_HEADER = ("frame,time_s,point,parent,x_m,y_m,z_m,loaded_pad,mass_kg,prop_kg,"
@@ -60,7 +68,9 @@ def _run(path, program, arguments, text=""):
     if program not in ("actionfigure-worker", "actionfigure-physics"):
         raise ValueError("Unknown ActionFigure program")
     limit = MAX_REPLY
-    if (program == "actionfigure-physics" and len(arguments) >= 5 and arguments[1] == "walk"
+    if program == "actionfigure-physics" and "--trace" in arguments:
+        limit = min(MAX_REPLY, MAX_TRACE)
+    elif (program == "actionfigure-physics" and len(arguments) >= 5 and arguments[1] == "walk"
             and "--muscles" in arguments and "--cycles" in arguments):
         index = arguments.index("--cycles") + 1
         if index >= len(arguments) or arguments[0] not in PHYSICS_RIGS:
@@ -309,9 +319,65 @@ def estimate(path, mass_kg, fibre_m, pennation_deg, stress_pa):
     return _run(path, "actionfigure-physics", ["--estimate", *map(str, values)])
 
 
+@dataclass(frozen=True, slots=True)
+class DriveSample:
+    tick: int
+    seconds: float
+    channels: tuple[tuple[float, float], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class DriveTrace:
+    samples: tuple[DriveSample, ...]
+    csv: bytes
+
+
+def _parse_trace(reply, species, movement, acting, point, cycles, capacity, condition):
+    _check_cycles(cycles)
+    expected = STEPS * cycles
+    if len(reply) > MAX_TRACE or reply.count(b"\n") != expected + 1:
+        raise ValueError("Incomplete or excessive drive trace")
+    lines = reply.decode("ascii").replace("\r\n", "\n").split("\n")
+    if lines[-1] or lines[0] != TRACE_HEADER:
+        raise ValueError("Invalid drive trace header or terminator")
+    identity = [str(tuple(PHYSICS_RIGS).index(species)), str(MOVEMENTS.index(movement)), str(int(acting)), str(point)]
+    # Each generated channel has its own installed force. See locomotion.cpp.
+    ceiling = 8 * 9.81 * PHYSICS_RIGS[species][1] * capacity
+    limits = [ceiling] * len(TRACE_CHANNELS)
+    if condition and condition[0] == point:
+        for k in range(len(limits)):
+            if condition[1] in (-1, k):
+                limits[k] *= condition[2]
+    samples = []
+    for step, row in enumerate(lines[1:-1], 1):
+        if len(row) > MAX_PHYSICS_ROW or row.count(",") != 18:
+            raise ValueError("Malformed drive trace row")
+        cells = row.split(",")
+        if cells[:4] != identity or cells[4] != str(step):
+            raise ValueError("Unexpected drive trace point, trial or step")
+        # Re-export only the validated numeric subset. Never allow text or
+        # spreadsheet formulas to pass through from the worker.
+        if not cells[5].isdigit() or not all(_DECIMAL.fullmatch(v) for v in cells[6:]):
+            raise ValueError("Invalid drive trace number")
+        tick = int(cells[5])
+        seconds, *values = map(float, cells[6:])
+        if (not 0 < tick <= 240000 or not 0 < seconds <= 120 or
+                not 1 / 2000 - 1e-12 <= seconds / tick <= 1 / 240 + 1e-12 or
+                (samples and (tick != samples[0].tick * step or
+                              not math.isclose(seconds, samples[0].seconds * step, rel_tol=1e-10)))):
+            raise ValueError("Invalid drive trace timing")
+        channels = tuple(zip(values[::2], values[1::2]))
+        for (activation, tension), limit in zip(channels, limits):
+            if not 0 <= activation <= 1 or not 0 <= tension <= limit * (1 + 1e-10):
+                raise ValueError("Invalid drive trace activation or tension")
+        samples.append(DriveSample(tick, seconds, channels))
+    return DriveTrace(tuple(samples), "\r\n".join(lines).encode("ascii"))
+
+
 def simulate(path, species, movement, acting=False, stride=1, lift=1, action=1, load=1,
              strength=1, friction=.8, assisted=True, push=(0, 0, 0), muscle_only=False, capacity=1,
-             *, profile=None, condition=None, kick=0, cycles=1):
+             *, profile=None, condition=None, kick=0, cycles=1, trace_point=None):
+    """Return either an editable pose sequence or the requested point's drive samples."""
     if (species not in PHYSICS_RIGS or movement not in MOVEMENTS or
             type(acting) is not bool or type(assisted) is not bool or type(muscle_only) is not bool or
             (assisted and muscle_only) or not 0 <= capacity <= 2 or (not muscle_only and capacity != 1) or
@@ -333,6 +399,11 @@ def simulate(path, species, movement, acting=False, stride=1, lift=1, action=1, 
             arguments.extend(["--cycles", str(cycles)])
     elif not assisted:
         arguments.append("--unassisted")
+    if trace_point is not None:
+        if (not muscle_only or type(trace_point) is not int or
+                not 1 <= trace_point < PHYSICS_RIGS[species][0] + int(acting)):
+            raise ValueError("Select an active joint or grip in Muscles only mode")
+        arguments.extend(["--trace", str(trace_point)])
     if condition is not None:
         point, channel, scale, response = condition
         if (not muscle_only or type(point) is not int or type(channel) is not int or
@@ -358,5 +429,7 @@ def simulate(path, species, movement, acting=False, stride=1, lift=1, action=1, 
             snapshot = Path(directory).resolve() / "muscles.af.json"
             snapshot.write_bytes(profile)
             reply = _run(path, "actionfigure-physics", [*arguments, "--profile", str(snapshot)])
+    if trace_point is not None:
+        return _parse_trace(reply, species, movement, acting, trace_point, cycles, capacity, condition)
     bones, times, points = _parse_physics(reply, species, acting, load, assisted, cycles)
     return bones, times, *_transforms(bones, points)

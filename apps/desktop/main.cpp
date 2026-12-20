@@ -13,26 +13,72 @@ constexpr wchar_t title[] = L"ActionFigure · Physics Lab";
 
 namespace {
 
-void exportClip(HWND window, const Session& session) {
-    if (!session.clip()) return;
+bool prepareCsv(std::ostream& output, const Session& session, Action action) {
+    const auto* clip = session.clip();
+    if (!clip) return false;
+    if (action == Action::exportCsv) return af::writePhysicsCsv(output, *clip);
+    return action == Action::exportJointCsv && session.canExportJoint() &&
+           af::writeDriveCsv(output, *clip, session.monitorPoint());
+}
+
+class TemporaryFile final {
+    std::array<wchar_t, MAX_PATH> path_{};
+    bool ownsFile_{};
+
+  public:
+    explicit TemporaryFile(const fs::path& folder)
+        : ownsFile_(GetTempFileNameW(folder.c_str(), L"af", 0, path_.data()) != 0) {}
+    TemporaryFile(const TemporaryFile&) = delete;
+    TemporaryFile& operator=(const TemporaryFile&) = delete;
+    ~TemporaryFile() {
+        if (ownsFile_) DeleteFileW(path_.data());
+    }
+    const wchar_t* path() const noexcept { return ownsFile_ ? path_.data() : nullptr; }
+    bool publish(const fs::path& destination) noexcept {
+        if (!ownsFile_ ||
+            !MoveFileExW(path(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            return false;
+        ownsFile_ = false;
+        return true;
+    }
+};
+
+// Only a fully written, closed file in the same folder can replace a previous export.
+bool saveCsv(const fs::path& destination, std::string_view data) {
+    if (destination.empty() || data.empty()) return false;
+    TemporaryFile temp(destination.parent_path());
+    if (!temp.path()) return false;
+    std::ofstream file(temp.path(), std::ios::binary);
+    file << data;
+    file.close();
+    return file && temp.publish(destination);
+}
+
+void exportClip(HWND window, const Session& session, Action action) {
     // Snapshot the approved take before entering the dialog's nested message loop.
     std::ostringstream buffer;
-    if (!af::writePhysicsCsv(buffer, *session.clip())) {
-        MessageBoxW(window, L"Could not prepare the trial for export.", title, MB_ICONERROR);
+    if (!prepareCsv(buffer, session, action)) {
+        MessageBoxW(window, L"Could not prepare this CSV for export.", title, MB_ICONERROR);
         return;
     }
     std::array<wchar_t, MAX_PATH> name{};
     const auto motion =
         std::array{L"walk", L"jump", L"leap"}.at(static_cast<std::size_t>(session.trial.physics.movement));
     const int cycles = session.trial.cycles();
-    const auto suggestion = std::format(L"{}-{}-{}{}.csv", session.trial.preset().filename, motion,
+    const bool joint = action == Action::exportJointCsv;
+    const auto point = session.monitorPoint();
+    const auto suffix = !joint                                ? L""
+                        : point == session.reference(0).count ? L"-grip"
+                                                              : std::format(L"-joint-{}", point);
+    const auto suggestion = std::format(L"{}-{}-{}{}{}.csv", session.trial.preset().filename, motion,
                                         session.trial.controls.acting ? L"act" : L"plain",
-                                        cycles > 1 ? std::format(L"-{}cycles", cycles) : L"");
+                                        cycles > 1 ? std::format(L"-{}cycles", cycles) : L"", suffix);
     if (suggestion.size() < name.size()) std::copy(suggestion.begin(), suggestion.end(), name.begin());
     OPENFILENAMEW picker{};
     picker.lStructSize = sizeof picker;
     picker.hwndOwner = window;
-    picker.lpstrFilter = L"Physics trial (*.csv)\0*.csv\0";
+    picker.lpstrFilter = joint ? L"Joint drive (*.csv)\0*.csv\0" : L"Physics trial (*.csv)\0*.csv\0";
+    picker.lpstrTitle = joint ? L"Export joint CSV" : L"Export trial CSV";
     picker.lpstrFile = name.data();
     picker.nMaxFile = static_cast<DWORD>(name.size());
     picker.lpstrDefExt = L"csv";
@@ -44,27 +90,8 @@ void exportClip(HWND window, const Session& session) {
         return;
     }
 
-    const auto folder = fs::path(name.data()).parent_path();
-    struct Temporary {
-        std::array<wchar_t, MAX_PATH> path{};
-        bool ownsFile{};
-        ~Temporary() {
-            if (ownsFile) DeleteFileW(path.data());
-        }
-    } temp;
-    bool saved = false;
-    if (GetTempFileNameW(folder.c_str(), L"af", 0, temp.path.data())) {
-        temp.ownsFile = true;
-        std::ofstream file(temp.path.data(), std::ios::binary);
-        file << buffer.view();
-        file.close();
-        if (file &&
-            MoveFileExW(temp.path.data(), name.data(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-            temp.ownsFile = false;
-            saved = true;
-        }
-    }
-    if (!saved) MessageBoxW(window, L"Could not save the CSV. Check the output folder.", title, MB_ICONERROR);
+    if (!saveCsv(name.data(), buffer.view()))
+        MessageBoxW(window, L"Could not save the CSV. Check the output folder.", title, MB_ICONERROR);
 }
 
 class Window final {
@@ -121,6 +148,12 @@ class Window final {
         if (id == Action::via) names.emplace_back(L"No guide");
         if (id == Action::point) names.emplace_back(L"No local change");
         for (std::size_t i = 1; i < pose.count; ++i) names.push_back(wide(pose.joints[i].name));
+        if (id == Action::monitor) {
+            if (s.trial.controls.acting) names.emplace_back(L"Prop grip");
+            const auto previous = s.monitorPoint() ? s.monitorPoint() - 1 : 0;
+            if (auto selected = choose(hwnd, names, previous)) s.monitor(*selected + 1);
+            return;
+        }
         if (id == Action::point) {
             auto& c = edits.condition;
             if (s.trial.controls.acting) names.emplace_back(L"Prop grip");
@@ -234,6 +267,7 @@ class Window final {
         case Action::via:
         case Action::insertion:
         case Action::point:
+        case Action::monitor:
             chooseJoint(hwnd, id);
             break;
         case Action::channel: {
@@ -320,8 +354,12 @@ class Window final {
             break;
         }
         case Action::exportCsv:
+        case Action::exportJointCsv:
             s.playing = false;
-            exportClip(hwnd, s);
+            exportClip(hwnd, s, id);
+            break;
+        case Action::firstLimit:
+            s.seekFirstLimit();
             break;
         case Action::loop:
             ui_.loop = !ui_.loop;
@@ -542,6 +580,24 @@ int runWindow(HINSTANCE instance, int show) {
     return status < 0 ? 1 : static_cast<int>(msg.wParam);
 }
 
+// Keep a read handle open without FILE_SHARE_DELETE. A failed replacement
+// must leave the prior bytes intact, including after we relinquish the lock.
+bool checkCsvReplacement(const fs::path& folder, std::string_view data) {
+    if (folder.empty()) return true;
+    TemporaryFile prior(folder);
+    if (!prior.path() || !saveCsv(prior.path(), "original")) return false;
+    {
+        const auto handle = CreateFileW(prior.path(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                        FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle == INVALID_HANDLE_VALUE) return false;
+        std::unique_ptr<void, decltype(&CloseHandle)> lock(handle, CloseHandle);
+        if (saveCsv(prior.path(), data)) return false;
+    }
+    std::ifstream input(prior.path(), std::ios::binary);
+    std::string text;
+    return std::getline(input, text) && text == "original" && input.eof();
+}
+
 // Exercise coalescing, stale-result rejection, shutdown and CSV preparation
 // offscreen. Keep the final load distinct from every earlier submission.
 bool checkWorker() {
@@ -559,7 +615,8 @@ bool checkWorker() {
         if (auto result = jobs.collect()) {
             if (!s.accept(std::move(*result)) || !s.clip() || s.clip()->propMass <= 0) return false;
             std::ostringstream csv;
-            return af::writePhysicsCsv(csv, *s.clip()) && !csv.view().empty();
+            return !prepareCsv(csv, s, Action::exportJointCsv) && csv.view().empty() &&
+                   prepareCsv(csv, s, Action::exportCsv) && !csv.view().empty();
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
@@ -604,6 +661,7 @@ bool checkCalibration(Dashboard& ui, const auto& render) {
                 if (!request || request->rig.muscles[0].capacity != e.route().capacity ||
                     !s.accept(runTrial(*request)) || !s.clip() || (s.clip()->propMass > 0) != acting)
                     return false;
+                if (!s.canExportJoint() || !s.monitorPoint()) return false;
                 s.frame = af::steps / 3;
                 const auto& f = *s.sample();
                 if (!(f.muscles[0].tension > 0) || f.assistForce || f.motorWork || f.saturated ||
@@ -622,6 +680,17 @@ bool checkCalibration(Dashboard& ui, const auto& render) {
         }
     }
     return true;
+}
+
+bool checkJointReport(const Session& s) {
+    std::ostringstream csv;
+    if (!s.canExportJoint() || !prepareCsv(csv, s, Action::exportJointCsv)) return false;
+    const auto rows = csv.view();
+    const auto last =
+        std::format("\n{},{},{},{},{},{},", s.trial.index(), static_cast<int>(s.trial.physics.movement),
+                    int(s.trial.controls.acting), s.monitorPoint(), s.lastFrame(), s.clip()->ticks);
+    return rows.starts_with("species,movement,loaded,point,step,tick,seconds,") &&
+           std::count(rows.begin(), rows.end(), '\n') == s.lastFrame() + 1 && rows.find(last) != rows.npos;
 }
 
 bool checkWalkRuns(Dashboard& ui, const auto& render) {
@@ -644,13 +713,18 @@ bool checkWalkRuns(Dashboard& ui, const auto& render) {
             t.controls.acting = acting;
             const auto request = s.revise();
             const double duration = s.duration(), travel = s.travel();
-            if (!request || s.clip() || s.lastFrame() != last || !s.accept(runTrial(*request)) || !s.clip() ||
-                s.duration() != duration || s.travel() != travel || (s.clip()->propMass > 0) != acting)
+            if (!request || s.clip() || s.canExportJoint() || s.firstLimitFrame() || s.lastFrame() != last ||
+                !s.accept(runTrial(*request)) || !s.clip() || s.duration() != duration ||
+                s.travel() != travel || (s.clip()->propMass > 0) != acting)
+                return false;
+            if (!s.monitor(acting ? s.reference(0).count : 3) || s.edits.condition.point ||
+                s.firstLimitFrame() || !checkJointReport(s))
                 return false;
             const auto& frames = s.clip()->frames;
             s.seek(af::steps - 1);
             const double dt = duration / last;
             s.togglePlayback();
+            s.seekFirstLimit();
             s.advance(2.5 * dt, false);
             if (!s.playing || s.frame != af::steps + 1 || s.sample()->muscles[0].activation <= 0 ||
                 &s.reference(s.frame) != &s.reference(1))
@@ -714,6 +788,45 @@ bool checkWalkRuns(Dashboard& ui, const auto& render) {
     return true;
 }
 
+bool checkInspection(Session& s) {
+    const auto* trial = s.clip();
+    const auto* sample = s.sample();
+    const auto condition = s.edits.condition;
+    const auto capacity = s.trial.tensionScale;
+    if (!trial || !sample || condition.scale >= 1) return false;
+    const auto activation = sample->activation;
+    const auto tension = sample->tension;
+    const auto unchanged = [&] {
+        const auto& c = s.edits.condition;
+        return !s.busy() && s.clip() == trial && c.point == condition.point &&
+               c.channel == condition.channel && c.scale == condition.scale &&
+               c.responseMs == condition.responseMs && s.trial.tensionScale == capacity &&
+               sample->activation == activation && sample->tension == tension;
+    };
+    // Observe another rod, and then the grip. No re-simulation, reassignment
+    // of the reduction, or change to even one channel is permitted.
+    for (auto point : {condition.point, std::size_t{4}, sample->pose.count}) {
+        if (!s.monitor(point) || s.monitor(0) || s.monitorPoint() != point || !unchanged() ||
+            s.sample() != sample)
+            return false;
+        const auto readings = s.monitoredChannels();
+        if (!readings || readings->activation != activation.at(point) ||
+            readings->tension != tension.at(point) || !checkJointReport(s))
+            return false;
+    }
+    s.seek(0);
+    s.authored = true;
+    s.togglePlayback();
+    s.seekFirstLimit();
+    if (!unchanged()) return false;
+    const auto& last = trial->frames.back();
+    const int stride = trial->ticks / s.lastFrame();
+    return !s.playing && !s.authored && s.monitorPoint() == last.limit.point && s.frame >= 1 &&
+           (s.frame - 1) * stride < last.limitTick && s.frame * stride >= last.limitTick &&
+           s.sample()->limitTick == last.limitTick && trial->frames.at(s.frame - 1).limitTick == 0 &&
+           checkJointReport(s);
+}
+
 bool checkEditor(Dashboard& ui, gd::Bitmap& bitmap, const CLSID& png, const fs::path& folder) {
     auto& s = ui.session;
     auto& e = s.edits;
@@ -754,17 +867,24 @@ bool checkEditor(Dashboard& ui, gd::Bitmap& bitmap, const CLSID& png, const fs::
     };
     s.trial.controls.acting = true;
     s.trial.tensionScale = .45;
-    e.condition.point = 3;
+    e.condition = {3, 0, .95, 2};
     auto request = s.revise();
     s.frame = af::steps;
     if (!request || !s.accept(runTrial(*request)) || !s.sample() || !s.sample()->limitTick ||
-        !render(Page::drive, L"drive.png", Action::point))
+        !checkInspection(s) || !render(Page::drive, L"drive.png", Action::point) ||
+        ui.hit({1090, 366}).action != Action::monitor || ui.hit({1090, 497}).action != Action::firstLimit ||
+        ui.hit({1090, 533}).action != Action::exportJointCsv)
+        return false;
+    std::ostringstream joint;
+    if (!prepareCsv(joint, s, Action::exportJointCsv) || joint.view().empty() ||
+        !checkCsvReplacement(folder, joint.view()))
         return false;
     s.trial.tensionScale = 1;
     e.condition = {s.reference(0).count, 4, .85, 4};
-    if (!s.revise()) return false;
+    if (!s.revise() || !s.monitor(s.reference(0).count)) return false;
     s.trial.controls.acting = false;
-    if (!s.revise() || e.condition.point || e.condition.channel != -1 || e.condition.scale != 1 ||
+    if (!s.revise() || s.monitor(s.reference(0).count) || s.monitorPoint() >= s.reference(0).count ||
+        e.condition.point || e.condition.channel != -1 || e.condition.scale != 1 ||
         e.condition.responseMs != 4)
         return false;
 
@@ -783,7 +903,7 @@ bool checkEditor(Dashboard& ui, gd::Bitmap& bitmap, const CLSID& png, const fs::
                 s.trial.controls.acting = acting;
                 request = s.revise();
                 if (!request || request->trial.physics.condition.scale != .95 ||
-                    !s.accept(runTrial(*request)) || !s.clip())
+                    !s.accept(runTrial(*request)) || !s.clip() || !checkJointReport(s))
                     return false;
                 s.frame = af::steps / 2;
                 const auto& frames = s.clip()->frames;

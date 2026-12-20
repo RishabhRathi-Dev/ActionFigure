@@ -41,6 +41,8 @@ DEFAULT_CONDITION = {"point": 0, "channel": -1, "scale": 1, "responseMs": 2}
 MAX_ROUTES = 32
 GENERIC_ARCHITECTURE = (.106, .1, 0, 300000)  # kg, m, degrees, Pa
 _engine = ""
+# One immutable worker reply at most. No scene, RNA or executable handles.
+_monitor_cache = None
 
 
 def _engine_path(_owner):
@@ -49,8 +51,9 @@ def _engine_path(_owner):
 
 def _choose_engine(_owner, value):
     # Keep explicit user selection in this add-on session, outside scene files.
-    global _engine
+    global _engine, _monitor_cache
     _engine = bpy.path.abspath(value) if value else ""
+    _monitor_cache = None
 
 
 def _number(value, minimum, maximum, label, *, integral=False):
@@ -247,9 +250,9 @@ def _encode(data):
     return (json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
 
 
-def _save(path, payload):
-    if not path.name.lower().endswith(".af.json"):
-        raise ValueError("Choose an .af.json profile")
+def _save(path, payload, suffix=".af.json"):
+    if not path.name.lower().endswith(suffix):
+        raise ValueError(f"Choose a file ending in {suffix}")
     temporary = NamedTemporaryFile(dir=path.parent, delete=False)
     try:
         with temporary:
@@ -277,13 +280,22 @@ class AF_Route(bpy.types.PropertyGroup):
 def _prop_changed(state, _context):
     # The grip is the extra point after the skeleton. Removing a load
     # discards its local reduction and preserves the global response time.
-    if not state.acting and state.point and state.point == len(state.joints):
-        state.point, state.channel, state.scale = 0, "-1", 1
+    if not state.acting:
+        state.monitor_grip = False
+        if state.point and state.point == len(state.joints):
+            state.point, state.channel, state.scale = 0, "-1", 1
 
 
-def walk_cycles_property():
+def _scrub_changed(state, _context):
+    last = state.cycles * worker.STEPS
+    if state.monitor_step > last:
+        state.monitor_step = last
+
+
+def walk_cycles_property(**kwargs):
     return IntProperty(name="Walk cycles", default=1, min=1, max=worker.MAX_WALK_CYCLES,
-                       description="Simulate consecutive cycles without resetting. Apply one push at 25% of the take")
+                       description="Simulate consecutive cycles without resetting. Apply one push at 25% of the take",
+                       **kwargs)
 
 
 def _motion_changed(state, _context):
@@ -301,7 +313,11 @@ class AF_Editor(bpy.types.PropertyGroup):
     movement: EnumProperty(name="Motion", update=_motion_changed, items=[(m, m.title(), "") for m in worker.MOVEMENTS])
     drive: EnumProperty(name="Drive", update=_motion_changed, items=[("MUSCLES", "Muscles only", ""),
                        ("FREE", "Free motors", ""), ("GUIDED", "Guided motors", "")])
-    cycles: walk_cycles_property()
+    cycles: walk_cycles_property(update=_scrub_changed)
+    monitor_joint: StringProperty(name="Joint", default="Left ankle")
+    monitor_grip: BoolProperty(name="Monitor grip")
+    monitor_step: IntProperty(name="Step", min=1, max=worker.MAX_WALK_CYCLES * worker.STEPS,
+                              default=1, update=_scrub_changed)
     point: IntProperty(name="Weaken segment", min=0, max=47, description="0 leaves every segment at full strength")
     channel: EnumProperty(name="Channel", items=[(str(i - 1), label, "") for i, label in
                           enumerate(("All", "+X", "-X", "+Y", "-Y", "+Z", "-Z"))])
@@ -342,6 +358,7 @@ class AF_OT_presets(_Edit, bpy.types.Operator):
         _replace(state, rows, skeleton)
         state.loaded = state.species
         state.point = 0
+        state.monitor_joint, state.monitor_grip, state.monitor_step = "Left ankle", False, 1
 
 
 def _selected(state):
@@ -473,6 +490,75 @@ class AF_OT_save(_Edit, bpy.types.Operator, ExportHelper):
         _save(Path(bpy.path.abspath(self.filepath)), _encode(_snapshot(state)))
 
 
+def _trial(engine, data, trace_point=None):
+    """Run exactly the same inputs for the armature and the drive monitor."""
+    options = data["physics"]
+    c = options.get("condition")
+    return worker.simulate(
+        engine, SPECIES[data["species"]], worker.MOVEMENTS[options["movement"]], data["acting"],
+        data["stride"], data["lift"], data["action"], options["load"], options["strength"],
+        options["friction"], options["assisted"], kick=options["kick"], muscle_only=options["muscleOnly"],
+        capacity=options["capacity"], profile=_encode(data) if data["muscles"] else None,
+        cycles=options.get("cycles", 1), trace_point=trace_point,
+        condition=(c["point"], c["channel"], c["scale"], c["responseMs"]) if c else None)
+
+
+def _monitor_point(state):
+    if state.drive != "MUSCLES" or state.loaded != state.species:
+        raise ValueError("Load a rig and choose Muscles only")
+    if state.monitor_grip and state.acting:
+        return len(state.joints)
+    point = state.joints.find(state.monitor_joint)
+    if point < 1:
+        raise ValueError("Choose a non-root joint or a loaded grip")
+    return point
+
+
+def _trace_key(engine, state, data, point):
+    return (engine, state.id_data.session_uid, point, _encode(data))
+
+
+def _cached_trace(engine, state):
+    if _monitor_cache is None:
+        return None
+    key, trace = _monitor_cache
+    try:
+        current = _trace_key(engine, state, _snapshot(state), _monitor_point(state))
+    except (ValueError, OverflowError):
+        # The user may be midway through editing a route.
+        return None
+    return trace if key == current else None
+
+
+class AF_OT_refresh_drive(_Edit, bpy.types.Operator):
+    bl_idname = "actionfigure.refresh_drive"
+    bl_label = "Refresh Drive"
+    bl_description = "Sample the selected drive channels using the current physics settings"
+
+    def apply(self, context, state):
+        global _monitor_cache
+        _monitor_cache = None
+        engine = context.window_manager.af_engine
+        point = _monitor_point(state)
+        data = _snapshot(state)
+        trace = _trial(engine, data, trace_point=point)
+        _monitor_cache = _trace_key(engine, state, data, point), trace
+        state.monitor_step = min(state.monitor_step, len(trace.samples))
+
+
+class AF_OT_export_drive(_Edit, bpy.types.Operator, ExportHelper):
+    bl_idname = "actionfigure.export_drive"
+    bl_label = "Export Drive CSV"
+    filename_ext = ".csv"
+    filter_glob: StringProperty(default="*.csv", options={"HIDDEN"})
+
+    def apply(self, context, state):
+        trace = _cached_trace(context.window_manager.af_engine, state)
+        if trace is None:
+            raise ValueError("Refresh the drive before exporting")
+        _save(Path(bpy.path.abspath(self.filepath)), trace.csv, ".csv")
+
+
 class AF_OT_bake(_Edit, bpy.types.Operator):
     bl_idname = "actionfigure.bake"
     bl_label = "Bake Muscle Trial"
@@ -485,16 +571,7 @@ class AF_OT_bake(_Edit, bpy.types.Operator):
 
     def apply(self, context, state):
         from . import _bake
-        data = _snapshot(state)
-        options = data["physics"]
-        c = options.get("condition")
-        result = worker.simulate(
-            context.window_manager.af_engine, state.species, state.movement, state.acting,
-            data["stride"], data["lift"], data["action"], options["load"], options["strength"],
-            options["friction"], options["assisted"], kick=options["kick"], muscle_only=options["muscleOnly"],
-            capacity=options["capacity"], profile=_encode(data) if state.routes else None,
-            cycles=options.get("cycles", 1),
-            condition=(c["point"], c["channel"], c["scale"], c["responseMs"]) if c else None)
+        result = _trial(context.window_manager.af_engine, _snapshot(state))
         title = f"{state.species.title()} {state.movement} {state.drive.lower()}"
         if state.cycles > 1:
             title += f" {state.cycles} cycles"
@@ -587,8 +664,49 @@ class AF_PT_physics(bpy.types.Panel):
         layout.operator("actionfigure.bake", icon="ACTION")
 
 
+class AF_PT_drive(bpy.types.Panel):
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "ActionFigure"
+    bl_label = "Drive Monitor"
+
+    @classmethod
+    def poll(cls, context):
+        state = context.scene.actionfigure
+        return state.loaded == state.species and state.drive == "MUSCLES"
+
+    def draw(self, context):
+        layout, state = self.layout, context.scene.actionfigure
+        if state.acting:
+            prop = worker.RIGS[state.species][0].title()
+            layout.prop(state, "monitor_grip", text=f"Monitor {prop} grip")
+        if not (state.acting and state.monitor_grip):
+            layout.prop_search(state, "monitor_joint", state, "joints")
+            if state.joints.find(state.monitor_joint) < 1:
+                layout.label(text="Choose a non-root joint", icon="INFO")
+                return
+        layout.operator("actionfigure.refresh_drive", icon="FILE_REFRESH")
+        trace = _cached_trace(context.window_manager.af_engine, state)
+        if trace is None:
+            layout.label(text="Refresh to sample this drive", icon="INFO")
+            return
+        count = len(trace.samples)
+        layout.prop(state, "monitor_step", text=f"Step (1–{count})")
+        sample = trace.samples[min(state.monitor_step, count) - 1]
+        layout.label(text=f"Tick {sample.tick} · {sample.seconds:.5f} s")
+        grid = layout.grid_flow(row_major=True, columns=3, align=True)
+        for label in ("Axis", "Activation", "Mean N"):
+            grid.label(text=label)
+        for axis, (activation, tension) in zip(worker.TRACE_CHANNELS, sample.channels):
+            grid.label(text=axis)
+            grid.label(text=f"{activation:.2%}")
+            grid.label(text=f"{tension:.5g}")
+        layout.operator("actionfigure.export_drive", icon="EXPORT")
+
+
 _CLASSES = (AF_Joint, AF_Route, AF_Editor, AF_OT_presets, AF_OT_estimate, AF_OT_route, AF_OT_open,
-            AF_OT_save, AF_OT_bake, AF_PT_muscles, AF_PT_physics)
+            AF_OT_save, AF_OT_refresh_drive, AF_OT_export_drive, AF_OT_bake, AF_PT_muscles,
+            AF_PT_physics, AF_PT_drive)
 
 
 def register():
@@ -602,6 +720,9 @@ def register():
 
 
 def unregister():
+    global _monitor_cache, _engine
+    _monitor_cache = None
+    _engine = ""
     del bpy.types.WindowManager.af_engine
     del bpy.types.Scene.actionfigure
     for cls in reversed(_CLASSES):

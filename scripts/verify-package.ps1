@@ -85,6 +85,11 @@ foreach ($rig in 'human', 'dinosaur', 'crocodile', 'cheetah', 'giraffe', 'elepha
     }
     & "$folder/Tools/actionfigure-physics.exe" $rig walk --prop --muscles --profile $profile | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Cannot run $rig profile from the package" }
+    $trace = & "$folder/Tools/actionfigure-physics.exe" $rig walk --prop --muscles --cycles 5 --profile $profile --trace 5
+    if ($LASTEXITCODE -ne 0 -or $trace.Count -ne 601 -or
+        $trace[0].Split(',').Length -ne 19 -or $trace[-1] -notlike "$($saved.species),0,1,5,600,*") {
+        throw "Incomplete five-stride joint trace for $rig"
+    }
 }
 & "$folder/ActionFigure Lab.exe" --smoke "$folder/native-views" | Out-String | Write-Host
 if ($LASTEXITCODE -ne 0 -or @(Get-ChildItem -LiteralPath "$folder/native-views" -File -Filter '*.png').Count -ne 36) {

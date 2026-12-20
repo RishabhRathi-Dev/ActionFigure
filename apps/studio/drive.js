@@ -1,4 +1,4 @@
-import { healthyDrive, rigs } from './core.js';
+import { healthyDrive, movements, rigs, steps, validCycles } from './core.js';
 
 // Channels are always ordered by the incoming rod in the solver, including
 // the additional grip if loaded. The root has no actuator channels.
@@ -12,8 +12,29 @@ export function jointTrace(trial, point) {
   const { frames, take, movement } = trial;
   const start = frames[0];
   const count = start.joints.length + Number(take.acting);
-  if (!trial.muscleOnly || !Number.isInteger(point) || point < 1 || point >= count)
+  if (trial.muscleOnly !== true || !Number.isInteger(point) || point < 1 || point >= count)
     throw new Error('Select an active joint or grip.');
+  const intervals = frames.length - 1;
+  const ticks = start.stats.ticks;
+  const routes = 6 * (count - 1);
+  if (
+    !Number.isInteger(take.species) ||
+    !rigs[take.species] ||
+    typeof take.acting !== 'boolean' ||
+    !Number.isInteger(movement) ||
+    !movements[movement] ||
+    !validCycles(trial.cycles, movement, true) ||
+    intervals !== steps * trial.cycles ||
+    !Number.isSafeInteger(ticks) ||
+    ticks <= 0 ||
+    ticks % intervals !== 0 ||
+    !Number.isFinite(start.duration) ||
+    start.duration / ticks < 1 / 2000 - 1e-12 ||
+    start.duration / ticks > 1 / 240 + 1e-12 ||
+    start.duration <= 0 ||
+    start.duration > Math.min(120, 30 * trial.cycles)
+  )
+    throw new Error('Invalid muscle trial or sample clock.');
   // Numeric values only. The sign belongs in the header, never a data cell.
   const header = [
     'species',
@@ -29,11 +50,21 @@ export function jointTrace(trial, point) {
     }),
   ];
   const rows = [header.join(',')];
-  const intervals = frames.length - 1;
   for (let step = 1; step <= intervals; ++step) {
     const frame = frames[step];
-    const tick = (step * frame.stats.ticks) / intervals;
+    if (
+      frame.duration !== start.duration ||
+      frame.stats.ticks !== ticks ||
+      frame.joints.length !== start.joints.length ||
+      Boolean(frame.prop) !== take.acting ||
+      frame.stats.routes !== routes ||
+      frame.drive?.length !== 2 * routes
+    )
+      throw new Error('Incomplete muscle drive history.');
+    const tick = step * (ticks / intervals);
     const channels = frame.drive.subarray(offset(point), offset(point) + 12);
+    if (channels.some((v, i) => !Number.isFinite(v) || v < 0 || (i % 2 === 0 && v > 1)))
+      throw new Error('Invalid activation or tension.');
     rows.push(
       [
         take.species,
