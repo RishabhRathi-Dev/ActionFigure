@@ -22,6 +22,7 @@ $baked = $folder.Replace('\', '/')
 $ui = & $game --headless --quit-after 600 --fixed-fps 250 --log-file "$folder/ui.log" -- --expect-release --exercise-ui "--profiles-dir=$profiles" "--takes-dir=$takes" "--baked-dir=$baked" | Out-String
 if ($LASTEXITCODE -ne 0 -or $ui -notmatch 'AF_PROFILES_OK variants=6 steps=2260' -or
     $ui -notmatch 'AF_ANATOMY_OK variants=36 regions=89 steps=16484 ' -or
+    $ui -notmatch 'AF_WALK_EDITOR_OK variants=12' -or
     $ui -notmatch 'AF_LIVE_KEYS_OK variants=12 frames=1452 ' -or
     $ui -notmatch 'AF_BAKED_KEYS_OK variants=12' -or
     $ui -notmatch 'AF_BAKED_OK clips=156 frames=24636 points=907426 ' -or

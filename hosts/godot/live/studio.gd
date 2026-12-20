@@ -101,6 +101,9 @@ var document := Document.PROFILE
 # Studio's root-motion export preference does not change the live camera.
 var project_travel := {}
 var walk_recipes := {}
+var walk_editor := preload("res://walk_editor.gd").new()
+var walk_button: Button
+var pose_preview := PackedVector3Array()
 var project_menu := MenuButton.new()
 enum ProjectItem { OPEN, SAVE, TRAVEL, BAKED }
 const BakedView = preload("res://baked_view.gd")
@@ -221,6 +224,12 @@ func draw_shell() -> void:
     anatomy_prompt.get_ok_button().text = "Replace routes"
     anatomy_prompt.confirmed.connect(load_anatomy)
     add_child(anatomy_prompt)
+    walk_editor.hide()
+    place(walk_editor, 1098, 72, 342, 828)
+    walk_editor.submitted.connect(apply_walk)
+    walk_editor.seek_requested.connect(seek_stride)
+    walk_editor.previewed.connect(preview_walk)
+    walk_editor.closed.connect(toggle_walk_editor)
 
 
 func draw_library() -> void:
@@ -252,8 +261,8 @@ func draw_library() -> void:
     button("Kick left", 19, 728, 95, 42, push.bind(-1))
     button("Kick right", 122, 728, 95, 42, push.bind(1))
     button("Clear impulse", 19, 779, 198, 38, clear_push)
-    label("Space  ·  Play or pause", 22, 837, 212, 14, MUTED)
-    label("P  ·  Toggle prop", 22, 861, 212, 14, MUTED)
+    walk_button = button("Edit walk   ·   K", 19, 835, 198, 42, toggle_walk_editor)
+    walk_button.tooltip_text = "K  ·  Edit walk timing, physics and pose keys"
 
 
 func show_monitor(enabled: bool) -> void:
@@ -475,6 +484,7 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive, resize_wa
             remaining = 0
             dirty = true
             set_timeline(span)
+            sync_walk_editor(true)
             if current == test.get_steps():
                 playing = false
             play.text = "Pause" if playing else ("Replay" if current == test.get_steps() else "Play")
@@ -550,7 +560,109 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive, resize_wa
     reference_view.bind_rig(baseline, index, acting)
     fit_camera()
     layout_stage()
+    sync_walk_editor()
     return true
+
+
+func sync_walk_editor(keep_joint := false) -> void:
+    walk_button.disabled = movement != Movement.WALK
+    if walk_button.disabled:
+        walk_editor.hide()
+    pose_preview.clear()
+    accent(walk_button, walk_editor.visible)
+    var keys := maxi(0, (test.get_walk_recipe().size() - Takes.RECIPE_HEADER) / Takes.KEY_WIDTH)
+    walk_button.text = "Edit walk   ·   K" if not keys else "Edit walk   ·   %d keys" % keys
+    if walk_editor.visible:
+        walk_editor.bind(test, current, keep_joint)
+    dirty = true
+
+
+func toggle_walk_editor() -> void:
+    if movement != Movement.WALK:
+        return
+    walk_editor.visible = not walk_editor.visible
+    if walk_editor.visible:
+        playing = false
+        play.text = "Play"
+    sync_walk_editor()
+
+
+func preview_walk(points: PackedVector3Array) -> void:
+    if walk_editor.changed:
+        playing = false
+        play.text = "Play"
+    pose_preview = points
+    dirty = true
+
+
+func seek_stride(step_index: int) -> void:
+    var n := test.get_action_steps()
+    request_seek(mini(current / n, cycles - 1) * n + roundi(step_index * n / 120.0))
+
+
+func apply_walk(input: PackedFloat64Array, key: int) -> void:
+    if not walk_editor.visible or movement != Movement.WALK or key < -1 or key >= 120 or input.is_empty():
+        return walk_editor.rejected()
+    var recipe := PackedFloat64Array() if input == PackedFloat64Array(Projects.DEFAULT_WALK) else input
+    var muscles := drive == Drive.MUSCLES
+    var condition := test.get_condition() if muscles else PackedFloat64Array(Takes.DEFAULT_CONDITION)
+    var pair := Walks.prepare(test.get_motion_id(), recipe, -1, muscles,
+                              capacity, cycles, condition, values, false)
+    if pair.is_empty():
+        return walk_editor.rejected()
+    var a: AFBody = pair.reference
+    var b: AFBody = pair.edited
+    var n := test.get_action_steps()
+    var next := b.get_action_steps()
+    var cursor := current if pending_seek < 0 else pending_seek
+    var target := roundi(float(cursor) * next / n)
+    if key == 0:
+        # A stride has a single seam key, addressable from either end.
+        target = roundi(float(cursor) / n) * next
+    elif key > 0:
+        target = mini(cursor / n, cycles - 1) * next + roundi(key * next / 120.0)
+    # Preserve impulse magnitudes and their fractional stride times. Never
+    # merge two events which resolve to the same tick on a coarser clock.
+    var events := {}
+    var last := -1
+    for tick in impulses:
+        var mapped := maxi(1, roundi(float(tick) * next / n))
+        if mapped > b.get_steps() or events.has(mapped):
+            walk_editor.rejected()
+            notice("Two impulses share a tick. Clear impulses or choose another speed.", true)
+            return
+        events[mapped] = impulses[tick]
+        last = maxi(last, mapped)
+    if not events.is_empty() and not Walks.trial(b, events):
+        return walk_editor.rejected()
+    if recipe.is_empty() and (not Walks.trial(a) or (events.is_empty() and not Walks.trial(b))):
+        return walk_editor.rejected()
+    var start := b.get_height()
+    var packet := PackedFloat64Array()
+    for tick in range(1, target + 1):
+        if not step_pair(a, b, tick, events, false, packet).is_empty():
+            return walk_editor.rejected()
+    baseline = a
+    test = b
+    if recipe.is_empty():
+        walk_recipes.erase(variant >> 1)
+    else:
+        walk_recipes[variant >> 1] = recipe.duplicate()
+    defaults = pair.defaults
+    values = b.get_profile()
+    impulses = events
+    hit_tick = last
+    pending_seek = -1
+    current = target
+    remaining = 0
+    seconds_per_tick = b.get_dt()
+    initial_height = start
+    playing = false
+    play.text = "Replay" if current == b.get_steps() else "Play"
+    set_timeline(cycles)
+    bind_monitor(true)
+    sync_walk_editor(true)
+    notice("Walk applied   ·   %.3f s per stride" % (next * seconds_per_tick))
 
 
 func update_names() -> void:
@@ -1027,6 +1139,19 @@ func _unhandled_key_input(event: InputEvent) -> void:
         return
     match event.keycode:
         KEY_SPACE: toggle_play()
+        KEY_K: toggle_walk_editor()
+        KEY_ESCAPE:
+            if walk_editor.visible:
+                if walk_editor.changed:
+                    walk_editor.restore()
+                else:
+                    toggle_walk_editor()
+        KEY_ENTER, KEY_KP_ENTER:
+            if walk_editor.visible:
+                walk_editor.submit()
+        KEY_DELETE:
+            if walk_editor.visible and not walk_editor.timing:
+                walk_editor.delete_key()
         KEY_O, KEY_S:
             if event.ctrl_pressed:
                 open_file(event.keycode == KEY_S, Document.PROJECT if event.shift_pressed else Document.LIVE)
@@ -1055,6 +1180,8 @@ func toggle_drop() -> void:
 
 
 func push(direction: int) -> void:
+    if walk_editor.visible and walk_editor.changed:
+        walk_editor.restore()
     var restart := current == test.get_steps()
     var a := baseline.fork_start(1.0) if restart else baseline
     var b := test.fork_start(capacity) if restart else test
@@ -1105,12 +1232,16 @@ func step(direction: int) -> void:
 
 
 func request_seek(time: float) -> void:
+    if walk_editor.visible and walk_editor.changed:
+        walk_editor.restore()
     playing = false
     play.text = "Play"
     pending_seek = roundi(time)
 
 
 func toggle_play() -> void:
+    if walk_editor.visible and walk_editor.changed:
+        walk_editor.restore()
     playing = not playing
     play.text = "Pause" if playing else "Play"
 
@@ -1228,6 +1359,8 @@ func _process(_delta: float) -> void:
 
 func refresh() -> void:
     dirty = false
+    if walk_editor.visible:
+        walk_editor.follow(current, test.get_action_steps())
     var reference := baseline.get_positions()
     var actual := test.get_positions()
     var route := PackedFloat64Array()
@@ -1237,7 +1370,7 @@ func refresh() -> void:
     hold_window.position.x = 516 + action_width
     hold_window.size.x = 370 - action_width
     for i in range(excitation_windows.size()):
-        excitation_windows[i].visible = i < cycles and not names.is_empty() and not monitor.visible
+        excitation_windows[i].visible = i < cycles and not names.is_empty() and not monitor.visible and not walk_editor.visible
     if not names.is_empty():
         var onset := values[offset + 12]
         var release := values[offset + 13]
@@ -1246,12 +1379,16 @@ func refresh() -> void:
             window.position.x = 516 + action_width * (cycle + onset)
             window.size.x = maxf(1, action_width * (release - onset))
             window.color = TEAL if values[offset + 7] > 0 else LINE
-        if routed and not monitor.visible:
+        if routed and not monitor.visible and not walk_editor.visible:
             route = values.slice(offset, offset + 6)
     var motion_steps := test.get_action_steps() * cycles
     var distance := test.get_travel() * mini(current, motion_steps) / motion_steps
     var elapsed := (current - (test.get_action_steps() >> 1)) * seconds_per_tick
-    trial_view.pose(actual, distance, route, released, elapsed)
+    var preview := not pose_preview.is_empty()
+    if preview:
+        trial_view.pose(pose_preview, 0, route)
+    else:
+        trial_view.pose(actual, distance, route, released, elapsed)
     var release_info := "" if released.is_empty() else " (−%.2f)" % released[0]
     mode_text.text = "%s  ·  %.1f Hz  ·  %.2f%s kg" % [
         drive_menu.text, 1 / seconds_per_tick, test.get_mass(), release_info]
@@ -1264,6 +1401,8 @@ func refresh() -> void:
     for i in range(actual.size()):
         max_error = maxf(max_error, actual[i].distance_to(reference[i]))
     displacement.text = "Peak point difference   %.2f mm" % (max_error * 1000)
+    if preview:
+        displacement.text = "Pose preview   ·   Apply to simulate"
     var data := test.get_measurements()
     if movement == Movement.WALK:
         info.text = "Kick at tick %d" % hit_tick if hit_tick >= 0 else "No external impulse"
@@ -1321,6 +1460,8 @@ func run_ui_checks() -> void:
         return fatal("Baked playback")
     if not bakes.is_empty() and not preload("res://walk_checks.gd").verify(self, bakes):
         return fatal("Live keyed walks")
+    if not preload("res://walk_editor_checks.gd").verify(self):
+        return fatal("Live walk editor")
     if not preload("res://project_checks.gd").verify(self):
         return fatal("Studio project exchange")
     if not check_anatomy():

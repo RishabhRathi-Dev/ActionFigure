@@ -67,6 +67,9 @@ function Invoke-LiveTrial {
     if ($ui -and -not ($lines -match '^AF_ANATOMY_OK variants=36 regions=89 steps=16484 ')) {
         throw "Calibration matrix failed"
     }
+    if ($ui -and -not ($lines -match '^AF_WALK_EDITOR_OK variants=12$')) {
+        throw "Live walk editor checks failed"
+    }
     if ($ui -and $Baked -and -not ($lines -match '^AF_LIVE_KEYS_OK variants=12 frames=1452 ')) {
         throw "$Label failed live keyed motion, timing or replay. See $log"
     }

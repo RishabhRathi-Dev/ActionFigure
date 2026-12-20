@@ -82,6 +82,13 @@ $engine = "./build/godot-tools/godot/Godot_v4.4.1-stable_win64_console.exe"
 
 Open `build/godot-player/live-release/LiveBody.exe` with its siblings `LiveBody.pck`, `af_godot_body.dll` and `af_godot_compiler.dll`. For a different build folder, use that same path for `cmake -B`, `cmake --build` and `verify-live.ps1 -Build`.
 
+### Edit a live walk
+
+1. Choose **Walk** and press **K** or click **Edit walk**. The right panel replaces the muscle inspector until you click **Done**. Playback pauses when you open the editor.
+2. In **Pose keys**, choose a joint and a step from 0 to 119. Try a small Y rotation on the spine. The right viewport previews the authored rotation before contact planning. Readouts still refer to the last simulation. Choose **Add key** or **Update key** to simulate both rigs. **Revert** discards the draft. Use the saved key list to revisit a pose or **Delete key** to remove it.
+3. Under **Timing & physics**, change the speed, gait or physical settings. **Apply settings** replays to the corresponding stride phase. A recorded impulse follows its nearest new tick with the same momentum. If two impulses would occupy one tick, the editor keeps the previous walk and shows a warning. **Restore walk settings** resets the controls in the draft and keeps all keys.
+4. Apply edits before changing selections, tabs or playback. Press **Space** to watch, then **Ctrl+Shift+S** to save a project or **Ctrl+S** for a live take with timed impulses.
+
 ### Try a walk, jump or turning leap
 
 - Press **1** through **6** to select the human, dinosaur, crocodile, cheetah, giraffe or elephant. **P** toggles the sword, stone, fish, fish, grass or tree action for that species.
@@ -104,7 +111,7 @@ The separate `AFWalkCompiler` extension prepares one stride of goals in memory. 
 
 Jumps and leaps use the bundled settings without walk keys. Set offline kick to zero and use the live impulse controls after opening. Keep comparisons and protected poses in Studio. Use **Save take** for the exact live playhead, timed impulses and prop release. A project export with these events is refused. Use **Open profile** to bring in only the muscles of the currently selected species.
 
-The live walk check compares 1,452 poses from all twelve keyed walks with the paired GLBs, checks impulse replay and switches drive, load, motion and cycle count. Look for `AF_LIVE_KEYS_OK` in both UI logs. The project exchange check covers 108 rig, prop, motion and drive combinations, including all 12 five-stride muscle walks. Look for `AF_PROJECTS_OK variants=108 cycles=5` in both UI logs.
+The live walk check compares 1,452 poses from all twelve keyed walks with the paired GLBs, checks impulse replay and switches drive, load, motion and cycle count. Look for `AF_LIVE_KEYS_OK` and `AF_WALK_EDITOR_OK variants=12` in both UI logs. The project exchange check covers 108 rig, prop, motion and drive combinations, including all 12 five-stride muscle walks. Look for `AF_PROJECTS_OK variants=108 cycles=5` in both UI logs.
 
 ### Edit and share muscles
 

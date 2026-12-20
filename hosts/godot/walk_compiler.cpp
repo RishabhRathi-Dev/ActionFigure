@@ -7,6 +7,7 @@
 #include <godot_cpp/godot.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_float64_array.hpp>
+#include <godot_cpp/variant/packed_vector3_array.hpp>
 
 #include <array>
 #include <charconv>
@@ -20,25 +21,44 @@ namespace {
 using namespace godot;
 static_assert(af::steps == motion::walkIntervals && af::max_keys == motion::maxKeys);
 
-// Compile one stride of goals at the preview adapter's sample times. Godot
-// owns the resulting bytes. AFBody integrates those goals on each live tick.
-bool planWalk(std::size_t id, std::span<const double> recipe, unsigned refinement,
-              std::vector<af::Pose>& goals) {
+// One owned authoring request. Draft previews and compiled walks use
+// identical input validation, including the selected skeleton's key range.
+struct WalkInput {
     af::Controls controls;
     af::PhysicsSettings settings;
-    if (!motion::readRecipe(id, recipe, af::max_joints, controls, settings)) return false;
-    std::array<af::Key, af::max_keys> keys{};
-    std::size_t count = 0;
-    for (auto i = motion::walkPrefix; i < recipe.size(); i += motion::keyWidth) {
-        keys[count++] = {static_cast<int>(recipe[i]), static_cast<int>(recipe[i+1]),
-                         {recipe[i+2], recipe[i+3], recipe[i+4]}};
-    }
     af::Take take;
-    // Take validates key indices against the selected skeleton itself.
-    if (!take.replace(controls, std::span(keys).first(count))) return false;
+
+    bool load(std::int64_t index, const PackedFloat64Array& values) {
+        if (index < 0 || index >= 2 * motion::rigs ||
+            values.size() < static_cast<std::int64_t>(motion::walkPrefix) ||
+            values.size() > static_cast<std::int64_t>(motion::maxRecipe)) return false;
+        const std::span recipe(values.ptr(), static_cast<std::size_t>(values.size()));
+        if (!motion::readRecipe(static_cast<std::size_t>(index), recipe, af::max_joints,
+                                controls, settings)) return false;
+        std::array<af::Key, af::max_keys> keys{};
+        std::size_t count = 0;
+        for (auto i = motion::walkPrefix; i < recipe.size(); i += motion::keyWidth) {
+            keys[count++] = {static_cast<int>(recipe[i]), static_cast<int>(recipe[i+1]),
+                             {recipe[i+2], recipe[i+3], recipe[i+4]}};
+        }
+        return take.replace(controls, std::span(keys).first(count));
+    }
+
+    bool draft(std::int64_t index, const PackedFloat64Array& values,
+               std::int64_t step, af::Pose& pose) {
+        // The editor works on the authored treadmill pose before stance
+        // planning. Step zero is also the closing pose of a stride.
+        return step >= 0 && step < af::steps && load(index, values) &&
+               take.evaluate(static_cast<double>(step) / af::steps, pose);
+    }
+};
+
+// Compile one stride of goals at the preview adapter's sample times. Godot
+// owns the resulting bytes. AFBody integrates those goals on each live tick.
+bool planWalk(const WalkInput& walk, double speed, unsigned refinement, std::vector<af::Pose>& goals) {
     const auto sample = [&](double phase, af::Pose& pose) {
-        if (!take.evaluate(phase, pose, af::FootPlacement::preserveGait)) return false;
-        pose.duration /= recipe[0];
+        if (!walk.take.evaluate(phase, pose, af::FootPlacement::preserveGait)) return false;
+        pose.duration /= speed;
         for (std::size_t i = 0; i < pose.count; ++i)
             pose.joints[i].position.x += phase * pose.travel;
         return true;
@@ -52,9 +72,10 @@ bool planWalk(std::size_t id, std::span<const double> recipe, unsigned refinemen
     for (unsigned i = 1; i <= steps; ++i)
         if (!sample(static_cast<double>(i) / steps, goals[i])) return false;
 
+    const auto& settings = walk.settings;
     if (settings.assisted || settings.strength == 0 || settings.gravity == 0) return true;
     af::BodyModel model;
-    return af::compileBody(controls.species, first, settings.loadScale, model) &&
+    return af::compileBody(walk.controls.species, first, settings.loadScale, model) &&
            af::balanceWalk(model, first.duration / steps, settings.gravity, goals);
 }
 
@@ -97,6 +118,8 @@ protected:
     static void _bind_methods() {
         ClassDB::bind_method(D_METHOD("parse_number", "text"), &AFWalkCompiler::parse_number);
         ClassDB::bind_method(D_METHOD("format_number", "value"), &AFWalkCompiler::format_number);
+        ClassDB::bind_method(D_METHOD("angles", "id", "recipe", "joint", "step"), &AFWalkCompiler::angles);
+        ClassDB::bind_method(D_METHOD("pose_walk", "id", "recipe", "step"), &AFWalkCompiler::pose_walk);
         ClassDB::bind_method(D_METHOD("compile_walk", "id", "recipe", "refinement"),
                              &AFWalkCompiler::compile_walk, DEFVAL(0));
     }
@@ -129,17 +152,50 @@ public:
         return result.ec == std::errc{} ? String::utf8(token) : String{};
     }
 
+    PackedFloat64Array angles(std::int64_t index, const PackedFloat64Array& values,
+                              std::int64_t joint, std::int64_t step) const try {
+        WalkInput walk;
+        af::Pose pose;
+        if (joint < 0 || !walk.draft(index, values, step, pose) ||
+            static_cast<std::size_t>(joint) >= pose.count) return {};
+        const auto a = walk.take.angles(static_cast<int>(joint), static_cast<double>(step) / af::steps);
+        return {a.x, a.y, a.z};
+    } catch (...) {
+        return {};
+    }
+
+    PackedVector3Array pose_walk(std::int64_t index, const PackedFloat64Array& values,
+                                 std::int64_t step) const try {
+        WalkInput walk;
+        af::Pose pose;
+        af::BodyModel model;
+        af::PointVectors points{};
+        // bodyTargets includes the prop's centre at half its length from
+        // the grip, matching the order of AFBody.get_positions().
+        if (!walk.draft(index, values, step, pose) ||
+            !af::compileBody(walk.controls.species, pose, walk.settings.loadScale, model) ||
+            !af::bodyTargets(model, pose, points)) return {};
+        PackedVector3Array result;
+        if (result.resize(static_cast<std::int64_t>(model.count)) != 0) return {};
+        auto* out = result.ptrw();
+        for (std::size_t i = 0; i < model.count; ++i) {
+            const auto p = points[i];
+            out[i] = Vector3(static_cast<real_t>(p.x), static_cast<real_t>(p.z), static_cast<real_t>(-p.y));
+        }
+        return result;
+    } catch (...) {
+        return {};
+    }
+
     PackedByteArray compile_walk(std::int64_t index, const PackedFloat64Array& values,
                                  std::int64_t refinement) const try {
-        if (index < 0 || index >= 2 * motion::rigs ||
-            refinement < 0 || refinement > motion::maxRefinement ||
-            values.size() < static_cast<std::int64_t>(motion::walkPrefix) ||
-            values.size() > static_cast<std::int64_t>(motion::maxRecipe)) return {};
+        WalkInput walk;
+        if (refinement < 0 || refinement > motion::maxRefinement || !walk.load(index, values)) return {};
         const std::span recipe(values.ptr(), static_cast<std::size_t>(values.size()));
         const auto id = static_cast<std::uint32_t>(index);
         const auto level = static_cast<unsigned>(refinement);
         std::vector<af::Pose> goals;
-        if (!planWalk(id, recipe, level, goals)) return {};
+        if (!planWalk(walk, recipe[0], level, goals)) return {};
         return encode(id, recipe, level, goals);
     } catch (...) {
         return {};

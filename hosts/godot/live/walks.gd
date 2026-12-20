@@ -6,12 +6,12 @@ const Takes = preload("res://takes.gd")
 const MAX_REFINEMENT := Takes.MAX_REFINEMENT
 
 
-static func _trial(body: AFBody) -> bool:
+static func trial(body: AFBody, events: Dictionary = {}) -> bool:
     var probe := body.fork_start(body.get_drive()[1])
     if not probe:
         return false
     for tick in range(1, probe.get_steps() + 1):
-        if not probe.advance(tick, Vector3.ZERO):
+        if not probe.advance(tick, events.get(tick, Vector3.ZERO)):
             return false
     return true
 
@@ -53,7 +53,7 @@ static func prepare(id: int, recipe: PackedFloat64Array, refinement: int,
         var defaults := b.get_profile()
         if profile != null and not b.set_profile(profile):
             return {}
-        if custom and refinement == -1 and (not _trial(b) or not _trial(a)):
+        if custom and refinement == -1 and (not trial(b) or not trial(a)):
             continue
         return {"reference": a, "edited": b, "defaults": defaults}
     return {}
