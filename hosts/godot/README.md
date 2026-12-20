@@ -65,14 +65,14 @@ Use the same Windows toolchain as the arm. The build helper `af_godot_reference`
 
 ```powershell
 $cpp = (Resolve-Path build/godot-tools/godot-cpp-e4b7c25e721ce3435a029087e3917a30aa73f06b).Path
-cmake -G Ninja -S hosts/godot -B build/godot-ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_CONFIGURATION=Release "-DGODOT_CPP=$cpp"
-cmake --build build/godot-ninja --target af_godot_body --parallel 6
+cmake -G Ninja -S hosts/godot -B build/godot-player -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_CONFIGURATION=Release "-DGODOT_CPP=$cpp"
+cmake --build build/godot-player --target af_godot_body --parallel 6
 $engine = "./build/godot-tools/godot/Godot_v4.4.1-stable_win64_console.exe"
-& $engine --headless --path build/godot-ninja/live --script (Resolve-Path hosts/godot/generate-takes.gd).Path -- (Resolve-Path out).Path
+& $engine --headless --path build/godot-player/live --script (Resolve-Path hosts/godot/generate-takes.gd).Path -- (Resolve-Path out).Path
 ./hosts/godot/verify-live.ps1 -Profiles out/Profiles -Takes out/Takes
 ```
 
-Open `build/godot-ninja/live-release/LiveBody.exe` with its sibling `LiveBody.pck` and `af_godot_body.dll`. For a different build folder, use that same path for `cmake -B`, `cmake --build` and `verify-live.ps1 -Build`.
+Open `build/godot-player/live-release/LiveBody.exe` with its sibling `LiveBody.pck` and `af_godot_body.dll`. For a different build folder, use that same path for `cmake -B`, `cmake --build` and `verify-live.ps1 -Build`.
 
 ### Try a walk, jump or turning leap
 
@@ -86,7 +86,9 @@ Open `build/godot-ninja/live-release/LiveBody.exe` with its sibling `LiveBody.pc
 
 ### Edit and share muscles
 
-Choose a route, then raise excitation to see activation, tension and step work. **Show route** draws the cable and its attachments. The fraction runs from a bone's parent to the named joint. Changing an anchor or the optional guide refits the resting length. **Parameters** edits the name, capacity, resting length, stiffness, damping and activation time. **+** copies the route with zero excitation. **−** removes it. Each rig can have 0–32 custom muscles in addition to the built-in locomotion routes. **Reset** restores a named preset. **Refit** on a custom route fits its length and clears excitation. **Reset rig** restores the species defaults.
+Choose a route, then raise excitation to see activation, tension and step work. **Show route** draws the cable and its attachments. The fraction runs from a bone's parent to the named joint. Changing an anchor or the optional guide refits the resting length in the unloaded neutral pose. Studio, Lab and Blender use this same pose. The measured length can differ at tick zero when balance or a prop changes posture. Explicit resting lengths survive opening a saved profile. **Parameters** edits the name, capacity, resting length, stiffness, damping and activation time. **+** copies the route with zero excitation. **−** removes it. Each rig can have 0–32 custom muscles in addition to the built-in locomotion routes. **Reset** restores a named preset. **Refit** on a custom route fits its length and clears excitation. **Reset rig** restores the species defaults.
+
+Edits run on an independent copy through the current tick. A rejected drive, release or profile change keeps the previous settings, playhead, impulses and released prop. A newly queued kick is checked before being recorded. A later step may still fail as the motion unfolds. In that case the clock pauses at the last accepted pair.
 
 Use **Parameters** to set onset and release as fractions of the motion. For example, onset 0.18 and release 0.55 drive the muscle from 18% to 55%. The strip below the timeline marks the selected window within the action. The landing hold is outside this window. Activation decays after release according to the time constant. Older profiles without these fields use the full interval.
 
@@ -118,6 +120,8 @@ Call `load_motion(id, bytes, false, true, 1.0)` with an unguided asset (12–23 
 `get_drive()` returns mode (1 for muscles), scale, peak tension in N, peak activation, saturated count, route count, generated muscle work and motor work. `get_routes()` holds each activation and mean tension pair, ordered by non-root joint then +X, −X, +Y, −Y, +Z, −Z in the hip/chest frame. Both describe the last accepted interval. Before step one the route array is empty. A grip release retains the final six grip readings for that interval. The next tick excludes them.
 
 Each parent carries three pairs of offset sites. The frame rotates with the hip span and torso. The solver returns the site reactions to the body and includes the longitudinal compression in the rod solve. The planner still uses authored motion and balance feedback. The default response time is 2 ms, the offsets are half the link length and each channel can pull up to eight unloaded Earth weights. These are synthetic animation controls. They do not model anatomical strength or a specific animal's jumping capability.
+
+Use `fork_start(capacity)` to create a new body at tick zero with the same motion, profile, drive condition and walk length. It returns null for an invalid scale. Motor drives require 1.0. Forking leaves the original body’s playhead and checkpoint intact. Replay any impulses and prop release on the copy.
 
 Use `set_condition(point, channel, scale, tau_ms)` on a muscle-driven body. The original joint index includes an optional prop. Use −1 for all six directions, 0–5 for a single direction and 0–1 for the scale. Global response time spans 1–50 ms. `set_condition(0, -1, 1.0, 2.0)` restores the defaults. A successful change restarts the body and clears its checkpoint. `get_condition()` returns those four inputs. `get_limit()` returns an empty array or the first accepted tick with a shortfall, joint, channel, reason (1 for capacity, 2 for timing), pad count and requested and available forces in newtons.
 
@@ -154,7 +158,7 @@ A separate assisted human sword check saves tick 24, then picks an event tick fr
 - The disturbed session rejects 1,080 duplicate, stale, skipped or non-finite updates without changing its history or measurements. The probe also checks the limit at the end of the finite clip.
 - It restores tick 24 by value and compares all 246 replayed steps with the first run, including positions, velocities, target history, per-point impulses and reported work. Equality is checked in double precision within that process.
 - Each tick checks linear momentum against gravity, external input, contact impulses and explicit assistance. The maximum residual limits are 10⁻⁷ N·s for linear impulse, 10⁻⁸ J/kg for the work balance and 1 µm for link lengths.
-- Success requires `AF_LIVE_OK ticks=270 replayed=246 rejected=1080` from both processes. Logs in `build/godot-ninja/live-release` include the applied event, support, deviations, work and timings.
+- Success requires `AF_LIVE_OK ticks=270 replayed=246 rejected=1080` from both processes. Logs in `build/godot-player/live-release` include the applied event, support, deviations, work and timings.
 
 ### Measured run
 

@@ -252,12 +252,15 @@ func bind_monitor(keep_joint: bool) -> void:
 
 
 func apply_condition(point: int, channel: int, strength: float, tau_ms: float) -> void:
-    if drive != Drive.MUSCLES or not test.set_condition(point, channel, strength, tau_ms):
-        notice("Invalid drive condition. Check the joint, channel and response.", true)
+    if drive != Drive.MUSCLES:
+        return
+    var candidate := test.fork_start(capacity)
+    if not candidate or not candidate.set_condition(point, channel, strength, tau_ms) or not stage_edited(candidate, impulses, drop_at_apex):
+        bind_monitor(true)
+        notice("Drive change rejected. The previous trial is unchanged.", true)
         return
     bind_monitor(true)
-    if replay(current):
-        notice("Drive settings applied to the edited rig.")
+    notice("Drive settings applied to the edited rig.")
 
 
 func draw_inspector() -> void:
@@ -374,27 +377,13 @@ func change_capacity(value: float) -> void:
         return
     if capacity == value:
         return
-    # Keep the reference at full capacity and replay the current events,
-    # timeline and profile against the new edited body.
-    var clip := test.get_motion_id()
-    var bytes := FileAccess.get_file_as_bytes("res://%d.afmotion" % clip)
-    var edited := AFBody.new()
-    if not edited.load_motion(clip, bytes, false, true, value) or not edited.set_profile(values):
+    var candidate := test.fork_start(value)
+    if not candidate or not stage_edited(candidate, impulses, drop_at_apex):
         sync_drive_controls()
-        notice("Could not apply the new tension scale.", true)
+        notice("Tension change rejected. The previous trial is unchanged.", true)
         return
-    if cycles > 1 and not edited.set_walk_cycles(cycles):
-        sync_drive_controls()
-        return
-    var condition: PackedFloat64Array = test.get_condition()
-    if not edited.set_condition(int(condition[0]), int(condition[1]), condition[2], condition[3]):
-        sync_drive_controls()
-        notice("Could not restore the drive condition.", true)
-        return
-    test = edited
     capacity = value
     sync_drive_controls()
-    replay(current)
 
 
 func set_timeline(span: int) -> void:
@@ -611,10 +600,16 @@ func anchor_changed(option: int, anchor: int) -> void:
 
 func commit_profile(profile: PackedFloat64Array, titles: PackedStringArray = names) -> bool:
     pending_edit = false
-    if profile.size() != titles.size() * STRIDE or not stage_profile(profile):
+    var candidate := test.fork_start(capacity)
+    if profile.size() != titles.size() * STRIDE or not candidate or not candidate.set_profile(profile) or not stage_edited(candidate, impulses, drop_at_apex):
         choose_muscle(selected)
         notice("Profile rejected. Check the route and force. The last trial is unchanged.", true)
         return false
+    publish_profile(titles)
+    return true
+
+
+func publish_profile(titles: PackedStringArray) -> void:
     values = test.get_profile()
     names = titles.duplicate()
     profiles[variant >> 1] = {"values": values.duplicate(), "names": names.duplicate()}
@@ -624,28 +619,21 @@ func commit_profile(profile: PackedFloat64Array, titles: PackedStringArray = nam
         for i in range(names.size()):
             routes.set_item_text(i, names[i])
     choose_muscle(selected)
-    return true
 
 
-# Stage an edit on an independent body, including any scheduled release.
-# The reference run is unchanged, and a rejected tick keeps the old take.
-func stage_profile(profile: PackedFloat64Array) -> bool:
-    if not test.save_checkpoint():
-        return false
-    var candidate := test.branch_checkpoint()
-    if not candidate or not candidate.set_profile(profile):
+# A change may fail many ticks after the editor accepted its parameters.
+# Keep the two previews, event log and handoff packet on the same timeline.
+func stage_edited(candidate: AFBody, events: Dictionary, drop: bool) -> bool:
+    if not candidate or candidate.get_tick() != 0 or candidate.get_steps() != test.get_steps():
         return false
     var packet := PackedFloat64Array()
     for tick in range(1, current + 1):
-        if not candidate.advance(tick, impulses.get(tick, Vector3.ZERO)):
+        if not advance_edited(candidate, tick, events, drop, packet).is_empty():
             return false
-        if drop_at_apex and tick == candidate.get_action_steps() >> 1:
-            packet = candidate.drop_prop()
-            if packet.size() != 8:
-                return false
     test = candidate
     released = packet
     remaining = 0
+    dirty = true
     return true
 
 
@@ -663,17 +651,20 @@ func reset_muscle() -> void:
 
 
 func reset_profile() -> void:
+    var candidate := test.fork_start(1.0)
+    if not candidate or (drive == Drive.MUSCLES and not candidate.set_condition(0, -1, 1, 2)) or not candidate.set_profile(defaults) or not stage_edited(candidate, {}, false):
+        notice("Could not reset this rig. The previous trial is unchanged.", true)
+        return
+    pending_edit = false
+    capacity = 1.0
+    sync_drive_controls()
     drop_at_apex = false
     update_drop()
     hit_tick = -1
     impulses.clear()
-    if drive == Drive.MUSCLES:
-        if not test.set_condition(0, -1, 1, 2):
-            return fatal("Could not reset the drive condition")
-        bind_monitor(true)
-    change_capacity(1.0)
-    if commit_profile(defaults, presets):
-        profiles.erase(variant >> 1)
+    bind_monitor(true)
+    publish_profile(presets)
+    profiles.erase(variant >> 1)
 
 
 func add_route() -> void:
@@ -941,30 +932,58 @@ func update_drop() -> void:
 func toggle_drop() -> void:
     if drop_button.disabled:
         return
+    if current >= test.get_action_steps() >> 1 and not stage_edited(test.fork_start(capacity), impulses, not drop_at_apex):
+        notice("Release change rejected. Check flight at the apex.", true)
+        return
     drop_at_apex = not drop_at_apex
     update_drop()
-    if current >= test.get_action_steps() >> 1 and not replay(current):
-        return
     notice("Gold sphere tracks the released mass" if drop_at_apex else "Prop stays attached")
 
 
 func push(direction: int) -> void:
-    if current == test.get_steps():
-        if not replay(0):
-            return
-    hit_tick = current + 1
-    var kick := Vector3(0, 0, direction * test.get_mass() * 0.05)
-    impulses[hit_tick] = kick
-    if not playing and not advance():
+    var restart := current == test.get_steps()
+    var a := baseline.fork_start(1.0) if restart else baseline
+    var b := test.fork_start(capacity) if restart else test
+    if not a or not b:
+        notice("Could not prepare the next impulse.", true)
         return
+    var tick := 1 if restart else current + 1
+    var kick := Vector3(0, 0, direction * b.get_mass() * 0.05)
+    var events := impulses.duplicate()
+    events[tick] = kick
+    # A kick can coincide with a failed release. Validate both previews
+    # before publishing it, including while the playback clock is running.
+    var packet := PackedFloat64Array() if restart else released.duplicate()
+    var problem := step_pair(a, b, tick, events, drop_at_apex, packet)
+    if not problem.is_empty():
+        notice(problem, true)
+        return
+    if playing:
+        # Let the normal fixed-rate clock consume the kick exactly once.
+        if not a.restore_checkpoint() or not b.restore_checkpoint():
+            return fatal("Cannot restore the preview before the impulse.")
+    else:
+        released = packet
+    if restart:
+        baseline = a
+        test = b
+        remaining = 0
+        if playing:
+            released.clear()
+    current = b.get_tick()
+    dirty = true
+    impulses = events
+    hit_tick = tick
     notice("Lateral impulse   %+.2f N·s   /   Tick %d" % [kick.z, hit_tick])
 
 
 func clear_push() -> void:
+    if not stage_edited(test.fork_start(capacity), {}, drop_at_apex):
+        notice("Could not replay without impulses. The previous trial is unchanged.", true)
+        return
     hit_tick = -1
     impulses.clear()
     notice_until = 1
-    replay(current)
 
 
 func step(direction: int) -> void:
@@ -982,20 +1001,26 @@ func toggle_play() -> void:
     play.text = "Pause" if playing else "Play"
 
 
+static func advance_edited(body: AFBody, tick: int, events: Dictionary, drop: bool,
+                           packet: PackedFloat64Array) -> String:
+    if not body.advance(tick, events.get(tick, Vector3.ZERO)):
+        return "Step %d rejected. Reduce the load or reset this rig." % tick
+    if drop and tick == body.get_action_steps() >> 1:
+        var handoff := body.drop_prop()
+        if handoff.size() != 8:
+            return "No clear flight at the apex. Turn off Drop at apex or reset the rig."
+        packet.append_array(handoff)
+    return ""
+
+
 static func step_pair(a: AFBody, b: AFBody, tick: int, events: Dictionary,
                       drop: bool, packet: PackedFloat64Array) -> String:
     # Both previews publish the same tick or roll back to the previous pair.
     if not a.save_checkpoint() or not b.save_checkpoint():
         return "Cannot checkpoint this rig."
-    var problem := ""
-    if not a.advance(tick, Vector3.ZERO) or not b.advance(tick, events.get(tick, Vector3.ZERO)):
-        problem = "Step %d rejected. Reduce the load or reset this rig." % tick
-    elif drop and tick == b.get_action_steps() >> 1:
-        var handoff := b.drop_prop()
-        if handoff.size() == 8:
-            packet.append_array(handoff)
-        else:
-            problem = "No clear flight at the apex. Turn off Drop at apex or reset the rig."
+    var problem := "Reference step %d rejected." % tick
+    if a.advance(tick, Vector3.ZERO):
+        problem = advance_edited(b, tick, events, drop, packet)
     if not problem.is_empty():
         a.restore_checkpoint()
         b.restore_checkpoint()
@@ -1017,16 +1042,28 @@ func advance() -> bool:
 
 
 func replay(target: int) -> bool:
-    remaining = 0
-    if not baseline.restart() or not test.restart():
-        fatal("Cannot restore the initial state")
+    if target < 0 or target > test.get_steps():
         return false
-    current = 0
-    released.clear()
-    dirty = true
-    for i in range(target):
-        if not advance():
+    var a := baseline.fork_start(1.0)
+    var b := test.fork_start(capacity)
+    if not a or not b:
+        notice("Cannot restore the initial state.", true)
+        return false
+    var packet := PackedFloat64Array()
+    for tick in range(1, target + 1):
+        var problem := step_pair(a, b, tick, impulses, drop_at_apex, packet)
+        if not problem.is_empty():
+            playing = false
+            play.text = "Play"
+            dirty = true
+            notice(problem, true)
             return false
+    baseline = a
+    test = b
+    current = target
+    remaining = 0
+    released = packet
+    dirty = true
     return true
 
 
@@ -1154,6 +1191,8 @@ func run_ui_checks() -> void:
     playing = false
     if not check_anatomy():
         return fatal("Anatomical calibration on variant %d, motion %d, tick %d" % [variant, movement, current])
+    if not check_transactions():
+        return fatal("A rejected edit changed the live take on variant %d at tick %d" % [variant, current])
     if not check_drive_controls():
         return fatal("Muscle drive controls")
     if not check_conditions():
@@ -1258,6 +1297,91 @@ func run_ui_checks() -> void:
     get_tree().quit()
 
 
+func check_transactions() -> bool:
+    if Profiles.valid_name("bad\nname") or Profiles.valid_name("bad" + String.chr(127)) or not Profiles.valid_name("左腕"):
+        return false
+    # Try to replay a real release with no drive. No lift means that the
+    # handoff at the apex fails, well after the candidate began advancing.
+    var cases := 0
+    for move in [Movement.JUMP, Movement.LEAP]:
+        movement = move
+        for id in range(1, 12, 2):
+            if not select_rig(id, {}, Drive.MUSCLES):
+                return false
+            playing = false
+            var apex := test.get_action_steps() >> 1
+            if not replay(apex - 1):
+                return false
+            push(1)
+            toggle_drop()
+            if current != apex or released.size() != 8 or not replay(test.get_steps()):
+                return false
+            var original := test
+            var reference := baseline
+            var tick := current
+            var packet := released.duplicate()
+            var state := test.get_history()
+            var before := Takes.encode(test.get_motion_id(), current, test, names, impulses, true)
+            if before.is_empty() or not test.save_checkpoint():
+                return false
+            capacity_slider.value = 0
+            if test != original or capacity != 1 or capacity_slider.value != 1:
+                return false
+            # Inject an unplayable last impulse to force rejection *after*
+            # handoff for all remaining edit paths, including scrubbing.
+            impulses[tick] = Vector3(INF, 0, 0)
+            apply_condition(5, -1, 0.99, 2)
+            toggle_drop()
+            if commit_profile(values) or replay(tick):
+                return false
+            impulses.erase(tick)
+            if current != tick or baseline != reference or test != original or not drop_at_apex:
+                return false
+            if hit_tick != apex or released != packet or test.get_history() != state or not test.restore_checkpoint():
+                return false
+            if before != Takes.encode(test.get_motion_id(), current, test, names, impulses, drop_at_apex):
+                return false
+            clear_push()
+            if not impulses.is_empty() or released.size() != 8 or current != tick:
+                return false
+            reset_profile()
+            if drop_at_apex or not released.is_empty() or test.get_history() != baseline.get_history():
+                return false
+            cases += 1
+    profiles.clear()
+    movement = Movement.JUMP
+    if not select_rig(1, {}, Drive.MUSCLES):
+        return false
+    # No lift at zero drive. Reject a queued kick on the same tick as the
+    # failed handoff, without leaving a new or overwritten impulse behind.
+    change_capacity(0)
+    var until_apex := (test.get_action_steps() >> 1) - 1
+    if not replay(until_apex):
+        return false
+    toggle_drop()
+    var before_kick := test.get_history()
+    for active in [false, true]:
+        playing = active
+        push(-1)
+        if not impulses.is_empty() or hit_tick != -1 or current != until_apex or test.get_history() != before_kick:
+            return false
+    playing = false
+    reset_profile()
+    playing = true
+    push(1)
+    if current != until_apex or hit_tick != current + 1 or impulses.size() != 1:
+        return false
+    simulate_time(seconds_per_tick)
+    var kicked := test.get_history()
+    if current != hit_tick or not replay(current) or test.get_history() != kicked:
+        return false
+    playing = false
+    profiles.clear()
+    movement = Movement.WALK
+    print("AF_EDIT_ROLLBACK_OK variants=%d" % cases)
+    return cases == 12 and select_rig(1, {}, Drive.MUSCLES)
+
+
 func check_drive_controls() -> bool:
     if drive != Drive.MUSCLES or not capacity_slider.editable:
         return false
@@ -1345,18 +1469,34 @@ func check_anatomy() -> bool:
     var total := 0
     var smallest := INF
     var canonical := {}
+    var neutral_defaults := {}
     for move in [Movement.WALK, Movement.JUMP, Movement.LEAP]:
         movement = move
         for id in range(12):
             if not select_rig(id, {}, Drive.MUSCLES):
                 return false
             var subject := id >> 1
+            if not neutral_defaults.has(subject):
+                neutral_defaults[subject] = defaults.duplicate()
+            if defaults != neutral_defaults[subject]:
+                return false
             var preset := test.get_anatomy()
             if preset.is_empty() or preset.names.size() < 13:
                 return false
             load_anatomy()
             if names != preset.names or values != preset["values"] or selected != 0:
                 return false
+            # Anchor edits request new neutral rest lengths, even when the
+            # visible posture holds a prop. User-supplied slack survives edits.
+            var refit := values.duplicate()
+            for i in range(names.size()):
+                refit[STRIDE * i + 8] = 0
+            if not commit_profile(refit) or values != preset["values"]:
+                return false
+            refit[8] = values[8] * 0.93
+            if not commit_profile(refit) or values[8] != refit[8]:
+                return false
+            load_anatomy()
             if not canonical.has(subject):
                 canonical[subject] = values.duplicate()
                 total += names.size()

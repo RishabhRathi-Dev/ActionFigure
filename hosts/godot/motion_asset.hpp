@@ -24,6 +24,9 @@ class Asset final {
 
 public:
     const af::Pose& start() const noexcept { return start_; }
+    // Adjacent entries share a skeleton. Fit the same neutral, unloaded
+    // posture even when the selected action starts with a prop in hand.
+    const af::Pose& neutral() const noexcept { return bind[2 * (id_ % rigs / 2)]; }
     bool matches(const godot::PackedByteArray& other) const noexcept {
         return bytes_.size() == other.size() &&
                std::memcmp(bytes_.ptr(), other.ptr(), static_cast<std::size_t>(bytes_.size())) == 0;

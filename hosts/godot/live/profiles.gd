@@ -27,13 +27,19 @@ static func numeric(x: Variant) -> bool:
     return (x is float or x is int) and is_finite(x)
 
 
+# The JSON parser drops escaped NUL characters. Remove escaped backslash
+# pairs first so a literal backslash followed by "u0000" is preserved.
+static func has_nul_escape(text: String) -> bool:
+    return text.replace("\\\\", "").contains("\\u0000")
+
+
 # Accept a local preset or the muscle array in a Studio take for this rig.
 # Native set_profile checks the full model before any state is replaced.
 static func decode(text: String, species: int) -> Dictionary:
     var empty := {}
     var names := PackedStringArray()
     var source := JSON.new()
-    if source.parse(text) != OK:
+    if has_nul_escape(text) or source.parse(text) != OK:
         return empty
     var parsed: Variant = source.data
     if not parsed is Dictionary:
@@ -71,14 +77,29 @@ static func decode(text: String, species: int) -> Dictionary:
 
 
 static func valid_name(title: String) -> bool:
-    return not title.strip_edges().is_empty() and title.to_utf16_buffer().size() <= 128
+    if title.strip_edges().is_empty() or title.to_utf16_buffer().size() > 128:
+        return false
+    for i in range(title.length()):
+        var code := title.unicode_at(i)
+        if code < 32 or code == 127:
+            return false
+    return true
 
 
 static func read(path: String, species: int) -> Dictionary:
     var file := FileAccess.open(path, FileAccess.READ)
-    if not file or file.get_length() > 1048576:
+    if not file:
         return {}
-    return decode(file.get_as_text(), species)
+    var size := file.get_length()
+    if size <= 0 or size > 1048576:
+        return {}
+    var raw := file.get_buffer(size)
+    if raw.size() != size or file.get_length() != size:
+        return {}
+    var text := raw.get_string_from_utf8()
+    if text.to_utf8_buffer() != raw:
+        return {}
+    return decode(text, species)
 
 
 static func write(path: String, species: int, names: PackedStringArray, values: PackedFloat64Array, prop: bool) -> bool:

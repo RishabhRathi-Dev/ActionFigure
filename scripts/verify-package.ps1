@@ -21,6 +21,7 @@ if ($LASTEXITCODE -ne 0 -or $live -notmatch 'AF_WALKS_OK variants=24 steps=9040'
 $ui = & $game --headless --quit-after 600 --fixed-fps 250 --log-file "$folder/ui.log" -- --expect-release --exercise-ui "--profiles-dir=$profiles" "--takes-dir=$takes" | Out-String
 if ($LASTEXITCODE -ne 0 -or $ui -notmatch 'AF_PROFILES_OK variants=6 steps=2260' -or
     $ui -notmatch 'AF_ANATOMY_OK variants=36 regions=89 steps=16484 ' -or
+    $ui -notmatch 'AF_EDIT_ROLLBACK_OK variants=12' -or
     $ui -notmatch 'AF_CONTINUOUS_OK variants=12 cycles=5 ticks=22600' -or
     $ui -notmatch 'AF_TRACE_OK variants=36' -or
     $ui -notmatch 'AF_CONDITION_OK variants=36' -or
@@ -41,6 +42,20 @@ if ($LASTEXITCODE -ne 0 -or $extras -notmatch 'AF_ENSEMBLE_OK bodies=72 frames=6
     $extras -notmatch 'AF_LOCOMOTION_OK variants=36 cycles=5 ' -or
     $extras -notmatch 'AF_CORRECTION_OK variants=36 delay=12 ' -or $extras -notmatch 'AF_ELASTIC_OK pairs=18 ') {
     throw "Godot extension checks failed. See $folder/extras.log"
+}
+# Reject an old example that still fits muscles in the loaded posture.
+$ankle = Get-Content -LiteralPath "$folder/Takes/human-ankle.aftake.json" -Raw | ConvertFrom-Json
+$neutral = & "$folder/Tools/actionfigure-physics.exe" human --presets | Out-String | ConvertFrom-Json
+$bytes = [Convert]::FromHexString($ankle.values_f64le)
+if ($LASTEXITCODE -ne 0 -or $neutral.muscles.Count -ne 9 -or $bytes.Length -ne 14 * 8 * $neutral.muscles.Count) {
+    throw 'Incomplete weak ankle take'
+}
+for ($i = 0; $i -lt $neutral.muscles.Count; ++$i) {
+    $rest = [BitConverter]::ToDouble($bytes, (14 * $i + 8) * 8)
+    if ($ankle.names[$i] -cne $neutral.muscles[$i].name -or
+        -not ([Math]::Abs($rest - $neutral.muscles[$i].restLength) -lt 1e-10)) {
+        throw "Weak ankle example has a stale neutral fit at route $i"
+    }
 }
 $matrix = & "$folder/Tools/actionfigure-physics.exe" --matrix
 if ($LASTEXITCODE -ne 0 -or $matrix.Count -ne 37) { throw 'Incomplete physical trial matrix' }

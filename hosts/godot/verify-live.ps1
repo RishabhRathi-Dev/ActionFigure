@@ -1,6 +1,6 @@
 param(
     [string] $Godot = "$PSScriptRoot/../../build/godot-tools/godot/Godot_v4.4.1-stable_win64_console.exe",
-    [string] $Build = "$PSScriptRoot/../../build/godot-ninja",
+    [string] $Build = "$PSScriptRoot/../../build/godot-player",
     [string] $Profiles = '',
     [string] $Takes = ''
 )
@@ -54,6 +54,9 @@ function Invoke-LiveTrial {
     $landing = @($lines | Select-String '^AF_LANDING_OK variants=24 steps=[1-9][0-9]* ')
     if ($ui -and -not ($lines -match '^AF_ANATOMY_OK variants=36 regions=89 steps=16484 ')) {
         throw "Calibration matrix failed"
+    }
+    if ($ui -and -not ($lines -match '^AF_EDIT_ROLLBACK_OK variants=12$')) {
+        throw "$Label failed live edit rollback. See $log"
     }
     if ($ui -and -not ($lines -match '^AF_CONTINUOUS_OK variants=12 cycles=5 ticks=22600$')) {
         throw "$Label failed continuous gait replay. See $log"

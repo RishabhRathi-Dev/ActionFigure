@@ -78,7 +78,7 @@ def main():
                 "Watch the edited side pull, then relax. Each file also opens in ActionFigure.html.\n\n"
                 "Open ActionFigure Lab.exe for native Windows physics.\n"
                 "Press Space to play. Try Jump, Leap and the prop buttons. Export trial CSV saves joint data.\n"
-                "Press M and open Drive for First limit and Export joint CSV.\n\n"
+                "Press M, open Drive and select Run with muscles if needed. Use Monitor and Export joint CSV.\n\n"
                 "For bone editing and GLB export open ActionFigure.html offline in Chrome or Edge.\n"
                 "Choose Muscles in Studio or press M in Lab to edit and exchange muscle profiles.\n"
                 "The Physics tab runs full-body trials. Mechanics lab has five interactive experiments.\n"

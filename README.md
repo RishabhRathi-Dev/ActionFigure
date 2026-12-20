@@ -1,12 +1,12 @@
 # ActionFigure
 
-**Start with [Godot Muscle Studio](hosts/godot/README.md#muscle-studio).** Extract the full Windows package and run `Godot/LiveBody.exe`. Keep the PCK and DLL beside it. The human starts walking with a sword, using **Muscles only**. Change **Tension scale** to compare the edited rig against a full-strength reference. Open **Drive monitor** to inspect individual pulls, weaken a joint or slow activation, then click the first limiting tick to inspect it. **Export CSV** saves the selected joint’s activation and tension at every physics tick. **Motors** and **Motors + guide** remain available in the Drive menu. Drag to orbit, scroll to zoom and press **F** to fit. **Space** pauses playback, **1–6** select a rig and **P** toggles the prop. Choose up to five continuous walk cycles under the prop control. Use the motion menu to jump or perform a turning leap.
+**Start with [Godot Muscle Studio](hosts/godot/README.md#muscle-studio).** In this checkout run `build/godot-player/live-release/LiveBody.exe`. For the Windows package, extract the entire archive and run `Godot/LiveBody.exe`. Keep the PCK and DLL beside it. The human starts walking with a sword, using **Muscles only**. Change **Tension scale** to compare the edited rig against a full-strength reference. Open **Drive monitor** to inspect individual pulls, weaken a joint or slow activation, then click the first limiting tick to inspect it. **Export CSV** saves the selected joint’s activation and tension at every physics tick. **Motors** and **Motors + guide** remain available in the Drive menu. Drag to orbit, scroll to zoom and press **F** to fit. **Space** pauses playback, **1–6** select a rig and **P** toggles the prop. Choose up to five continuous walk cycles under the prop control. Use the motion menu to jump or perform a turning leap.
 
 **Inspect a weak ankle.** Open `Takes/human-ankle.aftake.json` to compare a sword walk at 12% left ankle capacity with the full-strength reference. Click **Tick 28** to find the first limit. `Takes/human-ankle.csv` includes the six channels for all 270 ticks.
 
 **Open a recorded take.** Choose **Open take**, select `Takes/human.aftake.json` from the package and press **Space**. Compare the sword carrier with a second run that receives a chest impulse and releases the load. **Save take** preserves the playhead, rig, motion, impulses, release and muscle settings.
 
-**Try a release.** Keep the sword, select **Turning leap**, leave balance on **Unassisted** and click **Drop at apex**. The reference keeps the sword. On the edited side, a gold sphere tracks its released mass. Pause and scrub through takeoff, separation and landing.
+**Try a release.** Keep the sword, select **Turning leap**, set **Drive** to **Muscles only** or **Motors** and click **Drop at apex**. The reference keeps the sword. On the edited side, a gold sphere tracks its released mass. Pause and scrub through takeoff, separation and landing.
 
 **Try a timed pull.** With Human selected, open `Profiles/human.af.json`. Compare the original and edited sides. The right elbow muscle activates at 18% and releases at 55% of the clip. Adjust excitation, switch a segment attachment or add a guide point. Save the profile under a new name. Each character has a matching example. Godot imports only the muscle array for the selected skeleton, so keep any full Studio project separately.
 
@@ -65,7 +65,7 @@ Open the **Muscles** tab in the Studio inspector to load presets or add a route.
 
 ### Compare a joint across editors
 
-Use **Muscles only** and select the same joint or attached prop grip. In Studio open the drive monitor under **Physics**. In Lab press **M**, open **Drive**, choose **Monitor**, then click **Export joint CSV**. In Blender choose the point in **Drive Monitor**, click **Refresh Drive** and then **Export Drive CSV**. Refresh again after an edit.
+Use **Muscles only** and select the same joint or attached prop grip. In Studio open the drive monitor under **Physics**. In Lab press **M**, open **Drive**, click **Run with muscles** if needed, choose **Monitor**, then click **Export joint CSV**. In Blender choose the point in **Drive Monitor**, click **Refresh Drive** and then **Export Drive CSV**. Refresh again after an edit.
 
 These three editors and the CLI export 120 rows per cycle. The root is point 0 and has no drive. The grip follows the last joint. Each row gives the sample step, solver tick, seconds and six pairs of activation and mean tension in newtons. Activation is measured at the sample. Tension covers the last solver interval ending at that sample. The axes are local to the moving hip or chest frame. Use **First limit** in Lab to visit the sample at or just after a missed force. For the intervening ticks, use Godot’s full-rate **Export CSV**.
 
@@ -131,14 +131,14 @@ The UI regression uses locally installed Chrome. Set `CHROME_CHANNEL=msedge` to 
 
 ## Package for Windows
 
-Build the native tools, Studio and examples above. Run the [Blender packaging commands](hosts/blender/README.md), then build [Godot Muscle Studio](hosts/godot/README.md#muscle-studio), generate its six example takes and verify them. With the default SDK paths and the Godot build in `build/godot-ninja`, run these commands.
+Build the native tools, Studio and examples above. Run the [Blender packaging commands](hosts/blender/README.md), then build [Godot Muscle Studio](hosts/godot/README.md#muscle-studio), generate its six example takes and verify them. With the default SDK paths and the Godot build in `build/godot-player`, run these commands.
 
 ```powershell
 $cppLicense = (Get-Item build/godot-tools/godot-cpp-*/LICENSE.md).FullName
 $scriptFile = (Get-Item scripts/godot-notices.gd).FullName
 $notices = Join-Path (Get-Item out).FullName "Godot-NOTICES.txt"
-./build/godot-tools/godot/Godot_v4.4.1-stable_win64_console.exe --headless --path build/godot-ninja/live --script $scriptFile -- $cppLicense $notices
-python scripts/package-windows.py --godot build/godot-ninja/live-release
+./build/godot-tools/godot/Godot_v4.4.1-stable_win64_console.exe --headless --path build/godot-player/live --script $scriptFile -- $cppLicense $notices
+python scripts/package-windows.py --godot build/godot-player/live-release
 ./scripts/verify-package.ps1
 ```
 

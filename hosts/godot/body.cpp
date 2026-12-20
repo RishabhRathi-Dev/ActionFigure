@@ -49,8 +49,11 @@ class AFBody : public RefCounted {
         if (!asset.target(1, next)) return false;
         const bool balanced = settings.movement == af::Movement::walk && !settings.assisted;
         if (balanced && !asset.target(asset.steps() - 1, previous)) return false;
-        return state.body.begin(asset.species(), asset.start(), next, settings, asset.dt(), &rig,
-                                balanced ? &previous : nullptr);
+        if (!state.body.begin(asset.species(), asset.start(), next, settings, asset.dt(), &rig,
+                              balanced ? &previous : nullptr)) return false;
+        // A route fitted at neutral must still have a usable path on the
+        // actual starting posture. Validation never changes the slack length.
+        return af::validMuscleProfile(state.body.model(), asset.start(), rig);
     }
 
     bool apply(const af::MuscleRig& rig) {
@@ -73,6 +76,7 @@ protected:
         ClassDB::bind_method(D_METHOD("get_drive"), &AFBody::get_drive);
         ClassDB::bind_method(D_METHOD("get_routes"), &AFBody::get_routes);
         ClassDB::bind_method(D_METHOD("set_walk_cycles", "count"), &AFBody::set_walk_cycles);
+        ClassDB::bind_method(D_METHOD("fork_start", "capacity"), &AFBody::fork_start);
         ClassDB::bind_method(D_METHOD("restart"), &AFBody::restart);
         ClassDB::bind_method(D_METHOD("drop_prop"), &AFBody::drop_prop);
         ClassDB::bind_method(D_METHOD("get_muscle_names"), &AFBody::get_muscle_names);
@@ -123,8 +127,8 @@ public:
         LiveState initial;
         af::MuscleRig rig;
         af::BodyModel model;
-        if (!af::compileBody(asset->species(), asset->start(), settings.loadScale, model) ||
-            !af::defaultMuscles(model, asset->start(), rig) ||
+        if (!af::compileBody(asset->species(), asset->neutral(), settings.loadScale, model) ||
+            !af::defaultMuscles(model, asset->neutral(), rig) ||
             !begin(initial, *asset, settings, rig)) return false;
         live_ = initial;
         muscles_ = rig;
@@ -146,6 +150,24 @@ public:
     }
 
     bool restart() { return apply(muscles_); }
+
+    // Rebuild from the same owned motion without consuming a checkpoint or
+    // copying a partially released state. Used to stage edits and seeks.
+    Ref<AFBody> fork_start(double capacity) const {
+        if (!ready_ || !motion_ || (!settings_.muscleOnly && capacity != 1)) return {};
+        auto settings = settings_;
+        settings.capacity = capacity;
+        if (!af::valid(settings)) return {};
+        Ref<AFBody> branch;
+        branch.instantiate();
+        if (branch.is_null()) return {};
+        branch->motion_ = motion_;
+        branch->settings_ = settings;
+        branch->cycles_ = cycles_;
+        if (!branch->apply(muscles_)) return {};
+        branch->ready_ = true;
+        return branch;
+    }
 
     bool set_condition(std::int64_t point, std::int64_t channel, double scale, double tau_ms) {
         if (!motion_ || !settings_.muscleOnly || point < 0 || point >= std::int64_t(af::max_points) ||
@@ -228,10 +250,8 @@ public:
         // The unloaded neutral walk is embedded with the rig, independent of
         // the selected action, current posture, payload and contact history.
         const auto species = motion_->species();
-        const auto index = 2 * static_cast<std::size_t>(species);
         af::AnatomicalProfile profile;
-        if (index >= std::size(motion::bind) ||
-            !af::anatomicalMuscles(species, motion::bind[index], profile)) return {};
+        if (!af::anatomicalMuscles(species, motion_->neutral(), profile)) return {};
         PackedStringArray names;
         PackedFloat64Array inputs;
         for (std::size_t i = 0; i < profile.rig.count; ++i) {
@@ -257,9 +277,9 @@ public:
         constexpr std::int64_t stride = 14;
         if (!motion_ || values.size() % stride || values.size() > stride * std::int64_t(af::max_muscles))
             return false;
-        // Profile edits restart at the original bind, including its load.
         af::BodyModel bind;
-        if (!af::compileBody(motion_->species(), motion_->start(), settings_.loadScale, bind)) return false;
+        const auto& neutral = motion_->neutral();
+        if (!af::compileBody(motion_->species(), neutral, settings_.loadScale, bind)) return false;
         auto rig = muscles_;
         rig.count = static_cast<std::size_t>(values.size() / stride);
         ++rig.revision;
@@ -280,7 +300,7 @@ public:
             muscle.activationTime = values.get(cursor++);
             muscle.onset = values.get(cursor++);
             muscle.release = values.get(cursor++);
-            if (!af::fitMuscle(bind, motion_->start(), muscle)) return false;
+            if (!af::fitMuscle(bind, neutral, muscle)) return false;
             // A zero length requests refitting after an anchor edit.
             if (requestedRest != 0) muscle.restLength = requestedRest;
         }

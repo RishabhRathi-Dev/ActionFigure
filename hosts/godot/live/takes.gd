@@ -130,7 +130,7 @@ static func decode(text: String) -> Dictionary:
     if text.is_empty() or text.length() > MAX_BYTES or text.to_utf8_buffer().size() > MAX_BYTES:
         return {}
     var source := JSON.new()
-    if source.parse(text) != OK or not source.data is Dictionary:
+    if Profiles.has_nul_escape(text) or source.parse(text) != OK or not source.data is Dictionary:
         return {}
     var data: Dictionary = source.data
     if not data.has_all(FIELDS) or not data.format is String or data.format != FORMAT:

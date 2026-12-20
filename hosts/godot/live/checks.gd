@@ -166,9 +166,20 @@ func verify_muscles(body: AFBody, species: int) -> bool:
     if not body.set_profile(updated):
         return false
     var saved := body.get_profile()
+    # A balanced first pose can differ from the neutral reference used for
+    # slack. Editing slack must preserve the measured length at tick zero.
+    var length_at_start := body.muscle_sample(0)[0]
+    var points := body.get_positions()
+    var parents := body.get_parents()
+    var origin := int(saved[0])
+    var insertion := int(saved[2])
+    var a := points[parents[origin]].lerp(points[origin], saved[1])
+    var b := points[parents[insertion]].lerp(points[insertion], saved[3])
+    if absf(length_at_start - a.distance_to(b)) > 0.000002:
+        return false
     var shortened := saved.duplicate()
     shortened[8] *= 0.93
-    if not body.set_profile(shortened) or body.muscle_sample(0)[0] != saved[8]:
+    if not body.set_profile(shortened) or body.muscle_sample(0)[0] != length_at_start or body.get_profile()[8] != shortened[8]:
         return false
     if not body.set_profile(saved):
         return false
@@ -182,6 +193,11 @@ func verify_muscles(body: AFBody, species: int) -> bool:
     for i in range(saved.size()):
         if absf(decoded[i] - saved[i]) > 1e-12 * maxf(1.0, absf(saved[i])):
             return false
+    if not Profiles.decode(text.replace(names[0], "a\\u0000b"), species).is_empty():
+        return false
+    var literal := Profiles.decode(text.replace(names[0], "a\\\\u0000b"), species)
+    if literal.is_empty() or literal.names[0] != "a\\u0000b":
+        return false
     var legacy: Dictionary = JSON.parse_string(text)
     legacy.muscles[0].erase("onset")
     legacy.muscles[0].erase("release")
