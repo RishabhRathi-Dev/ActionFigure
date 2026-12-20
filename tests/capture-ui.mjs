@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { validateBytes } from 'gltf-validator';
+import { Core } from '../apps/studio/core.js';
 
 await mkdir('build/screens', { recursive: true });
 const browser = await chromium.launch({
@@ -187,6 +188,41 @@ try {
       assert.ok(human.keys.length >= 32);
       await click('videoCapture');
     }
+    // An original animated figure raises both arms and lowers them again.
+    // Exercise the real detector without a network dependency or personal footage.
+    const demo = resolve(process.argv[3] ?? '.', 'fixtures/video/ArmRaise.webm');
+    await load({ name: 'ArmRaise.webm', mimeType: 'video/webm', buffer: await readFile(demo) });
+    await $('captureCount').selectOption({ label: '16' });
+    await $('captureBlend').evaluate((el) => {
+      el.value = '100';
+      el.dispatchEvent(new Event('input'));
+    });
+    await run('captureTrack');
+    await run('captureSolve');
+    await page.locator('#captureSamples button').nth(8).click();
+    await page.waitForFunction(() => !document.querySelector('#captureVideo').seeking);
+    await page.screenshot({ path: 'build/screens/arms.png' });
+    await click('captureApply');
+    const demoTake = JSON.parse(await save('save', 'build/ArmRaise.af.json'));
+    const demoGlb = await save('export', 'build/ArmRaise.glb');
+    assert.equal((await validateBytes(new Uint8Array(demoGlb))).issues.numErrors, 0);
+    assert.equal(demoTake.preview, 'physics');
+    assert.equal(demoTake.keys.length, 96);
+    const core = new Core(await readFile('build/studio.wasm'));
+    const trial = core.simulate(demoTake);
+    const height = (step, wrist) =>
+      trial.frames[step].joints[wrist].p.y - trial.frames[step].joints[wrist - 2].p.y;
+    for (const wrist of [10, 19]) {
+      assert.ok(
+        height(0, wrist) < -0.2 &&
+          height(60, wrist) > 0.05 &&
+          height(113, wrist) < -0.2 &&
+          height(120, wrist) < -0.2,
+        'Wrist ' + wrist + ' did not rise above the shoulder and return',
+      );
+    }
+    console.log('Automatic arm raise passed for both wrists after physics.');
+    await click('videoCapture');
     await load(clip);
     await click('captureTrack');
     await click('captureStop');
@@ -196,6 +232,7 @@ try {
     assert.deepEqual(errors, []);
     console.log('Offline pose detection and cancellation passed.');
     await mkdir('build/video-projects', { recursive: true });
+    await writeFile('build/video-projects/ArmRaise.af.json', JSON.stringify(demoTake));
     for (let id = 0; id < 12; id++) {
       const species = Math.floor(id / 2),
         acting = Boolean(id % 2);

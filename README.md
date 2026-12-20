@@ -18,6 +18,8 @@ To keep editing across applications, save a physical project as `.af.json`. Use 
 
 ## Capture a motion from video
 
+**Try the example** with [ArmRaise.webm](fixtures/video/ArmRaise.webm), an original two-second animated figure. Start with Human, choose upper body, use 16 samples, 60% smoothing and 100% video influence. Leave **Motion from first frame** off. For immediate playback, open the [editable result](fixtures/video/ArmRaise.af.json) or the [baked GLB](fixtures/video/ArmRaise.glb). Both wrists should rise above the shoulders near the middle of the cycle.
+
 1. Open **ActionFigure.html** in desktop Chrome or Edge. Choose a rig, optional prop and drive, then **Video to rig → Choose video**. Trim a local MP4 or WebM to a repeating section of 0.2–12 seconds. Choose 8–24 samples. The end returns to the first pose.
 2. For a person, choose **Human · upper body** or **Human · full body**. Keep a single person and both shoulders visible. The [MediaPipe Pose Landmarker](https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker?tab=Web) runs locally. It estimates depth from one view. For a different species or a custom branch, use **Track bone** in side or front view. Select the target bone and mark two distinct, textured points on the parent and tip at the start. Track another branch by reopening the tool after applying the first one.
 3. Click **Track movement**. Scrub or select a numbered sample. Drag a misplaced dot to correct it. Orange indicates low confidence. With **Motion from first frame** on, movement is relative to the first reliable measurement on each bone. With it off, the measured directions steer the rig directly. Adjust smoothing and influence. Bones with too few measurements are skipped.
@@ -204,7 +206,7 @@ The UI regression uses locally installed Chrome. Set `CHROME_CHANNEL=msedge` to 
 
 For video, the first Studio build downloads [Pose Landmarker Lite, float16 revision 1](https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task). For an offline rebuild, supply this file at `build/pose_landmarker_lite.task`. The builder verifies SHA-256 `59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a`. The HTML embeds the detector, model, WebAssembly and dependency notices. Opening Studio and tracking footage require no server or upload.
 
-Run `npm run test:video` to record and track a synthetic marker video offline, exercise cancellation and invalid footage, and save 12 real browser projects. With Godot and native tools built, run `npm run test:video-parity` to replay those projects on all three runtimes. Optionally pass a local full-body test JPEG to `node tests/capture-ui.mjs path/to/person.jpg` to exercise human detection on a panning clip.
+Run `npm run test:video` to track the animated arm raise and a marker recording offline, exercise cancellation and invalid footage, and save the browser projects. With Godot and native tools built, run `npm run test:video-parity` to replay all six marker transfers and the arm raise, each with and without a prop, on all three runtimes. Optionally pass a local full-body test JPEG to `node tests/capture-ui.mjs path/to/person.jpg` to exercise human detection on a panning clip.
 
 ## Package for Windows
 

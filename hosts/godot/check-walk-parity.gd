@@ -125,7 +125,7 @@ func _run() -> void:
         return
     var editor := Studio.new()
     root.add_child(editor)
-    var variants := 12 if capture else 120
+    var variants := 14 if capture else 120
     for index in range(variants):
         var path := args[0].path_join(str(index))
         if not _trial(editor, path):

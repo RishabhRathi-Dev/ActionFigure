@@ -41,7 +41,16 @@ for (const species of rigs.keys()) {
     }
   }
 }
-assert.equal(cases.length, options.captures ? 12 : 120);
+if (options.captures) {
+  const raised = JSON.parse(readFileSync(join(options.captures, 'ArmRaise.af.json'), 'utf8'));
+  assert.equal(raised.keys.length, 96);
+  for (const acting of [false, true]) {
+    const stem = join(folder, String(cases.length));
+    writeFileSync(stem + '.af.json', JSON.stringify({ ...raised, acting }));
+    cases.push(stem);
+  }
+}
+assert.equal(cases.length, options.captures ? 14 : 120);
 console.log('Walk parity inputs:', folder);
 const script = fileURLToPath(new URL('../hosts/godot/check-walk-parity.gd', import.meta.url));
 const output = execFileSync(
@@ -199,8 +208,8 @@ function compare(stem) {
 
 for (const stem of cases) compare(stem);
 if (options.captures) {
-  assert.equal(totals.frames, 1452);
-  assert.equal(totals.props, 726);
+  assert.equal(totals.frames, 1694);
+  assert.equal(totals.props, 847);
 } else {
   assert.equal(totals.frames, 28920);
   assert.equal(totals.points, 1065220);

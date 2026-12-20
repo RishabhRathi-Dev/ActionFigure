@@ -1,6 +1,8 @@
 * text=auto eol=lf
 *.cmd text eol=crlf
 *.gif binary
+/fixtures/video/*.webm binary
+/fixtures/video/*.glb binary
 *.wasm binary
 /ActionFigure.html -diff linguist-generated=true
 /docs/physics-animation/** -text
