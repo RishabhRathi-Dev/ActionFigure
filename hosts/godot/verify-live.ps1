@@ -128,6 +128,13 @@ function Invoke-LiveTrial {
 
 & $engine --headless --path $project --import
 if ($LASTEXITCODE -ne 0) { throw 'Live project import failed' }
+$batchLog = Join-Path $release 'batch-lifetime.log'
+$batch = & $engine --headless --path $project --log-file $batchLog --quit-after 50 --script "$PSScriptRoot/check-batch.gd" | Out-String -Stream
+$batchCode = $LASTEXITCODE
+$batch | Write-Output
+if ($batchCode -ne 0 -or -not ($batch -match '^AF_BATCH_LIFETIME_OK rejected=72 restored=864 poses=72 retired=336$')) {
+    throw "Godot batch rollback or ownership test failed. See $batchLog"
+}
 Invoke-LiveTrial $engine @('--path', $project) 'project'
 Invoke-LiveTrial $engine (@('--path', $project, '--') + $uiOptions) 'project-ui'
 Invoke-LiveTrial $engine @('--path', $project, '--', '--exercise-release') 'project-release'
