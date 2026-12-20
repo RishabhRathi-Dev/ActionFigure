@@ -25,7 +25,7 @@ std::array<char, 48> label{};
 std::array<double, 6> boneInfo{};
 af::PhysicsClip clip;
 af::Recording recording;
-af::RecordingResult recorded;
+af::RecordingStream stream;
 std::array<double, 12 + 7 * af::max_points> recordedFrame{};
 af::MuscleRig stagedRig, activeRig;
 std::array<double, 20> route{};
@@ -229,7 +229,6 @@ AF_EXPORT(recordStance) const double* recordStance(double load) {
 
 AF_EXPORT(beginRecording) void beginRecording(double seconds) {
     recording = {};
-    recorded = {};
     recording.seconds = seconds;
 }
 
@@ -240,13 +239,13 @@ AF_EXPORT(recordJoint) bool recordJoint(unsigned i) {
 }
 
 AF_EXPORT(recordRotation) bool recordRotation(double x, double y, double z, double w) {
-    if (recording.rotations.size() >= 3601*16) return false;
+    if (recording.rotations.size() >= af::max_recording_samples*16) return false;
     recording.rotations.push_back({{x,y,z},w});
     return true;
 }
 
 AF_EXPORT(recordJump) bool recordJump(double apex, double lift) {
-    if (recording.jumps.size() >= 128) return false;
+    if (recording.jumps.size() >= af::max_recording_jumps) return false;
     recording.jumps.push_back({apex,lift});
     return true;
 }
@@ -261,16 +260,26 @@ AF_EXPORT(solveRecording) int solveRecording(double mu, double load, double stre
     af::BodyModel model;
     if (!recordStance(load) || !af::compileBody(controls.species,frame,load,model)) return -1;
     s.push = {0,model.totalMass*kick,0};
-    const auto status = af::simulateRecording(controls,s,recording,recorded,activeRig.count ? &activeRig : nullptr);
+    const auto status = stream.begin(controls,s,std::move(recording),activeRig.count ? &activeRig : nullptr);
     if (status != af::RecordingStatus::ok) return -static_cast<int>(status);
+    stats[6] = model.totalMass;
+    return static_cast<int>(stream.frameCount());
+}
+
+AF_EXPORT(nextWindow) int nextWindow() {
+    const auto status = stream.advance();
+    if (status != af::RecordingStatus::ok) return -static_cast<int>(status);
+    const auto& recorded = stream.window();
     stats = {recorded.peakError, recorded.peakSlip, recorded.peakForce,
-             recorded.peakAssist, recorded.peakStretch, recorded.peakTime, model.totalMass};
+             recorded.peakAssist, recorded.peakStretch, recorded.peakTime, stats[6],
+             static_cast<double>(recorded.supportedLandings)};
     return static_cast<int>(recorded.frames.size());
 }
 
 AF_EXPORT(recordPeaks) const double* recordPeaks() { return stats.data(); }
 
 AF_EXPORT(recordFrame) const double* recordFrame(unsigned i, unsigned points) {
+    const auto& recorded = stream.window();
     if (i >= recorded.frames.size() || points > af::max_points) return nullptr;
     const auto& f = recorded.frames[i];
     std::size_t n = 0;
@@ -290,6 +299,7 @@ AF_EXPORT(recordFrame) const double* recordFrame(unsigned i, unsigned points) {
         vec(f.target[j]);
         recordedFrame[n++] = j < af::max_joints && f.planted[j];
     }
+    recordedFrame[n] = f.seconds;
     return recordedFrame.data();
 }
 

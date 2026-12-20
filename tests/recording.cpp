@@ -44,6 +44,24 @@ void exercise(Controls c, double duration = 3) {
         check(r.frames[apex-48].contacts && r.frames[apex+48].contacts,"ground");
     }
     check(r.frames.back().contacts && r.peakForce > 0,"landing");
+    check(r.supportedLandings == input.jumps.size(),"substep landings");
+    // Even at a day per timeline, retain the entire short flight
+    // within the first window. Cancellation must stop the next solve.
+    RecordingStream stream;
+    auto sparse = input;
+    sparse.seconds = max_recording_seconds;
+    sparse.jumps = {{2,.5}};
+    check(stream.begin(c,drive,sparse)==RecordingStatus::ok &&
+          stream.frameCount()==max_recording_samples && stream.advance()==RecordingStatus::ok,"long clock");
+    bool airborne = false;
+    double prior = -1;
+    for (const auto& frame : stream.window().frames) {
+        check(frame.seconds > prior,"strict time");
+        prior = frame.seconds;
+        if (std::abs(frame.seconds-2)<.003 && frame.force==0) airborne=true;
+    }
+    check(airborne && stream.window().supportedLandings==1,"preserved flight between sparse samples");
+    check(stream.advance([](int){return false;})==RecordingStatus::cancelled && stream.done(),"cancel");
     check(length(r.frames.back().target[head]-r.frames.front().target[head]) > .002,"no wrap");
     check(length(r.frames.back().solved[head]-r.frames.front().solved[head]) > .002,"solved endpoint");
     Pose neutral;
@@ -54,6 +72,13 @@ void exercise(Controls c, double duration = 3) {
     check(validRecording(adjacent,neutral),"exactly adjacent jumps");
     adjacent.jumps.back().apex -= 1e-6;
     check(!validRecording(adjacent,neutral),"real overlap");
+    if (!c.acting && c.species==Species::human) {
+        adjacent.seconds = 36;
+        adjacent.jumps.clear();
+        for (int i=0; i<22; ++i) adjacent.jumps.push_back({1+i*neutral.duration,1});
+        check(stream.begin(c,drive,adjacent)==RecordingStatus::ok &&
+              stream.advance()==RecordingStatus::ok,"bounded look-ahead across adjacent launches");
+    }
     const auto count = r.frames.size();
     input.jumps.push_back(input.jumps.back());
     check(simulateRecording(c,drive,input,r) == RecordingStatus::timing,"overlap");

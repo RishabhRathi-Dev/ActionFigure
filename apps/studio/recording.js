@@ -1,22 +1,22 @@
 import { Quaternion, Vector3 } from 'three';
+import { landmark } from './retarget.js';
 
 // A stationary camera and two reliable feet are required. A high step,
 // crouch, isolated outlier or take cut during flight is not a complete jump.
 export function detectJumps(frames, seconds, nominalDuration) {
+  if (frames.length < 3 || !(seconds > 0 && nominalDuration > 0)) return [];
   const dt = seconds / (frames.length - 1);
-  const rows = frames.map(({ image: p }) => {
-    if (
-      ![11, 12, 23, 24, 27, 28].every(
-        (j) => p?.[j] && (p[j].visibility ?? 1) >= 0.55 && Number.isFinite(p[j].y),
-      )
-    )
-      return null;
-    const hip = (p[23].y + p[24].y) / 2;
-    const torso = hip - (p[11].y + p[12].y) / 2;
-    return torso > 0.035 ? { hip, torso, left: p[27].y, right: p[28].y } : null;
+  const rows = frames.map(({ image }) => {
+    const points = [11, 12, 23, 24, 27, 28].map((j) => landmark(image, j));
+    if (!points.every((p) => p && (p.visibility ?? 1) >= 0.55 && Number.isFinite(p.y))) return null;
+    const hip = (points[2].y + points[3].y) / 2;
+    const torso = hip - (points[0].y + points[1].y) / 2;
+    return torso > 0.035 ? { hip, torso, left: points[4].y, right: points[5].y } : null;
   });
   const events = [];
-  const radius = Math.ceil(0.85 / dt);
+  // The tracker samples at most 30 Hz. Keep neighbourhoods bounded
+  // even when callers provide an oversampled sequence.
+  const radius = Math.min(26, Math.ceil(0.85 / dt));
   const high = rows.map((row, i) => {
     if (!row) return false;
     const span = rows.slice(Math.max(0, i - radius), i + radius + 1).filter(Boolean);
@@ -66,6 +66,23 @@ export function rawPose({ base, track }, index) {
   return { ...base, joints };
 }
 
+// Playback holds the last time at or before the playhead. Scrubbing
+// and jump selection choose the closest sample on the actual timeline.
+export function recordingIndex({ times, count, rig }, seconds, nearest = true) {
+  if (!times) {
+    const frame = (seconds * (count - 1)) / rig.duration;
+    return Math.min(count - 1, Math.max(0, nearest ? Math.ceil(frame - 0.5) : Math.floor(frame)));
+  }
+  let low = 0,
+    high = count;
+  while (low + 1 < high) {
+    const mid = (low + high) >>> 1;
+    if (times[mid] <= seconds) low = mid;
+    else high = mid;
+  }
+  return nearest && high < count && times[high] - seconds < seconds - times[low] ? high : low;
+}
+
 export function recordingPose(sequence, index, target = false) {
   const { rig, count, width, samples } = sequence;
   if (!Number.isInteger(index) || index < 0 || index >= count)
@@ -100,23 +117,27 @@ export function assess(sequence, jumps) {
   } = sequence;
   const force = (i) => samples[i * width + 3];
   const supported = (i) => force(i) > 0 && samples[i * width + 4] > 0;
-  const time = (i) => (i * rig.duration) / (count - 1);
-  let landed = 0;
-  for (const [i, { apex }] of jumps.entries()) {
-    const a = Math.round((apex * (count - 1)) / rig.duration);
-    const limit = jumps[i + 1]?.apex ?? rig.duration;
-    if (force(a) !== 0) continue;
-    let left = a,
-      right = a;
-    while (left > 0 && !supported(left)) --left;
-    while (right < count - 1 && !supported(right)) ++right;
-    if (
-      supported(left) &&
-      supported(right) &&
-      time(left) > (jumps[i - 1]?.apex ?? -1) &&
-      time(right) <= limit
-    )
-      ++landed;
+  const time = (i) => sequence.times?.[i] ?? (i * rig.duration) / (count - 1);
+  // A full solver count includes contacts between displayed frames.
+  const fullRate =
+    Number.isInteger(sequence.supportedLandings) &&
+    sequence.supportedLandings >= 0 &&
+    sequence.supportedLandings <= jumps.length;
+  let landed = fullRate ? sequence.supportedLandings : 0;
+  if (!fullRate) {
+    for (const [i, { apex }] of jumps.entries()) {
+      const a = recordingIndex(sequence, apex);
+      const lower = jumps[i - 1]?.apex ?? -1,
+        upper = jumps[i + 1]?.apex ?? rig.duration;
+      if (force(a) !== 0) continue;
+      let left = a,
+        right = a;
+      // Never search outside the interval between neighbouring apices.
+      // A failed landing cannot borrow support from another jump.
+      while (left > 0 && time(left) > lower && !supported(left)) --left;
+      while (right < count - 1 && time(right) <= upper && !supported(right)) ++right;
+      if (supported(left) && supported(right) && time(left) > lower && time(right) <= upper) ++landed;
+    }
   }
   const warning = error > 0.05 || slip > 0.1 || landed !== jumps.length || !supported(count - 1);
   return {

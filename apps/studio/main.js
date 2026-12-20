@@ -613,8 +613,8 @@ function start() {
     const revision = ++serial;
     try {
       const motion = file.name.toLowerCase().endsWith('.afmotion.json');
-      if (file.size > (motion ? 16 * 1024 * 1024 : 256 * 1024))
-        throw new Error(motion ? 'Motion files must fit in 16 MiB.' : 'Take files must fit in 256 KB.');
+      if (file.size > (motion ? 192 * 1024 * 1024 : 256 * 1024))
+        throw new Error(motion ? 'Motion files must fit in 192 MiB.' : 'Take files must fit in 256 KB.');
       const data = JSON.parse(await file.text());
       if (revision !== serial) {
         notify('Take changed while opening. Try again.');

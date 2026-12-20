@@ -121,8 +121,8 @@ try {
     // The full-video path keeps both endpoints, transports a marked
     // flight through the real physics worker and stops at the final pose.
     await click('videoCapture');
-    await $('captureOutput').selectOption('once');
-    await $('captureMode').selectOption('body');
+    assert.equal(await $('captureOutput').inputValue(), 'once');
+    assert.equal(await $('captureMode').inputValue(), 'body');
     const jump = resolve(process.argv[3] ?? '.', 'fixtures/video/Jump.webm');
     await load({ name: 'Jump.webm', mimeType: 'video/webm', buffer: await readFile(jump) });
     await run('captureTrack');
@@ -176,6 +176,8 @@ try {
     const clip = await record(null);
     await writeFile('build/video-markers.webm', clip.buffer);
     await click('videoCapture');
+    await $('captureOutput').selectOption('loop');
+    await $('captureMode').selectOption('upper');
     await $('captureFile').setInputFiles({
       name: 'bad.webm',
       mimeType: 'video/webm',

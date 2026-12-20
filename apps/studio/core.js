@@ -1,5 +1,6 @@
 import { Vector3 } from 'three';
 import { template, stageDesign } from './rig.js';
+import { maxRecordingSeconds, maxRecordingSamples, maxRecordingJumps } from './recording-limits.js';
 
 export const rigs = [
   ['Human', 'Sword', 'Sword slash'],
@@ -329,7 +330,7 @@ export class Core {
     return this.#unpack(this.#api.recordStance(load));
   }
 
-  solveRecording(data, track) {
+  solveRecording(data, track, onProgress) {
     const take = this.load(data);
     const fail = () => {
       throw new Error('Invalid recording data or unsupported timing.');
@@ -347,16 +348,16 @@ export class Core {
     if (
       !Number.isFinite(seconds) ||
       seconds < 0.2 ||
-      seconds > 120 ||
+      seconds > maxRecordingSeconds ||
       !Array.isArray(joints) ||
       !joints.length ||
       joints.length > 16 ||
       !Array.isArray(rotations) ||
       rotations.length < joints.length * 8 ||
       rotations.length % (4 * joints.length) ||
-      rotations.length > 3601 * 4 * joints.length ||
+      rotations.length > maxRecordingSamples * 4 * joints.length ||
       !Array.isArray(jumps) ||
-      jumps.length > 128
+      jumps.length > maxRecordingJumps
     )
       fail();
     const api = this.#api;
@@ -394,7 +395,8 @@ export class Core {
       condition.scale,
       condition.responseMs,
     );
-    if (count < 0)
+    const check = (result) => {
+      if (result >= 0) return;
       throw new Error(
         [
           '',
@@ -403,21 +405,37 @@ export class Core {
           'A limb cannot reach its target. Reduce video influence or correct the pose.',
           'Could not balance this motion. Reduce influence, increase smoothing or check the jump marks.',
           'Simulation lost contact or exceeded its limits. Reduce influence or check the drive.',
-        ][-count],
+        ][-result] ?? 'Simulation interrupted.',
       );
-    if (count !== Math.ceil(seconds * 60) + 1) fail();
-    const peaks = Array.from(new Float64Array(api.memory.buffer, api.recordPeaks(), 7));
+    };
+    check(count);
+    if (count !== Math.min(maxRecordingSamples, Math.ceil(seconds * 60) + 1)) fail();
     const points = rig.joints.length + Number(!!rig.prop);
     const width = 8 + 7 * points;
-    const samples = new Float64Array(width * count);
-    for (let i = 0; i < count; ++i) {
-      const ptr = api.recordFrame(i, points);
-      if (!ptr) fail();
-      samples.set(new Float64Array(api.memory.buffer, ptr, width), i * width);
+    // Keep only one planning window in the reactor. Long recordings
+    // retain packed display samples at single precision on the host.
+    const samples = seconds > 1800 ? new Float32Array(width * count) : new Float64Array(width * count);
+    const times = new Float64Array(count);
+    let offset = 0;
+    while (offset < count) {
+      const n = api.nextWindow();
+      check(n);
+      if (!n || offset + n > count) fail();
+      for (let i = 0; i < n; ++i) {
+        const ptr = api.recordFrame(i, points);
+        if (!ptr) fail();
+        const frame = new Float64Array(api.memory.buffer, ptr, width + 1);
+        samples.set(frame.subarray(0, width), (offset + i) * width);
+        times[offset + i] = frame[width];
+      }
+      offset += n;
+      onProgress?.(offset / count);
     }
+    const peaks = Array.from(new Float64Array(api.memory.buffer, api.recordPeaks(), 8));
+    const supportedLandings = peaks.pop();
     const template = take.design && this.rigTemplate(take.species);
     const roles = take.design?.bones.map((b) => template.bones[b.source]?.name ?? 'Custom');
-    return { rig, count, width, samples, peaks, take, roles };
+    return { rig, count, width, samples, times, peaks, take, roles, supportedLandings };
   }
 
   simulate(data, options = data?.physics ?? {}) {

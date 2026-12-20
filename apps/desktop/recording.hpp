@@ -3,13 +3,41 @@
 #include "scene.hpp"
 #include <af/motion_file.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <format>
 #include <future>
+#include <iterator>
 #include <limits>
+#include <memory>
+#include <numeric>
+#include <span>
+#include <stop_token>
 
 namespace lab {
+namespace recording_detail {
+inline std::wstring clockText(double seconds) {
+    // Round once, before splitting into time units. Carry to the next
+    // minute, hour or day even at 59.9995 s.
+    const auto ms = std::llround(seconds * 1000);
+    return std::format(L"{:02}:{:02}:{:02}.{:03}", ms / 3600000, ms / 60000 % 60,
+                       ms / 1000 % 60, ms % 1000);
+}
+// The solver can spend extra samples around individual flights. Playback
+// holds the previous key until its successor, while seeks snap to the
+// nearest observation with ties going to the earlier frame, as in Studio.
+inline std::size_t frameIndex(std::span<const double> times, double seconds) {
+    const auto next = std::upper_bound(times.begin(), times.end(), seconds);
+    if (next == times.begin()) return 0;
+    return static_cast<std::size_t>(next - times.begin() - 1);
+}
+inline std::size_t nearestFrame(std::span<const double> times, double seconds) {
+    const auto i = frameIndex(times, seconds);
+    return i + 1 < times.size() && times[i + 1] - seconds < seconds - times[i] ? i + 1 : i;
+}
+} // namespace recording_detail
+
 // A play-once recording has its own clock and camera. Never substitute
 // these samples for Session's editable, 120-interval trial.
 class RecordingPlayer final {
@@ -19,42 +47,45 @@ class RecordingPlayer final {
         af::Species species{};
         double duration{};
         Extent extent;
-        std::vector<double> apices;
-        std::size_t landed{};
+        std::vector<double> times;
+        std::vector<std::size_t> jumpFrames;
         bool warning{};
 
-        bool fit() {
-            if (result.frames.size() < 2 || !(duration > 0)) return false;
+        bool fit(std::stop_token stop, std::span<const af::RecordedJump> jumps) {
+            if (result.frames.size() < 2 || !(duration > 0) || result.frames.front().seconds != 0)
+                return false;
+            const double tolerance = 16 * std::numeric_limits<double>::epsilon() * std::max(1., duration);
+            if (std::abs(result.frames.back().seconds - duration) > tolerance) return false;
+            // A compact index avoids touching thousands of bytes of joint
+            // data for every probe while dragging across a long take.
+            times.reserve(result.frames.size());
             af::Pose pose;
             for (const auto& frame : result.frames) {
+                if (stop.stop_requested() || !std::isfinite(frame.seconds) ||
+                    (!times.empty() && frame.seconds <= times.back())) return false;
+                times.push_back(frame.seconds);
                 for (bool planned : {false, true}) {
                     if (!af::recordingPose(stance, frame, planned, pose)) return false;
                     extent.include(pose, 0);
                 }
             }
-            // Count only distinct flights with support from loaded feet.
-            // A ground reaction through the prop or torso is insufficient.
-            const auto end = result.frames.size() - 1;
-            const auto supported = [&](std::size_t k) {
-                const auto& f = result.frames[k];
-                return f.force > 0 && f.contacts > 0;
-            };
-            const auto time = [&](std::size_t k) { return k * duration / end; };
-            for (std::size_t i = 0; i < apices.size(); ++i) {
-                const auto a = static_cast<std::size_t>(std::llround(apices[i] * end / duration));
-                if (a > end || result.frames[a].force != 0) continue;
-                auto left = a, right = a;
-                while (left && !supported(left)) --left;
-                while (right < end && !supported(right)) ++right;
-                if (supported(left) && supported(right) && (!i || time(left) > apices[i - 1]) &&
-                    (i + 1 == apices.size() || time(right) <= apices[i + 1])) ++landed;
-            }
-            warning = result.peakSlip > .1 || result.peakError > .05 || landed != apices.size() ||
-                      !supported(end);
+            // Absorb any final rounding of tick * dt at the exact clip end.
+            if (times[times.size() - 2] >= duration) return false;
+            times.back() = duration;
+            for (const auto& jump : jumps)
+                jumpFrames.push_back(recording_detail::nearestFrame(times, jump.apex));
+            // Count landings at full solver rate independent of display sampling.
+            const auto& final = result.frames.back();
+            warning = result.peakSlip > .1 || result.peakError > .05 ||
+                      result.supportedLandings != jumps.size() || !final.contacts || final.force <= 0;
             return true;
         }
     };
     using Owner = std::unique_ptr<Clip>;
+    using Progress = std::shared_ptr<std::atomic<int>>;
+    std::stop_source stop_{std::nostopstate};
+    Progress progress_;
+    int percent_{};
     std::future<Owner> pending_;
     Owner clip_;
     bool visible_{}, playing_{}, overlay_{true};
@@ -64,23 +95,37 @@ class RecordingPlayer final {
     enum class Drag { none, scrub, orbit } drag_{};
     Point prior_{};
 
-    // The job owns its inputs and never accesses the window. Leaving the
-    // view before completion drops the result on the following timer poll.
-    static Owner load(const std::filesystem::path& path) {
+    // The job owns its inputs. A stop token and atomic progress are the
+    // only communication with the window before future::get publishes.
+    static Owner load(const std::filesystem::path& path, std::stop_token stop, Progress progress) {
         af::MotionFile file;
         auto clip = std::make_unique<Clip>();
-        if (!af::loadMotion(path, file) || !af::solveMotion(file, clip->stance, clip->result)) return {};
+        if (stop.stop_requested() || !af::loadMotion(path, file) || stop.stop_requested() ||
+            !af::solveMotion(file, clip->stance, clip->result, stop, progress.get())) return {};
         clip->species = file.take.controls.species;
         clip->duration = file.track.seconds;
-        for (const auto& jump : file.track.jumps) clip->apices.push_back(jump.apex);
-        if (!clip->fit()) return {};
+        if (!clip->fit(stop, file.track.jumps)) return {};
         return clip;
     }
 
     std::size_t last() const { return clip_->result.frames.size() - 1; }
     void seek(std::size_t i) {
         playing_ = false;
-        seconds_ = clip_->duration * (static_cast<double>(std::min(i, last())) / last());
+        seconds_ = clip_->times[std::min(i, last())];
+    }
+    void skip(double offset) {
+        const double time = std::clamp(seconds_ + offset, 0., clip_->duration);
+        seek(recording_detail::nearestFrame(clip_->times, time));
+    }
+    void jump(bool next) {
+        const auto& marks = clip_->jumpFrames;
+        if (next) {
+            const auto it = std::upper_bound(marks.begin(), marks.end(), index());
+            seek(it == marks.end() ? last() : *it);
+        } else {
+            const auto it = std::lower_bound(marks.begin(), marks.end(), index());
+            seek(it == marks.begin() ? 0 : *std::prev(it));
+        }
     }
     void toggle() {
         if (!playing_ && seconds_ >= clip_->duration) seconds_ = 0;
@@ -88,22 +133,22 @@ class RecordingPlayer final {
     }
 
   public:
+    ~RecordingPlayer() { stop_.request_stop(); }
     bool visible() const noexcept { return visible_; }
     bool ready() const noexcept { return clip_ != nullptr; }
     bool loading() const noexcept { return pending_.valid(); }
+    int progress() const noexcept { return percent_; }
     bool playing() const noexcept { return playing_; }
     std::size_t index() const {
-        if (!clip_) return 0;
-        if (seconds_ >= clip_->duration) return last();
-        const double frame = seconds_ * last() / clip_->duration;
-        // Preserve exact step/seek samples through a floating-point round trip.
-        const double tolerance = 4 * std::numeric_limits<double>::epsilon() * std::max(1., frame);
-        return std::min(last() - 1, static_cast<std::size_t>(std::floor(frame + tolerance)));
+        return clip_ ? recording_detail::frameIndex(clip_->times, seconds_) : 0;
     }
     bool open(const std::filesystem::path& path) {
         if (visible_ || loading()) return false;
         try {
-            pending_ = std::async(std::launch::async, load, path);
+            stop_ = std::stop_source{};
+            progress_ = std::make_shared<std::atomic<int>>(0);
+            percent_ = 0;
+            pending_ = std::async(std::launch::async, load, path, stop_.get_token(), progress_);
         } catch (...) {
             return false;
         }
@@ -114,13 +159,19 @@ class RecordingPlayer final {
         return true;
     }
     bool tick(double elapsed) {
-        if (loading() && pending_.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready) {
+        if (loading()) {
+            if (pending_.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
+                const int old = percent_;
+                percent_ = std::clamp(progress_->load(std::memory_order_relaxed), 0, 100);
+                return visible_ && old != percent_;
+            }
             Owner next;
             try {
                 next = pending_.get();
             } catch (...) {
                 next.reset();
             }
+            progress_.reset();
             if (!visible_) return false;
             clip_ = std::move(next);
             playing_ = ready();
@@ -134,6 +185,7 @@ class RecordingPlayer final {
     }
     void key(WPARAM code, bool repeat) {
         if (code == VK_ESCAPE) {
+            stop_.request_stop();
             visible_ = playing_ = false;
             clip_.reset();
             release();
@@ -142,6 +194,10 @@ class RecordingPlayer final {
         if (!ready()) return;
         if (code == VK_LEFT) seek(index() ? index() - 1 : 0);
         else if (code == VK_RIGHT) seek(index() + 1);
+        else if (code == 'J') skip(-10);
+        else if (code == 'L') skip(10);
+        else if (code == VK_PRIOR) jump(false);
+        else if (code == VK_NEXT) jump(true);
         else if (code == VK_HOME) seek(0);
         else if (code == VK_END) seek(last());
         else if (!repeat && code == VK_SPACE) toggle();
@@ -159,7 +215,7 @@ class RecordingPlayer final {
             orbit_.pitch = std::clamp(orbit_.pitch + .008 * (p.Y - prior_.Y), .04, 1.55);
         } else {
             const double u = std::clamp((p.X - bar_.X) / bar_.Width, 0.f, 1.f);
-            seek(static_cast<std::size_t>(std::llround(u * last())));
+            seek(recording_detail::nearestFrame(clip_->times, u * clip_->duration));
         }
         prior_ = p;
         return true;
@@ -187,12 +243,20 @@ class RecordingPlayer final {
             g.card(b, on ? focus : tile, 7, on ? lilac : rule);
             g.centered(label, b, 14, on ? lilac : ink, true);
         };
-        button(back_, L"Back to trial");
+        button(back_, loading() ? L"Cancel" : L"Back to trial");
         g.label(L"Video recording", {170, 0, 195, 68}, 20, ink, true);
         if (!ready()) {
-            g.centered(loading() ? L"Simulating motion and contacts…"
-                                 : L"Could not solve this recording. Check the .afmotion.json file and jump marks in Studio.",
-                       {20, h / 2 - 26, w - 40, 52}, 17, loading() ? soft : gold);
+            if (loading()) {
+                g.centered(std::format(L"Simulating motion and contacts    {}%", percent_),
+                           {20, h / 2 - 52, w - 40, 42}, 17, soft);
+                g.card({w / 2 - 210, h / 2, 420, 8}, rule);
+                g.card({w / 2 - 210, h / 2, 4.2f * percent_, 8}, mint);
+                g.centered(L"Press Esc to cancel and return to your trial.",
+                           {20, h / 2 + 20, w - 40, 30}, 14, muted);
+            } else {
+                g.centered(L"Could not solve this recording. Check the .afmotion.json file and jump marks in Studio.",
+                           {20, h / 2 - 26, w - 40, 52}, 17, gold);
+            }
             return;
         }
         const auto& c = *clip_;
@@ -220,28 +284,32 @@ class RecordingPlayer final {
         g.label(std::format(L"{}    ·    Floor {:.0f} N    ·    Guide {:.0f} N    ·    Error {:.2f} mm",
                             contact, current.force, current.assist, current.error * 1000),
                 {24, 75, w - 48, 35}, 15, mint, true);
-        if (!c.apices.empty())
-            g.right(std::format(L"{} / {} supported landings", c.landed, c.apices.size()),
-                    {w - 320, 75, 296, 35}, 15, c.landed == c.apices.size() ? mint : gold, true);
-        g.label(std::format(L"Peak floor {:.0f} N at {:.3f} s    ·    Peak error {:.2f} mm    ·    Peak slip {:.2f} mm/s",
-                            result.peakForce, result.peakTime, result.peakError * 1000, result.peakSlip * 1000),
+        if (!c.jumpFrames.empty())
+            g.right(std::format(L"{} / {} supported landings", result.supportedLandings, c.jumpFrames.size()),
+                    {w - 320, 75, 296, 35}, 15, result.supportedLandings == c.jumpFrames.size() ? mint : gold, true);
+        using recording_detail::clockText;
+        g.label(std::format(L"Peak floor {:.0f} N at {}    ·    Peak error {:.2f} mm    ·    Peak slip {:.2f} mm/s",
+                            result.peakForce, clockText(result.peakTime), result.peakError * 1000, result.peakSlip * 1000),
                 {24, h - 180, w - 48, 35}, 14, c.warning ? gold : soft);
         g.block({0, h - 140, w, 140}, panel);
         toggle_ = {24, h - 118, 100, 44};
         button(toggle_, playing_ ? L"Pause" : seconds_ >= c.duration ? L"Replay" : L"Play", true);
-        bar_ = {152, h - 118, w - 390, 44};
+        bar_ = {152, h - 118, w - 432, 44};
         const auto at = [&](double time) {
             return Point{bar_.X + bar_.Width * static_cast<float>(time / c.duration), center(bar_).Y};
         };
         g.line(at(0), at(c.duration), rule, 6);
         g.line(at(0), at(seconds_), lilac, 6);
-        for (double apex : c.apices) {
-            const auto p = at(apex);
+        float previous = -10;
+        for (const auto frame : c.jumpFrames) {
+            const auto p = at(c.times[frame]);
+            if (p.X - previous < 3) continue;
+            previous = p.X;
             g.line({p.X, p.Y - 14}, {p.X, p.Y + 14}, gold, 2);
         }
         g.oval(circle(at(seconds_), 7), ink);
-        g.right(std::format(L"{:.3f} / {:.3f} s", seconds_, c.duration), {w - 225, h - 118, 200, 44}, 16);
-        g.centered(L"Gold marks jump apices     ·     Drag to orbit     ·     Wheel to zoom     ·     Space to play or pause     ·     ← → to step     ·     Esc to return",
+        g.right(std::format(L"{} / {}", clockText(seconds_), clockText(c.duration)), {w - 268, h - 118, 244, 44}, 16);
+        g.centered(L"PgUp / PgDn   jump marks    ·    J / L   ±10 s    ·    ← →   step    ·    Space   play or pause    ·    Drag to orbit    ·    Scroll to zoom    ·    Esc   return",
                    {20, h - 60, w - 40, 40}, 14, soft);
     }
 };

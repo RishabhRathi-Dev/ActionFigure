@@ -983,6 +983,32 @@ std::string projectText(const af::Project& project) {
 }
 
 bool checkRecordings(const fs::path& folder, gd::Bitmap& buffer, const CLSID& png) {
+    using namespace recording_detail;
+    if (clockText(59.9999) != L"00:01:00.000" || clockText(3600.125) != L"01:00:00.125" ||
+        clockText(86400) != L"24:00:00.000") return false;
+    // Exercise every possible seek across the longest time axis without
+    // allocating a day of simulated poses in the desktop smoke suite.
+    const auto end = af::max_recording_samples - 1;
+    std::vector<double> times(end + 1);
+    for (std::size_t i = 0; i <= end; ++i)
+        times[i] = af::max_recording_seconds * (static_cast<double>(i) / end);
+    // Replace several uniformly spaced observations with a dense set
+    // of launch, apex and landing samples at hour twelve.
+    const auto noon = end / 2;
+    for (std::size_t i = noon - 6; i <= noon + 6; ++i)
+        times[i] = 43200. + (static_cast<double>(i) - noon) / 60;
+    for (std::size_t i = 0; i <= end; ++i) {
+        if (frameIndex(times, times[i]) != i || nearestFrame(times, times[i]) != i) return false;
+        if (i == 0) continue;
+        const double middle = std::midpoint(times[i - 1], times[i]);
+        if (frameIndex(times, middle) != i - 1 ||
+            nearestFrame(times, std::nextafter(middle, times[i])) != i ||
+            nearestFrame(times, std::nextafter(middle, 0.)) != i - 1) return false;
+    }
+    constexpr std::array tie{0., .5, 2.};
+    if (nearestFrame(tie, 1.25) != 1 ||
+        nearestFrame(times, -10) != 0 || nearestFrame(times, times.back() + 10) != end ||
+        frameIndex(times, times.back() + 10) != end) return false;
     TemporaryFile file(folder.empty() ? fs::temp_directory_path() : folder);
     if (!file.path()) return false;
     RecordingPlayer player;
@@ -1022,6 +1048,32 @@ bool checkRecordings(const fs::path& folder, gd::Bitmap& buffer, const CLSID& pn
             const auto json = std::string(R"({"format":"ActionFigure motion","version":1,"take":)") +
                 projectText(project) + R"(,"track":{"seconds":3,"joints":[)" + std::to_string(head) +
                 R"(],"rotations":[0,0,0,1,0,0.1,0,0.99498743710662],"jumps":[{"apex":1.5,"lift":1}]}})";
+            if (!i && !loaded) {
+                auto longJson = json;
+                longJson.replace(longJson.find(R"("seconds":3)"), 11, R"("seconds":132)");
+                if (!saveExport(file.path(), longJson) || !player.open(file.path()) || !draw()) return false;
+                const auto deadline = Clock::now() + std::chrono::seconds(20);
+                while (player.loading() && !player.progress() && Clock::now() < deadline) {
+                    player.tick(0);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                }
+                if (!player.progress() || !draw()) return false;
+                player.key(VK_ESCAPE, false);
+                if (!wait() || player.ready() || player.visible()) return false;
+                if (!player.open(file.path()) || !wait() || !player.ready()) return false;
+                player.key('L', false);
+                const auto ten = player.index();
+                if (!ten || player.playing()) return false;
+                player.key(VK_PRIOR, false);
+                if (!player.index() || player.index() >= ten) return false;
+                player.key('J', false);
+                if (player.index()) return false;
+                player.key(VK_NEXT, false);
+                if (!player.index() || player.index() >= ten) return false;
+                player.key(VK_END, false);
+                if (player.index() < 10 * ten || !draw()) return false;
+                player.key(VK_ESCAPE, false);
+            }
             if (!saveExport(file.path(), json) || !player.open(file.path()) || !wait() ||
                 !player.ready() || !player.playing() || !draw()) return false;
             player.tick(.99 / 60);
@@ -1029,7 +1081,7 @@ bool checkRecordings(const fs::path& folder, gd::Bitmap& buffer, const CLSID& pn
             player.tick(10);
             if (player.playing() || player.index() != 180 || player.tick(1)) return false;
             player.key(VK_SPACE, false);
-            if (!player.playing() || player.index() != 0 || !player.press({597, 704}) ||
+            if (!player.playing() || player.index() != 0 || !player.press({576, 704}) ||
                 player.index() != 90 || player.playing()) return false;
             player.release();
             if (!draw()) return false;

@@ -189,8 +189,8 @@ for (const acting of [false, true]) {
   });
 }
 
-test('Recording duration includes both endpoints at minimum, fractional and maximum lengths', () => {
-  for (const duration of [0.2, 0.201, 120]) {
+test('Recording includes both endpoints at minimum, fractional and extended lengths', () => {
+  for (const duration of [0.2, 0.201, 120, 130.125]) {
     const intervals = duration === 0.2 ? 1 : Math.round(duration * 30);
     const rows = Array.from({ length: intervals + 1 }, (_, i) => person((duration * i) / intervals));
     const { take, track } = recordMotion(core, fresh(), rows, { ...options, seconds: duration });
@@ -235,7 +235,7 @@ test('A jump needs support before and after flight to count as a landing', () =>
       edited[i * width + 3] = 0;
       edited[i * width + 4] = 0;
     }
-    const report = assess({ ...sequence, samples: edited }, jumps);
+    const report = assess({ ...sequence, samples: edited, supportedLandings: undefined }, jumps);
     assert.equal(report.landed, 0);
     assert.equal(report.warning, true);
   }
@@ -243,10 +243,10 @@ test('A jump needs support before and after flight to count as a landing', () =>
 
 test('Reject malformed channels, timing and overlapping flights without damaging a solved recording', () => {
   const source = fresh();
-  for (const duration of [NaN, 0.199, 120.001, Infinity]) {
+  for (const duration of [NaN, 0.199, 86400.001, Infinity]) {
     assert.throws(() => recordMotion(core, source, frames, { ...options, seconds: duration }));
   }
-  for (const rows of [[person(0)], [{}, {}], Array(3602).fill(person(0))]) {
+  for (const rows of [[person(0)], [{}, {}], Array(108002).fill(person(0))]) {
     assert.throws(() => recordMotion(core, source, rows, options));
   }
   const { take, track } = recordMotion(core, source, frames, options);
@@ -255,7 +255,7 @@ test('Reject malformed channels, timing and overlapping flights without damaging
   const jump = { apex: 1.5, lift: 1 };
   for (const patch of [
     { seconds: NaN },
-    { seconds: 121 },
+    { seconds: 86401 },
     { seconds: 0 },
     { joints: [] },
     { joints: track.joints.map(() => 1) },

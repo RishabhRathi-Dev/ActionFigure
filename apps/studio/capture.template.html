@@ -3,7 +3,7 @@
   <div class="captureBody">
     <section class="captureEditor">
       <div class="captureActions">
-        <select id="captureOutput" aria-label="Capture format"><option value="loop">Walk cycle</option><option value="once">Full video · play once</option></select>
+        <select id="captureOutput" aria-label="Capture format"><option value="once">Full video · play once</option><option value="loop">Walk cycle</option></select>
         <button class="secondary" id="captureOpen">Choose video</button>
         <input type="file" id="captureFile" accept="video/*" hidden>
         <span id="captureFileName">Local processing · no uploads</span>
@@ -28,11 +28,15 @@
         <label>Samples<select id="captureCount"><option>8</option><option>12</option><option selected>16</option><option>20</option><option>24</option></select></label>
         <label hidden>Samples / second<select id="captureRate"><option>6</option><option selected>12</option><option>15</option><option>24</option><option>30</option></select></label>
       </div>
+      <div id="captureRange" hidden><output id="capturePlan"></output><button type="button" id="captureFull">Use full video</button></div>
       <div id="captureEvents" hidden>
         <div class="captureActions"><b>Jumps</b><button id="captureDetect">Auto-detect</button>
           <label>Lift <select id="captureLift"><option>0.5</option><option>0.75</option><option selected>1</option><option>1.25</option><option>1.5</option></select></label>
           <button id="captureMark" class="secondary">Mark apex here</button></div>
         <div id="captureMarks"></div>
+        <div id="capturePages" hidden>
+          <button id="capturePrevious">Previous</button><output id="capturePage"></output><button id="captureNext">Next</button>
+        </div>
       </div>
       <p id="captureHint"></p>
     </section>
@@ -75,8 +79,11 @@
   </div>
   <div class="captureActions">
     <button id="recordingPlay" class="primary">Play</button>
+    <button id="recordingBack" title="Back ten seconds (J)">−10 s</button>
     <input id="recordingScrub" type="range" min="0" step="1" value="0" aria-label="Recording frame">
+    <button id="recordingAhead" title="Forward ten seconds (L)">+10 s</button>
     <output id="recordingTime"></output>
+    <select id="recordingJump" aria-label="Seek to a jump" hidden></select>
     <button id="recordingCompare" aria-pressed="false">Show target</button>
     <button id="recordingFit">Fit</button>
   </div>

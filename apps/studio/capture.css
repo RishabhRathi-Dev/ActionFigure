@@ -1,3 +1,12 @@
+#recordingJump {
+  max-width: 100px;
+  color: var(--fg);
+  font-size: 12px;
+  background: var(--raised);
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  padding: 7px;
+}
 #recording {
   width: 1030px;
   max-width: 95vw;
@@ -68,6 +77,30 @@
 }
 #recordingPlay {
   min-width: 80px;
+}
+#captureRange,
+#capturePages {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12px;
+}
+#capturePlan,
+#capturePage {
+  color: var(--muted);
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+#capturePlan[data-warning='true'] {
+  color: var(--gold);
+}
+#capturePages button,
+#captureFull {
+  min-height: 26px;
+  flex: none;
+  font-size: 12px;
 }
 #captureEvents {
   margin-top: 12px;

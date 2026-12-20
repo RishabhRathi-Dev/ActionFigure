@@ -6,9 +6,10 @@
 
 namespace af {
 namespace {
-// Up to 3,601 rows of 16 unit quaternions, plus the ordinary project and
-// a small jump list. Leave the normal project and profile budgets intact.
-constexpr files::JsonLimits motionLimits{16 * 1024 * 1024, 3601 * 16 * 4 + 65536 + 1024};
+// Up to 16 quaternion channels plus project metadata and jump marks.
+// Leave the normal project and profile budgets intact.
+constexpr files::JsonLimits motionLimits{192 * 1024 * 1024,
+    max_recording_samples * 16 * 4 + 65536 + 8 * max_recording_jumps};
 
 bool stanceFor(const Project& take, Pose& stance) noexcept {
     return take.physics.movement == Movement::jump && !take.travel &&
@@ -22,8 +23,8 @@ bool readTrack(const files::Json& data, const Pose& stance, Recording& track) {
     const auto& jumps = data.at("jumps");
     if (!joints.is_array() || joints.empty() || joints.size() > 16 ||
         !values.is_array() || values.size() % (4 * joints.size()) ||
-        values.size() < 8 * joints.size() || values.size() > 3601 * 4 * joints.size() ||
-        !jumps.is_array() || jumps.size() > 128) return false;
+        values.size() < 8 * joints.size() || values.size() > max_recording_samples * 4 * joints.size() ||
+        !jumps.is_array() || jumps.size() > max_recording_jumps) return false;
     track.seconds = number(data.at("seconds"));
     for (const auto& field : joints) {
         const double j = number(field);
@@ -52,13 +53,19 @@ bool loadMotion(const std::filesystem::path& path, MotionFile& out) noexcept try
     return true;
 } catch (...) { return false; }
 
-bool solveMotion(const MotionFile& file, Pose& stance, RecordingResult& out) noexcept try {
+bool solveMotion(const MotionFile& file, Pose& stance, RecordingResult& out,
+                 std::stop_token stop, std::atomic<int>* progress) noexcept try {
+    if (stop.stop_requested()) return false;
     const auto& take = file.take;
     PhysicsSettings settings;
     Pose base;
     if (!files::prepareProject(take, settings) || !stanceFor(take, base)) return false;
     const auto* muscles = take.profile.rig.count ? &take.profile.rig : nullptr;
-    if (simulateRecording(take.controls, settings, file.track, out, muscles) != RecordingStatus::ok)
+    const auto update = [&](int percent) {
+        if (progress) progress->store(percent,std::memory_order_relaxed);
+        return !stop.stop_requested();
+    };
+    if (simulateRecording(take.controls, settings, file.track, out, muscles, update) != RecordingStatus::ok)
         return false;
     base.duration = file.track.seconds;
     stance = std::move(base);

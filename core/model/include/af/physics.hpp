@@ -32,6 +32,7 @@ struct PhysicsSettings {
     double capacity{1}; // scale installed locomotor force independently of the planner
     DriveCondition condition{};
     std::uint64_t excitationStartTick{}; // optional settling period before the authored muscle clock
+    std::uint64_t excitationTicks{}; // continuous recordings can span many shorter plans
 };
 
 // Three antagonist pairs per incoming rod. Within each joint the order

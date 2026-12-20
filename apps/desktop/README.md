@@ -8,9 +8,11 @@ In Studio, choose **Video to rig → Full video → Track movement → Test phys
 
 Playback stops on the final pose. Use **Space** to pause or replay, **Home** and **End** for the first and last samples, and the arrow keys for frame stepping. Drag the timeline to inspect a landing. Gold marks indicate the requested jump apices. The blue target overlay shows the planned pose. **G** toggles the overlay. Drag the view to orbit, scroll to zoom and press **F** to fit. The floor, guide force, tracking error and loaded pads refer to the physical simulation.
 
-For each marked jump, Lab checks for loaded feet before and after a force-free apex. Contact through the prop or torso alone cannot count as a supported landing. Gold readings flag high error, slip, missed landings or a final pose without loaded feet.
+For longer recordings, use **J** or **L** to move ten seconds backwards or forwards. **Page Up** and **Page Down** seek to the closest display sample at the previous or next jump mark. Times use hours, minutes, seconds and milliseconds. The solver preserves the original duration. Long recordings can use extra samples around a jump and fewer in between. The timeline follows each sample’s actual time, so one step with the arrow keys can cover a different interval depending on the movement.
 
-**Esc** or **Back to trial** returns to the unchanged trial. Closing the view while loading discards the result when the current background solve finishes. You can keep editing the trial while it finishes.
+For each marked jump, Lab checks at full solver rate for loaded feet before and after a force-free apex. Contact through the prop or torso alone cannot count as a supported landing. Gold readings flag high error, slip, missed landings or a final pose without loaded feet.
+
+**Esc** or **Back to trial** returns to the unchanged trial. A progress bar appears during simulation. **Cancel** or **Esc** requests a stop and discards the partial recording. You can keep editing the trial as the worker releases its resources.
 
 ## Build a custom rig
 

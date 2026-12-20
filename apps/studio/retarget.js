@@ -1,5 +1,6 @@
 import { Euler, MathUtils, Quaternion, Vector3 } from 'three';
 import { defaults, steps } from './core.js';
+import { maxRecordingSeconds, maxRecordingSamples, maxRecordingJumps } from './recording-limits.js';
 
 // Inputs use MediaPipe landmark numbers. Each row is a segment whose end
 // maps to a driver, never a display name from the user-editable skeleton.
@@ -31,6 +32,34 @@ export const links = [
   [7, 8],
 ];
 export const captureStep = (i, count) => Math.round((i * steps) / count);
+
+// Keep only the detector landmarks used by tracking, manual corrections
+// and jump detection. The detector already emits single-precision values.
+export const landmarkIds = [7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28];
+const offsets = new Map(landmarkIds.map((id, slot) => [id, 4 * slot]));
+export function landmark(points, id) {
+  if (!(points instanceof Float32Array)) return points?.[id];
+  const offset = offsets.get(id);
+  if (offset === undefined) return undefined;
+  return { x: points[offset], y: points[offset + 1], z: points[offset + 2], visibility: points[offset + 3] };
+}
+export function setLandmark(points, id, p) {
+  if (!(points instanceof Float32Array)) {
+    Object.assign(points[id], p);
+    return;
+  }
+  const offset = offsets.get(id);
+  points[offset] = p.x;
+  points[offset + 1] = p.y;
+  points[offset + 2] = p.z;
+  points[offset + 3] = p.visibility ?? 1;
+}
+export function packLandmarks(points) {
+  if (!points) return undefined;
+  const packed = new Float32Array(4 * landmarkIds.length);
+  for (const i of landmarkIds) setLandmark(packed, i, points[i] ?? { x: 0, y: 0, z: 0, visibility: 0 });
+  return packed;
+}
 const unit = (v) => (v.lengthSq() > 1e-10 ? v.normalize() : null);
 const model = (p) => new Vector3(p.x, -p.z, p.y);
 const rotation = (degrees) =>
@@ -39,7 +68,7 @@ const good = (p) => p && [p.x, p.y, p.z].every(Number.isFinite) && (p.visibility
 function centre(points, ids) {
   const v = new Vector3();
   for (const i of ids) {
-    const p = points?.[i];
+    const p = landmark(points, i);
     if (!good(p)) return null;
     v.add(new Vector3(p.x, p.y, p.z));
   }
@@ -71,16 +100,21 @@ function directions(frames, ids, axes) {
 // Interpolate short gaps. Longer spans use the original local pose.
 // Reject sparse channels before touching the user's take.
 function filter(raw, smoothing) {
-  if (raw.filter(Boolean).length < Math.ceil(raw.length * 0.5)) return null;
-  const samples = raw.map((v, i) => {
-    if (v) return v;
-    let a = i - 1,
-      b = i + 1;
-    while (a >= 0 && !raw[a]) --a;
-    while (b < raw.length && !raw[b]) ++b;
-    if (a < 0 || b >= raw.length || b - a > 4) return null;
-    return unit(raw[a].clone().lerp(raw[b], (i - a) / (b - a)));
-  });
+  let valid = 0,
+    prior = -1;
+  const samples = raw.slice();
+  // Scan each occluded span once. A per-sample search for the next
+  // visible joint is quadratic when a subject leaves the frame.
+  for (let i = 0; i < raw.length; i++) {
+    if (!raw[i]) continue;
+    ++valid;
+    if (prior >= 0 && i - prior <= 4) {
+      for (let k = prior + 1; k < i; k++)
+        samples[k] = unit(raw[prior].clone().lerp(raw[i], (k - prior) / (i - prior)));
+    }
+    prior = i;
+  }
+  if (valid < Math.ceil(raw.length * 0.5)) return null;
   return samples.map((v, i) => {
     if (!v || !smoothing || !samples[i - 1] || !samples[i + 1]) return v;
     return (
@@ -215,7 +249,7 @@ function continuousSwing({ joint, track, first }, joints, relative) {
   const bone = joints[joint];
   const reference = relative ? first : unit(model(bone.p).sub(model(joints[bone.parent].p)));
   if (!reference) throw new Error('Zero length source bone.');
-  const result = [];
+  const result = new Float64Array(3 * track.length);
   let prior = new Vector3(),
     last = -1;
   for (const [i, direction] of track.entries()) {
@@ -249,12 +283,12 @@ function continuousSwing({ joint, track, first }, joints, relative) {
     // Interior gaps interpolate between observations. For missing ends
     // retain the nearest reliable measurement without extrapolating.
     for (let k = last + 1; k < i; k++)
-      result.push(last < 0 ? next : prior.clone().lerp(next, (k - last) / (i - last)));
-    result.push(next);
+      (last < 0 ? next : prior.clone().lerp(next, (k - last) / (i - last))).toArray(result, 3 * k);
+    next.toArray(result, 3 * i);
     prior = next;
     last = i;
   }
-  while (result.length < track.length) result.push(prior);
+  for (let i = last + 1; i < track.length; i++) prior.toArray(result, 3 * i);
   return result;
 }
 
@@ -269,12 +303,14 @@ export function recordMotion(
   if (
     !Array.isArray(frames) ||
     frames.length < 2 ||
-    frames.length > 3601 ||
+    frames.length > maxRecordingSamples ||
+    !Array.isArray(jumps) ||
+    jumps.length > maxRecordingJumps ||
     ![blend, smoothing, seconds].every(Number.isFinite) ||
     typeof relative !== 'boolean' ||
     !(blend > 0 && blend <= 1) ||
     !(smoothing >= 0 && smoothing <= 1) ||
-    !(seconds >= 0.2 && seconds <= 120)
+    !(seconds >= 0.2 && seconds <= maxRecordingSeconds)
   )
     throw new Error('Invalid recording settings.');
   const physics = {
@@ -293,34 +329,36 @@ export function recordMotion(
   const groups = drivers(base.joints, channels, true, []);
   const joints = [...groups.keys()].sort((a, b) => a - b);
   const refits = joints.filter((j) => !channels.has(j));
-  const rotations = [];
+  const rotations = new Array(4 * frames.length * joints.length).fill(0);
+  let cursor = 0;
   const continuous = new Map();
   for (const [j, group] of groups)
     continuous.set(
       j,
       group.map((channel) => continuousSwing(channel, base.joints, relative)),
     );
+  const parents = base.joints.map(() => new Quaternion());
+  const v = new Vector3(),
+    item = new Vector3(),
+    local = new Quaternion();
+  const limit = MathUtils.degToRad(6);
   for (let i = 0; i < frames.length; ++i) {
-    const parents = [];
-    for (const [j, bone] of base.joints.entries()) {
-      const parent = bone.parent < 0 ? new Quaternion() : parents[bone.parent];
-      const group = groups.get(j);
-      if (!group) {
-        parents.push(parent);
+    for (let j = 1; j < base.joints.length; ++j) {
+      const parent = parents[base.joints[j].parent];
+      const tracks = continuous.get(j);
+      if (!tracks) {
+        parents[j].copy(parent);
         continue;
       }
-      const tracks = continuous.get(j);
-      const v = new Vector3();
-      for (const track of tracks) v.add(track[i]);
+      v.set(0, 0, 0);
+      for (const track of tracks) v.add(item.fromArray(track, i * 3));
       const angle = (v.length() * blend) / tracks.length;
-      const limit = MathUtils.degToRad(6);
-      const swing = new Quaternion().setFromAxisAngle(
+      const swing = parents[j].setFromAxisAngle(
         v.normalize(),
         refits.includes(j) ? limit * Math.tanh(angle / limit) : angle,
       );
-      const local = parent.clone().invert().multiply(swing).normalize();
-      rotations.push(...local.toArray());
-      parents.push(parent.clone().multiply(local));
+      local.copy(parent).invert().multiply(swing).normalize().toArray(rotations, cursor);
+      cursor += 4;
     }
   }
   return {

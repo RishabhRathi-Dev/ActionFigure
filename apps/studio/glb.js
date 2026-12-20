@@ -1,35 +1,18 @@
 import { Vector3, Quaternion, Matrix4 } from 'three';
 import { rigs, steps, movements, validCycles } from './core.js';
-import { recordingPose } from './recording.js';
+import { maxRecordingSamples, maxRecordingSeconds } from './recording-limits.js';
 
-// Pick a single roll reference over the whole clip. A per-frame choice can
-// flip a bone as it crosses a principal axis, even if its tip moves smoothly.
-function orientations(directions) {
-  const candidates = [
-    [0, 0, 1],
-    [1, 0, 0],
-    [0, 1, 0],
-    [1, 1, 1],
-    [1, -1, 1],
-    [-1, 1, 1],
-    [1, 1, -1],
-  ];
-  let best = -1,
-    pole;
-  for (const basis of candidates) {
-    const v = new Vector3(...basis).normalize();
-    const score = Math.min(...directions.map((d) => 1 - Math.abs(d.dot(v))));
-    if (score > best) {
-      best = score;
-      pole = v;
-    }
-  }
-  return directions.map((y) => {
-    const x = new Vector3().crossVectors(y, pole).normalize();
-    const z = new Vector3().crossVectors(x, y);
-    return new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(x, y, z)).normalize();
-  });
-}
+// Keep a single roll reference over the whole clip. Choosing it per frame
+// can flip a bone as it crosses a principal axis.
+const poles = [
+  [0, 0, 1],
+  [1, 0, 0],
+  [0, 1, 0],
+  [1, 1, 1],
+  [1, -1, 1],
+  [-1, 1, 1],
+  [1, 1, -1],
+].map((v) => new Vector3(...v).normalize());
 
 export function bake(core, take, trial = null) {
   const loaded = core.load(take);
@@ -42,80 +25,165 @@ export function bake(core, take, trial = null) {
   )
     throw new Error('Run physics again after editing the take.');
   const frames = trial?.frames ?? Array.from({ length: steps + 1 }, (_, i) => core.sample(i / steps));
-  return encode(loaded, frames, trial, false);
+  return encode(loaded, frames[0], frames.length, trial, (i, parent, t, v) => {
+    const frame = frames[t];
+    if (i === frame.joints.length) return v.copy(frame.prop.axis);
+    v.copy(frame.joints[i].p);
+    if (parent >= 0) v.sub(frame.joints[parent].p);
+    else if (loaded.travel) v.x += (frame.travel * t) / (frames.length - 1);
+    return v;
+  });
 }
 
-export function bakeRecording(sequence) {
-  const frames = Array.from({ length: sequence.count }, (_, i) => recordingPose(sequence, i));
-  return encode(sequence.take, frames, null, true);
+export function bakeRecording({ take, rig, count, width, samples, times }) {
+  const nodes = rig.joints.length + Number(!!rig.prop);
+  if (
+    !Number.isInteger(count) ||
+    count < 2 ||
+    count > maxRecordingSamples ||
+    !Number.isFinite(rig.duration) ||
+    !(rig.duration > 0 && rig.duration <= maxRecordingSeconds) ||
+    nodes < 2 ||
+    nodes > 81 ||
+    width !== 8 + 7 * nodes ||
+    samples.length !== count * width ||
+    take.speed !== 1 ||
+    take.travel
+  )
+    throw new Error('Invalid recording length or layout.');
+
+  // Check the clock at glTF precision. Saving two distinct double times
+  // at the same float32 instant would drop a key during host playback.
+  if (
+    times !== undefined &&
+    (times.length !== count || times[0] !== 0 || Math.fround(times[count - 1]) !== Math.fround(rig.duration))
+  )
+    throw new Error('Invalid recording timeline.');
+  let previous = -1;
+  for (let i = 0; i < count; ++i) {
+    const t = times === undefined ? (i * rig.duration) / (count - 1) : times[i];
+    if (!Number.isFinite(t) || Math.fround(t) - previous < 0.0001)
+      throw new Error('Recording keys need distinct increasing times.');
+    previous = Math.fround(t);
+  }
+
+  // The solver owns a packed frame-major array. Read just the solved
+  // positions, including the prop centre, without materializing poses.
+  const origin = new Vector3();
+  return encode(
+    take,
+    rig,
+    count,
+    null,
+    (i, parent, t, v) => {
+      const start = t * width + 8;
+      v.fromArray(samples, start + i * 7);
+      if (parent >= 0) v.sub(origin.fromArray(samples, start + parent * 7));
+      return v;
+    },
+    { times },
+  );
 }
 
-function encode(take, frames, trial, recording) {
-  const intervals = frames.length - 1;
-  const rig = frames[0];
+function encode(take, rig, count, trial, offset, recording = null) {
+  const intervals = count - 1;
   const seconds = trial ? rig.duration : rig.duration / take.speed;
   const nodes = rig.joints.map((j) => ({ name: j.name }));
   if (rig.prop) nodes.push({ name: 'Prop ' + rigs[take.species][1], extras: { length: rig.prop.length } });
-  const blocks = [],
-    bufferViews = [],
-    accessors = [];
+  const bufferViews = [],
+    accessors = [],
+    samplers = [],
+    channels = [];
   let byteLength = 0;
-  function store(samples, type, bounds = {}) {
-    const values = new Float32Array(samples.flat());
-    if (!values.every(Number.isFinite)) throw new Error('Non-finite animation sample.');
-    blocks.push(new Uint8Array(values.buffer));
-    bufferViews.push({ buffer: 0, byteOffset: byteLength, byteLength: values.byteLength });
-    byteLength += values.byteLength;
+  function reserve(type, width, bounds = {}) {
+    const size = count * width * 4;
+    bufferViews.push({ buffer: 0, byteOffset: byteLength, byteLength: size });
+    byteLength += size;
     const id = accessors.length;
-    accessors.push({ bufferView: id, count: samples.length, componentType: 5126, type, ...bounds });
+    accessors.push({ bufferView: id, count, componentType: 5126, type, ...bounds });
     return id;
   }
-
-  const times = store(
-    frames.map((_, i) => (i * seconds) / intervals),
-    'SCALAR',
-    { min: [0], max: [Math.fround(seconds)] },
-  );
-  const samplers = [],
-    channels = [],
-    world = [];
-  nodes.forEach((node, index) => {
-    const prop = index === rig.joints.length;
-    const parent = prop ? rig.prop.joint : rig.joints[index].parent;
-    if (parent >= 0) (nodes[parent].children ??= []).push(index);
-    const offsets = frames.map((frame, t) => {
-      if (prop) return new Vector3();
-      const p = frame.joints[index].p.clone();
-      if (parent >= 0) p.sub(frame.joints[parent].p);
-      else if (take.travel) p.x += (frame.travel * t) / intervals;
-      return p;
-    });
-    world[index] =
-      parent < 0
-        ? frames.map(() => new Quaternion())
-        : orientations(prop ? frames.map((f) => f.prop.axis) : offsets.map((p) => p.clone().normalize()));
-    const positions = [],
-      rotations = [];
-    let previous;
-    frames.forEach((_, t) => {
-      const inverse = parent < 0 ? new Quaternion() : world[parent][t].clone().invert();
-      positions.push(offsets[t].applyQuaternion(inverse).toArray());
-      const q = inverse.multiply(world[index][t]).normalize();
-      if (previous && previous.dot(q) < 0) q.set(-q.x, -q.y, -q.z, -q.w);
-      rotations.push(q.toArray());
-      previous = q;
-    });
-    node.translation = positions[0];
-    node.rotation = rotations[0];
-    for (const [path, samples, type] of [
-      ['translation', positions, 'VEC3'],
-      ['rotation', rotations, 'VEC4'],
+  const times = reserve('SCALAR', 1, { min: [0], max: [Math.fround(seconds)] });
+  const tracks = nodes.map((node, i) => {
+    const prop = i === rig.joints.length;
+    const parent = prop ? rig.prop.joint : rig.joints[i].parent;
+    if (!Number.isInteger(parent) || (i === 0 ? parent !== -1 : parent < 0 || parent >= i))
+      throw new Error('Invalid animation hierarchy.');
+    if (parent >= 0) (nodes[parent].children ??= []).push(i);
+    node.translation = [];
+    node.rotation = [];
+    const position = byteLength / 4;
+    for (const [path, type, width] of [
+      ['translation', 'VEC3', 3],
+      ['rotation', 'VEC4', 4],
     ]) {
-      channels.push({ sampler: samplers.length, target: { node: index, path } });
-      samplers.push({ input: times, output: store(samples, type), interpolation: 'LINEAR' });
+      channels.push({ sampler: samplers.length, target: { node: i, path } });
+      samplers.push({ input: times, output: reserve(type, width), interpolation: 'LINEAR' });
     }
+    return {
+      parent,
+      prop,
+      position,
+      rotation: position + count * 3,
+      world: new Quaternion(),
+      previous: new Quaternion(),
+      scores: poles.map(() => 1),
+      pole: 0,
+    };
   });
 
+  // Two linear passes use scratch space proportional to the number of
+  // joints. No per-key objects, flattened arrays or variadic reductions.
+  const v = new Vector3(),
+    x = new Vector3(),
+    y = new Vector3(),
+    z = new Vector3();
+  const basis = new Matrix4(),
+    inverse = new Quaternion();
+  for (let t = 0; t < count; ++t) {
+    for (let i = 1; i < tracks.length; ++i) {
+      const { parent, prop, scores } = tracks[i];
+      offset(i, parent, t, y);
+      if (!prop || recording) y.normalize();
+      for (let k = 0; k < poles.length; ++k) scores[k] = Math.min(scores[k], 1 - Math.abs(y.dot(poles[k])));
+    }
+  }
+  for (const track of tracks)
+    for (let k = 1; k < poles.length; ++k) if (track.scores[k] > track.scores[track.pole]) track.pole = k;
+
+  function writeFrame(t, output) {
+    for (let i = 0; i < tracks.length; ++i) {
+      const track = tracks[i];
+      const { parent, prop, world, previous } = track;
+      offset(i, parent, t, v);
+      if (parent < 0) {
+        inverse.identity();
+      } else {
+        y.copy(v);
+        if (!prop || recording) y.normalize();
+        x.crossVectors(y, poles[track.pole]);
+        if (!(x.lengthSq() > 1e-20)) throw new Error('Invalid animation bone direction.');
+        x.normalize();
+        z.crossVectors(x, y);
+        world.setFromRotationMatrix(basis.makeBasis(x, y, z)).normalize();
+        inverse.copy(tracks[parent].world).invert();
+        if (prop) v.set(0, 0, 0);
+        else v.applyQuaternion(inverse);
+      }
+      const q = inverse.multiply(world).normalize();
+      if (t && previous.dot(q) < 0) q.set(-q.x, -q.y, -q.z, -q.w);
+      if (output) {
+        v.toArray(output, track.position + 3 * t);
+        q.toArray(output, track.rotation + 4 * t);
+        previous.copy(q);
+      } else {
+        v.toArray(nodes[i].translation);
+        q.toArray(nodes[i].rotation);
+      }
+    }
+  }
+  // Serialize defaults before allocating the one final, aligned GLB.
+  writeFrame(0, null);
   const label = recording
     ? 'Capture · Physics'
     : trial
@@ -161,10 +229,11 @@ function encode(take, frames, trial, recording) {
   result.set(encoded, 20);
   put(20 + padded, byteLength);
   put(24 + padded, 0x004e4942);
-  let cursor = 28 + padded;
-  for (const block of blocks) {
-    result.set(block, cursor);
-    cursor += block.length;
+  const output = new Float32Array(result.buffer, 28 + padded);
+  for (let t = 0; t < count; ++t) {
+    output[t] = recording?.times?.[t] ?? (t * seconds) / intervals;
+    writeFrame(t, output);
   }
+  if (!output.every(Number.isFinite)) throw new Error('Non-finite animation sample.');
   return result;
 }

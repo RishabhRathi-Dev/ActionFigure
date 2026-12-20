@@ -2,6 +2,8 @@
 
 #include <af/project.hpp>
 #include <af/recording.hpp>
+#include <atomic>
+#include <stop_token>
 
 namespace af {
 // A play-once Studio recording owns its drive, rig, muscles and channels.
@@ -11,8 +13,9 @@ struct MotionFile {
     Recording track;
 };
 
-// All outputs are unchanged on failure. The file is bounded to 16 MiB.
+// Invalid inputs and cancellation leave the previous recording unchanged.
 [[nodiscard]] bool loadMotion(const std::filesystem::path&, MotionFile&) noexcept;
-[[nodiscard]] bool solveMotion(const MotionFile&, Pose& stance, RecordingResult&) noexcept;
+[[nodiscard]] bool solveMotion(const MotionFile&, Pose& stance, RecordingResult&,
+                               std::stop_token stop = {}, std::atomic<int>* progress = nullptr) noexcept;
 [[nodiscard]] bool recordingPose(const Pose& stance, const RecordedFrame&, bool planned, Pose& out) noexcept;
 } // namespace af

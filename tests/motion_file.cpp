@@ -115,7 +115,7 @@ void malformed(const Scratch& file) {
     reject("ActionFigure motion", "ActionFigure");
     reject("\"version\":1", "\"version\":2");
     reject("\"seconds\":3", "\"seconds\":3,\"seconds\":2");
-    reject("\"seconds\":3", "\"seconds\":121");
+    reject("\"seconds\":3", "\"seconds\":86401");
     reject("\"seconds\":3", "\"seconds\":null");
     reject("[1]", "[0]");
     reject("[1]", "[1.99]");
@@ -126,7 +126,7 @@ void malformed(const Scratch& file) {
     reject("\"lift\":1", "\"lift\":2");
     reject("\"seconds\":3", std::string(1, '\0') + "\"seconds\":3");
     file.write(source);
-    fs::resize_file(file.path, 16 * 1024 * 1024 + 1);
+    fs::resize_file(file.path, 192 * 1024 * 1024 + 1);
     require(!loadMotion(file.path, accepted) && accepted.track.rotations.data() == previous, "size bound");
 }
 
@@ -136,17 +136,21 @@ void dense(const Scratch& file) {
     p.travel = false;
     std::ostringstream encoded;
     require(writeProject(encoded, p), "dense project");
-    // Use the same eight human drivers as the full-body Studio fixture.
-    // These 115,232 numeric entries exceed the ordinary project event cap.
     auto text = std::string(R"({"format":"ActionFigure motion","version":1,"take":)") + encoded.str() +
-                R"(,"track":{"seconds":120,"joints":[1,3,9,10,12,18,19,22],"jumps":[],"rotations":[)";
-    for (int i = 0; i < 3601 * 8; ++i) text += (i == 0 ? "0,0,0,1" : ",0,0,0,1");
+                R"(,"track":{"seconds":86400,"joints":[1],"jumps":[],"rotations":[)";
+    for (std::size_t i = 0; i < max_recording_samples; ++i) text += (i == 0 ? "0,0,0,1" : ",0,0,0,1");
     MotionFile accepted;
     file.write(text + "]}}");
-    require(loadMotion(file.path, accepted) && accepted.track.rotations.size() == 3601 * 8, "dense recording");
-    for (int i = 0; i < 8; ++i) text += ",0,0,0,1";
-    file.write(text + "]}}");
-    require(!loadMotion(file.path, accepted) && accepted.track.rotations.size() == 3601 * 8, "excess row");
+    require(loadMotion(file.path, accepted) && accepted.track.rotations.size() == max_recording_samples,
+            "dense recording");
+    file.write(text + ",0,0,0,1]}}");
+    require(!loadMotion(file.path, accepted) && accepted.track.rotations.size() == max_recording_samples,
+            "excess row");
+    std::stop_source cancel;
+    cancel.request_stop();
+    Pose stance;
+    RecordingResult result;
+    require(!solveMotion(accepted,stance,result,cancel.get_token()) && result.frames.empty(),"cancel");
 }
 
 // Optional cross-host parity stream. Keep model axes and include the

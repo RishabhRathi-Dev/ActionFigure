@@ -1,4 +1,5 @@
-import { captureStep } from './retarget.js';
+import { captureStep, landmark, packLandmarks, setLandmark } from './retarget.js';
+import { maxRecordingSeconds, maxRecordingSamples } from './recording-limits.js';
 import { followPatch, markPatch } from './point-track.js';
 import { openDetector } from './pose-detector.js';
 
@@ -37,6 +38,20 @@ export function seekVideo(video, t, signal) {
   });
 }
 
+export function recordingSampling(seconds, rate) {
+  if (
+    !Number.isFinite(seconds) ||
+    !(seconds >= 0.2 && seconds <= maxRecordingSeconds) ||
+    !Number.isFinite(rate) ||
+    rate < 1 ||
+    rate > 30
+  )
+    throw new Error('Choose a valid recording range and sample rate.');
+  const requested = Math.ceil(seconds * rate) + 1;
+  const count = Math.min(maxRecordingSamples, requested);
+  return { count, effectiveRate: (count - 1) / seconds, reduced: count < requested };
+}
+
 export async function trackVideo({
   video,
   canvas,
@@ -54,13 +69,15 @@ export async function trackVideo({
     start < 0 ||
     end > video.duration + 1e-6 ||
     end - start < 0.2 ||
-    end - start > (recording ? 120 : 12) ||
+    end - start > (recording ? maxRecordingSeconds : 12) ||
     !Number.isInteger(count) ||
     count < 2 ||
-    count > (recording ? 3601 : 24)
+    count > (recording ? maxRecordingSamples : 24)
   )
     throw new Error(
-      recording ? 'Choose 0.2 to 120 seconds.' : 'Select between 0.2 and 12 seconds of the video.',
+      recording
+        ? 'Choose 0.2 seconds to 24 hours within this video.'
+        : 'Select between 0.2 and 12 seconds of the video.',
     );
   const context = canvas.getContext('2d', { willReadFrequently: true });
   const source = document.createElement('canvas');
@@ -73,7 +90,9 @@ export async function trackVideo({
   let previous = start;
   for (let i = 0; i < count; i++) {
     const t = recording
-      ? start + (i * (end - start)) / (count - 1)
+      ? i === count - 1
+        ? end
+        : start + (i * (end - start)) / (count - 1)
       : start + (captureStep(i, count) * (end - start)) / 120;
     // Track intermediate frames to avoid jumping between similar features
     // when the requested key rate is low. Only retain the actual samples.
@@ -92,7 +111,9 @@ export async function trackVideo({
       ? await detector(source, Math.round((t - start) * 1000))
       : { pair: patches.map(({ x, y, confidence }) => ({ x, y, confidence })) };
     signal.throwIfAborted();
-    frames.push({ ...sample, time: t });
+    if (recording && detector) {
+      frames.push({ image: packLandmarks(sample.image), world: packLandmarks(sample.world), time: t });
+    } else frames.push({ ...sample, time: t });
     context.drawImage(source, 0, 0);
     progress(frames.at(-1), i);
   }
@@ -111,23 +132,26 @@ export function correctLandmark(frame, index, x, y, aspect) {
     [23, 25],
     [24, 26],
   ]) {
-    const p = frame.image[a],
-      q = frame.image[b],
-      r = frame.world[a],
-      s = frame.world[b];
-    if ([p, q, r, s].some((v) => v.visibility < 0.45)) continue;
+    const p = landmark(frame.image, a),
+      q = landmark(frame.image, b),
+      r = landmark(frame.world, a),
+      s = landmark(frame.world, b);
+    if ([p, q, r, s].some((v) => !v || v.visibility < 0.45)) continue;
     const span = Math.hypot((p.x - q.x) * aspect, p.y - q.y);
     if (span > 0.025) scales.push(Math.hypot(r.x - s.x, r.y - s.y) / span);
   }
   if (!scales.length) return false;
   const m = scales.sort((a, b) => a - b)[Math.floor(scales.length / 2)];
   if (!(m > 0 && m < 100)) return false;
-  const p = frame.image[index],
-    v = frame.world[index];
+  const p = landmark(frame.image, index),
+    v = landmark(frame.world, index);
+  if (!p || !v) return false;
   v.x += (x - p.x) * aspect * m;
   v.y += (y - p.y) * m;
   v.visibility = p.visibility = 1;
   p.x = x;
   p.y = y;
+  setLandmark(frame.image, index, p);
+  setLandmark(frame.world, index, v);
   return true;
 }
