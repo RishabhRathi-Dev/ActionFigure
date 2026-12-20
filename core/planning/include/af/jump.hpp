@@ -13,4 +13,8 @@ inline constexpr double launchPhase = (3.5 * driveTimeScale) / (7 * driveTimeSca
 [[nodiscard]] bool jumpTarget(const Controls& controls, const PhysicsSettings& settings,
                               Pose& world) noexcept;
 
+// Plan the angular momentum target at takeoff from the flight reference.
+// On failure, leave the caller's settings untouched.
+[[nodiscard]] bool launchPlan(const Controls& controls, const Pose& start,
+                              PhysicsSettings& settings) noexcept;
 } // namespace af

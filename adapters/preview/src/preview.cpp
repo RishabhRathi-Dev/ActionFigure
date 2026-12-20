@@ -9,39 +9,6 @@
 
 namespace af {
 namespace {
-Vec3 centroid(const BodyModel& model, const PointVectors& points) noexcept {
-    Vec3 result{};
-    for (std::size_t i = 0; i < model.count; ++i) result = result + model.points[i].mass * points[i];
-    return result / model.totalMass;
-}
-
-// Match the angular momentum averaged over the airborne reference. The
-// instantaneous value just before release overweights the stationary feet.
-bool launchPlan(const Controls& c, const Pose& start, PhysicsSettings& settings) {
-    BodyModel model;
-    if (!compileBody(c.species, start, settings.loadScale, model)) return false;
-    constexpr int intervals = 24;
-    constexpr double release = launchPhase;
-    constexpr double width = (1 - 2*release);
-    PointVectors previous{};
-    Vec3 sum{};
-    for (int k = 0; k <= intervals; ++k) {
-        auto input = c;
-        input.phase = release + width * k / intervals;
-        Pose p;
-        PointVectors next{};
-        if (!jumpTarget(input, settings, p) || !bodyTargets(model, p, next)) return false;
-        const auto com = centroid(model, next);
-        for (std::size_t i = 0; i < model.count; ++i) {
-            next[i] = next[i] - com;
-            sum = sum + model.points[i].mass * cross(previous[i], next[i]);
-        }
-        previous = next;
-    }
-    settings.launch = LaunchGoal{sum / (width * start.duration), release * start.duration};
-    return true;
-}
-
 void capture(const BodySession& session, const Pose& target, PhysicsClip& clip) {
     auto& f = clip.frames.emplace_back();
     const auto& report = session.report();

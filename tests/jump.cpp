@@ -147,6 +147,16 @@ void rejected() {
     reject({}, {.movement = static_cast<Movement>(255)});
     reject({}, {.loadScale = 0, .movement = Movement::jump});
     reject({}, {.gravity = 0, .movement = Movement::leap});
+
+    Pose start;
+    check(jumpTarget({}, settings, start) && launchPlan({}, start, settings), "launch plan rejected");
+    const auto validGoal = *settings.launch;
+    for (double duration : {std::numeric_limits<double>::denorm_min(), 3600.}) {
+        start.duration = duration;
+        check(!launchPlan({}, start, settings), "launch accepted mismatched timing");
+        check(settings.launch && settings.launch->time == validGoal.time &&
+              length(settings.launch->momentum - validGoal.momentum) == 0, "launch mutated on failure");
+    }
 }
 } // namespace
 

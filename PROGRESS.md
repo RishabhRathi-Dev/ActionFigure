@@ -241,3 +241,8 @@ The supplied design files were left unchanged. Generated packages and engine exp
 - Studio Review stores a reference take A and editable B per rig. The ghost view compares authored poses at the same phase, reports joint displacement, marks changed steps, and supports explicit acceptance or an undoable revert. Save/reopen retains the reference, approval and an optional protected authored pose or contiguous range.
 - Protected steps are checked across interpolated keys. Flat tracks may acquire boundary keys. Changes that move protected poses are rejected. A revert must restore the exact reference. Simulated frames are kept separate.
 - Two isolated browser passes and the normal offline paths passed. Reverting reproduced the reference GLB byte for byte. Reviewed the laptop layout and reran the 78 Node tests. The full 24-suite AddressSanitizer build also passed after phases 33–36.
+
+## 38. Share the airborne launch plan with engine adapters
+
+- Moved angular momentum planning out of the preview adapter into af_planning. The engine goal generator can now use the same flight integration and timing as the standalone editor.
+- Reviewed the public boundary and rejected mismatched travel or duration before publishing a launch. The Release jump test passed all 72 trajectories, including exercise of the new invalid-duration rollback guard.
