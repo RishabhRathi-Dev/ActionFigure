@@ -111,6 +111,8 @@ cmake --build --preset asan
 ctest --preset asan
 ```
 
+The native `memory` test runs direct and routed muscle paths through the 36 rig, prop and motion combinations. Run `ctest --preset native -R "^memory$" -V` to see the timing distribution, session size and observed C++ heap activity. Counters run on the stepping thread during `BodySession::advance` after warm-up. They exclude direct `malloc`, stack use, setup and rendering. Sanitizer builds omit the allocation hooks so diagnostics use the normal allocator.
+
 With a Visual Studio generator the executables are in `build/native/Release`. With a single-configuration generator the default location is `build/native`.
 
 ```powershell

@@ -138,6 +138,11 @@ if(AF_BUILD_AUTHORING AND AF_BUILD_RUNTIME)
     endif()
     af_test(release af_runtime af_planning)
     af_test(muscle_session af_runtime af_simulation af_preview af_planning)
+    # The test replaces global C++ allocation operators in its own process.
+    # Run sanitizer instrumentation separately with the normal allocator.
+    if(NOT AF_SANITIZE)
+        af_test(memory af_runtime af_planning)
+    endif()
     af_app(actionfigure-physics physics af_csv)
     if(BUILD_TESTING)
         add_test(NAME matrix COMMAND actionfigure-physics --matrix)
