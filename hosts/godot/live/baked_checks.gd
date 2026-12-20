@@ -326,6 +326,16 @@ static func _controls(studio, path: String) -> bool:
     view._process(200)
     if view.playing or view.position_s != view.clip.times[-1]:
         return false
+    # A capture can end on a different pose from its first frame. Hold
+    # the final sample through further ticks and restart only on replay.
+    view._process(1)
+    view.key(KEY_RIGHT)
+    if view.playing or view.points != view.clip.sample(view.clip.times[-1]) or view.play.text != "Replay":
+        return false
+    view.play.pressed.emit()
+    if not view.playing or view.position_s != 0 or view.points != view.clip.sample(0):
+        return false
+    view.key(KEY_END)
     view.key(KEY_LEFT)
     if view.position_s != view.clip.times[-2]:
         return false

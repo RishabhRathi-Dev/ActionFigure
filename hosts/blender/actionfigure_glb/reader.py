@@ -9,6 +9,10 @@ import struct
 MAX_BYTES = 8 * 1024 * 1024
 MAX_KEYS = 601
 MAX_NODES = 81
+# 120 seconds at 60 Hz, including the last pose. Allow the larger payload
+# only for Studio video exports, leaving worker replies on the original cap.
+MAX_CAPTURE_BYTES = 16 * 1024 * 1024
+MAX_CAPTURE_KEYS = 7201
 
 
 @dataclass(frozen=True)
@@ -28,6 +32,7 @@ class Track(Bone):
 class Clip:
     times: tuple[float, ...]
     tracks: tuple[Track, ...]
+    capture: bool = False
 
 
 def _require(condition, message):
@@ -45,19 +50,36 @@ def _at(values, index):
     return values[_integer(index, len(values) - 1)]
 
 
+def _unique(entries):
+    result = dict(entries)
+    _require(len(entries) == len(result), "Duplicate GLB metadata field")
+    return result
+
+
 def _chunks(data):
     magic, version, size, length, kind = struct.unpack_from("<4sIII4s", data)
-    _require(magic == b"glTF" and version == 2 and size == len(data) <= MAX_BYTES,
-             "Expected a GLB 2.0 file no larger than 8 MiB")
+    _require(magic == b"glTF" and version == 2 and size == len(data) <= MAX_CAPTURE_BYTES,
+             "Expected a GLB 2.0 file no larger than 16 MiB")
     _require(kind == b"JSON" and length % 4 == 0 and length <= 1024 * 1024, "Invalid JSON chunk")
     offset = 20 + length
     byte_count, kind = struct.unpack_from("<I4s", data, offset)
     _require(kind == b"BIN\0" and byte_count % 4 == 0 and offset + 8 + byte_count == size,
              "Invalid embedded animation data")
-    return json.loads(data[20:offset].decode("utf-8")), memoryview(data)[offset + 8:]
+    doc = json.loads(data[20:offset].decode("utf-8"), object_pairs_hook=_unique)
+    extras = doc["asset"].get("extras", {})
+    _require(isinstance(extras, dict), "Invalid Studio asset metadata")
+    capture = "actionFigureCapture" in extras
+    if capture:
+        marker = extras["actionFigureCapture"]
+        _require(isinstance(marker, dict) and set(marker) == {"version", "loop"} and
+                 type(marker["version"]) in (int, float) and marker["version"] == 1 and
+                 marker["loop"] is False, "Invalid non-looping capture metadata")
+    else:
+        _require(size <= MAX_BYTES, "Expected a Studio clip no larger than 8 MiB")
+    return doc, memoryview(data)[offset + 8:], capture
 
 
-def _accessor(doc, binary, index, kind):
+def _accessor(doc, binary, index, kind, limit):
     acc = _at(doc["accessors"], index)
     _require(acc["type"] == kind and acc["componentType"] == 5126 and
              not acc.get("normalized") and "sparse" not in acc, "Expected dense float32 samples")
@@ -66,7 +88,7 @@ def _accessor(doc, binary, index, kind):
     start = _integer(view.get("byteOffset", 0), len(binary))
     end = start + _integer(view["byteLength"], len(binary))
     offset = start + _integer(acc.get("byteOffset", 0), len(binary))
-    count = _integer(acc["count"], MAX_KEYS)
+    count = _integer(acc["count"], limit)
     unpacker = struct.Struct({"SCALAR": "<f", "VEC3": "<3f", "VEC4": "<4f"}[kind])
     stop = offset + count * unpacker.size
     _require(count >= 2 and offset % 4 == 0 and stop <= end <= len(binary),
@@ -79,7 +101,7 @@ def _accessor(doc, binary, index, kind):
     return values
 
 
-def _parse(doc, binary, expected_name=None):
+def _parse(doc, binary, capture, expected_name=None):
     _require(doc["asset"]["version"] == "2.0" and doc["asset"]["generator"] == "ActionFigure Studio",
              "Select a GLB exported by ActionFigure Studio")
     _require(not any(doc.get(k) for k in ("extensionsRequired", "meshes", "skins")),
@@ -113,9 +135,12 @@ def _parse(doc, binary, expected_name=None):
         _require(animation.get("name") == expected_name, "Unexpected GLB motion or rig")
     _require(len(animation["channels"]) == 2 * len(nodes), "Incomplete skeletal animation")
     times_index = animation["samplers"][0]["input"]
-    times = tuple(v for v, in _accessor(doc, binary, times_index, "SCALAR"))
+    limit = MAX_CAPTURE_KEYS if capture else MAX_KEYS
+    times = tuple(v for v, in _accessor(doc, binary, times_index, "SCALAR", limit))
     _require(times[0] == 0 and times[-1] <= 120 and
              all(b - a >= 0.0001 for a, b in zip(times, times[1:])), "Invalid sample times")
+    if capture:
+        _require(size == 4 * (1 + 7 * len(nodes)) * len(times), "Invalid capture payload size")
     channels = {}
     for channel in animation["channels"]:
         sampler = _at(animation["samplers"], channel["sampler"])
@@ -126,7 +151,8 @@ def _parse(doc, binary, expected_name=None):
         path = target["path"]
         _require(path in ("translation", "rotation") and (i, path) not in channels,
                  "Unknown or duplicate channel")
-        samples = _accessor(doc, binary, sampler["output"], "VEC3" if path == "translation" else "VEC4")
+        kind = "VEC3" if path == "translation" else "VEC4"
+        samples = _accessor(doc, binary, sampler["output"], kind, len(times))
         _require(len(samples) == len(times), "Mismatched key count")
         channels[i, path] = samples
 
@@ -144,12 +170,12 @@ def _parse(doc, binary, expected_name=None):
             has_prop = True
         tracks.append(Track(node["name"], parents[i], channels[i, "translation"],
                             channels[i, "rotation"], length))
-    return Clip(times, tuple(tracks))
+    return Clip(times, tuple(tracks), capture)
 
 
 def read_clip(path):
     with open(path, "rb") as source:
-        data = source.read(MAX_BYTES + 1)
+        data = source.read(MAX_CAPTURE_BYTES + 1)
     return decode_clip(data)
 
 

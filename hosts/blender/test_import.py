@@ -78,6 +78,15 @@ def test_pose(path, worker_path=None, physics_path=None):
     spacing = math.ldexp(1.0, math.frexp(rounded)[1] - 24)
     require(first == 7 and abs(last - rounded) <= (spacing if physics_path or worker_path else 0),
             "Timing changed")
+    if clip.capture:
+        require(not worker_path and not physics_path, "Video capture expected a direct GLB import")
+        # Inspect every channel, including the prop. A simulated landing can
+        # have a final stance quite different from the first video pose.
+        layer = obj.animation_data.action.layers[0]
+        for curve in layer.strips[0].channelbags[0].fcurves:
+            keys = curve.keyframe_points
+            require(len(keys) == len(clip.times), "Capture keys lost")
+            require(curve.evaluate(last + 10) == keys[-1].co.y, "Capture did not hold its final pose")
     maximum = 0.0
     for key, time in enumerate(clip.times):
         frame = 7 + time * scene.render.fps / scene.render.fps_base
@@ -124,6 +133,9 @@ def malformed(data):
         lambda doc: doc["buffers"][0].update(uri="sidecar.bin"),
         lambda doc: doc["bufferViews"][0].update(byteOffset=len(data)),
         lambda doc: doc["animations"][0]["channels"].pop(),
+        lambda doc: doc["asset"].update(extras={"actionFigureCapture": {"version": True, "loop": False}}),
+        lambda doc: doc["asset"].update(extras={"actionFigureCapture": {"version": 1, "loop": 0}}),
+        lambda doc: doc["asset"].update(extras={"actionFigureCapture": {"version": 1, "loop": True}}),
     ):
         doc = json.loads(json_bytes)
         change(doc)

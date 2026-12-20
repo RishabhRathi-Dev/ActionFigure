@@ -8,11 +8,16 @@ const RIGS := ["Human", "Dinosaur", "Crocodile", "Cheetah", "Giraffe", "Elephant
 const PROPS := ["Sword", "Stone", "Fish", "Fish", "Grass", "Tree"]
 const MAX_BYTES := 2097152
 const MAX_FRAMES := 601
+# A capture holds up to two minutes at 60 Hz, including its last sample.
+# 81 nodes × 7 floats plus time per frame and 256 KiB of JSON fit in 16 MiB.
+const MAX_CAPTURE_BYTES := 16 * 1024 * 1024
+const MAX_CAPTURE_FRAMES := 7201
 
 var rig: AFBody
 var species := -1
 var loaded := false
 var custom := false
+var capture := false
 var size_scale := 1.0
 var radii := PackedFloat64Array()
 var labels := PackedStringArray()
@@ -35,7 +40,7 @@ static func _has_number(data: Dictionary, key: String, expected: int) -> bool:
 
 # Return one dense float accessor. Both byte ranges must fit the current
 # chunk regardless of the counts or offsets supplied by the document.
-static func _array(doc: Dictionary, binary: PackedByteArray, index: int, width: int) -> PackedFloat32Array:
+func _array(doc: Dictionary, binary: PackedByteArray, index: int, width: int) -> PackedFloat32Array:
     var empty := PackedFloat32Array()
     var a: Variant = doc.accessors[index]
     var view: Variant = doc.bufferViews[index]
@@ -48,7 +53,8 @@ static func _array(doc: Dictionary, binary: PackedByteArray, index: int, width: 
         return empty
     if a.has("sparse") or a.has("normalized") or a.has("byteOffset") or view.has("byteStride"):
         return empty
-    if not Projects._index(a.get("count"), 2, MAX_FRAMES) or not Projects._index(view.get("byteOffset"), 0, binary.size()):
+    var limit := MAX_CAPTURE_FRAMES if capture else MAX_FRAMES
+    if not Projects._index(a.get("count"), 2, limit) or not Projects._index(view.get("byteOffset"), 0, binary.size()):
         return empty
     var size := int(a.count) * width * 4
     var start := int(view.byteOffset)
@@ -108,10 +114,7 @@ func _custom_binding(meta: Dictionary) -> bool:
     return required.is_empty() and not refitted.has(int(meta.sources[grip])) and (not loaded or parents[-1] == grip)
 
 
-func _bind(nodes: Array, name: String, asset: Dictionary) -> bool:
-    var extra: Variant = asset.get("extras", {})
-    if not extra is Dictionary:
-        return false
+func _bind(nodes: Array, name: String, extra: Dictionary) -> bool:
     custom = extra.has("actionFigureRig")
     var meta: Variant = extra.get("actionFigureRig", {})
     if custom:
@@ -176,6 +179,8 @@ func _tracks(doc: Dictionary, binary: PackedByteArray) -> bool:
     times = _array(doc, binary, 0, 1)
     if times.size() < 2 or times[0] != 0 or times[-1] > 120:
         return false
+    if binary.size() != 4 * (1 + 7 * n) * times.size():
+        return false
     for i in range(1, times.size()):
         if times[i] - times[i - 1] < 0.0001:
             return false
@@ -235,12 +240,12 @@ func _tracks(doc: Dictionary, binary: PackedByteArray) -> bool:
 
 # Decode into a fresh owner. Failure cannot partially replace an open clip.
 func decode(bytes: PackedByteArray) -> bool:
-    if rig or bytes.size() < 28 or bytes.size() > MAX_BYTES:
+    if rig or bytes.size() < 28 or bytes.size() > MAX_CAPTURE_BYTES:
         return false
     if bytes.decode_u32(0) != 0x46546c67 or bytes.decode_u32(4) != 2 or bytes.decode_u32(8) != bytes.size():
         return false
     var split := 20 + bytes.decode_u32(12)
-    if split % 4 or split + 8 > bytes.size() or bytes.decode_u32(16) != 0x4e4f534a:
+    if split % 4 or split > 20 + Projects.MAX_BYTES or split + 8 > bytes.size() or bytes.decode_u32(16) != 0x4e4f534a:
         return false
     if bytes.decode_u32(split + 4) != 0x004e4942 or split + 8 + bytes.decode_u32(split) != bytes.size():
         return false
@@ -257,6 +262,18 @@ func decode(bytes: PackedByteArray) -> bool:
         return false
     if not doc.asset.get("generator") is String or doc.asset.generator != "ActionFigure Studio":
         return false
+    var extra: Variant = doc.asset.get("extras", {})
+    if not extra is Dictionary:
+        return false
+    capture = extra.has("actionFigureCapture")
+    if capture:
+        var meta: Variant = extra.actionFigureCapture
+        if not meta is Dictionary or meta.size() != 2 or not _has_number(meta, "version", 1):
+            return false
+        if not meta.get("loop") is bool or meta.loop:
+            return false
+    elif bytes.size() > MAX_BYTES:
+        return false
     if not Projects._only(doc, ["asset", "scene", "scenes", "nodes", "buffers", "bufferViews", "accessors", "animations"]):
         return false
     if not _has_number(doc, "scene", 0) or not _only_one(doc.get("scenes")):
@@ -269,7 +286,7 @@ func decode(bytes: PackedByteArray) -> bool:
     if not doc.animations[0].get("name") is String or doc.animations[0].name.length() > 128:
         return false
     title = doc.animations[0].name
-    return _bind(doc.nodes, title, doc.asset) and _tracks(doc, bytes.slice(split + 8))
+    return _bind(doc.nodes, title, extra) and _tracks(doc, bytes.slice(split + 8))
 
 
 func read(path: String) -> bool:
@@ -277,7 +294,7 @@ func read(path: String) -> bool:
     if not file:
         return false
     var size := file.get_length()
-    if size < 28 or size > MAX_BYTES:
+    if size < 28 or size > MAX_CAPTURE_BYTES:
         return false
     var bytes := file.get_buffer(size)
     return bytes.size() == size and file.get_length() == size and decode(bytes)

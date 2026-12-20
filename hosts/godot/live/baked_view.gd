@@ -19,7 +19,10 @@ var points := PackedVector3Array()
 func _ready() -> void:
     mouse_filter = Control.MOUSE_FILTER_STOP
     panel(0, 0, 1440, 900)
-    label("CUSTOM RIG  ·  BAKED" if clip.custom else "BAKED PLAYBACK", 28, 23, 175, 15, TEAL)
+    var kind := "CUSTOM RIG  ·  BAKED" if clip.custom else "BAKED PLAYBACK"
+    if clip.capture:
+        kind = "VIDEO  ·  PLAY ONCE"
+    label(kind, 28, 23, 175, 15, TEAL)
     label(clip.title, 214, 23, 782, 21)
     button("Fit camera", 1008, 17, 116, 40, fit_camera)
     button("Back to live", 1132, 17, 142, 40, close)
@@ -92,7 +95,8 @@ func render_at(seconds: float) -> void:
     reframe()
     scrub.set_value_no_signal(seconds)
     var frame := maxi(1, clip.times.bsearch(seconds, false))
-    clock.text = "%d / %d    ·    %.3f / %.3f s" % [frame, clip.times.size(), seconds, clip.times[-1]]
+    var format := "%d / %d  ·  %.2f / %.2f s" if clip.capture else "%d / %d    ·    %.3f / %.3f s"
+    clock.text = format % [frame, clip.times.size(), seconds, clip.times[-1]]
     play.text = "Pause" if playing else ("Replay" if seconds == clip.times[-1] else "Play")
 
 

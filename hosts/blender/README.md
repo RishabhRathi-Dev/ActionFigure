@@ -105,6 +105,8 @@ The file contains baked motion. Meshes, skinning, control rigs, physical state, 
 
 The reader accepts one rooted skeleton with up to 81 nodes and one shared timeline of 2–601 samples, up to 120 seconds. Files are limited to 8 MiB including at most 1 MiB of JSON. It rejects external buffers, malformed hierarchies, varying bone lengths, nonfinite samples and unsupported channels.
 
+For a non-looping recording use **Video to rig → Full video → Test physics → Play recording → Export GLB** in Studio. Only clips carrying the version 1 `asset.extras.actionFigureCapture` marker with `loop` set to false can use the extended limits of 120 seconds, 7,201 samples and 16 MiB. The last pose holds at the end.
+
 ## Package and verify from source
 
 Run these commands at the repository root after building Studio. Use Python 3.10+ for packaging. Replace `blender` with the executable path if needed.

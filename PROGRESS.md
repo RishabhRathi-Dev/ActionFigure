@@ -652,3 +652,9 @@ The supplied design files were left unchanged. Generated packages and engine exp
 - Preserved the blade's authored direction at the translating grip inside every balance fit. The projection still includes the blade mass and torque. The physical solver and actuator limits are unchanged.
 - The 10% sword on the 50 g fin improved from 111.55 mm to 0.91 mm guided and from 95.66 mm to 1.26 mm or less without assistance. Both maths and physics reviewers checked the grip constraint, balance derivatives, inertia and load tests.
 - Native rig design, flight, landing and the full six-rig audit passed with and without props (217 trials, 82,440 ticks). Extra replay covered 36 fin, load and drive combinations across 12,960 ticks with work, friction and impulse checks.
+
+## 100. Non-looping baked playback in Godot and Blender
+
+- Extended the validated animation-only GLB path to 7,201 timestamps over 120 seconds and 16 MiB for explicitly marked non-looping recordings. Ordinary animation limits remain in place. Godot holds the final sample and offers replay. Blender preserves clip timing with constant extrapolation.
+- Independent maths and physics reviews verified size bounds, the common timeline, prop reconstruction and endpoint handling. Godot 4.4.1 and Blender 4.5.3 passed 27 transport fixtures, including all six rigs with and without props, a two-key clip, the full timeline and a custom 81-node case. Seven malformed files were rejected. Godot checked 1,082,922 points and Blender's maximum error was 5.47 µm.
+- These fixtures used resampled jump exports. The recording solver and real capture exports are checked separately.

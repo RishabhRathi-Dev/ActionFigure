@@ -28,6 +28,8 @@ Open **Project → Open baked GLB…** and pick an ActionFigure clip from Studio
 
 The viewer accepts the ActionFigure animation-only GLB 2.0 layout for template and custom rigs. It validates the hierarchy and prop socket using the template or the embedded design metadata, bounds the input at 2 MiB and 601 samples, and ignores external resources. It interpolates local translations and unit quaternions before composing world transforms. The prop proxy follows the socket's local positive Y axis. The camera follows the root. Between samples, standard glTF interpolation can move a planted foot slightly or shorten a bone. Use the arrow keys to inspect the solver samples. The player runs without a planner or an offline solve.
 
+For a non-looping recording use **Video to rig → Full video → Test physics → Play recording → Export GLB** in Studio. Only clips carrying the version 1 `asset.extras.actionFigureCapture` marker with `loop` set to false can use the extended limits of 120 seconds, 7,201 samples and 16 MiB. The last pose holds at the end.
+
 Run `./hosts/godot/verify-live.ps1 -Baked out` to check 156 standard clips and the 12 torso and toe edits in `KeyedWalks` in both the project and the Windows player. The keyed test checks the toe at rest and at peak lift. After the offline playback check below, add `-Samples build/godot-playback/project` to compare 907,426 point positions with the native CSV samples.
 
 ## Offline skeletal playback
