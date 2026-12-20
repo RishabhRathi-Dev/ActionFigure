@@ -12,6 +12,13 @@ struct LaunchGoal {
     double time{}; // seconds after the initial state
 };
 
+struct DriveCondition {
+    std::size_t point{}; // incoming rod, zero means no local change
+    int channel{-1};     // −1 selects the whole group
+    double scale{1};
+    double responseMs{2};
+};
+
 struct PhysicsSettings {
     double friction{0.8};
     double loadScale{1};
@@ -23,17 +30,28 @@ struct PhysicsSettings {
     std::optional<LaunchGoal> launch{};
     bool muscleOnly{}; // generated tension actuators, no guide or direct motors
     double capacity{1}; // scale installed locomotor force independently of the planner
+    DriveCondition condition{};
 };
 
 // Three antagonist pairs per incoming rod. Within each joint the order
 // is +X, -X, +Y, -Y, +Z, -Z in the moving hip/chest frame. Root is unused.
 using Channels = std::array<std::array<double, 6>, max_points>;
 
+enum class DriveBound { none, capacity, response };
+
+struct DriveLimit {
+    std::size_t point{}, channel{};
+    DriveBound reason{};
+    double requested{}, available{}; // equivalent full-excitation cable force in N
+    double missed{};                 // undelivered mean force along the chosen axis in N
+};
+
 struct LocomotionReport {
     PointVectors impulse{}; // all endpoint and moving-origin reactions, N s
     Channels tension{};     // interval means in N
     double peakTension{}, peakActivation{}, work{};
     int saturated{}, routes{};
+    DriveLimit limit{}; // largest missed force this interval
 };
 
 struct BodyState {

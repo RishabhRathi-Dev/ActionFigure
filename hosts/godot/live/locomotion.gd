@@ -30,6 +30,12 @@ func trial(id: int) -> bool:
         return false
     if not body.get_routes().is_empty() or body.get_drive()[5] != 0:
         return false
+    if id == 12:
+        # This hip direction has only projection roundoff on tick one.
+        if not body.set_condition(3, 3, 0, 2) or not body.advance(1, Vector3.ZERO):
+            return false
+        if not body.get_limit().is_empty() or not body.set_condition(0, -1, 1, 2):
+            return false
     var points := body.get_positions().size()
     var start := body.get_history()
     if body.load_motion(id, data, true, true) or body.load_motion(id, data, false, true, NAN):

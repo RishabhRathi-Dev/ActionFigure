@@ -2,6 +2,11 @@
 
 namespace af {
 bool valid(const PhysicsSettings& s) noexcept {
+    const auto& c = s.condition;
+    if (c.point >= max_points || c.channel < -1 || c.channel >= 6 ||
+        !(c.scale >= 0 && c.scale <= 1 && c.responseMs >= 1 && c.responseMs <= 50) ||
+        (c.point == 0 && (c.channel != -1 || c.scale != 1)) ||
+        (!s.muscleOnly && (c.point != 0 || c.responseMs != 2 || s.capacity != 1))) return false;
     return s.friction >= 0 && s.friction <= 2 &&
            s.loadScale >= .1 && s.loadScale <= 5 &&
            s.strength >= 0 && s.strength <= 2 &&

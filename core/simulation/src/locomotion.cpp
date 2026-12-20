@@ -52,10 +52,14 @@ bool recruit(const BodyModel& model, const BodyState& state, PointVectors& reque
     if (!frame.bind(model, state.position)) return false;
     // Installed force is independent of payload and scene gravity. The
     // exact first-order response gives both endpoint and mean activation.
-    constexpr double tau = .002;
+    const auto& condition = settings.condition;
+    const double tau = condition.responseMs * .001;
     const double limit = settings.capacity * (8 * 9.81) * (model.totalMass - model.propMass);
     const double response = -std::expm1(-dt / tau);
     const double retained = response * tau / dt;
+    // Ignore roundoff in the transverse projection when reporting a
+    // bound on a disabled channel. Never change applied tension here.
+    const double diagnosticTolerance = 1e-9 * dt;
     Vec3 moment{};
     for (std::size_t i = model.count; --i > 0;) {
         const auto& link = model.points[i];
@@ -71,13 +75,17 @@ bool recruit(const BodyModel& model, const BodyState& state, PointVectors& reque
         for (std::size_t j = 0; j < 3; ++j) {
             const auto axis = frame.axis[j];
             const std::array<Vec3, 2> paths{axis*d - r, axis*(-d) - r};
-            std::array<double, 2> lengths{}, gains{};
-            double need = dot(transverse, axis);
+            std::array<double, 2> lengths{}, gains{}, limits{};
+            const double demand = dot(transverse, axis);
+            double need = demand;
             for (std::size_t k = 0; k < 2; ++k) {
                 const double old = state.activation[i][2*j+k];
                 lengths[k] = norm(paths[k]);
                 if (!(old >= 0 && old <= 1 && lengths[k] > 1e-8)) return false;
-                gains[k] = limit * dt * d / lengths[k];
+                const bool selected = condition.point == i && (condition.channel == -1 ||
+                                      condition.channel == static_cast<int>(2*j+k));
+                limits[k] = selected ? limit * condition.scale : limit;
+                gains[k] = limits[k] * dt * d / lengths[k];
                 need -= (k == 0 ? 1 : -1) * retained * old * gains[k];
             }
             if (!std::isfinite(need)) return false;
@@ -88,12 +96,24 @@ bool recruit(const BodyModel& model, const BodyState& state, PointVectors& reque
                 const double available = (1 - retained) * gains[k];
                 const double excitation = available > 0 ? std::min(1., wanted / available) : 0;
                 const double end = old + response * (excitation - old);
-                const double tension = limit * (retained * old + (1 - retained) * excitation);
+                const double tension = limits[k] * (retained * old + (1 - retained) * excitation);
                 activation[i][channel] = end;
                 report.tension[i][channel] = tension;
                 report.peakActivation = std::max(report.peakActivation, end);
                 report.peakTension = std::max(report.peakTension, tension);
-                report.saturated += wanted > available;
+                if (wanted > available + diagnosticTolerance) {
+                    ++report.saturated;
+                    const double missed = (wanted - available) / dt;
+                    if (missed > report.limit.missed) {
+                        // If a fully active cable could supply the static
+                        // demand, the deficit comes from response time or
+                        // the opposite route's lingering activation.
+                        const auto reason = (k == 0 ? demand : -demand) > gains[k] + diagnosticTolerance
+                                          ? DriveBound::capacity : DriveBound::response;
+                        const double requested = wanted * lengths[k] / (dt * d * (1 - retained));
+                        report.limit = {i, channel, reason, requested, limits[k], missed};
+                    }
+                }
                 ++report.routes;
                 pull = pull + paths[k] * (dt * tension / lengths[k]);
             }

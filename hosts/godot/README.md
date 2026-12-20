@@ -88,6 +88,16 @@ Use **Parameters** to set onset and release as fractions of the motion. For exam
 
 The application retains edits per species for this session. **Save profile** writes local Studio version 1 JSON with the muscle array, selected rig and prop, default walking controls and no keys. **Open profile** reads only the muscle array from a matching profile or Studio take of up to 1 MiB and selects the first route with nonzero excitation. Save to a separate profile so you retain the original take's animation and timing. This profile format leaves out impulses and releases.
 
+### Inspect a limiting pull
+
+Select **Muscles only** and open **Drive monitor**. Pick a joint or the grip. The six bars show activation at the end of the selected interval. Tensions are averages over that interval. The axes move with the body.
+
+1. Try the human sword walk. Choose **Left ankle** and **All six**, lower **Local capacity** to 8%, and press **Apply**. Compare the edited side with the full-strength reference.
+2. Increase **Global response time** to 10 ms and apply again. This slows both activation and relaxation. Click the tick beside **First limit** to inspect the first missed request. The readout includes the channel, time, supporting pad count, equivalent force required to make the deadline and installed force.
+3. **Reset** restores the 2 ms response and full local capacity. The main **Tension scale** is independent. **Custom muscles** edits the separate authored paths.
+
+Local capacity changes one joint group or one pulling direction at a time. Applying a different condition replaces the old one. A **Capacity** limit means the static request exceeded the fully active cable's force in that direction. A **Response time** limit can arise when activation builds too slowly or the antagonist is still relaxing. If several channels bind on the first tick, the monitor chooses the largest shortfall in mean axis force. The diagnosis applies to the selected allocation. A different posture or distribution of tension might still work.
+
 ### Muscle-only host API
 
 Call `load_motion(id, bytes, false, true, 1.0)` with an unguided asset (12–23 or 48–71). The final two arguments select muscle drive and scale its installed force from 0 to 2. The older three-argument form keeps the original motors. To simulate uninterrupted world travel, call `set_walk_cycles(5)` on a fresh muscle-only walk before saving a checkpoint. The accepted range is 1–64. Advance through `get_steps()` with consecutive tick numbers. The editor and its live takes use a single cycle per replay.
@@ -96,11 +106,15 @@ Call `load_motion(id, bytes, false, true, 1.0)` with an unguided asset (12–23 
 
 Each parent carries three pairs of offset sites. The frame rotates with the hip span and torso. The solver returns the site reactions to the body and includes the longitudinal compression in the rod solve. The planner still uses authored motion and balance feedback. The default response time is 2 ms, the offsets are half the link length and each channel can pull up to eight unloaded Earth weights. These are synthetic animation controls. They do not model anatomical strength or a specific animal's jumping capability.
 
+Use `set_condition(point, channel, scale, tau_ms)` on a muscle-driven body. The original joint index includes an optional prop. Use −1 for all six directions, 0–5 for a single direction and 0–1 for the scale. Global response time spans 1–50 ms. `set_condition(0, -1, 1.0, 2.0)` restores the defaults. A successful change restarts the body and clears its checkpoint. `get_condition()` returns those four inputs. `get_limit()` returns an empty array or the first accepted tick with a shortfall, joint, channel, reason (1 for capacity, 2 for timing), pad count and requested and available forces in newtons.
+
+The custom route inspector estimates work using the initial length rate. The full-body ledger uses impulse times midpoint velocity for all actuators. Its total can differ from the sum of custom inspector readings and generated work.
+
 ### Save or reopen a live take
 
 Use **Save take** (Ctrl+S) to record the motion, rig, load, balance mode, muscle routes, playhead, timed chest impulses and planned release. **Open take** (Ctrl+O) restores it paused on the saved step. Press Space to continue. Each packaged example in `Takes` opens with an active muscle selected and a midair impulse and release scheduled. Generate the examples from the six profiles with the command above, after running `node scripts/profile-examples.mjs` at the repository root.
 
-Version 1 replays motor-driven takes. Version 2 records muscle-only takes and exact tension scale. The versioned `.aftake.json` format identifies a bundled motion by ID and SHA-256. Muscle values retain their binary64 representation. The reader checks the clock, bindings, ordered events and ranges, then re-simulates on a separate pair of bodies before replacing the displayed take. Future impulses can still cause a live step rejection. Regenerating a motion can invalidate older takes. Exact replay is tested within a matching build. Keep a GLB for playback independent of the solver.
+Version 1 replays motor-driven takes. Version 2 records muscle-only takes and exact tension scale. Version 3 also preserves a local weakness or edited time constant. The versioned `.aftake.json` format identifies a bundled motion by ID and SHA-256. Muscle values retain their binary64 representation. The reader checks the clock, bindings, ordered events and ranges, then re-simulates on a separate pair of bodies before replacing the displayed take. Future impulses can still cause a live step rejection. Regenerating a motion can invalidate older takes. Exact replay is tested within a matching build. Keep a GLB for playback independent of the solver.
 
 ### Release a prop
 

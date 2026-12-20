@@ -49,6 +49,9 @@ function Invoke-LiveTrial {
     $walks = @($lines | Select-String '^AF_WALKS_OK variants=24 steps=9040$')
     $flight = @($lines | Select-String '^AF_FLIGHT_OK variants=48 steps=17280 ')
     $landing = @($lines | Select-String '^AF_LANDING_OK variants=24 steps=[1-9][0-9]* ')
+    if ($ui -and -not ($lines -match '^AF_CONDITION_OK variants=36')) {
+        throw "$Label failed the drive monitor. See $log"
+    }
     if ($ui -and -not ($lines -match '^AF_MUSCLE_TAKES_OK variants=36 steps=16484$')) {
         throw "$Label failed to reopen the muscle-only takes. See $log"
     }

@@ -24,6 +24,9 @@ struct LiveState {
     double impulseResidual{};
     af::Vec3 holdStart{};
     std::array<double, 6> releasedActivation{};
+    af::DriveLimit firstLimit{};
+    std::int64_t limitTick{};
+    int limitPads{};
 };
 
 // The main physics thread owns one live state per instance. Checkpoints are
@@ -61,6 +64,10 @@ protected:
     static void _bind_methods() {
         ClassDB::bind_method(D_METHOD("load_motion", "id", "asset", "assisted", "muscle_only", "capacity"),
                              &AFBody::load_motion, DEFVAL(false), DEFVAL(1.0));
+        ClassDB::bind_method(D_METHOD("set_condition", "point", "channel", "scale", "tau_ms"),
+                             &AFBody::set_condition);
+        ClassDB::bind_method(D_METHOD("get_condition"), &AFBody::get_condition);
+        ClassDB::bind_method(D_METHOD("get_limit"), &AFBody::get_limit);
         ClassDB::bind_method(D_METHOD("get_drive"), &AFBody::get_drive);
         ClassDB::bind_method(D_METHOD("get_routes"), &AFBody::get_routes);
         ClassDB::bind_method(D_METHOD("set_walk_cycles", "count"), &AFBody::set_walk_cycles);
@@ -134,6 +141,33 @@ public:
     }
 
     bool restart() { return apply(muscles_); }
+
+    bool set_condition(std::int64_t point, std::int64_t channel, double scale, double tau_ms) {
+        if (!motion_ || !settings_.muscleOnly || point < 0 || point >= std::int64_t(af::max_points) ||
+            channel < -1 || channel >= 6) return false;
+        auto settings = settings_;
+        settings.condition = {static_cast<std::size_t>(point), static_cast<int>(channel), scale, tau_ms};
+        LiveState initial;
+        if (!begin(initial, *motion_, settings, muscles_)) return false;
+        settings_ = settings;
+        live_ = initial;
+        saved_.reset();
+        return true;
+    }
+
+    PackedFloat64Array get_condition() const {
+        if (!ready_ || !settings_.muscleOnly) return {};
+        const auto& c = settings_.condition;
+        return {static_cast<double>(c.point), static_cast<double>(c.channel), c.scale, c.responseMs};
+    }
+
+    PackedFloat64Array get_limit() const {
+        if (!live_.limitTick) return {};
+        const auto& c = live_.firstLimit;
+        return {static_cast<double>(live_.limitTick), static_cast<double>(c.point),
+                static_cast<double>(c.channel), static_cast<double>(c.reason),
+                static_cast<double>(live_.limitPads), c.requested, c.available};
+    }
 
     PackedFloat64Array drop_prop() {
         PackedFloat64Array result;
@@ -346,6 +380,11 @@ public:
             balance = balance + body.model().points[i].mass * change - report.contact[i] - report.assist[i];
         }
         live_.impulseResidual = af::length(balance);
+        if (!live_.limitTick && report.locomotion.limit.reason != af::DriveBound::none) {
+            live_.firstLimit = report.locomotion.limit;
+            live_.limitTick = tick;
+            live_.limitPads = report.contacts;
+        }
         if (tick == get_action_steps()) live_.holdStart = report.com;
         return true;
     }

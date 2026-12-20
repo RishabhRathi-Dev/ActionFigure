@@ -10,6 +10,7 @@ bool BodySession::begin(Species species, const Pose& start, const Pose& next,
     PointVectors forward{};
     if (!valid(settings) || !(dt >= .0005 && dt <= 1.0/120) ||
         !compileBody(species, start, settings.loadScale, model) ||
+        settings.condition.point >= model.count ||
         !bodyTargets(model, start, state.position) || !bodyTargets(model, next, forward)) return false;
 
     // A periodic reference supplies the preceding secant in the previous
@@ -68,6 +69,11 @@ bool BodySession::releaseProp(ReleasedProp& out) noexcept {
     model_ = free;
     settings_.launch.reset();
     state_.activation[i] = {};
+    if (settings_.condition.point == i) {
+        settings_.condition.point = 0;
+        settings_.condition.channel = -1;
+        settings_.condition.scale = 1;
+    }
     state_.position[i] = state_.velocity[i] = state_.target[i] = state_.targetVelocity[i] = {};
     report_.com = {};
     for (std::size_t j = 0; j < model_.count; ++j)

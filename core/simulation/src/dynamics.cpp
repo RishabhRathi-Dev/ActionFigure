@@ -282,7 +282,8 @@ bool account(const BodyModel& model, const BodyState& state, const PointVectors&
 bool trialBody(const BodyModel& model, const BodyState& state, const PhysicsSettings& settings,
                double dt, const Pose& target, Vec3 impulse, BodyState& next, StepReport& report,
                const CompiledMuscles* muscles) noexcept {
-    if (&state == &next || !valid(settings) || !(dt >= .0005 && dt <= 1.0/120) ||
+    if (&state == &next || !valid(settings) || settings.condition.point >= model.count ||
+        !(dt >= .0005 && dt <= 1.0/120) ||
         state.tick == std::numeric_limits<std::uint64_t>::max() ||
         !finite(impulse) || dot(impulse, impulse) > 1e10 ||
         !bodyTargets(model, target, next.target)) return false;

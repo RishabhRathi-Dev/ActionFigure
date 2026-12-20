@@ -1,11 +1,14 @@
 extends RefCounted
 
 # V1 identifies a motor-driven take. V2 adds the muscle-only drive and
-# its force capacity. Neither version embeds resources or solver states.
+# its force capacity. V3 includes a local reduction or response change.
+# Save inputs only. The simulator reconstructs drive history and limits.
 const Profiles = preload("res://profiles.gd")
 const FORMAT := "ActionFigure.LiveTake"
 const MOTOR_VERSION := 1
 const MUSCLE_VERSION := 2
+const CONDITION_VERSION := 3
+const DEFAULT_CONDITION := [0.0, -1.0, 1.0, 2.0]
 const MAX_BYTES := 1048576
 const VARIANTS := 72
 const MAX_ROUTES := 32
@@ -54,7 +57,7 @@ static func encode(id: int, tick: int, body: AFBody, names: PackedStringArray,
         return ""
     var steps := body.get_steps()
     # The editor saves one walk cycle. A continuous host run has no
-    # corresponding playback horizon in either take version.
+    # corresponding playback horizon in a saved take.
     if id < 24 and steps != body.get_action_steps():
         return ""
     if tick < 0 or tick > steps or impulses.size() > steps or (drop_at_apex and not _can_drop(id)):
@@ -99,6 +102,12 @@ static func encode(id: int, tick: int, body: AFBody, names: PackedStringArray,
         record.version = MUSCLE_VERSION
         record.muscle_only = true
         record.capacity_f64le = drive.slice(1, 2).to_byte_array().hex_encode()
+        var condition: PackedFloat64Array = body.get_condition()
+        if condition.size() != 4:
+            return ""
+        if condition != PackedFloat64Array(DEFAULT_CONDITION):
+            record.version = CONDITION_VERSION
+            record.condition_f64le = condition.to_byte_array().hex_encode()
     var text := JSON.stringify(record, "  ", true, true)
     # Godot rounds some tiny numbers to zero even in full-precision mode.
     # Refuse a lossy export instead of silently replaying a different kick.
@@ -118,18 +127,24 @@ static func decode(text: String) -> Dictionary:
     var data: Dictionary = source.data
     if not data.has_all(FIELDS) or not data.format is String or data.format != FORMAT:
         return {}
-    if not _index(data.version, MOTOR_VERSION, MUSCLE_VERSION):
+    if not _index(data.version, MOTOR_VERSION, CONDITION_VERSION):
         return {}
-    var muscle_only := int(data.version) == MUSCLE_VERSION
+    var muscle_only := int(data.version) >= MUSCLE_VERSION
+    var adjusted := int(data.version) == CONDITION_VERSION
+    var condition := PackedFloat64Array(DEFAULT_CONDITION)
     var capacity := 1.0
     if muscle_only:
-        if data.size() != FIELDS.size() + MUSCLE_FIELDS.size() or not data.has_all(MUSCLE_FIELDS):
+        if data.size() != FIELDS.size() + MUSCLE_FIELDS.size() + int(adjusted) or not data.has_all(MUSCLE_FIELDS):
             return {}
         if not data.muscle_only is bool or not data.muscle_only or not _valid_hex(data.capacity_f64le, 1):
             return {}
         capacity = data.capacity_f64le.hex_decode().decode_double(0)
         if not is_finite(capacity) or capacity < 0 or capacity > 2:
             return {}
+        if adjusted:
+            if not _valid_hex(data.get("condition_f64le"), 4):
+                return {}
+            condition = data.condition_f64le.hex_decode().to_float64_array()
     elif data.size() != FIELDS.size():
         return {}
     if not _index(data.id, 0, VARIANTS - 1):
@@ -148,6 +163,14 @@ static func decode(text: String) -> Dictionary:
     var body := AFBody.new()
     if data.motion_sha256 != _digest(asset) or not body.load_motion(id, asset, data.assisted, muscle_only, capacity):
         return {}
+    # Validate against the original attachment topology before a recorded drop.
+    if adjusted:
+        if not _index(condition[0], 0, body.get_positions().size() - 1) or not _index(condition[1], -1, 5):
+            return {}
+        if not is_finite(condition[2]) or not is_finite(condition[3]):
+            return {}
+        if not body.set_condition(int(condition[0]), int(condition[1]), condition[2], condition[3]):
+            return {}
     var steps := body.get_steps()
     var action := body.get_action_steps()
     if not _index(data.steps, steps, steps) or not _index(data.action_steps, action, action):
@@ -187,7 +210,7 @@ static func decode(text: String) -> Dictionary:
         last = int(event[0])
         events[last] = v
     return {"id": id, "tick": int(data.tick), "names": names, "values": values,
-            "muscle_only": muscle_only, "capacity": capacity,
+            "muscle_only": muscle_only, "capacity": capacity, "condition": condition,
             "impulses": events, "drop_at_apex": data.drop_at_apex}
 
 

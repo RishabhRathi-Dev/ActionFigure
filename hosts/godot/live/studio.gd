@@ -1,6 +1,7 @@
 extends "res://kit.gd"
 
 const Stage = preload("res://stage.gd")
+const DrivePanel = preload("res://drive_panel.gd")
 const Profiles = preload("res://profiles.gd")
 const Takes = preload("res://takes.gd")
 const RIGS := ["Human", "Dinosaur", "Crocodile", "Cheetah", "Giraffe", "Elephant"]
@@ -62,6 +63,10 @@ var drive_menu: OptionButton
 var capacity_slider: HSlider
 var capacity_reading: Label
 var drive_stats: Label
+var custom_tab: Button
+var monitor_tab: Button
+var custom_widgets: Array[Control] = []
+var monitor := DrivePanel.new()
 var compare_button: Button
 var muscle_button: Button
 var play: Button
@@ -154,7 +159,16 @@ func draw_shell() -> void:
     hold_window.color = LILAC
     hold_window.tooltip_text = "Landing hold · The solver keeps running with the final pose as its target"
     clock = label("", 897, 840, 173, 15, MUTED, HORIZONTAL_ALIGNMENT_RIGHT)
+    custom_tab = button("Custom muscles", 1121, 88, 154, 36, show_monitor.bind(false))
+    monitor_tab = button("Drive monitor", 1285, 88, 132, 36, show_monitor.bind(true))
+    var first := get_child_count()
     draw_inspector()
+    for i in range(first, get_child_count()):
+        custom_widgets.append(get_child(i))
+    place(monitor, 1098, 132, 342, 768)
+    monitor.edited.connect(apply_condition)
+    monitor.inspect_tick.connect(request_seek)
+    show_monitor(false)
     parameter_dialog()
 
 
@@ -187,8 +201,36 @@ func draw_library() -> void:
     label("P  ·  Toggle prop", 22, 861, 212, 14, MUTED)
 
 
+func show_monitor(enabled: bool) -> void:
+    enabled = enabled and drive == Drive.MUSCLES
+    for widget in custom_widgets:
+        widget.visible = not enabled
+    monitor.visible = enabled
+    accent(custom_tab, not enabled)
+    accent(monitor_tab, enabled)
+    monitor_tab.disabled = drive != Drive.MUSCLES
+    monitor_tab.tooltip_text = "Inspect and weaken installed routes" if drive == Drive.MUSCLES else "Select Muscles only to inspect the drive"
+    muscle_button.disabled = enabled
+    dirty = true
+
+
+func bind_monitor(keep_joint: bool) -> void:
+    if drive == Drive.MUSCLES:
+        var prop: String = PROPS[variant >> 1].get_slice(" ", 0) if variant % 2 else ""
+        monitor.bind(test, prop, keep_joint)
+    show_monitor(monitor.visible)
+
+
+func apply_condition(point: int, channel: int, strength: float, tau_ms: float) -> void:
+    if drive != Drive.MUSCLES or not test.set_condition(point, channel, strength, tau_ms):
+        notice("Invalid drive condition. Check the joint, channel and response.", true)
+        return
+    bind_monitor(true)
+    if replay(current):
+        notice("Drive settings applied to the edited rig.")
+
+
 func draw_inspector() -> void:
-    label("Custom muscles", 1121, 94, 285, 20)
     routes = choice(1121, 138, 204, choose_muscle)
     add_button = button("+", 1333, 138, 38, 36, add_route)
     add_button.tooltip_text = "Duplicate this muscle or add a new one"
@@ -287,6 +329,11 @@ func change_capacity(value: float) -> void:
         sync_drive_controls()
         notice("Could not apply the new tension scale.", true)
         return
+    var condition: PackedFloat64Array = test.get_condition()
+    if not edited.set_condition(int(condition[0]), int(condition[1]), condition[2], condition[3]):
+        sync_drive_controls()
+        notice("Could not restore the drive condition.", true)
+        return
     test = edited
     capacity = value
     sync_drive_controls()
@@ -312,6 +359,16 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive) -> bool:
     if not a.load_motion(clip, bytes, guide, muscles) or not b.load_motion(clip, bytes, guide, muscles, scale_factor):
         notice("Motion unavailable. Previous rig retained.", true)
         return false
+    var same_rig := test != null and variant >> 1 == index and drive == Drive.MUSCLES and muscles
+    if muscles:
+        var condition: PackedFloat64Array = record.get("condition", PackedFloat64Array(Takes.DEFAULT_CONDITION))
+        if same_rig and record.is_empty():
+            condition = test.get_condition()
+            # Removing the prop also removes any weakness in its grip.
+            if condition[0] >= b.get_positions().size():
+                condition = PackedFloat64Array([0, -1, 1, condition[3]])
+        if not b.set_condition(int(condition[0]), int(condition[1]), condition[2], condition[3]):
+            return false
     var new_defaults := b.get_profile()
     var start_height := b.get_height()
     var packet := PackedFloat64Array()
@@ -344,6 +401,7 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive) -> bool:
     remaining = 0.0
     initial_height = start_height
     variant = id
+    bind_monitor(same_rig and record.is_empty())
     notice_until = 1
     defaults = new_defaults
     values = test.get_profile()
@@ -500,6 +558,10 @@ func reset_profile() -> void:
     update_drop()
     hit_tick = -1
     impulses.clear()
+    if drive == Drive.MUSCLES:
+        if not test.set_condition(0, -1, 1, 2):
+            return fatal("Could not reset the drive condition")
+        bind_monitor(true)
     change_capacity(1.0)
     if commit_profile(defaults, presets):
         profiles.erase(variant >> 1)
@@ -847,14 +909,14 @@ func refresh() -> void:
     hold_window.visible = test.get_steps() > test.get_action_steps()
     hold_window.position.x = 516 + action_width
     hold_window.size.x = 370 - action_width
-    excitation_window.visible = not names.is_empty()
+    excitation_window.visible = not names.is_empty() and not monitor.visible
     if not names.is_empty():
         var onset := values[offset + 12]
         var release := values[offset + 13]
         excitation_window.position.x = 516 + action_width * onset
         excitation_window.size.x = maxf(1, action_width * (release - onset))
         excitation_window.color = TEAL if values[offset + 7] > 0 else LINE
-        if routed:
+        if routed and not monitor.visible:
             route = values.slice(offset, offset + 6)
     var distance := test.get_travel() * mini(current, test.get_action_steps()) / test.get_action_steps()
     var elapsed := (current - (test.get_action_steps() >> 1)) * seconds_per_tick
@@ -887,6 +949,8 @@ func refresh() -> void:
     stat_labels[2].text = "%.1f N" % data[2]
     stat_labels[3].text = "%.3f m/s" % data[5]
     var sample := test.get_drive()
+    if monitor.visible:
+        monitor.sample(test)
     if drive == Drive.MUSCLES:
         drive_stats.text = "Peak tension  %.1f N    ·    Peak activation  %.1f%%    ·    At limit  %d / %d    ·    Drive  %.3f J    ·    Motors  %.3f J" % [
             sample[2], 100 * sample[3], sample[4], sample[5], sample[6], sample[7]]
@@ -914,6 +978,8 @@ func run_ui_checks() -> void:
     playing = false
     if not check_drive_controls():
         return fatal("Muscle drive controls")
+    if not check_conditions():
+        return fatal("Drive monitor and condition replay")
     for id in range(72):
         var mode := Drive.GUIDED if id / 12 in ASSISTED_GROUPS else Drive.MOTORS
         if drive != mode:
@@ -1038,6 +1104,91 @@ func check_drive_controls() -> bool:
         return false
     reset_profile()
     return capacity == 1 and enabled == test.get_drive() and reference == test.get_history()
+
+
+func check_conditions() -> bool:
+    show_monitor(true)
+    if not monitor.visible or routes.visible or not muscle_button.disabled:
+        return false
+    var cases := 0
+    for id in range(12, 72):
+        if id / 12 in ASSISTED_GROUPS:
+            continue
+        movement = Movement.WALK if id < 24 else (Movement.JUMP if id < 60 else Movement.LEAP)
+        if not select_rig(id % 12) or not replay(10):
+            return false
+        var reference := baseline.get_history()
+        var point := test.get_positions().size() - 1 if id % 2 else 5
+        var axis := id % 7 - 1
+        monitor.joint.select(point - 1)
+        monitor.choose_joint(point - 1)
+        monitor.channel.select(axis + 1)
+        monitor.choose_channel(axis + 1)
+        monitor.capacity.value = 0.81
+        monitor.response.value = 2.8
+        monitor.apply_edit()
+        var condition: PackedFloat64Array = test.get_condition()
+        if condition[0] != point or condition[1] != axis or not is_equal_approx(condition[2], 0.81) or not is_equal_approx(condition[3], 2.8):
+            return false
+        if current != 10 or baseline.get_history() != reference:
+            return false
+        if id >= 48 and id % 2:
+            toggle_drop()
+        if not replay(test.get_steps()):
+            return false
+        refresh()
+        if (id >= 48 and id % 2) != monitor.status.text.contains("released"):
+            return false
+        var history := test.get_history()
+        var channels := test.get_routes()
+        var limit: PackedFloat64Array = test.get_limit()
+        var text := Takes.encode(id, current, test, names, impulses, drop_at_apex)
+        var data := Takes.decode(text)
+        if data.is_empty() or not select_rig(id % 12, data):
+            return false
+        if condition != test.get_condition() or test.get_routes() != channels or test.get_limit() != limit:
+            return false
+        if history != test.get_history() or monitor.joint.selected != point - 1:
+            return false
+        if id == 13:
+            var broken: Dictionary = JSON.parse_string(text)
+            for bad in [[80, 0, 0.1, 2], [1, 0.5, 0.1, 2], [1, 0, -0.1, 2], [1, 0, 0.1, NAN]]:
+                broken.condition_f64le = PackedFloat64Array(bad).to_byte_array().hex_encode()
+                if not Takes.decode(JSON.stringify(broken)).is_empty():
+                    return false
+        if not replay(0):
+            return false
+        monitor.clear_edit()
+        cases += 1
+    movement = Movement.WALK
+    if not select_rig(1) or not replay(10):
+        return false
+    # Turn off all directions on one loaded limb and inspect the first
+    # reported violation, including its tick after save and replay.
+    monitor.joint.select(4)
+    monitor.choose_joint(4)
+    monitor.capacity.value = 0
+    monitor.apply_edit()
+    refresh()
+    var limited: PackedFloat64Array = test.get_limit()
+    if limited.size() != 7 or limited[1] != 5 or limited[3] != 1 or monitor.seek.disabled:
+        return false
+    var restored := Takes.decode(Takes.encode(13, current, test, names, impulses, false))
+    if restored.is_empty() or not select_rig(1, restored) or test.get_limit() != limited:
+        return false
+    monitor.seek_limit()
+    if pending_seek != limited[0]:
+        return false
+    _process(0)
+    if current != limited[0] or test.get_limit() != limited:
+        return false
+    change_capacity(1.1)
+    if test.get_condition()[2] != 0:
+        return false
+    reset_profile()
+    show_monitor(false)
+    print("AF_CONDITION_OK variants=%d" % cases)
+    return cases == 36 and test.get_limit().is_empty() and routes.visible
 
 
 # Replay serialized inputs through fresh solver pairs, including a branch
