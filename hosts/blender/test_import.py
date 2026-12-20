@@ -31,14 +31,28 @@ def test_pose(path, worker_path=None, physics_path=None):
     scene.frame_set(7)
     if physics_path:
         species, trial = path.stem.removesuffix("-prop").split("-", 1)
-        muscle_only = trial.startswith("muscle")
+        calibrated = trial.startswith("anatomy")
+        muscle_only = calibrated or trial.startswith("muscle")
         assisted = not muscle_only and not trial.startswith("free")
-        motion = ("walk" if trial in {"free", "muscle"}
-                  else trial.removeprefix("free-").removeprefix("muscle-"))
+        motion = ("walk" if trial in {"free", "muscle", "anatomy"}
+                  else trial.removeprefix("free-").removeprefix("muscle-").removeprefix("anatomy-"))
         require(motion in addon.worker.MOVEMENTS, "Unexpected physical trial name")
-        result = bpy.ops.import_scene.actionfigure_physics(
-            filepath=physics_path, species=species, movement=motion,
-            assisted=assisted, muscle_only=muscle_only, acting=path.stem.endswith("-prop"))
+        if calibrated:
+            bpy.context.window_manager.af_engine = physics_path
+            state = scene.actionfigure
+            state.species = species
+            require("FINISHED" in bpy.ops.actionfigure.presets(), "Missing anatomy reference bones")
+            profile = path.parent.parent / "Anatomy" / (species + ".af.json")
+            require("FINISHED" in bpy.ops.actionfigure.open_profile(filepath=str(profile)),
+                    "Cannot load the matching Studio muscle profile")
+            require(state.drive == "MUSCLES" and len(state.routes) >= 13, "Incomplete anatomy")
+            state.movement = motion
+            state.acting = path.stem.endswith("-prop")
+            result = bpy.ops.actionfigure.bake()
+        else:
+            result = bpy.ops.import_scene.actionfigure_physics(
+                filepath=physics_path, species=species, movement=motion,
+                assisted=assisted, muscle_only=muscle_only, acting=path.stem.endswith("-prop"))
     elif worker_path:
         result = bpy.ops.import_scene.actionfigure_worker(
             filepath=worker_path, species=path.stem.split("-")[0], acting=not path.stem.endswith("-walk"))

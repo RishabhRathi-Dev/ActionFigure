@@ -1,20 +1,35 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { validateBytes } from 'gltf-validator';
-import { Core, fresh, rigs } from '../apps/studio/core.js';
+import { Core, defaults, fresh, rigs } from '../apps/studio/core.js';
 import { bake } from '../apps/studio/glb.js';
 
 const core = new Core(readFileSync('build/studio.wasm'));
 const directory = 'out/PhysicsExamples';
 mkdirSync(directory, { recursive: true });
+const anatomyFolder = 'out/Anatomy';
+mkdirSync(anatomyFolder, { recursive: true });
 let count = 0;
 for (const [species, [label]] of rigs.entries()) {
+  const { muscles } = core.anatomy(species);
+  const profile = {
+    ...fresh(species),
+    travel: true,
+    acting: true,
+    muscles,
+    physics: { ...defaults, assisted: false, muscleOnly: true },
+    preview: 'muscles',
+  };
+  const file = anatomyFolder + '/' + label.toLowerCase() + '.af.json';
+  writeFileSync(file, JSON.stringify(profile, null, 2) + '\n');
+  const saved = core.load(JSON.parse(readFileSync(file, 'utf8')));
   for (const [movement, motion] of ['walk', 'jump', 'leap'].entries()) {
-    for (const drive of ['guided', 'free', 'muscle']) {
+    for (const drive of ['guided', 'free', 'muscle', 'anatomy']) {
       const assisted = drive === 'guided';
-      const muscleOnly = drive === 'muscle';
+      const calibrated = drive === 'anatomy';
+      const muscleOnly = drive === 'muscle' || calibrated;
       const name = assisted ? motion : motion === 'walk' ? drive : drive + '-' + motion;
       for (const acting of [false, true]) {
-        const take = { ...fresh(species), acting, travel: true };
+        const take = { ...(calibrated ? saved : fresh(species)), acting, travel: true };
         const path = directory + '/' + label.toLowerCase() + '-' + name + (acting ? '-prop' : '') + '.glb';
         const trial = core.simulate(take, { movement, assisted, muscleOnly });
         if (
@@ -24,6 +39,12 @@ for (const [species, [label]] of rigs.entries()) {
             .some(({ stats }) => stats.motorWork !== 0 || stats.peakTension <= 0 || stats.saturated)
         )
           throw new Error(path + ' has an invalid muscle drive');
+        if (
+          calibrated &&
+          (trial.firstLimit ||
+            !trial.frames.some((frame) => frame.muscles[0].tension > 0.009 * muscles[0].capacity))
+        )
+          throw new Error(path + ' missed the calibrated pulse');
         if (trial.frames.some(({ stats }) => stats.guide !== 0) !== assisted)
           throw new Error(path + ' has unexpected stance assistance');
         const end = trial.frames.at(-1);

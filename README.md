@@ -101,7 +101,7 @@ With a Visual Studio generator the executables are in `build/native/Release`. Wi
 - [Two-hand catch](apps/catch/README.md) reports impulse events and subsequent support separately. [Sustained audit](apps/audit/README.md) measures time per tick and energy accounting for six walking characters, alone and together.
 - [CLI and AF1 worker](adapters/worker/README.md) sample the six procedural performances. The worker uses standard input and output. No background service is installed.
 - [Blender 4.5](hosts/blender/README.md) supports GLB import, native physical trials, local authored takes and a 12-scene sample. Each import creates an independent armature and Action.
-- [Godot 4.4.1](hosts/godot/README.md) is the primary engine target. It includes Muscle Studio, the native arm probe and a 108-clip offline playback regression. Walks, jumps and leaps each offer three drive modes.
+- [Godot 4.4.1](hosts/godot/README.md) is the primary engine target. It includes Muscle Studio, the native arm probe and a 144-clip offline playback regression. Walks, jumps and leaps each offer three drive modes.
 - [C runtime boundary](adapters/runtime/include/af/host.h) exposes exclusive session handles, a fixed tick and copied results. Configure separate build trees with `-DAF_BUILD_AUTHORING=OFF` or `-DAF_BUILD_RUNTIME=OFF` to isolate the two branches.
 
 ## Rebuild Studio
@@ -134,6 +134,6 @@ python scripts/package-windows.py --godot build/godot-ninja/live-release
 ./scripts/verify-package.ps1
 ```
 
-Generated archives, checksums and examples go under `out/` and stay out of source control. The package includes the Godot editor, six editable profiles, seven Godot takes and a drive trace, native Physics Lab, offline Studio, seven command-line tools, Blender files, 12 authored GLBs and 108 physical GLBs.
+Generated archives, checksums and examples go under `out/` and stay out of source control. The package includes the Godot editor, six editable profiles, seven Godot takes and a drive trace, native Physics Lab, offline Studio, seven command-line tools, Blender files, 12 authored GLBs and 144 physical GLBs. The six files under `Anatomy/` reproduce the calibrated pulls used for the 36 anatomy clips. Open a matching file in Studio, Godot, Lab or Blender. In Godot and Lab, select the desired drive, action and load separately.
 
 See [PROGRESS.md](PROGRESS.md) for review findings and measured results. The [original design](docs/physics-animation/README.md) remains separate from the implementation record.

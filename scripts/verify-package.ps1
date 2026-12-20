@@ -46,8 +46,37 @@ $matrix = & "$folder/Tools/actionfigure-physics.exe" --matrix
 if ($LASTEXITCODE -ne 0 -or $matrix.Count -ne 37) { throw 'Incomplete physical trial matrix' }
 $muscles = & "$folder/Tools/actionfigure-physics.exe" --matrix --muscles
 if ($LASTEXITCODE -ne 0 -or $muscles.Count -ne 37) { throw 'Incomplete muscle trial matrix' }
-if (@(Get-ChildItem -LiteralPath "$folder/PhysicsExamples" -File -Filter '*.glb').Count -ne 108) {
+if (@(Get-ChildItem -LiteralPath "$folder/PhysicsExamples" -File -Filter '*.glb').Count -ne 144) {
     throw 'Missing physical examples'
+}
+foreach ($rig in 'human', 'dinosaur', 'crocodile', 'cheetah', 'giraffe', 'elephant') {
+    $profile = Join-Path $folder "Anatomy/$rig.af.json"
+    $saved = Get-Content -LiteralPath $profile -Raw | ConvertFrom-Json
+    $preset = & "$folder/Tools/actionfigure-physics.exe" $rig --presets --anatomy | Out-String | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or $preset.muscles.Count -lt 13 -or $saved.muscles.Count -ne $preset.muscles.Count -or
+        $saved.version -ne 1 -or $saved.species -ne $preset.species -or $saved.physics.muscleOnly -ne $true -or
+        $saved.physics.assisted -ne $false -or $saved.physics.movement -ne 0 -or $saved.acting -ne $true) {
+        throw "Missing or invalid $rig anatomy"
+    }
+    for ($i = 0; $i -lt $preset.muscles.Count; ++$i) {
+        $a = $saved.muscles[$i]
+        $b = $preset.muscles[$i]
+        if ($a.name -cne $b.name) { throw "Unexpected $rig muscle $i" }
+        foreach ($key in 'origin', 'insertion', 'guide') {
+            if ($a.$key.joint -ne $b.$key.joint -or $a.$key.fraction -ne $b.$key.fraction) {
+                throw "$rig muscle $i differs at $key"
+            }
+        }
+        foreach ($key in 'capacity', 'restLength', 'stiffness', 'damping', 'activationTime',
+                         'excitation', 'onset', 'release') {
+            $tolerance = if ($key -eq 'capacity') { 1e-8 } else { 1e-10 }
+            if ($null -eq $a.$key -or [Math]::Abs($a.$key - $b.$key) -gt $tolerance) {
+                throw "$rig muscle $i differs at $key"
+            }
+        }
+    }
+    & "$folder/Tools/actionfigure-physics.exe" $rig walk --prop --muscles --profile $profile | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Cannot run $rig profile from the package" }
 }
 & "$folder/ActionFigure Lab.exe" --smoke "$folder/native-views" | Out-String | Write-Host
 if ($LASTEXITCODE -ne 0 -or @(Get-ChildItem -LiteralPath "$folder/native-views" -File -Filter '*.png').Count -ne 36) {

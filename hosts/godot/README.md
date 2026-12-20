@@ -2,7 +2,7 @@
 
 ## Offline skeletal playback
 
-This Windows x64 check uses the stock Godot 4.4.1 editor and export template. It loads 108 GLBs covering all six characters with and without props. Each combination includes a walk, a jump and a turning leap with guided motors, free motors and muscles only. The playback scene runs without a GDExtension or solver.
+This Windows x64 check uses the stock Godot 4.4.1 editor and export template. It loads 144 GLBs covering all six characters with and without props. Each combination includes a walk, a jump and a turning leap with guided motors, free motors, muscles only, and muscles with an estimated regional profile. The playback scene runs without a GDExtension or solver.
 
 From the repository root, build the native CLI and [Studio](../../README.md#rebuild-studio) with their usual prerequisites. Then generate the physics clips and run the probe.
 
@@ -14,13 +14,13 @@ node scripts/physics-examples.mjs
 ./hosts/godot/verify-playback.ps1
 ```
 
-The script stages an isolated project under `build/godot-playback`. It pairs every WebAssembly export in `out/PhysicsExamples` with fresh world-space CSV from `actionfigure-physics.exe`. Names ending in `-free`, `-free-jump` or `-free-leap` before the optional `-prop` use `--unassisted`. The corresponding `-muscle`, `-muscle-jump` and `-muscle-leap` examples use `--muscles`. The script embeds both inputs as raw data in the PCK. At runtime `GLTFDocument` loads each file, then `AnimationPlayer` advances through the 120 source intervals. The native-to-Godot coordinate conversion is `(x, z, -y)`. The prop centre is half a prop length along its local positive Y axis.
+The script stages an isolated project under `build/godot-playback`. It pairs every WebAssembly export in `out/PhysicsExamples` with fresh world-space CSV from `actionfigure-physics.exe`. Names ending in `-free`, `-free-jump` or `-free-leap` before the optional `-prop` use `--unassisted`. The corresponding `-muscle`, `-muscle-jump` and `-muscle-leap` examples use `--muscles`. The 36 `-anatomy` examples combine `--muscles` with `--profile out/Anatomy/<rig>.af.json`. Each must differ measurably from the same trial without the pulse. The script embeds both inputs as raw data in the PCK. At runtime `GLTFDocument` loads each file, then `AnimationPlayer` advances through the 120 source intervals. The native-to-Godot coordinate conversion is `(x, z, -y)`. The prop centre is half a prop length along its local positive Y axis.
 
 On these rigs, direct rotation playback lost precision near certain joint orientations. For plain Node3D hierarchies, [quaternion_tracks.gd](playback/quaternion_tracks.gd) duplicates the animation and applies the imported rotations directly to each node's quaternion property. It preserves key values and times and receives no native pose data. Use `for_nodes(animation)` on these clips before playback. The helper rejects Skeleton3D bone paths.
 
-The headless project and the exported Windows binary each compared 13,068 frames and 481,338 world point samples. Both passed the 10 µm per-point tolerance. The observed maximum was 1.527 µm and the RMS error was 0.196 µm. A separate sword leap still runs through the stock rotation tracks and retains the original 0.1 mm pelvis, grip and prop tolerance and 1 mm whole-body tolerance.
+The headless project and the exported Windows binary each compared 17,424 frames and 641,784 world point samples. Both passed the 10 µm per-point tolerance. The observed maximum was 1.527 µm and the RMS error was 0.196 µm. A separate sword leap still runs through the stock rotation tracks and retains the original 0.1 mm pelvis, grip and prop tolerance and 1 mm whole-body tolerance.
 
-Look for `AF_PLAYBACK_MATRIX_OK clips=108 samples=13068 point_samples=481338` and `AF_PLAYBACK_RAW_OK` in `build/godot-playback/release/{project,packaged}.log`. Override the GLB directory with `-Examples`. To exercise the mismatch guard, pass `-Clip out/PhysicsExamples/human-jump-prop.glb -Build build/godot-mismatch` to replace the expected sword leap with a standing jump.
+Look for `AF_PLAYBACK_MATRIX_OK clips=144 samples=17424 point_samples=641784`, `AF_PLAYBACK_ANATOMY_OK clips=36` and `AF_PLAYBACK_RAW_OK` in `build/godot-playback/release/{project,packaged}.log`. Override the GLB directory with `-Examples` and its matching profile directory with `-Anatomy`. To exercise the mismatch guard, pass `-Clip out/PhysicsExamples/human-jump-prop.glb -Build build/godot-mismatch` to replace the expected sword leap with a standing jump.
 
 The reported pelvis displacement can differ from the prescribed center of mass travel. These checks cover the animated node hierarchy at sample times. In a separate interpolation probe, link lengths between samples varied by up to 1.41 mm on free jumps and 7.03 mm on an assisted leap. They do not establish mesh skinning, character-controller root extraction, blending or between-sample accuracy.
 

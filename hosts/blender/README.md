@@ -82,7 +82,7 @@ The test loads the ZIP in a factory session. It checks every evaluated bone head
 
 The optional `--worker` run requires the native build. It also compares direct worker endpoints with the GLB samples, exercises travel and rejects stale or oversized responses. A deliberately stale reply produces an expected error report during this test. The last command regenerates `out/ActionFigure.blend`. Save your edits under another name first.
 
-To compare all 108 physical GLBs with native simulation, build the native targets and Studio, package the add-on and run the following commands. Generating the examples replaces the matching files under `out/PhysicsExamples`.
+To compare all 144 physical GLBs with native simulation, build the native targets and Studio, package the add-on and run the following commands. Generating the examples replaces the matching files under `out/PhysicsExamples` and `out/Anatomy`. The 36 anatomy tests import these profiles through the Blender sidebar operators before baking an independent Action.
 
 ```powershell
 node scripts/physics-examples.mjs

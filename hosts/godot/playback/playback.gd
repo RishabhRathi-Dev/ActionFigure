@@ -287,18 +287,38 @@ func _ready() -> void:
     var points := 0
     var peak := 0.0
     var squared := 0.0
+    var calibrated := 0
+    var smallest_change := INF
     for rig in RIGS:
         for mode in ["walk", "jump", "leap"]:
-            for drive in ["guided", "free", "muscle"]:
-                for loaded in [false, true]:
+            for loaded in [false, true]:
+                var plain := PackedVector3Array()
+                for drive in ["guided", "free", "muscle", "anatomy"]:
                     var trial := Trial.new(rig, mode, loaded, drive)
                     var error := trial.run(self)
                     if not error.is_empty():
                         return fail(trial.id + ", " + error)
+                    if drive == "muscle":
+                        plain = trial.reference
+                    elif drive == "anatomy":
+                        # A no-op profile could also match its own CSV. Require
+                        # one skeletal change larger than both playback errors
+                        # combined for this exact rig, action and load.
+                        if plain.size() != trial.reference.size():
+                            return fail(trial.id + ", mismatched reference size")
+                        var change := 0.0
+                        for i in range(plain.size()):
+                            if i % trial.point_count != trial.prop:
+                                change = maxf(change, plain[i].distance_to(trial.reference[i]))
+                        if change <= 2 * MAX_QUATERNION_ERROR_M:
+                            return fail(trial.id + ", no measurable calibration effect")
+                        calibrated += 1
+                        smallest_change = minf(smallest_change, change)
                     clips += 1
                     points += trial.reference.size()
                     peak = maxf(peak, trial.peak)
                     squared += trial.sum_squared
+    print("AF_PLAYBACK_ANATOMY_OK clips=%d min_peak_delta_m=%.9f" % [calibrated, smallest_change])
     var summary := "AF_PLAYBACK_MATRIX_OK clips=%d samples=%d point_samples=%d" % [
         clips, clips * (INTERVALS + 1), points]
     print(summary + " max_m=%.9f rms_m=%.9f" % [peak, sqrt(squared / points)])
