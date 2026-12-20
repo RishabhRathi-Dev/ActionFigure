@@ -199,6 +199,29 @@ void editAndFit() {
             "pose must retain its original labels");
 }
 
+void bareHumanWalk() {
+    Controls c{Species::human};
+    PhysicsSettings settings;
+    settings.assisted = false;
+    settings.muscleOnly = true;
+    auto rig = scaffold(c.species);
+    // No arms to counter the leg swing. Check sustained balance at
+    // both scale limits, including a load attached to the torso.
+    for (double size : {.5, 1., 2.}) {
+        rig.size = size;
+        c.design = std::make_shared<const RigDesign>(rig);
+        for (bool loaded : {false, true}) {
+            c.acting = loaded;
+            PhysicsClip clip;
+            require(simulate(c, settings, clip, {}, 1, nullptr, 5), "bare continuous walk");
+            for (const auto& f : clip.frames) {
+                require(f.trackingError < .05 * size, "bare walk drift");
+                require(&f == &clip.frames.front() || f.contacts > 0, "bare walk lost pad support");
+            }
+        }
+    }
+}
+
 void exercise(Species species, bool compact) {
     auto rig = compact ? scaffold(species) : original(species);
     auto parent = 2;
@@ -248,6 +271,10 @@ void exercise(Species species, bool compact) {
                 require(std::abs(length(link) - rig.size * length(rig.bones.back().offset)) < 1e-7 &&
                         f.maxStretch < 1e-7, "custom branch stretched");
                 require(f.assistForce == 0 && f.motorWork == 0, "unexpected guide or motor");
+                if (compact && species == Species::human && movement == Movement::walk) {
+                    require(f.trackingError < .025 && f.slip < .05, "bare walk skidded");
+                    require(&f == &clip.frames.front() || f.contacts > 0, "bare walk on toes alone");
+                }
             }
         }
     }
@@ -262,6 +289,7 @@ int main() try {
         heavyFeet(static_cast<Species>(s));
     }
     editAndFit();
+    bareHumanWalk();
     for (int s = 0; s < 6; ++s)
         for (bool compact : {false, true}) exercise(static_cast<Species>(s), compact);
     return 0;

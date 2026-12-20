@@ -91,6 +91,7 @@ struct Stance {
     std::array<std::size_t, 4> feet{};
     std::size_t count{};
     double stepOffset{}, drop{};
+    bool turnKnees{};
 
     static Vec3 turn(Vec3 r, double angle) noexcept {
         return {motion_math::cosine(angle)*r.x - motion_math::sine(angle)*r.y, motion_math::cosine(angle)*r.y + motion_math::sine(angle)*r.x, r.z};
@@ -160,7 +161,8 @@ struct Stance {
                 x[i-1] = ankle(original, i);
                 const auto axis = normalized(original.joints[i-1].position - original.joints[i-3].position);
                 const auto thigh = original.joints[i-2].position - original.joints[i-3].position;
-                const auto pole = thigh - axis * dot(axis, thigh);
+                auto pole = thigh - axis * dot(axis, thigh);
+                if (turnKnees) pole = turn(pole, yaw[t].shift.x);
                 if (!solveTwoLink(x[i-3], x[i-1], pole, model.points[i-2].rest,
                                   model.points[i-1].rest, x[i-2])) return false;
             }
@@ -206,6 +208,19 @@ bool balanceWalk(const BodyModel& model, double dt, double gravity, std::span<Po
     if (model.species == Species::human) {
         stance.stepOffset = -.045 * model.size;
         stance.drop = .022 * model.size;
+        // Without both swinging forearms, the torso has little yaw
+        // inertia to oppose a swinging leg. Turn each bend plane with
+        // the pelvis so the knees share that angular impulse. Leave
+        // extra reach for the refit without moving the stance pads.
+        if (model.custom) {
+            int wrists = 0;
+            for (std::size_t i = 0; i < start.count; ++i) {
+                const auto role = sourceName(model.species, start, i);
+                if (role == "Left wrist" || role == "Right wrist") ++wrists;
+            }
+            stance.turnKnees = wrists < 2;
+            if (stance.turnKnees) stance.drop = .04 * model.size;
+        }
     }
     if (model.species == Species::dinosaur) stance.stepOffset = -.24 * model.size;
     if (!stance.refit(model, world, cycle, yaw)) return false;
