@@ -2,9 +2,10 @@ extends RefCounted
 
 # One interval per row, including the hold. All columns are numeric and all
 # headers are constants. Joint and motion IDs come from the bundled topology.
+const Takes = preload("res://takes.gd")
 const HEADER := "motion_id,joint_id,tick,time_s,loaded_pads,floor_N,guide_N,motor_J,guide_J,drive_J,push_J,saturated,release_at_end"
 const CHANNELS := ["pos_x", "neg_x", "pos_y", "neg_y", "pos_z", "neg_z"]
-const MAX_STEPS := 2048
+const MAX_STEPS := 4096
 const MAX_BYTES := 2097152
 
 
@@ -26,6 +27,10 @@ static func generate(source: AFBody, joint: int, events: Dictionary, drop: bool)
     var bytes := FileAccess.get_file_as_bytes("res://%d.afmotion" % id)
     if not source.matches_motion(bytes) or not body.load_motion(id, bytes, false, true, source.get_drive()[1]):
         return ""
+    if id < 24 and steps != body.get_steps():
+        var cycles := roundi(float(steps) / body.get_action_steps())
+        if cycles > Takes.MAX_CYCLES or not body.set_walk_cycles(cycles):
+            return ""
     if steps != body.get_steps() or joint < 1 or joint >= body.get_positions().size():
         return ""
     if not body.set_condition(int(condition[0]), int(condition[1]), condition[2], condition[3]):

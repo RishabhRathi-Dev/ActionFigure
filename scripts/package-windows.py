@@ -58,6 +58,7 @@ def main():
             bundle.writestr("START HERE.txt", (
                 "Extract the entire archive. Open Godot/LiveBody.exe for Muscle Studio.\n"
                 "Use 1 to 6 for the rigs, P for the prop, and Space for playback.\n"
+                "Select up to five continuous walk cycles below the prop control.\n"
                 "In Drive monitor, choose a joint. Export CSV saves the trace of all six channels.\n"
                 "Try Jump or Turning leap in Muscles only. Adjust Tension scale and scrub the timeline.\n"
                 "For a release, choose a prop and click Drop at apex during a jump.\n"

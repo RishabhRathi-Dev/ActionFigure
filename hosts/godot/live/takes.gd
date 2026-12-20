@@ -2,12 +2,15 @@ extends RefCounted
 
 # V1 identifies a motor-driven take. V2 adds the muscle-only drive and
 # its force capacity. V3 includes a local reduction or response change.
+# V4 stores a multi-cycle walk and the exact drive condition.
 # Save inputs only. The simulator reconstructs drive history and limits.
 const Profiles = preload("res://profiles.gd")
 const FORMAT := "ActionFigure.LiveTake"
 const MOTOR_VERSION := 1
 const MUSCLE_VERSION := 2
 const CONDITION_VERSION := 3
+const WALK_VERSION := 4
+const MAX_CYCLES := 5
 const DEFAULT_CONDITION := [0.0, -1.0, 1.0, 2.0]
 const MAX_BYTES := 1048576
 const VARIANTS := 72
@@ -56,9 +59,10 @@ static func encode(id: int, tick: int, body: AFBody, names: PackedStringArray,
     if not is_instance_valid(body) or id < 0 or id >= VARIANTS or body.get_motion_id() != id:
         return ""
     var steps := body.get_steps()
-    # The editor saves one walk cycle. A continuous host run has no
-    # corresponding playback horizon in a saved take.
-    if id < 24 and steps != body.get_action_steps():
+    # Longer runs are available to live hosts. The editor bounds seek
+    # and synchronous take validation to five continuous strides.
+    var cycles := roundi(float(steps) / body.get_action_steps()) if id < 24 else 1
+    if cycles < 1 or cycles > MAX_CYCLES:
         return ""
     if tick < 0 or tick > steps or impulses.size() > steps or (drop_at_apex and not _can_drop(id)):
         return ""
@@ -108,6 +112,10 @@ static func encode(id: int, tick: int, body: AFBody, names: PackedStringArray,
         if condition != PackedFloat64Array(DEFAULT_CONDITION):
             record.version = CONDITION_VERSION
             record.condition_f64le = condition.to_byte_array().hex_encode()
+        if cycles > 1:
+            record.version = WALK_VERSION
+            record.walk_cycles = cycles
+            record.condition_f64le = condition.to_byte_array().hex_encode()
     var text := JSON.stringify(record, "  ", true, true)
     # Godot rounds some tiny numbers to zero even in full-precision mode.
     # Refuse a lossy export instead of silently replaying a different kick.
@@ -127,14 +135,20 @@ static func decode(text: String) -> Dictionary:
     var data: Dictionary = source.data
     if not data.has_all(FIELDS) or not data.format is String or data.format != FORMAT:
         return {}
-    if not _index(data.version, MOTOR_VERSION, CONDITION_VERSION):
+    if not _index(data.version, MOTOR_VERSION, WALK_VERSION):
         return {}
     var muscle_only := int(data.version) >= MUSCLE_VERSION
-    var adjusted := int(data.version) == CONDITION_VERSION
+    var adjusted := int(data.version) >= CONDITION_VERSION
+    var continuous := int(data.version) == WALK_VERSION
+    var cycles := 1
+    if continuous:
+        if not _index(data.get("walk_cycles"), 2, MAX_CYCLES):
+            return {}
+        cycles = int(data.walk_cycles)
     var condition := PackedFloat64Array(DEFAULT_CONDITION)
     var capacity := 1.0
     if muscle_only:
-        if data.size() != FIELDS.size() + MUSCLE_FIELDS.size() + int(adjusted) or not data.has_all(MUSCLE_FIELDS):
+        if data.size() != FIELDS.size() + MUSCLE_FIELDS.size() + int(adjusted) + int(continuous) or not data.has_all(MUSCLE_FIELDS):
             return {}
         if not data.muscle_only is bool or not data.muscle_only or not _valid_hex(data.capacity_f64le, 1):
             return {}
@@ -171,6 +185,8 @@ static func decode(text: String) -> Dictionary:
             return {}
         if not body.set_condition(int(condition[0]), int(condition[1]), condition[2], condition[3]):
             return {}
+    if continuous and not body.set_walk_cycles(cycles):
+        return {}
     var steps := body.get_steps()
     var action := body.get_action_steps()
     if not _index(data.steps, steps, steps) or not _index(data.action_steps, action, action):
@@ -210,7 +226,7 @@ static func decode(text: String) -> Dictionary:
         last = int(event[0])
         events[last] = v
     return {"id": id, "tick": int(data.tick), "names": names, "values": values,
-            "muscle_only": muscle_only, "capacity": capacity, "condition": condition,
+            "muscle_only": muscle_only, "capacity": capacity, "condition": condition, "cycles": cycles,
             "impulses": events, "drop_at_apex": data.drop_at_apex}
 
 

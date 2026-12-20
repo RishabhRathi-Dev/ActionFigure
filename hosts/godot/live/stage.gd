@@ -60,12 +60,13 @@ func _ready() -> void:
     paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
     paint.vertex_color_use_as_albedo = true
     grid.surface_begin(Mesh.PRIMITIVE_LINES, paint)
-    for i in range(-40, 41):
+    # Cover the full five-cycle shot, including the camera margin.
+    for i in range(-60, 61):
         grid.surface_set_color(Color("3d4155") if i % 5 == 0 else Color("2d3142"))
-        grid.surface_add_vertex(Vector3(i * 0.4, 0, -16))
-        grid.surface_add_vertex(Vector3(i * 0.4, 0, 16))
-        grid.surface_add_vertex(Vector3(-16, 0, i * 0.4))
-        grid.surface_add_vertex(Vector3(16, 0, i * 0.4))
+        grid.surface_add_vertex(Vector3(i * 0.4, 0, -24))
+        grid.surface_add_vertex(Vector3(i * 0.4, 0, 24))
+        grid.surface_add_vertex(Vector3(-24, 0, i * 0.4))
+        grid.surface_add_vertex(Vector3(24, 0, i * 0.4))
     grid.surface_end()
     viewport.add_child(rig)
     resized.connect(update_camera)

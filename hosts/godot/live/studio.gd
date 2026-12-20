@@ -37,6 +37,8 @@ var pending_seek := -1
 var hit_tick := -1
 var impulses := {}
 var drop_button: Button
+var cycle_menu: OptionButton
+var cycles := 1
 var drop_at_apex := false
 var released := PackedFloat64Array()
 var profiles := {}
@@ -74,7 +76,7 @@ var trace_button: Button
 var trace_dialog := FileDialog.new()
 var play: Button
 var slider_time: HSlider
-var excitation_window := ColorRect.new()
+var excitation_windows: Array[ColorRect] = []
 var hold_window := ColorRect.new()
 var clock: Label
 var feedback: Label
@@ -164,8 +166,11 @@ func draw_shell() -> void:
     play = button("Pause", 354, 834, 88, 40, toggle_play)
     button("›", 448, 834, 42, 40, step.bind(1))
     slider_time = slider(509, 840, 384, 0, 270, 1, request_seek)
-    place(excitation_window, 516, 875, 370, 5)
-    excitation_window.tooltip_text = "Excitation window of the selected muscle"
+    for i in range(Takes.MAX_CYCLES):
+        var window := ColorRect.new()
+        place(window, 516, 875, 370, 5)
+        window.tooltip_text = "Excitation window of the selected muscle"
+        excitation_windows.append(window)
     place(hold_window, 516, 875, 0, 5)
     hold_window.color = LILAC
     hold_window.tooltip_text = "Landing hold · The solver keeps running with the final pose as its target"
@@ -193,6 +198,10 @@ func draw_library() -> void:
     prop_button = button("", 19, 437, 198, 42, toggle_prop)
     drop_button = button("Drop at apex", 19, 487, 198, 36, toggle_drop)
     drop_button.tooltip_text = "Release halfway through an unassisted jump at the planned apex. Gold marks the released mass."
+    cycle_menu = choice(19, 485, 198, change_cycles)
+    for i in range(1, Takes.MAX_CYCLES + 1):
+        cycle_menu.add_item("1 walk cycle" if i == 1 else "%d walk cycles" % i)
+    cycle_menu.tooltip_text = "Keep momentum and muscle history between strides. A shorter walk keeps all recorded kicks."
     label("Drive", 22, 537, 190, 17)
     drive_menu = choice(19, 571, 198, change_drive)
     for title in ["Muscles only", "Motors", "Motors + guide"]:
@@ -304,6 +313,27 @@ func change_motion(index: int) -> void:
     motion_menu.select(movement)
 
 
+func change_cycles(index: int) -> void:
+    if not cycle_menu.visible or index + 1 == cycles:
+        return
+    # Preserve the current frame and timed events. Refuse to discard a
+    # later kick when shortening an existing recording.
+    var last := (index + 1) * test.get_action_steps()
+    for tick in impulses:
+        if tick > last:
+            cycle_menu.select(cycles - 1)
+            notice("Clear later impulses before shortening this walk.", true)
+            return
+    var record := {
+        "id": test.get_motion_id(), "tick": mini(last, current), "cycles": index + 1,
+        "muscle_only": true, "capacity": capacity, "condition": test.get_condition(),
+        "names": names, "values": values, "impulses": impulses, "drop_at_apex": false,
+    }
+    if not select_rig(variant, record, drive, true):
+        cycle_menu.select(cycles - 1)
+        notice("Could not replay this walk. The previous duration is unchanged.", true)
+
+
 func change_drive(index: int) -> void:
     if not select_rig(variant, {}, index as Drive):
         drive_menu.select(drive)
@@ -341,6 +371,9 @@ func change_capacity(value: float) -> void:
         sync_drive_controls()
         notice("Could not apply the new tension scale.", true)
         return
+    if cycles > 1 and not edited.set_walk_cycles(cycles):
+        sync_drive_controls()
+        return
     var condition: PackedFloat64Array = test.get_condition()
     if not edited.set_condition(int(condition[0]), int(condition[1]), condition[2], condition[3]):
         sync_drive_controls()
@@ -352,7 +385,17 @@ func change_capacity(value: float) -> void:
     replay(current)
 
 
-func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive) -> bool:
+func set_timeline(span: int) -> void:
+    cycles = span
+    cycle_menu.visible = drive == Drive.MUSCLES and movement == Movement.WALK
+    cycle_menu.select(cycles - 1)
+    drop_button.visible = not cycle_menu.visible
+    slider_time.set_block_signals(true)
+    slider_time.max_value = test.get_steps()
+    slider_time.set_block_signals(false)
+
+
+func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive, resize_walk := false) -> bool:
     var index := id >> 1
     var group: int = ASSISTED_GROUPS[movement] if mode == Drive.GUIDED else UNASSISTED_GROUPS[movement]
     if not record.is_empty():
@@ -370,6 +413,11 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive) -> bool:
     var b := AFBody.new()
     if not a.load_motion(clip, bytes, guide, muscles) or not b.load_motion(clip, bytes, guide, muscles, scale_factor):
         notice("Motion unavailable. Previous rig retained.", true)
+        return false
+    var span: int = record.get("cycles", cycles if muscles and not jumping else 1)
+    if span < 1 or span > Takes.MAX_CYCLES:
+        return false
+    if span > 1 and (not a.set_walk_cycles(span) or not b.set_walk_cycles(span)):
         return false
     var same_rig := test != null and variant >> 1 == index and drive == Drive.MUSCLES and muscles
     if muscles:
@@ -392,6 +440,20 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive) -> bool:
         for tick in range(1, record.tick + 1):
             if not step_pair(a, b, tick, record.impulses, record.drop_at_apex, packet).is_empty():
                 return false
+        if resize_walk:
+            # Changing duration leaves the inspector, camera and selected
+            # route intact. Publish both sides only after a full replay.
+            baseline = a
+            test = b
+            current = record.tick
+            pending_seek = -1
+            remaining = 0
+            dirty = true
+            set_timeline(span)
+            if current == test.get_steps():
+                playing = false
+            play.text = "Pause" if playing else ("Replay" if current == test.get_steps() else "Play")
+            return true
         movement = (Movement.WALK if not jumping else (Movement.JUMP if group % 2 == 0 else Movement.LEAP))
         motion_menu.select(movement)
         profiles[index] = {"values": record["values"].duplicate(), "names": record.names.duplicate()}
@@ -426,9 +488,7 @@ func select_rig(id: int, record: Dictionary = {}, mode: Drive = drive) -> bool:
     hit_tick = -1
     for tick in impulses:
         hit_tick = maxi(hit_tick, tick)
-    slider_time.set_block_signals(true)
-    slider_time.max_value = test.get_steps()
-    slider_time.set_block_signals(false)
+    set_timeline(span)
     var acting := bool(id % 2)
     drop_at_apex = record.get("drop_at_apex", false)
     released = packet
@@ -942,19 +1002,23 @@ func refresh() -> void:
     var route := PackedFloat64Array()
     var offset := selected * STRIDE
     var action_width := 370.0 * test.get_action_steps() / test.get_steps()
-    hold_window.visible = test.get_steps() > test.get_action_steps()
+    hold_window.visible = movement != Movement.WALK and test.get_steps() > test.get_action_steps()
     hold_window.position.x = 516 + action_width
     hold_window.size.x = 370 - action_width
-    excitation_window.visible = not names.is_empty() and not monitor.visible
+    for i in range(excitation_windows.size()):
+        excitation_windows[i].visible = i < cycles and not names.is_empty() and not monitor.visible
     if not names.is_empty():
         var onset := values[offset + 12]
         var release := values[offset + 13]
-        excitation_window.position.x = 516 + action_width * onset
-        excitation_window.size.x = maxf(1, action_width * (release - onset))
-        excitation_window.color = TEAL if values[offset + 7] > 0 else LINE
+        for cycle in range(cycles):
+            var window := excitation_windows[cycle]
+            window.position.x = 516 + action_width * (cycle + onset)
+            window.size.x = maxf(1, action_width * (release - onset))
+            window.color = TEAL if values[offset + 7] > 0 else LINE
         if routed and not monitor.visible:
             route = values.slice(offset, offset + 6)
-    var distance := test.get_travel() * mini(current, test.get_action_steps()) / test.get_action_steps()
+    var motion_steps := test.get_action_steps() * cycles
+    var distance := test.get_travel() * mini(current, motion_steps) / motion_steps
     var elapsed := (current - (test.get_action_steps() >> 1)) * seconds_per_tick
     trial_view.pose(actual, distance, route, released, elapsed)
     var release_info := "" if released.is_empty() else " (−%.2f)" % released[0]
@@ -972,6 +1036,9 @@ func refresh() -> void:
     var data := test.get_measurements()
     if movement == Movement.WALK:
         info.text = "Kick at tick %d" % hit_tick if hit_tick >= 0 else "No external impulse"
+        if cycles > 1:
+            var cycle := ceili(float(maxi(current, 1)) / test.get_action_steps())
+            info.text = "Cycle %d / %d   ·   %s" % [cycle, cycles, info.text]
     elif current > test.get_action_steps():
         var support := "Hold" if test.is_standing() else "Off feet"
         info.text = "%s %.2f s  ·  COM drift %.1f mm  ·  %.3f m/s" % [
@@ -1016,6 +1083,8 @@ func run_ui_checks() -> void:
         return fatal("Muscle drive controls")
     if not check_conditions():
         return fatal("Drive monitor and condition replay")
+    if not check_continuous():
+        return fatal("Continuous walk replay")
     for id in range(72):
         var mode := Drive.GUIDED if id / 12 in ASSISTED_GROUPS else Drive.MOTORS
         if drive != mode:
@@ -1117,7 +1186,7 @@ func run_ui_checks() -> void:
 func check_drive_controls() -> bool:
     if drive != Drive.MUSCLES or not capacity_slider.editable:
         return false
-    if not test.set_walk_cycles(2) or not Takes.encode(test.get_motion_id(), 0, test, names, {}, false).is_empty():
+    if not test.set_walk_cycles(Takes.MAX_CYCLES + 1) or not Takes.encode(test.get_motion_id(), 0, test, names, {}, false).is_empty():
         return false
     if not test.set_walk_cycles(1) or not replay(10):
         return false
@@ -1194,6 +1263,72 @@ func check_trace(point: int) -> bool:
             elif not field.is_valid_float() or absf(field.to_float() - sample[12 * (point - 1) + k]) > 1e-8:
                 return false
     return true
+
+
+func check_continuous() -> bool:
+    var ticks := 0
+    profiles.clear()
+    for id in range(12):
+        if not select_rig(id):
+            return false
+        var stride := test.get_action_steps()
+        if id == 0:
+            if not replay(stride >> 1):
+                return false
+            var state := test.get_history()
+            for index in [1, 2, 3]:
+                change_cycles(index)
+                if cycles != index + 1 or test.get_history() != state:
+                    return false
+            if not replay(0):
+                return false
+        change_cycles(4)
+        if cycles != 5 or not cycle_menu.visible or test.get_steps() != 5 * stride or baseline.get_steps() != test.get_steps():
+            return false
+        change_capacity(1.1)
+        var edited := values.duplicate()
+        edited[7] = 0.01
+        edited[12] = 0.2
+        edited[13] = 0.4
+        if not commit_profile(edited) or test.get_steps() != 5 * stride:
+            return false
+        impulses[4 * stride + 1] = Vector3(0, 0, test.get_mass() * 0.005)
+        if not replay(test.get_steps()):
+            return false
+        refresh()
+        if hold_window.visible or not info.text.begins_with("Cycle 5") or not test.is_standing():
+            return false
+        var result := test.get_history()
+        var channels := test.get_routes()
+        var reference := baseline.get_history()
+        var text := Takes.encode(test.get_motion_id(), current, test, names, impulses, false)
+        var saved := Takes.decode(text)
+        if saved.is_empty() or saved.cycles != 5 or not select_rig(id, saved):
+            return false
+        if result != test.get_history() or channels != test.get_routes() or reference != baseline.get_history():
+            return false
+        var csv := Trace.generate(test, 5, impulses, false)
+        if csv.count("\n") != current + 1:
+            return false
+        ticks += current
+        change_cycles(0)
+        if cycles != 5 or test.get_history() != result:
+            return false
+        if id == 0:
+            var broken: Dictionary = JSON.parse_string(text)
+            for bad in [0, 1, 1.5, 4, 6, "5"]:
+                broken.walk_cycles = bad
+                if not Takes.decode(JSON.stringify(broken)).is_empty():
+                    return false
+        if not replay(0):
+            return false
+        reset_profile()
+        change_cycles(0)
+        if cycles != 1 or test.get_steps() != stride:
+            return false
+    profiles.clear()
+    print("AF_CONTINUOUS_OK variants=12 cycles=5 ticks=%d" % ticks)
+    return select_rig(1)
 
 
 func check_conditions() -> bool:
@@ -1392,7 +1527,7 @@ func check_saved_takes(folder: String) -> bool:
     if test.get_motion_id() != 13 or current != 141 or not monitor.visible or playing:
         return false
     var first := test.get_limit()
-    if first.size() != 7 or first[0] != 28 or first[1] != 5 or first[3] != 1 or monitor.joint.selected != 4:
+    if first.size() != 7 or first[0] != 28 or first[1] != 5 or first[2] != 0 or first[3] != 1 or first[4] != 1 or monitor.joint.selected != 4:
         return false
     var csv := FileAccess.get_file_as_string(folder.path_join("human-ankle.csv"))
     if csv.is_empty() or Trace.generate(test, 5, impulses, false) != csv:
