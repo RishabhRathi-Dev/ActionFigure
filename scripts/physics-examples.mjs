@@ -8,11 +8,11 @@ const directory = 'out/PhysicsExamples';
 mkdirSync(directory, { recursive: true });
 let count = 0;
 for (const [species, [label]] of rigs.entries()) {
-  for (const [movement, motion] of ['walk', 'jump', 'leap'].entries()) {
+  for (const [motion, movement] of Object.entries({ walk: 0, jump: 1, leap: 2, free: 0 })) {
     for (const acting of [false, true]) {
       const take = { ...fresh(species), acting, travel: true };
       const path = directory + '/' + label.toLowerCase() + '-' + motion + (acting ? '-prop' : '') + '.glb';
-      const trial = core.simulate(take, { movement });
+      const trial = core.simulate(take, { movement, assisted: motion !== 'free' });
       const bytes = bake(core, take, trial);
       const { issues } = await validateBytes(bytes);
       if (issues.numErrors || issues.numWarnings) throw new Error(path + ' ' + JSON.stringify(issues));

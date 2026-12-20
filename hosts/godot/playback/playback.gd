@@ -1,31 +1,242 @@
 extends Node
 
-# Keep the GLB and native reference as raw bytes in the PCK. Godot imports
-# the same file at runtime in both runs, with no editor-generated scene.
-const CLIP := "res://human.afclip"
-const REFERENCE := "res://human.afsample"
+# The GLB and a fresh native reference stay as raw bytes in the PCK. Each
+# case owns a single imported scene, released before importing the next one.
 const INTERVALS := 120
-# This fixture uses a tighter tolerance along the sword's grip and root path.
 const MAX_JOINT_ERROR_M := 0.001
 const MAX_GRIP_ERROR_M := 0.0001
-const POINTS := [
-    "Pelvis", "Spine", "Chest",
-    "Left hip", "Left knee", "Left ankle", "Left foot", "Left toe",
-    "Left shoulder", "Left elbow", "Left wrist", "Left hand",
-    "Right hip", "Right knee", "Right ankle", "Right foot", "Right toe",
-    "Right shoulder", "Right elbow", "Right wrist", "Right hand",
-    "Neck", "Head", "Face", "Prop centre"
-]
-const PARENTS := [-1, 0, 1, 0, 3, 4, 5, 6, 2, 8, 9, 10, 0, 12, 13, 14, 15, 2, 17, 18, 19, 2, 21, 22, 20]
+const MAX_QUATERNION_ERROR_M := 0.00001
+const QuaternionTracks := preload("res://quaternion_tracks.gd")
 const ROOT := 0
-const GRIP := 20
-const PROP := 24
+# Joint count excluding load, glTF load name, native grip, support pads.
+const RIGS := {
+    "human": [24, "Prop Sword", "Right hand", 2],
+    "dinosaur": [34, "Prop Stone", "Right hand", 2],
+    "crocodile": [36, "Prop Fish", "Jaw", 4],
+    "cheetah": [37, "Prop Fish", "Jaw", 4],
+    "giraffe": [40, "Prop Grass", "Jaw", 4],
+    "elephant": [47, "Prop Tree", "Trunk tip", 4],
+}
 
-var reference := PackedVector3Array()
-var duration := 0.0
-var nodes: Array[Node3D] = []
-var sword_length := 0.0
-var player: AnimationPlayer
+
+class Trial:
+    var id: String
+    var mode: String
+    var point_count: int
+    var foot_count: int
+    var load_name: String
+    var grip_name: String
+    var prop := -1
+    var grip := -1
+    var load_length := 0.0
+    var duration := 0.0
+    var labels := PackedStringArray()
+    var parents := PackedInt32Array()
+    var feet := PackedInt32Array()
+    var reference := PackedVector3Array()
+    var nodes: Array[Node3D] = []
+    var motion: Node
+    var player: AnimationPlayer
+    var peak := 0.0
+    var sum_squared := 0.0
+
+    func _init(rig: String, movement: String, loaded: bool) -> void:
+        mode = movement
+        id = rig + "-" + movement + ("-prop" if loaded else "")
+        var spec: Array = RIGS[rig]
+        point_count = spec[0]
+        load_name = spec[1]
+        grip_name = spec[2]
+        foot_count = spec[3]
+        if loaded:
+            prop = point_count
+            point_count += 1
+
+    func bind_point(i: int, label: String, parent: int) -> bool:
+        if label.is_empty() or label in labels or label != label.validate_node_name():
+            return false
+        if i == ROOT:
+            if parent != -1 or label != "Pelvis":
+                return false
+        elif parent < 0 or parent >= i:
+            return false
+        if (label == "Prop centre") != (i == prop):
+            return false
+        if i == prop:
+            if labels[parent] != grip_name:
+                return false
+            grip = parent
+        if label in ["Left foot", "Right foot", "Left paw", "Right paw"]:
+            feet.append(i)
+        labels.append(label)
+        parents.append(parent)
+        return true
+
+    func read_reference() -> bool:
+        var file := FileAccess.open("res://" + id + ".afsample", FileAccess.READ)
+        if not file:
+            return false
+        var header := file.get_csv_line()
+        if header.size() <= 16 or header[16] != "guide_N":
+            return false
+        if ",".join(header.slice(0, 7)) != "frame,time_s,point,parent,x_m,y_m,z_m":
+            return false
+        var times := PackedFloat64Array()
+        var guided := false
+        for frame in range(INTERVALS + 1):
+            for i in range(point_count):
+                var row := file.get_csv_line()
+                if row.size() != header.size() or row[0] != str(frame):
+                    return false
+                if frame == 0:
+                    if not row[3].is_valid_int() or not bind_point(i, row[2], row[3].to_int()):
+                        return false
+                if row[2] != labels[i] or row[3] != str(parents[i]):
+                    return false
+                for column in [1, 4, 5, 6, 16]:
+                    if not row[column].is_valid_float() or not is_finite(row[column].to_float()):
+                        return false
+                if i == ROOT:
+                    times.append(row[1].to_float())
+                elif row[1].to_float() != times[frame]:
+                    return false
+                guided = guided or row[16].to_float() != 0.0
+                # Native coordinates are Z up. GLB and Godot are Y up.
+                var position := Vector3(row[4].to_float(), row[6].to_float(), -row[5].to_float())
+                if not position.is_finite():
+                    return false
+                reference.append(position)
+        var expects_guide := mode != "free"
+        if file.get_position() != file.get_length() or guided != expects_guide:
+            return false
+        if feet.size() != foot_count or "Left hip" not in labels or "Right hip" not in labels:
+            return false
+        duration = times[-1]
+        if duration < 0.1 or duration > 30.0:
+            return false
+        for i in range(INTERVALS + 1):
+            if absf(times[i] - duration * i / INTERVALS) > 1e-7:
+                return false
+        return true
+
+    func load_motion(host: Node, use_quaternions: bool) -> bool:
+        var bytes := FileAccess.get_file_as_bytes("res://" + id + ".afclip")
+        var gltf := GLTFDocument.new()
+        var state := GLTFState.new()
+        if bytes.is_empty() or gltf.append_from_buffer(bytes, "", state) != OK:
+            return false
+        var source: Array = state.json.get("nodes", [])
+        if source.size() != point_count:
+            return false
+        if prop >= 0:
+            load_length = float(source[prop].get("extras", {}).get("length", 0.0))
+            if not is_finite(load_length) or load_length <= 0:
+                return false
+        # Match the source sample grid. Default 30 Hz baking can smooth a landing.
+        motion = gltf.generate_scene(state, INTERVALS / duration, false, false)
+        if not motion:
+            return false
+        host.add_child(motion)
+        for i in range(point_count):
+            var parent: Node = motion if i == ROOT else nodes[parents[i]]
+            var label := load_name if i == prop else labels[i]
+            var joint := parent.get_node_or_null(NodePath(label)) as Node3D
+            if not joint or joint.get_parent() != parent:
+                return false
+            nodes.append(joint)
+        player = motion.get_node_or_null("AnimationPlayer") as AnimationPlayer
+        if not player or player.get_animation_list().size() != 1:
+            return false
+        var clip_name := player.get_animation_list()[0]
+        var clip := player.get_animation(clip_name)
+        if absf(clip.length - duration) > 1e-6 or clip.loop_mode != Animation.LOOP_NONE:
+            return false
+        if use_quaternions:
+            var adapted := QuaternionTracks.for_nodes(clip)
+            var library := player.get_animation_library("")
+            if not adapted or not library or library.add_animation("QuaternionPlayback", adapted) != OK:
+                return false
+            clip_name = "QuaternionPlayback"
+        player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+        player.play(clip_name)
+        return true
+
+    func run(host: Node, use_quaternions: bool = true) -> String:
+        if not read_reference():
+            return "native CSV, topology, control mode or sampling grid"
+        var error := "GLB import, joint paths or animation timing"
+        if load_motion(host, use_quaternions):
+            error = measure(use_quaternions)
+        player = null
+        nodes.clear()
+        if motion:
+            motion.free()
+            motion = null
+        return error
+
+    func hip_axis() -> Vector3:
+        var left := nodes[labels.find("Left hip")].global_position
+        var right := nodes[labels.find("Right hip")].global_position
+        return Vector3(left.x - right.x, 0, left.z - right.z)
+
+    func measure(use_quaternions: bool) -> String:
+        var root_error := 0.0
+        var grip_error := 0.0
+        var load_error := 0.0
+        var start_x := 0.0
+        var start_axis := Vector3.ZERO
+        var clearance := 0.0
+        for frame in range(INTERVALS + 1):
+            # Read composed scene transforms after the real animation mixer
+            # has advanced. Do not interpolate the glTF channels independently.
+            player.advance(0.0 if frame == 0 else duration / INTERVALS)
+            if frame == 0:
+                start_x = nodes[ROOT].global_position.x
+                start_axis = hip_axis()
+            var lowest := INF
+            for foot in feet:
+                lowest = minf(lowest, nodes[foot].global_position.y)
+            clearance = maxf(clearance, lowest)
+            for i in range(point_count):
+                var transform_world := nodes[i].global_transform
+                var actual := transform_world.origin
+                var limit := MAX_GRIP_ERROR_M if i in [ROOT, grip, prop] else MAX_JOINT_ERROR_M
+                if use_quaternions:
+                    limit = MAX_QUATERNION_ERROR_M
+                if i == prop:
+                    if actual.distance_to(nodes[grip].global_position) > limit:
+                        return "detached load at sample %d" % frame
+                    actual = transform_world * Vector3(0, load_length * 0.5, 0)
+                var loss := actual.distance_to(reference[frame * point_count + i])
+                if not transform_world.is_finite() or not is_finite(loss) or loss > limit:
+                    return "sample %d, %s, loss %.9f m" % [frame, labels[i], loss]
+                peak = maxf(peak, loss)
+                sum_squared += loss * loss
+                if i == ROOT:
+                    root_error = maxf(root_error, loss)
+                elif i == grip:
+                    grip_error = maxf(grip_error, loss)
+                elif i == prop:
+                    load_error = maxf(load_error, loss)
+
+        var travel := nodes[ROOT].global_position.x - start_x
+        if mode == "jump":
+            if absf(travel) > 0.05:
+                return "expected a standing jump"
+        elif travel <= 0.1:
+            return "missing forward travel"
+        if mode in ["jump", "leap"] and clearance <= 0.03:
+            return "expected all feet airborne"
+        var turn := rad_to_deg(start_axis.signed_angle_to(hip_axis(), Vector3.UP))
+        if mode == "leap" and (not is_finite(turn) or absf(turn - 20.0) > 1.0):
+            return "expected a 20 degree turning leap"
+        var report := "AF_PLAYBACK_OK" if use_quaternions else "AF_PLAYBACK_RAW_OK"
+        report += " samples=%d points=%d clip=%s" % [INTERVALS + 1, point_count, id]
+        report += " travel_m=%.6f clearance_m=%.6f turn_deg=%.5f" % [travel, clearance, turn]
+        report += " root_m=%.9f grip_m=%.9f prop_m=%.9f" % [root_error, grip_error, load_error]
+        report += " max_m=%.9f rms_m=%.9f" % [peak, sqrt(sum_squared / reference.size())]
+        print(report)
+        return ""
 
 
 func fail(reason: String) -> void:
@@ -33,129 +244,31 @@ func fail(reason: String) -> void:
     get_tree().quit(1)
 
 
-func read_reference() -> bool:
-    var file := FileAccess.open(REFERENCE, FileAccess.READ)
-    if not file:
-        return false
-    var header := file.get_csv_line()
-    if ",".join(header.slice(0, 7)) != "frame,time_s,point,parent,x_m,y_m,z_m":
-        return false
-    var times := PackedFloat64Array()
-    for frame in range(INTERVALS + 1):
-        for i in range(POINTS.size()):
-            var row := file.get_csv_line()
-            if row.size() != header.size() or row[0] != str(frame) or row[2] != POINTS[i]:
-                return false
-            if row[3] != str(PARENTS[i]):
-                return false
-            for column in [1, 4, 5, 6]:
-                if not row[column].is_valid_float() or not is_finite(row[column].to_float()):
-                    return false
-            if i == ROOT:
-                times.append(row[1].to_float())
-            elif row[1].to_float() != times[frame]:
-                return false
-            # Native coordinates are Z up. GLB and Godot are Y up.
-            var position := Vector3(row[4].to_float(), row[6].to_float(), -row[5].to_float())
-            if not position.is_finite():
-                return false
-            reference.append(position)
-    if file.get_position() < file.get_length():
-        return false
-    duration = times[-1]
-    if duration < 0.1 or duration > 30.0:
-        return false
-    for i in range(INTERVALS + 1):
-        if absf(times[i] - duration * i / INTERVALS) > 1e-7:
-            return false
-    return true
-
-
-func load_motion() -> bool:
-    var bytes := FileAccess.get_file_as_bytes(CLIP)
-    var gltf := GLTFDocument.new()
-    var state := GLTFState.new()
-    if bytes.is_empty() or gltf.append_from_buffer(bytes, "", state) != OK:
-        return false
-    var source: Array = state.json.get("nodes", [])
-    if source.size() != POINTS.size():
-        return false
-    sword_length = float(source[PROP].get("extras", {}).get("length", 0.0))
-    if not is_finite(sword_length) or sword_length <= 0:
-        return false
-    # Match the source sample grid. Default 30 Hz baking can smooth a landing.
-    var motion := gltf.generate_scene(state, INTERVALS / duration, false, false)
-    if not motion:
-        return false
-    add_child(motion)
-    for i in range(POINTS.size()):
-        var parent: Node = motion if i == ROOT else nodes[PARENTS[i]]
-        var label: String = "Prop Sword" if i == PROP else POINTS[i]
-        var joint := parent.get_node_or_null(NodePath(label)) as Node3D
-        if not joint:
-            return false
-        nodes.append(joint)
-    player = motion.get_node_or_null("AnimationPlayer") as AnimationPlayer
-    if not player or player.get_animation_list().size() != 1:
-        return false
-    var clip_name := player.get_animation_list()[0]
-    var clip := player.get_animation(clip_name)
-    if absf(clip.length - duration) > 1e-6 or clip.loop_mode != Animation.LOOP_NONE:
-        return false
-    player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
-    player.play(clip_name)
-    return true
-
-
 func _ready() -> void:
     if "--expect-release" in OS.get_cmdline_user_args():
         if OS.has_feature("editor") or not OS.has_feature("release"):
             return fail("standalone release feature check")
-    if not read_reference():
-        return fail("native CSV and sampling grid")
-    if not load_motion():
-        return fail("GLB import, joint paths or animation timing")
-
+    # Keep the original sword fixture as a separate, unmodified import test.
+    var raw := Trial.new("human", "leap", true)
+    var raw_error := raw.run(self, false)
+    if not raw_error.is_empty():
+        return fail("unmodified sword leap, " + raw_error)
+    var clips := 0
+    var points := 0
     var peak := 0.0
-    var hand_error := 0.0
-    var root_error := 0.0
-    var sword_error := 0.0
-    var sum_squared := 0.0
-    var start_x := 0.0
-    var clearance := 0.0
-    for frame in range(INTERVALS + 1):
-        # Drive the real animation mixer. Read the composed scene transforms,
-        # never the glTF channels or an independent interpolation of the keys.
-        player.advance(0.0 if frame == 0 else duration / INTERVALS)
-        if frame == 0:
-            start_x = nodes[ROOT].global_position.x
-        clearance = maxf(clearance, minf(nodes[6].global_position.y, nodes[15].global_position.y))
-        for i in range(POINTS.size()):
-            var transform_world := nodes[i].global_transform
-            var actual := transform_world.origin
-            if i == PROP:
-                if actual.distance_to(nodes[GRIP].global_position) > MAX_GRIP_ERROR_M:
-                    return fail("sword detached at sample %d" % frame)
-                actual = transform_world * Vector3(0, sword_length * 0.5, 0)
-            var loss := actual.distance_to(reference[frame * POINTS.size() + i])
-            var limit := MAX_GRIP_ERROR_M if i in [ROOT, GRIP, PROP] else MAX_JOINT_ERROR_M
-            if not transform_world.is_finite() or not is_finite(loss) or loss > limit:
-                return fail("sample %d, %s, loss %.9f m" % [frame, POINTS[i], loss])
-            peak = maxf(peak, loss)
-            sum_squared += loss * loss
-            if i == ROOT:
-                root_error = maxf(root_error, loss)
-            elif i == GRIP:
-                hand_error = maxf(hand_error, loss)
-            elif i == PROP:
-                sword_error = maxf(sword_error, loss)
-
-    var travel := nodes[ROOT].global_position.x - start_x
-    if travel <= 0.1 or clearance <= 0.03:
-        return fail("expected a travelling leap with both feet airborne")
-    var report := "AF_PLAYBACK_OK samples=%d points=%d" % [INTERVALS + 1, POINTS.size()]
-    report += " travel_m=%.6f clearance_m=%.6f" % [travel, clearance]
-    report += " root_m=%.9f hand_m=%.9f sword_m=%.9f" % [root_error, hand_error, sword_error]
-    report += " max_m=%.9f rms_m=%.9f" % [peak, sqrt(sum_squared / reference.size())]
-    print(report)
+    var squared := 0.0
+    for rig in RIGS:
+        for mode in ["walk", "jump", "leap", "free"]:
+            for loaded in [false, true]:
+                var trial := Trial.new(rig, mode, loaded)
+                var error := trial.run(self)
+                if not error.is_empty():
+                    return fail(trial.id + ", " + error)
+                clips += 1
+                points += trial.reference.size()
+                peak = maxf(peak, trial.peak)
+                squared += trial.sum_squared
+    var summary := "AF_PLAYBACK_MATRIX_OK clips=%d samples=%d point_samples=%d" % [
+        clips, clips * (INTERVALS + 1), points]
+    print(summary + " max_m=%.9f rms_m=%.9f" % [peak, sqrt(squared / points)])
     get_tree().quit()
