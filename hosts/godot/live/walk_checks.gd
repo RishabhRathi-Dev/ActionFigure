@@ -96,6 +96,69 @@ static func _switches(s) -> bool:
     return s.variant == id and s.test.get_walk_recipe() == recipe
 
 
+# The default body can fail on the edited clock. Verify both directions
+# of resampling without changing the recorded take or the live integrator.
+static func _slow_compare(s, loaded: bool) -> bool:
+    # Keep the original binary64 profile. Recalibrating the anatomy changes
+    # the old contact sequence even with the same visible parameters.
+    var slow := Projects.read("res://crocodile-fish.af.json")
+    if slow.has("error") or slow.id != 17:
+        return false
+    if not loaded:
+        slow.id -= 1
+        slow.kick = -slow.kick
+    if not s.import_project(slow) or not s.baseline:
+        return false
+    var n: int = s.test.get_steps()
+    var m: int = s.baseline.get_steps()
+    if n != (14400 if loaded else 2880) or m != 4320 or s.baseline.get_project_kick() != 0:
+        return false
+    if not s.comparison:
+        s.compare()
+    s.refresh()
+    if not s.reference_view.visible or s.compare_button.disabled or not s.ref_tag.text.contains("Hz"):
+        return false
+    var edited: AFBody = s.test.fork_start(1.0)
+    if not edited or not s.baseline.sample_walk(-1, n).is_empty() or not s.baseline.sample_walk(1, n).is_empty():
+        return false
+    for t in range(1, n + 1):
+        if t <= 5:
+            # A frame can span zero, one, or multiple reference steps.
+            var before: PackedFloat64Array = s.baseline.get_history()
+            var invalid := {}
+            invalid[t] = Vector3(INF, 0, 0)
+            if s.step_pair(s.baseline, s.test, t, invalid, false, s.released).is_empty():
+                return false
+            if s.baseline.get_history() != before or s.test.get_tick() != t - 1:
+                return false
+        if not s.advance() or not edited.advance(t, Vector3.ZERO):
+            return false
+        if s.baseline.get_tick() != ceili(float(t * m) / n):
+            return false
+        if t <= 5 or t % (n / 12) == 0:
+            if s.test.get_history() != edited.get_history():
+                return false
+            var points: PackedVector3Array = s.baseline.sample_walk(t, n)
+            if points.is_empty() or (t * m % n == 0 and points != s.baseline.get_positions()):
+                return false
+            s.refresh()
+            if s.reference_view.nodes[0].position != points[0]:
+                return false
+    var state: PackedFloat64Array = s.test.get_history()
+    var reference: PackedFloat64Array = s.baseline.get_history()
+    var saved := Takes.decode(Takes.encode(slow.id, n, s.test, s.names, {}, false))
+    if saved.is_empty() or not s.replay(1) or not s.replay(n):
+        return false
+    if s.test.get_history() != state or s.baseline.get_history() != reference:
+        return false
+    if not s.select_rig(slow.id % 12, saved) or not s.baseline:
+        return false
+    if s.test.get_history() != state or s.baseline.get_history() != reference:
+        return false
+    s.change_cycles(0)
+    return s.cycles == 1
+
+
 static func verify(s, root: String) -> bool:
     var peak := 0.0
     var frames := 0
@@ -137,25 +200,11 @@ static func verify(s, root: String) -> bool:
             if not check.call(s):
                 push_error("%s failed %s" % [name, check.get_method()])
                 return false
-    # On the slow crocodile's third stride the default comparison rig
-    # fails before the edited one. Keep the accepted 2,880-tick clock.
-    var slow := Projects.read(root.path_join("KeyedWalks/crocodile.af.json"))
-    if slow.has("error"):
-        return false
-    slow.recipe[0] = 0.465
-    slow.recipe[6] = 2
-    slow.cycles = 3
-    slow.kick = -0.005000000000000003
-    if not s.import_project(slow) or s.test.get_steps() != 2880 or not s.replay(2880):
-        return false
-    s.refresh()
-    if not s.baseline and (s.reference_view.visible or not s.compare_button.disabled):
-        return false
-    var state: PackedFloat64Array = s.test.get_history()
-    var saved := Takes.decode(Takes.encode(slow.id, 2880, s.test, s.names, {}, false))
-    if saved.is_empty() or not s.select_rig(4, saved) or s.test.get_history() != state:
-        return false
-    s.change_cycles(0)
+    for loaded in [false, true]:
+        if not _slow_compare(s, loaded):
+            push_error("Slow crocodile comparison failed, loaded=%s" % loaded)
+            return false
+    print("AF_SLOW_COMPARE_OK variants=2")
     s.profiles.clear()
     s.walk_recipes.clear()
     s.walk_kicks.clear()

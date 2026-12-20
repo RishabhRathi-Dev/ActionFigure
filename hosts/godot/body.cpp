@@ -117,6 +117,7 @@ protected:
         ClassDB::bind_method(D_METHOD("branch_checkpoint"), &AFBody::branch_checkpoint);
         ClassDB::bind_method(D_METHOD("get_tick"), &AFBody::get_tick);
         ClassDB::bind_method(D_METHOD("get_positions"), &AFBody::get_positions);
+        ClassDB::bind_method(D_METHOD("sample_walk", "tick", "steps"), &AFBody::sample_walk);
         ClassDB::bind_method(D_METHOD("get_measurements"), &AFBody::get_measurements);
         ClassDB::bind_method(D_METHOD("get_history"), &AFBody::get_history);
     }
@@ -486,18 +487,34 @@ public:
         return true;
     }
 
-    PackedVector3Array get_positions() const {
+    PackedVector3Array get_positions() const { return positions_before(0); }
+
+    // The UI uses the edited clock. The reference has reached the first
+    // tick at or after that time. Reverse a fraction of the last Euler
+    // displacement for display only. Never interpolate the physical state.
+    PackedVector3Array sample_walk(std::int64_t tick, std::int64_t steps) const {
+        if (!ready_ || settings_.movement != af::Movement::walk || steps < 1 ||
+            steps > 64 * motion::maxWalkSteps || tick < 0 || tick > steps) return {};
+        const auto back = get_tick() * steps - tick * get_steps();
+        if (back < 0 || back >= steps) return {};
+        return positions_before(get_dt() * static_cast<double>(back) / static_cast<double>(steps));
+    }
+
+private:
+    PackedVector3Array positions_before(double seconds) const {
         PackedVector3Array result;
         const auto count = live_.body.model().count;
         if (!ready_ || result.resize(static_cast<std::int64_t>(count)) != 0) return {};
         auto* data = result.ptrw();
         for (std::size_t i = 0; i < count; ++i) {
-            const auto p = live_.body.state().position[i];
+            auto p = live_.body.state().position[i];
+            if (seconds > 0) p = p - live_.body.state().velocity[i] * seconds;
             data[i] = Vector3(static_cast<real_t>(p.x), static_cast<real_t>(p.z), static_cast<real_t>(-p.y));
         }
         return result;
     }
 
+public:
     PackedFloat64Array get_drive() const {
         if (!ready_) return {};
         const auto& report = live_.body.report();

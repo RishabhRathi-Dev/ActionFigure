@@ -26,6 +26,7 @@ if ($LASTEXITCODE -ne 0 -or $ui -notmatch 'AF_PROFILES_OK variants=6 steps=2260'
     $ui -notmatch 'AF_AIR_EDITOR_OK variants=24 releases=12 ' -or
     $ui -notmatch 'AF_WALK_KICK_OK variants=12' -or
     $ui -notmatch 'AF_WALK_EDITOR_OK variants=12' -or
+    $ui -notmatch 'AF_SLOW_COMPARE_OK variants=2' -or
     $ui -notmatch 'AF_LIVE_KEYS_OK variants=12 frames=1452 ' -or
     $ui -notmatch 'AF_BAKED_KEYS_OK variants=12' -or
     $ui -notmatch 'AF_BAKED_OK clips=156 frames=24636 points=907426 ' -or

@@ -1179,7 +1179,11 @@ func compare() -> void:
 func layout_stage() -> void:
     var both := comparison and baseline != null
     compare_button.disabled = baseline == null
-    compare_button.tooltip_text = "" if baseline else "Reference simulation failed on the chosen clock."
+    ref_tag.text = "Reference"
+    compare_button.tooltip_text = "" if baseline else "No reference completed the motion."
+    if baseline and baseline.get_steps() != test.get_steps():
+        ref_tag.text = "Reference   ·   %.1f Hz" % (1.0 / baseline.get_dt())
+        compare_button.tooltip_text = "Reference sampled at the edited time using a separate physics clock."
     var stacked := both and (variant >> 1) in [1, 2, 3, 5]
     var area := Vector2(858, 543)
     var origin := Vector2(238, 136)
@@ -1362,11 +1366,11 @@ static func advance_edited(body: AFBody, tick: int, events: Dictionary, drop: bo
 
 static func step_pair(a: AFBody, b: AFBody, tick: int, events: Dictionary,
                       drop: bool, packet: PackedFloat64Array) -> String:
-    # Both previews publish the same tick or roll back to the previous pair.
+    # Both previews publish the same time or roll back to the previous pair.
     if (a and not a.save_checkpoint()) or not b.save_checkpoint():
         return "Cannot checkpoint this rig."
     var problem := "Reference step %d rejected." % tick
-    if not a or a.advance(tick, Vector3.ZERO):
+    if Walks.advance_reference(a, tick, b.get_steps()):
         problem = advance_edited(b, tick, events, drop, packet)
     if not problem.is_empty():
         if a:
@@ -1464,7 +1468,14 @@ func refresh() -> void:
     dirty = false
     if walk_editor.visible:
         walk_editor.follow(current, test.get_action_steps())
-    var reference := baseline.get_positions() if baseline else PackedVector3Array()
+    var reference := PackedVector3Array()
+    if baseline:
+        if baseline.get_steps() == test.get_steps():
+            reference = baseline.get_positions()
+        else:
+            reference = baseline.sample_walk(current, test.get_steps())
+            if reference.is_empty():
+                return fatal("The comparison clock is out of sync.")
     var actual := test.get_positions()
     var route := PackedFloat64Array()
     var offset := selected * STRIDE
@@ -1516,7 +1527,7 @@ func refresh() -> void:
         max_error = maxf(max_error, actual[i].distance_to(reference[i]))
     displacement.text = "Peak point difference   %.2f mm" % (max_error * 1000)
     if not baseline:
-        displacement.text = "Reference unavailable at this rate"
+        displacement.text = "Reference unavailable for this motion"
     if preview:
         displacement.text = "Pose preview   ·   Apply to simulate"
     var data := test.get_measurements()

@@ -61,6 +61,7 @@ if(AF_BUILD_AUTHORING AND AF_BUILD_RUNTIME)
                     baked_clip.gd baked_view.gd baked_checks.gd release_check.gd studio.gd stage.gd takes.gd
                     body_batch.gd ensemble.gd correction.gd elastic.gd locomotion.gd drive_panel.gd trace.gd)
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/live")
+    configure_file("../../fixtures/walk/crocodile-fish.af.json" "live/crocodile-fish.af.json" COPYONLY)
     add_custom_target(af_godot_scene
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${scene_files} "${CMAKE_CURRENT_BINARY_DIR}/live"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/live"

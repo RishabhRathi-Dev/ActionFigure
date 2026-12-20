@@ -1,0 +1,417 @@
+{
+  "version": 1,
+  "species": 2,
+  "stride": 1,
+  "lift": 1,
+  "action": 1,
+  "speed": 0.465,
+  "acting": true,
+  "travel": true,
+  "keys": [
+    {
+      "joint": 1,
+      "step": 40,
+      "degrees": [
+        0,
+        0.6,
+        0
+      ]
+    },
+    {
+      "joint": 1,
+      "step": 75,
+      "degrees": [
+        0,
+        -0.6,
+        0.25
+      ]
+    },
+    {
+      "joint": 7,
+      "step": 74,
+      "degrees": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "joint": 7,
+      "step": 88,
+      "degrees": [
+        0,
+        -10,
+        0
+      ]
+    },
+    {
+      "joint": 7,
+      "step": 99,
+      "degrees": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "physics": {
+    "movement": 0,
+    "friction": 0.8,
+    "load": 2,
+    "strength": 1,
+    "assisted": false,
+    "kick": 0.005000000000000003,
+    "muscleOnly": true,
+    "capacity": 1,
+    "gravity": 9.81,
+    "cycles": 3
+  },
+  "muscles": [
+    {
+      "name": "Left knee",
+      "origin": {
+        "joint": 4,
+        "fraction": 0.26
+      },
+      "insertion": {
+        "joint": 5,
+        "fraction": 0.32
+      },
+      "guide": {
+        "joint": -1,
+        "fraction": 1
+      },
+      "capacity": 2559.7658252540787,
+      "excitation": 0.01,
+      "restLength": 0.18332452767951257,
+      "stiffness": 0,
+      "damping": 0,
+      "activationTime": 0.04,
+      "onset": 0.18,
+      "release": 0.55
+    },
+    {
+      "name": "Right knee",
+      "origin": {
+        "joint": 14,
+        "fraction": 0.26
+      },
+      "insertion": {
+        "joint": 15,
+        "fraction": 0.32
+      },
+      "guide": {
+        "joint": -1,
+        "fraction": 1
+      },
+      "capacity": 2559.7658252540787,
+      "excitation": 0,
+      "restLength": 0.16630840957583934,
+      "stiffness": 0,
+      "damping": 0,
+      "activationTime": 0.04,
+      "onset": 0,
+      "release": 1
+    },
+    {
+      "name": "Left elbow",
+      "origin": {
+        "joint": 9,
+        "fraction": 0.28
+      },
+      "insertion": {
+        "joint": 10,
+        "fraction": 0.28
+      },
+      "guide": {
+        "joint": -1,
+        "fraction": 1
+      },
+      "capacity": 1703.0920832160145,
+      "excitation": 0,
+      "restLength": 0.16199272743460538,
+      "stiffness": 0,
+      "damping": 0,
+      "activationTime": 0.04,
+      "onset": 0,
+      "release": 1
+    },
+    {
+      "name": "Right elbow",
+      "origin": {
+        "joint": 19,
+        "fraction": 0.28
+      },
+      "insertion": {
+        "joint": 20,
+        "fraction": 0.28
+      },
+      "guide": {
+        "joint": -1,
+        "fraction": 1
+      },
+      "capacity": 1703.0920832160145,
+      "excitation": 0,
+      "restLength": 0.14278478872737133,
+      "stiffness": 0,
+      "damping": 0,
+      "activationTime": 0.04,
+      "onset": 0,
+      "release": 1
+    },
+    {
+      "name": "Left hip",
+      "origin": {
+        "joint": 1,
+        "fraction": 0.3
+      },
+      "insertion": {
+        "joint": 4,
+        "fraction": 0.42
+      },
+      "guide": {
+        "joint": -1,
+        "fraction": 1
+      },
+      "capacity": 1072.5611380071778,
+      "excitation": 0,
+      "restLength": 0.27967542201292944,
+      "stiffness": 0,
+      "damping": 0,
+      "activationTime": 0.04,
+      "onset": 0,
+      "release": 1
+    },
+    {
+      "name": "Right hip",
+      "origin": {
+        "joint": 1,
+        "fraction": 0.3
+      },
+      "insertion": {
+        "joint": 14,
+        "fraction": 0.42
+      },
+      "guide": {
+        "joint": -1,
+        "fraction": 1
+      },
+      "capacity": 1072.5611380071778,
+      "excitation": 0,
+      "restLength": 0.28135869996687946,
+      "stiffness": 0,
+      "damping": 0,
+      "activationTime": 0.04,
+      "onset": 0,
+      "release": 1
+    },
+    {
+      "name": "Left shoulder",
+      "origin": {
+        "joint": 2,
+        "fraction": 0.68
+      },
+      "insertion": {
+        "joint": 9,
+        "fraction": 0.38
+      },
+      "guide": {
+        "joint": -1,
+        "fraction": 1
+      },
+      "capacity": 694.3681032418825,
+      "excitation": 0,
+      "restLength": 0.2828737721722054,
+      "stiffness": 0,
+      "damping": 0,
+      "activationTime": 0.04,
+      "onset": 0,
+      "release": 1
+    },
+    {
+      "name": "Right shoulder",
+      "origin": {
+        "joint": 2,
+        "fraction": 0.68
+      },
+      "insertion": {
+        "joint": 19,
+        "fraction": 0.38
+      },
+      "guide": {
+        "joint": -1,
+        "fraction": 1
+      },
+      "capacity": 694.3681032418825,
+      "excitation": 0,
+      "restLength": 0.2991603930461484,
+      "stiffness": 0,
+      "damping": 0,
+      "activationTime": 0.04,
+      "onset": 0,
+      "release": 1
+    },
+    {
+      "name": "Left ankle",
+      "origin": {
+        "joint": 5,
+        "fraction": 0.24
+      },
+      "insertion": {
+        "joint": 6,
+        "fraction": 0.57
+      },
+      "guide": {
+        "joint": -1,
+        "fraction": 1
+      },
+      "capacity": 1184.8044089776297,
+      "excitation": 0,
+      "restLength": 0.19569684761389936,
+      "stiffness": 0,
+      "damping": 0,
+      "activationTime": 0.04,
+      "onset": 0,
+      "release": 1
+    },
+    {
+      "name": "Right ankle",
+      "origin": {
+        "joint": 15,
+        "fraction": 0.24
+      },
+      "insertion": {
+        "joint": 16,
+        "fraction": 0.57
+      },
+      "guide": {
+        "joint": -1,
+        "fraction": 1
+      },
+      "capacity": 1184.8044089776297,
+      "excitation": 0,
+      "restLength": 0.18443044494756353,
+      "stiffness": 0,
+      "damping": 0,
+      "activationTime": 0.04,
+      "onset": 0,
+      "release": 1
+    },
+    {
+      "name": "Neck",
+      "origin": {
+        "joint": 2,
+        "fraction": 0.64
+      },
+      "insertion": {
+        "joint": 24,
+        "fraction": 0.54
+      },
+      "guide": {
+        "joint": -1,
+        "fraction": 1
+      },
+      "capacity": 1228.8155449068236,
+      "excitation": 0,
+      "restLength": 0.4927455414356845,
+      "stiffness": 0,
+      "damping": 0,
+      "activationTime": 0.04,
+      "onset": 0,
+      "release": 1
+    },
+    {
+      "name": "Left carpus",
+      "origin": {
+        "joint": 10,
+        "fraction": 0.3
+      },
+      "insertion": {
+        "joint": 11,
+        "fraction": 0.52
+      },
+      "guide": {
+        "joint": -1,
+        "fraction": 1
+      },
+      "capacity": 932.3509768652276,
+      "excitation": 0,
+      "restLength": 0.1580313221198169,
+      "stiffness": 0,
+      "damping": 0,
+      "activationTime": 0.04,
+      "onset": 0,
+      "release": 1
+    },
+    {
+      "name": "Right carpus",
+      "origin": {
+        "joint": 20,
+        "fraction": 0.3
+      },
+      "insertion": {
+        "joint": 21,
+        "fraction": 0.52
+      },
+      "guide": {
+        "joint": -1,
+        "fraction": 1
+      },
+      "capacity": 932.3509768652276,
+      "excitation": 0,
+      "restLength": 0.15807974623370274,
+      "stiffness": 0,
+      "damping": 0,
+      "activationTime": 0.04,
+      "onset": 0,
+      "release": 1
+    },
+    {
+      "name": "Tail base",
+      "origin": {
+        "joint": 1,
+        "fraction": 0.27
+      },
+      "insertion": {
+        "joint": 30,
+        "fraction": 0.7
+      },
+      "guide": {
+        "joint": -1,
+        "fraction": 1
+      },
+      "capacity": 1623.211975910438,
+      "excitation": 0,
+      "restLength": 0.5613730457059984,
+      "stiffness": 0,
+      "damping": 0,
+      "activationTime": 0.04,
+      "onset": 0,
+      "release": 1
+    },
+    {
+      "name": "Jaw",
+      "origin": {
+        "joint": 25,
+        "fraction": 0.32
+      },
+      "insertion": {
+        "joint": 27,
+        "fraction": 0.75
+      },
+      "guide": {
+        "joint": -1,
+        "fraction": 1
+      },
+      "capacity": 837.7791773403025,
+      "excitation": 0,
+      "restLength": 0.19482956170793977,
+      "stiffness": 0,
+      "damping": 0,
+      "activationTime": 0.04,
+      "onset": 0,
+      "release": 1
+    }
+  ],
+  "preview": "physics"
+}

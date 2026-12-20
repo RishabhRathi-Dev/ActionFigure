@@ -1,7 +1,7 @@
 extends RefCounted
 
-# Only the editor compiles targets. Both previews then own the same immutable
-# input and advance separate live bodies with their own muscle history.
+# Only the editor compiles targets. Both previews follow the same authored
+# motion, each with its own physical state and muscle history.
 const Takes = preload("res://takes.gd")
 const MAX_REFINEMENT := Takes.MAX_REFINEMENT
 
@@ -12,6 +12,50 @@ static func trial(body: AFBody, events: Dictionary = {}) -> bool:
         return false
     for tick in range(1, probe.get_steps() + 1):
         if not probe.advance(tick, events.get(tick, Vector3.ZERO)):
+            return false
+    return true
+
+
+# A different integration interval can resolve a failed contact solve.
+# Preserve the recipe, full-strength defaults, cycle count and duration.
+# Resample only the reference, never a saved tick or scheduled impulse.
+static func alternate_reference(edited: AFBody, recipe: PackedFloat64Array,
+                                muscles: bool, cycles: int) -> AFBody:
+    var id := edited.get_motion_id()
+    if id >= 24 or recipe.is_empty():
+        return null
+    for level in range(MAX_REFINEMENT + 1):
+        if level == edited.get_refinement():
+            continue
+        var bytes := Takes.motion_asset(id, recipe, level)
+        var candidate := AFBody.new()
+        if bytes.is_empty() or not candidate.load_motion(id, bytes, Takes._assisted(id), muscles):
+            continue
+        if cycles > 1 and not candidate.set_walk_cycles(cycles):
+            continue
+        var duration := candidate.get_steps() * candidate.get_dt()
+        if absf(duration - edited.get_steps() * edited.get_dt()) > 1e-10:
+            continue
+        if trial(candidate):
+            return candidate
+    return null
+
+
+static func advance_reference(body: AFBody, tick: int, steps: int) -> bool:
+    if not body:
+        return true
+    var count := body.get_steps()
+    if steps == count:
+        return body.advance(tick, Vector3.ZERO)
+    if tick < 1 or tick > steps:
+        return false
+    # Exact integer ceilings avoid drift, including at the stride seam.
+    var before := ((tick - 1) * count + steps - 1) / steps
+    var end := (tick * count + steps - 1) / steps
+    if body.get_tick() != before:
+        return false
+    for t in range(before + 1, end + 1):
+        if not body.advance(t, Vector3.ZERO):
             return false
     return true
 
@@ -62,6 +106,6 @@ static func prepare(id: int, recipe: PackedFloat64Array, refinement: int,
         # must not change the accepted trajectory or block its replay.
         var presets := a.get_muscle_names()
         if custom and not trial(a):
-            a = null
+            a = alternate_reference(b, recipe, muscles, cycles)
         return {"reference": a, "edited": b, "defaults": defaults, "presets": presets}
     return {}
