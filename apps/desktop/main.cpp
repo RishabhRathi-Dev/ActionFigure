@@ -134,10 +134,13 @@ class Window final {
             revise();
             break;
         case Action::assisted:
-        case Action::dynamic: {
+        case Action::dynamic:
+        case Action::muscles: {
             s.authored = false;
             const bool enabled = id == Action::assisted;
-            if (enabled != t.physics.assisted) {
+            const bool muscles = id == Action::muscles;
+            if (enabled != t.physics.assisted || muscles != t.physics.muscleOnly) {
+                t.physics.muscleOnly = muscles;
                 t.physics.assisted = enabled;
                 revise();
             }
@@ -431,6 +434,12 @@ int smoke(std::wstring_view args) {
             for (bool acting : {false, true}) {
                 s.trial.controls.species = static_cast<af::Species>(i);
                 s.trial.controls.acting = acting;
+                s.trial.physics.assisted = true;
+                s.trial.physics.muscleOnly = false;
+                const auto guided = s.revise();
+                if (!guided || !s.accept(runTrial(*guided)) || !s.clip()) return 2;
+                s.trial.physics.assisted = false;
+                s.trial.physics.muscleOnly = true;
                 const auto request = s.revise();
                 if (!request || s.accept({obsolete->revision, nullptr})) return 2;
                 if (!s.accept(runTrial(*request)) || !s.clip()) {
@@ -438,6 +447,8 @@ int smoke(std::wstring_view args) {
                     ++failures;
                 }
                 s.frame = movement ? af::steps / 2 : acting ? 49 : 6;
+                if (s.clip() && (s.sample()->peakTension <= 0 || s.sample()->motorWork != 0 ||
+                                 s.sample()->assistForce != 0 || s.sample()->saturated)) return 5;
                 ui.resetView();
                 ui.fit();
                 {

@@ -31,12 +31,14 @@ def test_pose(path, worker_path=None, physics_path=None):
     scene.frame_set(7)
     if physics_path:
         species, trial = path.stem.removesuffix("-prop").split("-", 1)
-        assisted = not trial.startswith("free")
-        motion = "walk" if trial == "free" else trial.removeprefix("free-")
+        muscle_only = trial.startswith("muscle")
+        assisted = not muscle_only and not trial.startswith("free")
+        motion = ("walk" if trial in {"free", "muscle"}
+                  else trial.removeprefix("free-").removeprefix("muscle-"))
         require(motion in addon.worker.MOVEMENTS, "Unexpected physical trial name")
         result = bpy.ops.import_scene.actionfigure_physics(
             filepath=physics_path, species=species, movement=motion,
-            assisted=assisted, acting=path.stem.endswith("-prop"))
+            assisted=assisted, muscle_only=muscle_only, acting=path.stem.endswith("-prop"))
     elif worker_path:
         result = bpy.ops.import_scene.actionfigure_worker(
             filepath=worker_path, species=path.stem.split("-")[0], acting=not path.stem.endswith("-walk"))
@@ -45,7 +47,8 @@ def test_pose(path, worker_path=None, physics_path=None):
     require("FINISHED" in result, "Operator failed")
     obj = bpy.context.active_object
     if physics_path:
-        require((" free" in obj.name) == (not assisted), "Wrong assistance label on armature")
+        require((" free" in obj.name) == (not assisted and not muscle_only), "Wrong assistance label")
+        require((" muscles" in obj.name) == muscle_only, "Wrong muscle label")
     require(obj.type == "ARMATURE" and len(obj.data.bones) == len(clip.tracks), "Missing bones")
     require(obj.animation_data and obj.animation_data.action, "Missing Action")
     first, last = obj.animation_data.action.frame_range

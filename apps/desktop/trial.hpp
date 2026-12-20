@@ -35,6 +35,7 @@ struct Trial {
     af::Controls controls;
     af::PhysicsSettings physics;
     double speed{1};
+    double tensionScale{1};
     double kick{}; // change in lateral momentum divided by total mass (m/s)
     std::size_t index() const { return static_cast<std::size_t>(controls.species); }
     const Preset& preset() const { return presets.at(index()); }
@@ -54,6 +55,10 @@ struct Result {
 // access to the editor state, window handle, or a previously published take.
 inline Result runTrial(Request request) noexcept {
     auto& t = request.trial;
+    if (t.physics.muscleOnly) {
+        t.physics.capacity = t.tensionScale;
+        t.physics.strength = 1;
+    }
     try {
         if (t.kick != 0) {
             af::Take take;

@@ -16,6 +16,10 @@ struct PhysicsFrame {
     int contacts{};
     std::array<MuscleSample, max_muscles> muscles{};
     double muscleScale{1};
+    // Last accepted solver interval at this sample. Work is in joules,
+    // tension in newtons. These are not sums across decimated intervals.
+    double peakTension{}, peakActivation{}, motorWork{}, locomotorWork{};
+    int saturated{}, routes{};
 };
 
 struct PhysicsClip {

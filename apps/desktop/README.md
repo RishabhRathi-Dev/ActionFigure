@@ -12,7 +12,7 @@ cmake --build --preset native --target actionfigure-lab
 ./build/native/Release/actionfigure-lab.exe
 ```
 
-The human opens mid-stride. Press **Space** to play and **P** to add the sword. Try a small lateral kick, then switch between **Assisted** and **Unassisted** to see how the rig responds. A new simulation runs whenever you change a trial setting. While it runs, the viewport shows the planned pose. **Reset trial** restores the selected rig's default walk.
+The human opens mid-stride. Press **Space** to play and **P** to add the sword. Try a small lateral kick, then switch between **Assisted**, **Motors** and **Muscles** to see how the rig responds. A new simulation runs whenever you change a trial setting. While it runs, the viewport shows the planned pose. **Reset trial** restores the selected rig's default walk.
 
 | Control | Action |
 | --- | --- |
@@ -24,7 +24,7 @@ The human opens mid-stride. Press **Space** to play and **P** to add the sword. 
 | Drag in the viewport / scroll | Orbit / zoom |
 | F / G | Reset the camera / toggle the reference overlay |
 
-**Target** shows the authored motion. **Assisted** uses a stance guide whose force is reported in the timeline. **Unassisted** removes the guide. The motors still operate unless strength is zero. A rig may slip, fall, or fail the solver's safety checks. A rejected simulation has no CSV export.
+**Target** shows the authored motion. **Assisted** uses a stance guide whose force is reported in the timeline. **Motors** removes the guide. **Muscles** uses only tension actuators and shows the maximum interval tension in newtons. Adjust **Tension scale** to explore loss of control. The motor and tension sliders keep separate values. A rig may slip, fall, or fail the solver's safety checks. A rejected simulation has no CSV export.
 
 Walk speed and gravity are adjustable. Jump and leap use fixed timing at Earth gravity. Lift changes the height, and stride controls forward distance in walks and leaps. The landing of a turning leap differs from its starting pose. Looping replays the same trial from the start. Animal jumps are synthetic stress tests.
 

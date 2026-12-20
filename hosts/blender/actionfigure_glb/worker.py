@@ -246,9 +246,10 @@ def evaluate(path, species, acting, stride, lift, action, travel):
 
 
 def simulate(path, species, movement, acting=False, stride=1, lift=1, action=1, load=1,
-             strength=1, friction=.8, assisted=True, push=(0, 0, 0)):
+             strength=1, friction=.8, assisted=True, push=(0, 0, 0), muscle_only=False, capacity=1):
     if (species not in PHYSICS_RIGS or movement not in MOVEMENTS or
-            type(acting) is not bool or type(assisted) is not bool or
+            type(acting) is not bool or type(assisted) is not bool or type(muscle_only) is not bool or
+            (assisted and muscle_only) or not 0 <= capacity <= 2 or (not muscle_only and capacity != 1) or
             not .5 <= stride <= 1.2 or not .5 <= lift <= 1.5 or not 0 <= action <= 1 or
             not .1 <= load <= 5 or not 0 <= strength <= 2 or not 0 <= friction <= 2 or
             len(push) != 3 or not all(abs(v) <= 100 for v in push)):
@@ -257,7 +258,9 @@ def simulate(path, species, movement, acting=False, stride=1, lift=1, action=1, 
                  "--strength", str(strength), "--friction", str(friction)]
     if acting:
         arguments.extend(["--prop", "--load", str(load), "--action", str(action)])
-    if not assisted:
+    if muscle_only:
+        arguments.extend(["--muscles", "--capacity", str(capacity)])
+    elif not assisted:
         arguments.append("--unassisted")
     if any(push):
         arguments.extend(["--push", *map(str, push)])

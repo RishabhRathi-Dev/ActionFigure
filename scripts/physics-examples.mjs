@@ -9,13 +9,21 @@ mkdirSync(directory, { recursive: true });
 let count = 0;
 for (const [species, [label]] of rigs.entries()) {
   for (const [movement, motion] of ['walk', 'jump', 'leap'].entries()) {
-    for (const assisted of [true, false]) {
-      // Keep the original "-free" name for unassisted walks.
-      const name = assisted ? motion : motion === 'walk' ? 'free' : 'free-' + motion;
+    for (const drive of ['guided', 'free', 'muscle']) {
+      const assisted = drive === 'guided';
+      const muscleOnly = drive === 'muscle';
+      const name = assisted ? motion : motion === 'walk' ? drive : drive + '-' + motion;
       for (const acting of [false, true]) {
         const take = { ...fresh(species), acting, travel: true };
         const path = directory + '/' + label.toLowerCase() + '-' + name + (acting ? '-prop' : '') + '.glb';
-        const trial = core.simulate(take, { movement, assisted });
+        const trial = core.simulate(take, { movement, assisted, muscleOnly });
+        if (
+          muscleOnly &&
+          trial.frames
+            .slice(1)
+            .some(({ stats }) => stats.motorWork !== 0 || stats.peakTension <= 0 || stats.saturated)
+        )
+          throw new Error(path + ' has an invalid muscle drive');
         if (trial.frames.some(({ stats }) => stats.guide !== 0) !== assisted)
           throw new Error(path + ' has unexpected stance assistance');
         const end = trial.frames.at(-1);

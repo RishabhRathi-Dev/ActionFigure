@@ -80,6 +80,26 @@ for (const [species, [name]] of rigs.entries()) {
       }
     }
   });
+  test(name + ' authored pulls coexist with muscle-only locomotion', () => {
+    const core = new Core(wasm);
+    const muscles = core.musclePresets(species);
+    muscles[0].excitation = 0.6;
+    for (const acting of [false, true]) {
+      const take = { ...fresh(species), acting, muscles };
+      for (const movement of [0, 1, 2]) {
+        const { frames } = core.simulate(take, { movement, assisted: false, muscleOnly: true });
+        for (const { stats, muscles: samples } of frames.slice(1)) {
+          assert.equal(stats.motorWork, 0);
+          assert.equal(stats.guide, 0);
+          assert.ok(stats.peakTension > 0 && samples[0].tension > 0);
+          assert.ok(stats.stretch <= 1e-6 && stats.error < 0.03);
+        }
+        assert.ok(frames.at(-1).joints.some((j) => j.planted));
+        if (movement)
+          assert.ok(frames.some((f) => f.joints.filter((j) => j.foot).every((j) => j.p.y > 0.03)));
+      }
+    }
+  });
   test(name + ' muscle presets, remapped guides and loaded walk', () => {
     const core = new Core(wasm);
     const muscles = core.musclePresets(species);

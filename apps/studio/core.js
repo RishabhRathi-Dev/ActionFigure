@@ -10,7 +10,16 @@ export const rigs = [
 ];
 export const steps = 120;
 export const movements = ['Walk', 'Jump', 'Turning leap'];
-export const defaults = { movement: 0, friction: 0.8, load: 1, strength: 1, assisted: true, kick: 0 };
+export const defaults = {
+  movement: 0,
+  friction: 0.8,
+  load: 1,
+  strength: 1,
+  assisted: true,
+  kick: 0,
+  muscleOnly: false,
+  capacity: 1,
+};
 
 // Worker messages carry plain coordinates. Restore only the vector methods
 // used by rendering and baking, on the receiving side of that boundary.
@@ -34,6 +43,27 @@ export const fresh = (species = 0) => ({
 });
 
 const integer = (x, max) => Number.isInteger(x) && x >= 0 && x < max;
+
+// Keep in the order written by adapters/studio/bridge.cpp physicalFrame.
+const statNames = [
+  'mass',
+  'propMass',
+  'x',
+  'y',
+  'z',
+  'force',
+  'guide',
+  'error',
+  'slip',
+  'stretch',
+  'ticks',
+  'peakTension',
+  'peakActivation',
+  'motorWork',
+  'locomotorWork',
+  'saturated',
+  'routes',
+];
 
 function anchors(m) {
   const values = [];
@@ -66,11 +96,17 @@ function decodeMuscle(name, d) {
 export function trialOptions(data) {
   if (data == null || typeof data !== 'object' || Array.isArray(data))
     throw new Error('Invalid physics options.');
-  const { movement, friction, load, strength, assisted, kick } = data;
+  // Projects saved before the muscle drive used the motor controller.
+  const { movement, friction, load, strength, assisted, kick, muscleOnly = false, capacity = 1 } = data;
   if (
     !integer(movement, movements.length) ||
     typeof assisted !== 'boolean' ||
-    ![friction, load, strength, kick].every(Number.isFinite) ||
+    typeof muscleOnly !== 'boolean' ||
+    (assisted && muscleOnly) ||
+    (!muscleOnly && capacity !== 1) ||
+    ![friction, load, strength, kick, capacity].every(Number.isFinite) ||
+    capacity < 0 ||
+    capacity > 2 ||
     friction < 0 ||
     friction > 2 ||
     load < 0.1 ||
@@ -81,7 +117,7 @@ export function trialOptions(data) {
     kick > 0.3
   )
     throw new Error('Invalid physics options.');
-  return { movement, friction, load, strength, assisted, kick };
+  return { movement, friction, load, strength, assisted, kick, muscleOnly, capacity };
 }
 
 export class Core {
@@ -207,21 +243,30 @@ export class Core {
     }
   }
 
-  #trial(data, { movement, friction, load, strength, assisted, kick }) {
+  #trial(data, { movement, friction, load, strength, assisted, kick, muscleOnly, capacity }) {
     const take = this.load(data);
     if (movement && (take.keys.length || take.speed !== 1))
       throw new Error('Jumps need 1× speed and a take without pose keys.');
     const api = this.#api;
-    if (!api.simulateBody(movement, friction, load, strength, Number(assisted), kick, take.speed))
+    if (
+      !api.simulateBody(
+        movement,
+        friction,
+        load,
+        strength,
+        Number(assisted),
+        kick,
+        take.speed,
+        Number(muscleOnly),
+        capacity,
+      )
+    )
       throw new Error('Trial rejected. Try a smaller adjustment or reset physics.');
     const frames = Array.from({ length: steps + 1 }, (_, i) => {
       const frame = this.#unpack(api.physicalFrame(i));
-      const [mass, propMass, x, y, z, force, guide, error, slip, stretch, ticks] = new Float64Array(
-        api.memory.buffer,
-        api.physicalStats(),
-        11,
-      );
-      frame.stats = { mass, propMass, x, y, z, force, guide, error, slip, stretch, ticks };
+      const values = new Float64Array(api.memory.buffer, api.physicalStats(), statNames.length);
+      frame.stats = {};
+      for (let j = 0; j < statNames.length; j++) frame.stats[statNames[j]] = values[j];
       if (take.muscles?.length) {
         const ptr = api.physicalMuscles(i);
         const samples = new Float64Array(api.memory.buffer, ptr, 1 + 6 * take.muscles.length);
@@ -233,7 +278,7 @@ export class Core {
       }
       return frame;
     });
-    return { frames, movement, take };
+    return { frames, movement, muscleOnly, take };
   }
 
   experiment(kind, value) {

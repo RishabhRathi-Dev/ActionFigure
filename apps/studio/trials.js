@@ -21,6 +21,7 @@ export class TrialPanel {
       ['friction', 'Floor friction', 0, 2, 0.05, ''],
       ['load', 'Prop mass', 0.1, 5, 0.1, '×'],
       ['strength', 'Drive strength', 0, 2, 0.05, '×'],
+      ['capacity', 'Tension scale', 0, 2, 0.05, '×'],
       ['kick', 'Lateral kick', -0.3, 0.3, 0.01, ' m/s'],
     ]) {
       const set = slider(
@@ -44,8 +45,9 @@ export class TrialPanel {
       this.#change({ movement: Number(el('movement').value) });
     };
     el('loaded').onchange = () => act(el('loaded').checked);
-    el('assisted').onchange = () => {
-      this.#change({ assisted: el('assisted').checked });
+    el('driveMode').onchange = () => {
+      const mode = el('driveMode').value;
+      this.#change({ assisted: mode === 'guided', muscleOnly: mode === 'muscles', capacity: 1 });
     };
     el('runTrial').onclick = () => this.run();
     el('clearTrial').onclick = () => {
@@ -64,6 +66,7 @@ export class TrialPanel {
     this.#publish(null, redraw);
     this.#status('Showing the authored walk.');
     this.#el('measures').hidden = true;
+    this.#el('driveReadout').hidden = true;
     this.#el('runTrial').disabled = false;
   }
 
@@ -80,7 +83,8 @@ export class TrialPanel {
     const options = take.physics ?? defaults;
     el('movement').value = options.movement;
     el('loaded').checked = take.acting;
-    el('assisted').checked = options.assisted;
+    el('driveMode').value = options.muscleOnly ? 'muscles' : options.assisted ? 'guided' : 'motors';
+    el('capacity').closest('label').hidden = !options.muscleOnly;
     el('load').disabled = !take.acting;
     for (const [key, set] of Object.entries(this.#setters)) set(options[key]);
     this.#status('Simulating…', 'running');
@@ -98,6 +102,7 @@ export class TrialPanel {
         }
         this.#publish(restoreVectors(trial));
         el('measures').hidden = false;
+        el('driveReadout').hidden = !trial.muscleOnly;
       };
       worker.onmessage = (e) => complete(e.data);
       worker.onerror = worker.onmessageerror = () => complete({});
@@ -121,6 +126,15 @@ export class TrialPanel {
           ? pads + (pads === 1 ? ' pad' : ' pads') + ' loaded'
           : 'Body contact';
     this.#status(movements[movement] + ' · ' + contact, 'ready');
+    if (this.#take().physics?.muscleOnly) {
+      const { peakTension, peakActivation, saturated, routes, locomotorWork, motorWork } = frame.stats;
+      el('peakTension').textContent = peakTension.toFixed(1) + ' N';
+      el('peakActivation').textContent = (peakActivation * 100).toFixed(1) + '%';
+      el('saturation').textContent = index ? saturated + ' / ' + routes : '—';
+      el('saturation').dataset.limited = saturated > 0;
+      el('locomotorWork').textContent = locomotorWork.toFixed(3) + ' J';
+      el('motorWork').textContent = motorWork.toFixed(3) + ' J';
+    }
     el('bodyMass').textContent = mass.toFixed(1) + ' kg';
     el('bodyMass').title = 'Prop mass ' + propMass.toFixed(2) + ' kg';
     el('reaction').textContent = (force / (mass * 9.81)).toFixed(2) + ' × weight';

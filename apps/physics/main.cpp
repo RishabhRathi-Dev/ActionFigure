@@ -18,8 +18,8 @@ using namespace af;
 using Text = std::string_view;
 
 constexpr Text help =
-    "Usage: actionfigure-physics --matrix\n"
-    "       actionfigure-physics <species> walk|jump|leap [--prop] [--unassisted]\n"
+    "Usage: actionfigure-physics --matrix [--muscles]\n"
+    "       actionfigure-physics <species> walk|jump|leap [--prop] [--unassisted | --muscles [--capacity 0..2]]\n"
     "         [--stride 0.5..1.2] [--lift 0.5..1.5] [--action 0..1] [--load 0.1..5]\n"
     "         [--strength 0..2] [--friction 0..2] [--push x y z]\n"
     "Species: human, dinosaur, crocodile, cheetah, giraffe, elephant\n"
@@ -55,15 +55,16 @@ bool parse(int argc, char** argv, Controls& c, PhysicsSettings& settings) noexce
     Option options[]{
         {"--stride", c.stride}, {"--lift", c.lift}, {"--action", c.action, true},
         {"--load", settings.loadScale, true}, {"--strength", settings.strength},
-        {"--friction", settings.friction},
+        {"--friction", settings.friction}, {"--capacity", settings.capacity},
     };
     bool pushed = false;
     for (int i = 3; i < argc; ++i) {
         const Text flag = argv[i];
         if (flag == "--prop" && !c.acting) {
             c.acting = true;
-        } else if (flag == "--unassisted" && settings.assisted) {
+        } else if ((flag == "--unassisted" || flag == "--muscles") && settings.assisted) {
             settings.assisted = false;
+            settings.muscleOnly = flag == "--muscles";
         } else if (flag == "--push" && !pushed) {
             auto& p = settings.push;
             if (argc - i < 4 || !number(argv[i+1], p.x) ||
@@ -78,14 +79,15 @@ bool parse(int argc, char** argv, Controls& c, PhysicsSettings& settings) noexce
         }
     }
     for (const auto& option : options)
-        if (option.used && option.propOnly && !c.acting) return false;
+        if (option.used && ((option.propOnly && !c.acting) ||
+                            (option.name == "--capacity" && !settings.muscleOnly))) return false;
     return valid(c) && valid(settings);
 }
 
-bool measure(const Subject& subject, const Motion& motion, bool loaded) {
+bool measure(const Subject& subject, const Motion& motion, bool loaded, bool muscles) {
     using Clock = std::chrono::steady_clock;
     const Controls controls{.species = subject.id, .acting = loaded};
-    const PhysicsSettings settings{.movement = motion.id};
+    const PhysicsSettings settings{.assisted = !muscles, .movement = motion.id, .muscleOnly = muscles};
     PhysicsClip clip;
     const auto start = Clock::now();
     if (!simulate(controls, settings, clip) || clip.frames.size() != steps + 1) return false;
@@ -93,6 +95,8 @@ bool measure(const Subject& subject, const Motion& motion, bool loaded) {
     const Vec3 origin = clip.frames.front().com;
     double rise{}, clearance{}, force{}, assist{}, tracking{}, stretch{}, slip{};
     for (const auto& f : clip.frames) {
+        if (muscles && (f.assistForce != 0 || f.motorWork != 0 ||
+                        (&f != &clip.frames.front() && (f.peakTension <= 0 || f.saturated)))) return false;
         if (!finite(f.com) || !finite(f.groundForce) || !std::isfinite(f.assistForce) ||
             !std::isfinite(f.trackingError) || !std::isfinite(f.maxStretch) ||
             !std::isfinite(f.slip)) return false;
@@ -119,7 +123,7 @@ bool measure(const Subject& subject, const Motion& motion, bool loaded) {
     return std::cout.good();
 }
 
-bool matrix() {
+bool matrix(bool muscles) {
     std::cout << std::setprecision(10)
               << "species,movement,loaded,mass_kg,prop_kg,duration_s,frames,simulation_ms,"
                  "planned_travel_m,com_dx_m,com_rise_m,all_pads_clearance_m,peak_floor_z_N,"
@@ -127,7 +131,7 @@ bool matrix() {
     for (const auto& subject : subjects) {
         for (const auto& motion : motions) {
             for (bool loaded : {false, true}) {
-                if (!measure(subject, motion, loaded)) {
+                if (!measure(subject, motion, loaded, muscles)) {
                     std::cerr << "Failed " << subject.name << ' ' << motion.name
                               << (loaded ? " with prop.\n" : " without prop.\n");
                     return false;
@@ -145,8 +149,8 @@ int main(int argc, char** argv) try {
         std::cout << help;
         return std::cout.flush() ? 0 : 1;
     }
-    if (argc == 2 && Text{argv[1]} == "--matrix") {
-        if (matrix() && std::cout.flush()) return 0;
+    if ((argc == 2 || (argc == 3 && Text{argv[2]} == "--muscles")) && Text{argv[1]} == "--matrix") {
+        if (matrix(argc == 3) && std::cout.flush()) return 0;
     } else {
         Controls controls;
         PhysicsSettings settings;

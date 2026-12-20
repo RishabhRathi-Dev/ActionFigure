@@ -115,6 +115,44 @@ try {
   await click('physicsTab');
   await ready();
   assert.match(await text('takeName'), /Walk · Physics/);
+  const drive = page.locator('#driveMode');
+  assert.equal(await value('driveMode'), 'guided');
+  assert.equal(await page.locator('#capacity').isVisible(), false);
+  await drive.selectOption('muscles');
+  await ready();
+  assert.equal(await text('guideForce'), '0 N');
+  assert.equal(await text('motorWork'), '0.000 J');
+  assert.ok(parseFloat(await text('peakTension')) > 0);
+  assert.ok(parseFloat(await text('peakActivation')) > 0);
+  assert.equal(await text('saturation'), '0 / 144');
+  await page.locator('#capacity').fill('0.2');
+  assert.equal(await page.locator('#export').isDisabled(), true);
+  await click('runTrial');
+  await ready();
+  const limitedFile = await download('save');
+  const settings = JSON.parse(limitedFile).physics;
+  assert.equal(settings.muscleOnly, true);
+  assert.equal(settings.assisted, false);
+  assert.equal(settings.capacity, 0.2);
+  const limitedClip = await download('export');
+  await drive.selectOption('motors');
+  await ready();
+  assert.equal(await page.locator('#driveReadout').isVisible(), false);
+  assert.equal(await page.locator('#capacity').isVisible(), false);
+  await page.locator('#file').setInputFiles({
+    name: 'drive.af.json',
+    mimeType: 'application/json',
+    buffer: limitedFile,
+  });
+  await page.locator('#driveReadout').waitFor();
+  await ready();
+  assert.equal(await value('driveMode'), 'muscles');
+  assert.equal(await value('capacity'), '0.2');
+  assert.deepEqual(await download('export'), limitedClip);
+  await capture('drive');
+  await click('clearTrial');
+  await ready();
+  assert.equal(await value('driveMode'), 'guided');
   await page.locator('#movement').selectOption('2');
   await ready();
   assert.match(await text('trialStatus'), /Turning leap · Airborne/);

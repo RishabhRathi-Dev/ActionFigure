@@ -39,7 +39,7 @@ In **Review**, capture A before editing B in Motion or Pose. Enable the ghost to
 
 1. Choose a rig and a prop or plain walk. In **Motion**, set stride, lift and intensity. Intensity zero gives a carry. In Studio, enable **Root motion** to see forward travel and include it in the exported clip.
 2. Open **Physics**. Choose **Walk**, **Jump** or **Turning leap**. The jumps are one-shot actions with a crouch, push-off, tucked flight and landing. They use the selected prop posture, require 1× speed and do not accept walk pose keys. Use **Motion** or **Pose** to return to the editable walk.
-3. Drag a slider and press **Run trial**. Set the floor friction, drive strength, prop mass multiplier or a lateral impulse. The kick in m/s multiplies the total mass to give the impulse in N·s. The guide supplies a measured external stabilizing torque during support. Turn it off to test how the character responds without it.
+3. Drag a slider and press **Run trial**. Set the floor friction, drive strength, prop mass multiplier or a lateral impulse. The kick in m/s multiplies the total mass to give the impulse in N·s. Choose **Muscles only** for a tension-driven trial, then adjust **Tension scale**. The guided motor mode supplies a measured stabilizing torque during support.
 4. Scrub to see actual loaded feet, tracking error, guide effort, floor load and slip. **Save** preserves the editable take and trial settings. **Open** re-simulates a saved trial. **Export GLB** writes the displayed result. The native Lab exports world-space point data as CSV.
 5. Try **Mechanics lab** in Studio for the two-palm catch, latched door, loaded arm, strap and wind experiments. Select a parameter, click a chart to compare channels at one instant, then export the trace.
 
@@ -47,7 +47,7 @@ In **Physics → Muscles**, load presets or add a route. Origin, optional guide 
 
 The authored walk uses two-link inverse kinematics. The simulator advances a point mass at every joint with fixed-length links, a payload at the prop midpoint and frictional contact against a level floor. Free walking replans stance, body shift and biped yaw before simulation. Free jumps and turning leaps plan the torso and foot loads together, then use actual floor contact for takeoff and braking. Godot continues the final stance for half a second and shows center of mass drift and speed. Each preview attempt keeps a fixed rate of at least 240 Hz. A failed numerical trial may restart at a finer rate up to 2,000 Hz. Rejected results are never exported. The exported 121 samples can miss force peaks between frames. Disable looping to inspect the end of a nonperiodic action.
 
-These are animation fixtures. Masses and jump heights are illustrative. The model has no anatomical muscle calibration, volumetric self-collision, terrain or arbitrary mesh import. Unassisted rigs can fall. Setting motor strength to zero can cause a rejected collapse. A guide force is visible in the readout and separate from the floor reaction. An assisted trajectory does not establish an animal's real jumping ability.
+These are animation fixtures. Masses and jump heights are illustrative. The model has no anatomical muscle calibration, volumetric self-collision, terrain or arbitrary mesh import. Unassisted rigs can fall. Very weak or disabled routes can cause different fall paths or rejected trials across native and WebAssembly builds. Use the same build and assets for replay. Setting motor strength to zero can cause a rejected collapse. A guide force is visible in the readout and separate from the floor reaction. An assisted trajectory does not establish an animal's real jumping ability.
 
 ## Native tools
 
@@ -70,6 +70,8 @@ With a Visual Studio generator the executables are in `build/native/Release`. Wi
 ./build/native/Release/actionfigure-physics.exe human leap --prop > leap.csv
 ./build/native/Release/actionfigure-physics.exe elephant walk --prop --load 2 > tree.csv
 ./build/native/Release/actionfigure-physics.exe --matrix > matrix.csv
+./build/native/Release/actionfigure-physics.exe human leap --muscles --capacity 1 --prop > muscle-leap.csv
+./build/native/Release/actionfigure-physics.exe --matrix --muscles > muscle-matrix.csv
 ./build/native/Release/actionfigure-scenarios.exe door 50 > door.csv
 ./build/native/Release/actionfigure-catch.exe --left-gap 0.003 > catch.csv
 ./build/native/Release/actionfigure-audit.exe 2400 > timing.csv
@@ -78,7 +80,7 @@ With a Visual Studio generator the executables are in `build/native/Release`. Wi
 - [Two-hand catch](apps/catch/README.md) reports impulse events and subsequent support separately. [Sustained audit](apps/audit/README.md) measures time per tick and energy accounting for six walking characters, alone and together.
 - [CLI and AF1 worker](adapters/worker/README.md) sample the six procedural performances. The worker uses standard input and output. No background service is installed.
 - [Blender 4.5](hosts/blender/README.md) supports GLB import, native physical trials, local authored takes and a 12-scene sample. Each import creates an independent armature and Action.
-- [Godot 4.4.1](hosts/godot/README.md) is the primary engine target. It includes Muscle Studio, the native arm probe and a 72-clip offline playback regression. Walks, jumps and leaps each offer both balance modes.
+- [Godot 4.4.1](hosts/godot/README.md) is the primary engine target. It includes Muscle Studio, the native arm probe and a 108-clip offline playback regression. Walks, jumps and leaps each offer three drive modes.
 - [C runtime boundary](adapters/runtime/include/af/host.h) exposes exclusive session handles, a fixed tick and copied results. Configure separate build trees with `-DAF_BUILD_AUTHORING=OFF` or `-DAF_BUILD_RUNTIME=OFF` to isolate the two branches.
 
 ## Rebuild Studio
@@ -111,6 +113,6 @@ python scripts/package-windows.py --godot build/godot-ninja/live-release
 ./scripts/verify-package.ps1
 ```
 
-Generated archives, checksums and examples go under `out/` and stay out of source control. The package includes the Godot editor, six editable profiles, six Godot takes, native Physics Lab, offline Studio, seven command-line tools, Blender files, 12 authored GLBs and 72 physical GLBs.
+Generated archives, checksums and examples go under `out/` and stay out of source control. The package includes the Godot editor, six editable profiles, six Godot takes, native Physics Lab, offline Studio, seven command-line tools, Blender files, 12 authored GLBs and 108 physical GLBs.
 
 See [PROGRESS.md](PROGRESS.md) for review findings and measured results. The [original design](docs/physics-animation/README.md) remains separate from the implementation record.

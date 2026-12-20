@@ -220,7 +220,9 @@ class IMPORT_OT_actionfigure_physics(bpy.types.Operator, ImportHelper):
     lift: FloatProperty(name="Lift", default=1, min=.5, max=1.5)
     action: FloatProperty(name="Gesture strength", default=1, min=0, max=1)
     load: FloatProperty(name="Prop mass scale", default=1, min=.1, max=5)
-    strength: FloatProperty(name="Motor strength", default=1, min=0, max=2)
+    muscle_only: BoolProperty(name="Muscles only", default=False)
+    capacity: FloatProperty(name="Tension scale", default=1, min=0, max=2)
+    strength: FloatProperty(name="Drive strength", default=1, min=0, max=2)
     friction: FloatProperty(name="Floor friction", default=.8, min=0, max=2)
     assisted: BoolProperty(name="Stance guide", default=True,
                            description="Apply a stabilising torque during support")
@@ -245,13 +247,19 @@ class IMPORT_OT_actionfigure_physics(bpy.types.Operator, ImportHelper):
         self.layout.prop(self, "strength")
         self.layout.prop(self, "friction")
         self.layout.prop(self, "push")
-        self.layout.prop(self, "assisted")
-        if not self.assisted:
+        self.layout.prop(self, "muscle_only")
+        if self.muscle_only:
+            self.layout.prop(self, "capacity")
+        else:
+            self.layout.prop(self, "assisted")
+        if self.muscle_only or not self.assisted:
             self.layout.label(text="Unguided trials can lose balance", icon="INFO")
 
     def execute(self, context):
         title = f"{self.species.title()} {self.movement} physics"
-        if not self.assisted:
+        if self.muscle_only:
+            title += " muscles"
+        elif not self.assisted:
             title += " free"
         if self.acting:
             title += " prop"
@@ -260,8 +268,9 @@ class IMPORT_OT_actionfigure_physics(bpy.types.Operator, ImportHelper):
             result = worker.simulate(
                 self.filepath, self.species, self.movement, self.acting, round(self.stride, 6),
                 round(self.lift, 6), round(self.action, 6), round(self.load, 6),
-                round(self.strength, 6), round(self.friction, 6), self.assisted,
-                tuple(round(v, 6) for v in self.push))
+                round(self.strength, 6), round(self.friction, 6), self.assisted and not self.muscle_only,
+                tuple(round(v, 6) for v in self.push), self.muscle_only,
+                round(self.capacity, 6) if self.muscle_only else 1)
             rig = _bake(context, title, *result)
         except (ValueError, RuntimeError, OSError) as exc:
             self.report({"ERROR"}, str(exc))

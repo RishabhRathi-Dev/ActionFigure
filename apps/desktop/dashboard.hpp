@@ -13,6 +13,7 @@ enum class Action {
     prop,
     assisted,
     dynamic,
+    muscles,
     target,
     guide,
     forces,
@@ -54,7 +55,7 @@ inline double& parameter(Trial& trial, Action control) {
     case Action::lift:
         return trial.controls.lift;
     case Action::strength:
-        return trial.physics.strength;
+        return trial.physics.muscleOnly ? trial.tensionScale : trial.physics.strength;
     case Action::friction:
         return trial.physics.friction;
     case Action::load:
@@ -170,7 +171,7 @@ class Dashboard {
         y += spacing;
         g.line({x, y}, {x + w, y}, rule);
         slider(g, Action::friction, x, y += 13, w, L"Floor friction", 0, 2, .01);
-        slider(g, Action::strength, x, y += spacing, w, L"Motor strength", 0, 2, .01, L"×");
+        slider(g, Action::strength, x, y += spacing, w, t.physics.muscleOnly ? L"Tension scale" : L"Motor strength", 0, 2, .01, L"×");
         slider(g, Action::gravity, x, y += spacing, w, L"Gravity", 0, 30, .01, L" m/s²", session.walking());
         slider(g, Action::load, x, y += spacing, w, L"Prop mass", .1, 5, .05, L"×", t.controls.acting);
         slider(g, Action::kick, x, y += spacing, w, L"Lateral kick", -.3, .3, .01, L" m/s");
@@ -202,7 +203,10 @@ class Dashboard {
         cell(1, L"Max drift", std::format(L"{:.1f} mm", 1000 * f->trackingError), ink);
         cell(2, L"Stretch", std::format(L"{:.3f} mm", 1000 * f->maxStretch), ink);
         cell(3, L"Foot slip", std::format(L"{:.3f} m/s", f->slip), ink);
-        cell(4, L"Assist", std::format(L"{:.1f} N", f->assistForce), lilac);
+        if (session.trial.physics.muscleOnly)
+            cell(4, L"Peak tension", std::format(L"{:.1f} N", f->peakTension), f->saturated ? gold : mint);
+        else
+            cell(4, L"Assist", std::format(L"{:.1f} N", f->assistForce), lilac);
     }
 
     void viewport(Paint& g) {
@@ -227,8 +231,10 @@ class Dashboard {
         button(g, Action::target, {start, top + 15, 73, 31}, L"Target", session.authored);
         button(g, Action::assisted, {start + 79, top + 15, 83, 31}, L"Assisted",
                !session.authored && session.trial.physics.assisted);
-        button(g, Action::dynamic, {start + 168, top + 15, 99, 31}, L"Unassisted",
-               !session.authored && !session.trial.physics.assisted);
+        button(g, Action::dynamic, {start + 168, top + 15, 75, 31}, L"Motors",
+               !session.authored && !session.trial.physics.assisted && !session.trial.physics.muscleOnly);
+        button(g, Action::muscles, {start + 249, top + 15, 88, 31}, L"Muscles",
+               !session.authored && session.trial.physics.muscleOnly);
         button(g, Action::guide, {end - 229, top + 15, 80, 31}, L"Overlay", session.ghost, 0,
                !session.authored);
         button(g, Action::forces, {end - 143, top + 15, 76, 31}, L"Forces", session.forces, 0,

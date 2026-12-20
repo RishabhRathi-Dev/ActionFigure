@@ -21,7 +21,7 @@ bool reference(int species, af::Pose& pose, af::BodyModel& body) {
     const auto id = static_cast<af::Species>(species);
     return af::sample({id}, pose) && af::compileBody(id, pose, 1, body);
 }
-std::array<double, 11> stats{};
+std::array<double, 17> stats{};
 std::array<af::Key, af::max_keys> keys{};
 std::size_t keyCount{};
 bool ready{};
@@ -146,12 +146,15 @@ AF_EXPORT(evaluate) const double* evaluate(double phase) {
 }
 
 AF_EXPORT(simulateBody) bool simulateBody(int movement, double mu, double load, double strength,
-                                         int assist, double kick, double speed) {
+                                         int assist, double kick, double speed, int muscleOnly,
+                                         double capacity) {
     clip.frames.clear();
     if (!ready || movement < 0 || movement > static_cast<int>(af::Movement::leap) ||
-        (assist != 0 && assist != 1) || !(kick >= -.3 && kick <= .3)) return false;
+        (assist != 0 && assist != 1) || (muscleOnly != 0 && muscleOnly != 1) ||
+        (!muscleOnly && capacity != 1) || !(kick >= -.3 && kick <= .3)) return false;
     af::PhysicsSettings settings{.friction = mu, .loadScale = load, .strength = strength,
-        .assisted = assist != 0, .movement = static_cast<af::Movement>(movement)};
+        .assisted = assist != 0, .movement = static_cast<af::Movement>(movement),
+        .muscleOnly = muscleOnly != 0, .capacity = capacity};
     if (kick != 0) {
         af::BodyModel model;
         if (!take.evaluate(0, frame) || !af::compileBody(controls.species, frame, load, model)) return false;
@@ -168,7 +171,9 @@ AF_EXPORT(physicalFrame) const double* physicalFrame(unsigned i) {
     // Studio and glTF baking both expect treadmill coordinates.
     for (std::size_t j = 0; j < frame.count; ++j) frame.joints[j].position.x -= clip.travel * i / af::steps;
     stats = {clip.mass, clip.propMass, f.com.x, f.com.y, f.com.z, f.groundForce.z,
-             f.assistForce, f.trackingError, f.slip, f.maxStretch, static_cast<double>(clip.ticks)};
+             f.assistForce, f.trackingError, f.slip, f.maxStretch, static_cast<double>(clip.ticks),
+             f.peakTension, f.peakActivation, f.motorWork, f.locomotorWork,
+             static_cast<double>(f.saturated), static_cast<double>(f.routes)};
     return pack();
 }
 

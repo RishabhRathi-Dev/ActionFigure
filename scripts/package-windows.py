@@ -31,7 +31,8 @@ def contents(godot):
     for rig in RIGS:
         yield OUT / "Profiles" / f"{rig}.af.json", f"Profiles/{rig}.af.json"
         yield OUT / "Takes" / f"{rig}.aftake.json", f"Takes/{rig}.aftake.json"
-        for motion in ("walk", "free", "jump", "free-jump", "leap", "free-leap"):
+        for motion in ("walk", "free", "jump", "free-jump", "leap", "free-leap",
+                       "muscle", "muscle-jump", "muscle-leap"):
             for suffix in ("", "-prop"):
                 name = f"PhysicsExamples/{rig}-{motion}{suffix}.glb"
                 yield OUT / name, name
@@ -55,8 +56,8 @@ def main():
             bundle.writestr("START HERE.txt", (
                 "Extract the entire archive. Open Godot/LiveBody.exe for Muscle Studio.\n"
                 "Use 1 to 6 for the rigs, P for the prop, and Space for playback.\n"
-                "Try Jump or Turning leap. Toggle Assisted or Unassisted and scrub the timeline.\n"
-                "For a release, try Unassisted with a prop and click Drop at apex during a jump.\n"
+                "Try Jump or Turning leap in Muscles only. Adjust Tension scale and scrub the timeline.\n"
+                "For a release, choose a prop and click Drop at apex during a jump.\n"
                 "Click Open take and select a file in Takes. Press Space to replay the jump and release.\n"
                 "Save take keeps the motion, muscle profile, playhead, chest impulses and release.\n"
                 "In a walk, click Open profile and select the matching file in Profiles.\n"
@@ -71,8 +72,8 @@ def main():
                 "For direct worker generation select Tools/actionfigure-worker.exe.\n"
                 "For direct physical trials select Tools/actionfigure-physics.exe.\n"
                 "Examples contains six walk clips and six acting clips.\n"
-                "PhysicsExamples contains 36 guided and 36 unassisted trials. The latter use\n"
-                "free for walks, free-jump for jumps and free-leap for turning leaps.\n"
+                "PhysicsExamples contains 36 trials per drive. Look for muscle, muscle-jump or\n"
+                "muscle-leap for tension-only motion. The free clips use motors without a guide.\n"
                 "For plain Godot Node3D playback see hosts/godot/README.md.\n"
                 "The native Windows tools use the x64 Visual C++ runtime.\n"
                 "Source and developer instructions are at https://github.com/RishabhRathi-Dev/ActionFigure\n"

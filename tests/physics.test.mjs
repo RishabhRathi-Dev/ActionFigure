@@ -37,7 +37,7 @@ function position(joint, frame, index, travel) {
   return world;
 }
 
-function checkPhysicalFrames({ frames, take, movement }) {
+function checkPhysicalFrames({ frames, take, movement, muscleOnly }) {
   assert.equal(frames.length, steps + 1);
   const start = frames[0];
   assert.ok(start.duration > 0 && Number.isFinite(start.duration));
@@ -47,6 +47,19 @@ function checkPhysicalFrames({ frames, take, movement }) {
   for (const [index, frame] of frames.entries()) {
     const { joints, prop, stats } = frame;
     assert.ok(Object.values(stats).every(Number.isFinite));
+    if (muscleOnly) {
+      assert.equal(stats.guide, 0);
+      assert.equal(stats.motorWork, 0);
+      assert.equal(stats.saturated, 0);
+      assert.equal(stats.routes, index ? 6 * (joints.length + Number(take.acting) - 1) : 0);
+      if (index) {
+        assert.ok(stats.peakTension > 0 && stats.peakTension <= (stats.mass - stats.propMass) * 8 * 9.81);
+        assert.ok(stats.peakActivation > 0 && stats.peakActivation <= 1);
+      }
+    } else {
+      assert.equal(stats.routes, 0);
+      assert.equal(stats.locomotorWork, 0);
+    }
     assert.equal(stats.mass, start.stats.mass);
     assert.equal(stats.propMass, start.stats.propMass);
     assert.equal(frame.duration, start.duration);
@@ -86,6 +99,7 @@ function checkPhysicalFrames({ frames, take, movement }) {
     }
   }
   if (movement) assert.ok(airborne > 3, 'no flight');
+  if (muscleOnly) assert.ok(frames.some(({ stats }) => Math.abs(stats.locomotorWork) > 1e-6));
   assert.ok(
     frames.at(-1).joints.some((j) => j.planted),
     'final pose lacks support',
@@ -144,12 +158,19 @@ async function checkBake(core, trial) {
 const variants = matrix.flatMap((entry) => [
   { ...entry, assisted: true },
   { ...entry, assisted: false, label: entry.label + ' unassisted', args: [...entry.args, '--unassisted'] },
+  {
+    ...entry,
+    assisted: false,
+    muscleOnly: true,
+    label: entry.label + ' muscles only',
+    args: [...entry.args, '--muscles'],
+  },
 ]);
 
-for (const { label, take, movement, assisted } of variants) {
+for (const { label, take, movement, assisted, muscleOnly = false } of variants) {
   test(`${label} physical GLB round-trips every sample`, async () => {
     const core = new Core(wasm);
-    const trial = core.simulate(take, { movement, assisted });
+    const trial = core.simulate(take, { movement, assisted, muscleOnly });
     checkPhysicalFrames(trial);
     await checkBake(core, trial);
   });
@@ -160,7 +181,7 @@ for (const { label, take, movement, assisted } of variants) {
 function checkNative({ frames, take, movement }, args) {
   // The nonlinear launch projection is sensitive to roundoff in finite
   // differences. Compare its output in metres and newtons per kilogram.
-  const freeJump = movement !== 0 && args.includes('--unassisted');
+  const freeJump = movement !== 0 && (args.includes('--unassisted') || args.includes('--muscles'));
   const metres = freeJump ? 1e-6 : 1e-8;
   const text = execFileSync(cli, args, { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
   const lines = text.trimEnd().split(/\r?\n/);
@@ -229,21 +250,48 @@ function checkNative({ frames, take, movement }, args) {
 }
 
 test(
-  'all 72 WASM physics clips agree with native CSV',
+  'all 108 WASM physics clips agree with native CSV',
   {
     skip: !cli && 'Build actionfigure-physics for native parity checks',
   },
   () => {
     const core = new Core(wasm);
-    for (const { label, take, movement, args, assisted } of variants) {
+    for (const { label, take, movement, args, assisted, muscleOnly = false } of variants) {
       try {
-        checkNative(core.simulate(take, { movement, assisted }), args);
+        checkNative(core.simulate(take, { movement, assisted, muscleOnly }), args);
       } catch (error) {
         throw new Error(`${label} parity failed`, { cause: error });
       }
     }
   },
 );
+
+test('reducing installed tension limits recruitment and survives a project round trip', () => {
+  const core = new Core(wasm);
+  const take = { ...fresh(), acting: true };
+  const drive = { assisted: false, muscleOnly: true };
+  const normal = core.simulate(take, drive);
+  const physics = { ...drive, capacity: 0.2, movement: 0, friction: 0.8, load: 1, kick: 0, strength: 1 };
+  const project = core.load({ ...take, physics });
+  const limited = core.simulate(project);
+  const reloaded = core.load(JSON.parse(JSON.stringify(project)));
+  assert.deepEqual(reloaded.physics, physics);
+  assert.deepEqual(core.simulate(reloaded), limited);
+  assert.ok(limited.frames.some(({ stats }) => stats.saturated > 0));
+  assert.ok(limited.frames.every(({ stats }) => stats.peakTension <= 0.2 * 8 * 9.81 * 75 + 1e-8));
+  const peakError = ({ frames }) => Math.max(...frames.map(({ stats }) => stats.error));
+  assert.ok(peakError(limited) > peakError(normal) + 0.01);
+  const passive = core.simulate(take, { ...drive, capacity: 0 });
+  assert.ok(peakError(passive) > 0.5);
+  for (const { stats } of passive.frames) {
+    assert.equal(stats.guide, 0);
+    assert.equal(stats.motorWork, 0);
+    assert.equal(stats.locomotorWork, 0);
+    assert.equal(stats.peakTension, 0);
+  }
+  assert.throws(() => bake(core, { ...project, physics: { ...physics, capacity: 1 } }, limited));
+  if (cli) checkNative(limited, ['human', 'walk', '--prop', '--muscles', '--capacity', '0.2']);
+});
 
 test('unassisted trajectories complete with zero guide and bounded fixed rates', () => {
   const core = new Core(wasm);
@@ -288,6 +336,12 @@ test('invalid physics requests and stale bakes cannot corrupt a completed trial'
     { movement: 3 },
     { movement: 1.5 },
     { assisted: 1 },
+    { muscleOnly: 1 },
+    { muscleOnly: true, assisted: true },
+    { capacity: 1.2 },
+    { muscleOnly: true, assisted: false, capacity: Infinity },
+    { muscleOnly: true, assisted: false, capacity: -0.1 },
+    { muscleOnly: true, assisted: false, capacity: 2.1 },
     { strength: NaN },
     { strength: 2.01 },
     { strength: -1 },
@@ -318,6 +372,8 @@ test('physics project inputs are checked before replacing a loaded revision', ()
     physics: { movement: 1, friction: 0.8, strength: 1, assisted: true, kick: 0, load: 1 },
   };
   const active = core.load(data);
+  assert.equal(active.physics.muscleOnly, false);
+  assert.equal(active.physics.capacity, 1);
   const before = core.sample(0.5);
   for (const physics of [
     false,
@@ -326,6 +382,8 @@ test('physics project inputs are checked before replacing a loaded revision', ()
     {},
     { ...data.physics, strength: 2.2 },
     { ...data.physics, kick: NaN },
+    { ...data.physics, muscleOnly: true },
+    { ...data.physics, muscleOnly: true, assisted: false, capacity: null },
   ])
     assert.throws(() => core.load({ ...fresh(0), physics }));
   assert.throws(() => core.simulate({ ...fresh(0), speed: 2 }, { movement: 2 }));

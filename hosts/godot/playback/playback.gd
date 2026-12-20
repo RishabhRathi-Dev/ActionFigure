@@ -43,10 +43,10 @@ class Trial:
     var peak := 0.0
     var sum_squared := 0.0
 
-    func _init(rig: String, movement: String, loaded: bool, guided: bool) -> void:
+    func _init(rig: String, movement: String, loaded: bool, drive: String) -> void:
         mode = movement
-        assisted = guided
-        var name := movement if guided else ("free" if movement == "walk" else "free-" + movement)
+        assisted = drive == "guided"
+        var name := movement if assisted else (drive if movement == "walk" else drive + "-" + movement)
         id = rig + "-" + name + ("-prop" if loaded else "")
         var spec: Array = RIGS[rig]
         point_count = spec[0]
@@ -279,7 +279,7 @@ func _ready() -> void:
         if OS.has_feature("editor") or not OS.has_feature("release"):
             return fail("standalone release feature check")
     # Keep the original sword fixture as a separate, unmodified import test.
-    var raw := Trial.new("human", "leap", true, true)
+    var raw := Trial.new("human", "leap", true, "guided")
     var raw_error := raw.run(self, false)
     if not raw_error.is_empty():
         return fail("unmodified sword leap, " + raw_error)
@@ -289,9 +289,9 @@ func _ready() -> void:
     var squared := 0.0
     for rig in RIGS:
         for mode in ["walk", "jump", "leap"]:
-            for assisted in [true, false]:
+            for drive in ["guided", "free", "muscle"]:
                 for loaded in [false, true]:
-                    var trial := Trial.new(rig, mode, loaded, assisted)
+                    var trial := Trial.new(rig, mode, loaded, drive)
                     var error := trial.run(self)
                     if not error.is_empty():
                         return fail(trial.id + ", " + error)

@@ -18,6 +18,12 @@ void capture(const BodySession& session, const Pose& target, PhysicsClip& clip) 
     f.contacts = report.contacts;
     f.muscles = report.muscles.samples;
     f.muscleScale = report.muscles.scale;
+    f.peakTension = report.locomotion.peakTension;
+    f.peakActivation = report.locomotion.peakActivation;
+    f.motorWork = report.work.motors;
+    f.locomotorWork = report.locomotion.work;
+    f.saturated = report.locomotion.saturated;
+    f.routes = report.locomotion.routes;
     f.maxStretch = report.maxStretch;
     f.trackingError = report.trackingError;
     f.slip = report.slip;
