@@ -183,11 +183,20 @@ export class Viewport {
   #center = new T.Vector3();
   #ray = new T.Raycaster();
   #axes = [];
+  #route;
+  #sites;
+  #projection = new T.Vector3();
   #resize;
   #dirty = true;
   #view = 'orbit';
 
-  constructor(canvas, axes, onOrbit) {
+  constructor(canvas, axes, route, onOrbit) {
+    this.#route = route;
+    this.#sites = ['origin', 'guide', 'insertion'].map((key, i) => ({
+      key,
+      point: new T.Vector3(),
+      marker: route.querySelectorAll('circle')[i],
+    }));
     this.#renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true });
     this.#renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.#controls = new OrbitControls(this.#camera, canvas);
@@ -331,7 +340,7 @@ export class Viewport {
     return distance % (5 * this.#grid.material.uniforms.scale.value);
   }
 
-  pose(pose, phase, travel, selected, walked) {
+  pose(pose, phase, travel, selected, walked, muscle) {
     const { joints, prop } = pose;
     const dx = pose.travel * phase;
     this.#figure.position.x = travel ? dx : 0;
@@ -342,7 +351,40 @@ export class Viewport {
       this.#item.position.copy(joints[prop.joint].p);
       this.#item.quaternion.setFromUnitVectors(up, prop.axis);
     }
+    this.#route.toggleAttribute('hidden', !muscle);
+    if (muscle) {
+      for (const { key, point, marker } of this.#sites) {
+        const { joint, fraction } = muscle[key];
+        marker.toggleAttribute('hidden', joint < 0);
+        if (joint < 0) continue;
+        const child = joints[joint];
+        point.lerpVectors(joints[child.parent].p, child.p, fraction).add(this.#figure.position);
+      }
+    }
     this.#dirty = true;
+  }
+
+  // The inspector's cable is visible through the skeleton. Project the fixed
+  // attachment sites after camera updates so orbit and zoom keep them aligned.
+  #drawRoute() {
+    if (this.#route.hasAttribute('hidden')) return;
+    const { clientWidth, clientHeight } = this.#renderer.domElement;
+    let points = '';
+    for (const { point, marker } of this.#sites) {
+      if (marker.hasAttribute('hidden')) continue;
+      const p = this.#projection.copy(point).project(this.#camera);
+      if (p.z < -1 || p.z > 1) {
+        this.#route.style.visibility = 'hidden';
+        return;
+      }
+      const x = (1 + p.x) * clientWidth * 0.5;
+      const y = (1 - p.y) * clientHeight * 0.5;
+      marker.setAttribute('cx', x);
+      marker.setAttribute('cy', y);
+      points += x + ',' + y + ' ';
+    }
+    this.#route.style.visibility = '';
+    for (const path of this.#route.querySelectorAll('polyline')) path.setAttribute('points', points);
   }
 
   render() {
@@ -356,6 +398,7 @@ export class Viewport {
       g.lastChild.setAttribute('y', 3 - v.y * 29);
     }
     this.#renderer.render(this.#scene, this.#camera);
+    this.#drawRoute();
     this.#dirty = false;
   }
 

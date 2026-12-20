@@ -1,4 +1,5 @@
 import { TrialPanel } from './trials.js';
+import { createMuscles } from './muscles.js';
 import { createBench } from './bench.js';
 import { Core, fresh, rigs, steps, movements } from './core.js';
 import { bake } from './glb.js';
@@ -54,7 +55,7 @@ function slider(parent, id, title, min, max, step, format, apply) {
 function start() {
   const bytes = Uint8Array.from(atob(AF_WASM), (c) => c.charCodeAt(0));
   const core = new Core(bytes);
-  const view = new Viewport(el('view'), el('axes'), () => {
+  const view = new Viewport(el('view'), el('axes'), el('musclePath'), () => {
     el('camera').value = 'orbit';
   });
   const rigsState = rigs.map((_, i) => ({
@@ -92,6 +93,7 @@ function start() {
 
   let physics = false;
   let trial = null;
+  const muscles = createMuscles({ el, core, take: () => state.take, commit, redraw: show, notify });
   const panel = new TrialPanel({
     el,
     slider,
@@ -143,7 +145,8 @@ function start() {
     const i = Math.round(phase * steps);
     const pose = trial ? frames[i] : core.sample(phase);
     if (trial) panel.show(pose, trial.movement, i);
-    view.pose(pose, trial ? i / steps : phase, t.travel, posing ? selected : -1, walked);
+    const route = physics ? muscles.show(pose) : null;
+    view.pose(pose, trial ? i / steps : phase, t.travel, posing ? selected : -1, walked, route);
     showTime(trial ? i / steps : phase, seconds, currentStep());
     updateKeys();
   }
@@ -198,6 +201,7 @@ function start() {
     rigs.forEach((_, i) => press('rig' + i, t.species === i));
     frames = trial?.frames ?? Array.from({ length: steps + 1 }, (_, i) => core.sample(i / steps));
     const rig = frames[0];
+    muscles.refresh(rig.joints);
     seconds = trial ? rig.duration : rig.duration / t.speed;
     el('duration').textContent = seconds.toFixed(2) + ' s';
     el('distance').textContent = rig.travel.toFixed(2) + ' m';
@@ -503,6 +507,7 @@ function start() {
   });
   window.addEventListener('keydown', (e) => {
     if (el('guide').open || el('bench').open || e.altKey) return;
+    if (e.target.matches('input[type=text],input[type=number]')) return;
     const k = e.key.toLowerCase();
     if (
       !e.ctrlKey &&

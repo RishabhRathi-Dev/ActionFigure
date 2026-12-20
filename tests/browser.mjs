@@ -161,6 +161,90 @@ try {
   await click('rig0');
   await ready();
   assert.match(await text('takeName'), /Human/);
+  await click('muscleTab');
+  await click('muscleNew');
+  await ready();
+  assert.equal(await page.locator('#muscleChoice option').count(), 1);
+  assert.equal(await page.locator('#guidePosition').isDisabled(), true);
+  await click('muscleRemove');
+  await ready();
+  await click('musclePresets');
+  await ready();
+  assert.equal(await page.locator('#muscleChoice option').count(), 9);
+  assert.equal(await text('muscleTension'), '0.00 N');
+  const route = page.locator('#musclePath');
+  await route.waitFor();
+  const firstOrigin = await value('originJoint');
+  await page.locator('#originJoint').selectOption(await value('insertionJoint'));
+  assert.equal(await value('originJoint'), firstOrigin);
+  assert.match(await text('notice'), /distinct attachment/);
+  await page.locator('#excitation').fill('45');
+  await ready();
+  assert.ok(parseFloat(await text('muscleTension')) > 0);
+  assert.ok(parseFloat(await text('muscleActivation')) > 0);
+  assert.ok(parseFloat(await text('muscleLength')) > 0);
+  assert.equal(await route.locator('circle:visible').count(), 2);
+  const setField = async (id, input) => {
+    await page.locator('#' + id).fill(input);
+    await page.locator('#' + id).press('Enter');
+    await ready();
+  };
+  await setField('originPosition', '42');
+  await page.locator('#guideJoint').selectOption({ label: 'Chest' });
+  await ready();
+  await page.waitForFunction(
+    () => document.querySelectorAll('#musclePath circle:not([hidden])').length === 3,
+  );
+  await capture('muscles');
+  await page.locator('#muscleProperties summary').click();
+  await setField('muscleName', 'Front flexor');
+  await setField('muscleCapacity', '10');
+  await click('muscleFit');
+  await ready();
+  const edited = await download('save');
+  const muscles = JSON.parse(edited).muscles;
+  assert.equal(muscles[0].name, 'Front flexor');
+  assert.equal(muscles[0].capacity, 10);
+  assert.equal(muscles[0].origin.fraction, 0.42);
+  assert.equal(muscles[0].excitation, 0.45);
+  assert.equal(muscles[0].guide.joint, 2);
+  await click('muscleAdd');
+  await ready();
+  assert.equal(await page.locator('#muscleChoice option').count(), 10);
+  await click('muscleRemove');
+  await ready();
+  assert.equal(await page.locator('#muscleChoice option').count(), 9);
+  await click('muscleReset');
+  await ready();
+  assert.equal(await value('excitation'), '0');
+  await click('undo');
+  await ready();
+  assert.equal(await value('excitation'), '45');
+  await click('redo');
+  await ready();
+  assert.equal(await value('excitation'), '0');
+  await page
+    .locator('#file')
+    .setInputFiles({ name: 'muscles.af.json', mimeType: 'application/json', buffer: edited });
+  await page.waitForFunction(() => document.querySelector('#muscleName').value === 'Front flexor');
+  await ready();
+  assert.deepEqual(JSON.parse(await download('save')).muscles, muscles);
+  await click('muscleClear');
+  await ready();
+  assert.equal(await route.isVisible(), false);
+  await click('rig5');
+  await ready();
+  await click('musclePresets');
+  await ready();
+  assert.equal(await page.locator('#muscleChoice option').count(), 11);
+  await page.locator('#muscleChoice').selectOption('10');
+  await page.locator('#excitation').fill('30');
+  await ready();
+  assert.ok(parseFloat(await text('muscleTension')) > 0);
+  await click('muscleTab');
+  assert.equal(await route.isVisible(), false);
+  await click('rig0');
+  await ready();
   await page.locator('#movement').selectOption('1');
   await click('poseTab');
   assert.equal(await page.locator('#physics').isVisible(), false);
@@ -208,7 +292,7 @@ try {
   await capture('mobile');
   assert.deepEqual(errors, []);
   console.log(
-    'Play, scrub, all 12 exports, key editing, history, project round-trip and invalid input passed',
+    'Playback, exports, key editing, physics, muscle editing, history, round-trip and invalid input passed',
   );
 } finally {
   await browser.close();

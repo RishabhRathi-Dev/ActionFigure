@@ -217,3 +217,8 @@ The supplied design files were left unchanged. Generated packages and engine exp
 - Added value-owned muscle definitions, presets and an optional routing point, body-bound compilation, exact activation history, tensile loading and signed work accounting in BodySession. The motor, muscle, guide and floor ledgers are separate. Studio's WASM boundary validates and copies the entire optional route array before committing a take.
 - Independent review checked 1,620 routes using finite differences and virtual work. Fixed cross-skeleton binding, stale initial activation and interval averaging of the force. The old endpoint rule overestimated the first active impulse by 96.6% at 240 Hz and a 40 ms time constant.
 - Release and ASan passed muscle, muscle_session, physics and preview. All 12 walk variants reproduce the inactive baseline exactly. The active knee changes peak positions by 1.46–3.26 mm. Seven WASM tests cover fitting, guided attachments, malformed edits, save/reload and loaded and unloaded movement. These are cable actuators with an acceleration limiter, not anatomically calibrated tissue.
+
+## 34. Author muscle attachments in Studio
+
+- Physics → Muscles now supports presets for all six rigs, adding and deleting routes, editing segment fractions, fitting rest length, optional guide placement and setting active and passive parameters. A projected line and three colored sites follow the posed figure. Changes go through the existing history and save/load path.
+- Reviewed the live Chrome screenshot. The off-line browser regression exercised a sword leap, live force readings, rollback, undo/redo, save/reopen, adding and deleting a new route and the elephant trunk. Measurements start after the first completed step. Formatting passed.

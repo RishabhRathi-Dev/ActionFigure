@@ -892,6 +892,146 @@ dialog dl {
 #physics [hidden] {
   display: none;
 }
+.trialHeader,
+.routeToolbar,
+.routeSite,
+#muscleProperties label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  justify-content: space-between;
+}
+.trialHeader {
+  margin: -5px 0 10px;
+  flex-wrap: wrap;
+}
+.trialHeader h3 {
+  margin: 0;
+}
+#muscleTab {
+  color: #f6b1c4;
+  background: #382933;
+  font-size: 12px;
+  min-height: 28px;
+  padding-inline: 8px;
+}
+#muscleTab:hover {
+  background: #513242;
+}
+#musclePath {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  fill: none;
+  stroke-linejoin: round;
+}
+#musclePath circle {
+  stroke: #211e2e;
+  stroke-width: 2;
+}
+#muscles {
+  font-size: 12px;
+}
+#muscles input:not([type='range']),
+#muscles select {
+  min-width: 0;
+  background: #292b34;
+  border: 1px solid #444655;
+  border-radius: 6px;
+  padding: 6px 5px;
+  height: 31px;
+  flex: 1;
+}
+#muscles input[type='number'] {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+#muscles .routeToolbar {
+  margin-bottom: 12px;
+}
+#muscles .routeToolbar button {
+  min-height: 31px;
+  padding: 0;
+  width: 26px;
+}
+#muscleAdd {
+  font-size: 20px;
+  color: var(--mint);
+}
+#muscleEmpty button,
+#muscleFit {
+  width: 100%;
+  margin-bottom: 7px;
+}
+#muscleReadout {
+  background: var(--bg);
+  padding: 10px;
+  border-radius: 8px;
+}
+#muscleReadout dl {
+  font-size: 12px;
+  gap: 4px;
+}
+#muscleTension,
+#muscleActivation {
+  color: var(--mint);
+}
+#muscleLimited {
+  color: var(--gold);
+  margin-top: 6px;
+}
+#muscles details {
+  border-bottom: 1px solid var(--edge);
+}
+#muscles summary {
+  padding: 11px 0;
+  cursor: pointer;
+  font-weight: 600;
+}
+#muscles summary::marker {
+  color: var(--violet);
+}
+#muscles .row {
+  margin-block: 12px;
+  flex-wrap: wrap;
+}
+.routeSite {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 62px;
+  margin-bottom: 8px;
+}
+.routeSite label {
+  grid-column: 1 / -1;
+}
+.routeSite label::before {
+  content: '';
+  display: inline-block;
+  border-radius: 50%;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  background: var(--mint);
+}
+.routeSite label[for='guideJoint']::before {
+  background: var(--violet);
+}
+.routeSite label[for='insertionJoint']::before {
+  background: var(--gold);
+}
+.routeSite input:disabled {
+  opacity: 0.35;
+}
+#muscleProperties label {
+  margin-bottom: 7px;
+}
+#muscles #muscleProperties input {
+  max-width: 46%;
+}
+#muscles #muscleName {
+  max-width: 70%;
+}
 #experiments {
   margin-top: 20px;
   width: 100%;

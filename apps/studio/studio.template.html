@@ -40,6 +40,13 @@
   </aside>
   <div id="viewport">
     <canvas id="view" aria-label="3D skeletal preview. Drag to orbit, click a bone to pose."></canvas>
+    <svg id="musclePath" hidden aria-hidden="true">
+      <polyline stroke="#281c34" stroke-width="7"/>
+      <polyline stroke="#ff7893" stroke-width="4"/>
+      <circle r="5" fill="var(--mint)"/>
+      <circle r="5" fill="var(--violet)"/>
+      <circle r="5" fill="var(--gold)"/>
+    </svg>
     <div class="viewbar">
       <label class="toolbox" data-i="cube">
         <select id="camera" aria-label="Camera view">
@@ -91,7 +98,11 @@
       <p>Sliders key the current step. One key applies to the whole loop. Add another to animate between poses.</p>
     </section>
     <section id="physics" hidden>
-      <h3>Full-body trial</h3>
+      <div class="trialHeader">
+        <h3 id="trialHeading">Body trial</h3>
+        <button id="muscleTab" aria-controls="muscles" aria-expanded="false">Muscles</button>
+      </div>
+      <div id="trialSetup">
       <select id="movement" aria-label="Trial movement">
         <option value="0">Walk</option><option value="1">Jump</option><option value="2">Turning leap</option>
       </select>
@@ -101,7 +112,56 @@
       <label class="switch">Stance guide<input type="checkbox" id="assisted" checked><span></span></label>
       <div class="row"><button id="runTrial" class="primary">Run trial</button>
         <button id="clearTrial" class="secondary">Defaults</button></div>
+      </div>
       <p id="trialStatus" role="status"></p>
+      <div id="muscles" hidden>
+        <div id="muscleEmpty">
+          <p>Connect two bones, then raise excitation to apply a pull. Presets start relaxed.</p>
+          <button class="primary" id="musclePresets">Load presets</button>
+          <button class="secondary" id="muscleNew">Add one muscle</button>
+        </div>
+        <div id="muscleEditor" hidden>
+          <div class="routeToolbar">
+            <select id="muscleChoice" aria-label="Selected muscle"></select>
+            <button id="muscleAdd" title="Add muscle from this route" aria-label="Add muscle">+</button>
+            <button id="muscleRemove" data-i="trash" title="Remove selected muscle"></button>
+          </div>
+          <label class="range"><span class="rangeHead">Excitation<output id="excitationValue"></output></span>
+            <input type="range" id="excitation" min="0" max="100" step="1" aria-label="Muscle excitation in percent">
+          </label>
+          <div id="muscleReadout">
+            <dl>
+              <dt>Tension</dt><dd id="muscleTension"></dd>
+              <dt>Activation</dt><dd id="muscleActivation"></dd>
+              <dt>Length</dt><dd id="muscleLength"></dd>
+              <dt>Length rate</dt><dd id="muscleRate"></dd>
+              <dt>Moment arm</dt><dd id="muscleLever"></dd>
+              <dt>Tick work</dt><dd id="muscleWork"></dd>
+            </dl>
+            <div id="muscleLimited" hidden></div>
+          </div>
+          <details open>
+            <summary>Attachments</summary>
+            <div id="anchorControls"></div>
+            <p>Positions run from parent (0%) to joint (100%). Editing an attachment refits the slack length.</p>
+          </details>
+          <details id="muscleProperties">
+            <summary>Muscle settings</summary>
+            <label>Name<input id="muscleName" type="text" maxlength="64" required></label>
+            <label>Capacity (N)<input type="number" id="muscleCapacity" min="0" max="100000" step="any" required></label>
+            <label>Response (ms)<input type="number" id="muscleResponse" min="1" max="2000" step="any" required></label>
+            <label>Slack (mm)<input type="number" id="muscleRest" min="0.01" max="100000" step="any" required></label>
+            <button id="muscleFit" class="secondary">Fit to reference pose</button>
+            <label>Spring (N/m)<input type="number" id="muscleStiffness" min="0" max="200000" step="any" required></label>
+            <label>Damper (N·s/m)<input type="number" id="muscleDamping" min="0" max="5000" step="any" required></label>
+          </details>
+          <div class="row">
+            <button class="secondary" id="muscleReset" title="Replace all muscles with relaxed presets">Reset all</button>
+            <button id="muscleClear" title="Remove all muscles">Clear all</button>
+          </div>
+        </div>
+      </div>
+      <div id="trialReport">
       <dl id="measures" hidden>
         <dt>Mass with load</dt><dd id="bodyMass"></dd>
         <dt>Floor force</dt><dd id="reaction"></dd>
@@ -111,6 +171,7 @@
         <dt>Solver steps</dt><dd id="substeps"></dd>
       </dl>
       <p>Motion returns to your editable walk. Save keeps the take and trial settings. Export GLB bakes the current result.</p>
+      </div>
     </section>
     <section id="readout">
       <h3>Take info</h3>
@@ -163,6 +224,7 @@
   </dl>
   <p>Each rig keeps its edits during the session. Save downloads the active editable take. Export GLB bakes one skeleton loop and any prop socket, without the preview shapes.</p>
   <p>In Motion, strips show planned footfalls. Physics shows loaded pads from the simulated trial. Use Root motion to include travel in the viewport and export. Jump and turning leap need 1× speed and a take without pose keys.</p>
+  <p>In Physics, open Muscles to place a pull between two segments and add a guide. The selected path is pink. Change excitation to see tension, activation and work during playback. Save keeps the editable routes.</p>
 </dialog>
 <div id="fatal" hidden></div>
 <script>/*STUDIO*/</script>
