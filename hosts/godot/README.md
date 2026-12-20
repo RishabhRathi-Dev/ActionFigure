@@ -1,5 +1,13 @@
 # Godot integration checks
 
+## Baked playback in Muscle Studio
+
+Open **Project → Open baked GLB…** and pick an ActionFigure clip from Studio, Lab, Blender or the physics CLI. Space pauses or resumes, the arrow keys step through samples, Home and End seek, and F fits the camera. Esc returns to the paused live take. To change a muscle or contact, reopen the editable project in its authoring tool and export a new GLB. Events recorded only in a live take remain in that file.
+
+The viewer accepts the ActionFigure animation-only GLB 2.0 layout for the six built-in rigs. It validates the hierarchy and prop socket against a bundled rig, bounds the input at 2 MiB and 601 samples, and ignores external resources. It interpolates local translations and unit quaternions before composing world transforms. The prop proxy follows the socket's local positive Y axis. The camera follows the root. Between samples, standard glTF interpolation can move a planted foot slightly or shorten a bone. Use the arrow keys to inspect the solver samples. The player runs without a planner or an offline solve.
+
+Run `./hosts/godot/verify-live.ps1 -Baked out` to check the 156 shipped physical clips in the project and Windows player. After the offline playback check below, add `-Samples build/godot-playback/project` to compare 907,426 point positions with the native CSV samples.
+
 ## Offline skeletal playback
 
 This Windows x64 check uses the stock Godot 4.4.1 editor and export template. It loads 156 GLBs covering all six characters with and without props. Each combination includes a walk, a jump and a turning leap with guided motors, free motors, muscles only, and muscles with an estimated regional profile. There are also 12 continuous five-stride walks. The playback scene runs without a GDExtension or solver.
@@ -69,7 +77,7 @@ cmake -G Ninja -S hosts/godot -B build/godot-player -DCMAKE_BUILD_TYPE=Release -
 cmake --build build/godot-player --target af_godot_body --parallel 6
 $engine = "./build/godot-tools/godot/Godot_v4.4.1-stable_win64_console.exe"
 & $engine --headless --path build/godot-player/live --script (Resolve-Path hosts/godot/generate-takes.gd).Path -- (Resolve-Path out).Path
-./hosts/godot/verify-live.ps1 -Profiles out/Profiles -Takes out/Takes
+./hosts/godot/verify-live.ps1 -Profiles out/Profiles -Takes out/Takes -Baked out
 ```
 
 Open `build/godot-player/live-release/LiveBody.exe` with its sibling `LiveBody.pck` and `af_godot_body.dll`. For a different build folder, use that same path for `cmake -B`, `cmake --build` and `verify-live.ps1 -Build`.

@@ -18,9 +18,11 @@ if ($LASTEXITCODE -ne 0 -or $live -notmatch 'AF_WALKS_OK variants=24 steps=9040'
     $live -notmatch 'AF_LANDING_OK variants=24 steps=3324' -or $live -notmatch 'AF_LIVE_OK ticks=270 replayed=246') {
     throw "Godot motion check failed. See $folder/live.log"
 }
-$ui = & $game --headless --quit-after 600 --fixed-fps 250 --log-file "$folder/ui.log" -- --expect-release --exercise-ui "--profiles-dir=$profiles" "--takes-dir=$takes" | Out-String
+$baked = $folder.Replace('\', '/')
+$ui = & $game --headless --quit-after 600 --fixed-fps 250 --log-file "$folder/ui.log" -- --expect-release --exercise-ui "--profiles-dir=$profiles" "--takes-dir=$takes" "--baked-dir=$baked" | Out-String
 if ($LASTEXITCODE -ne 0 -or $ui -notmatch 'AF_PROFILES_OK variants=6 steps=2260' -or
     $ui -notmatch 'AF_ANATOMY_OK variants=36 regions=89 steps=16484 ' -or
+    $ui -notmatch 'AF_BAKED_OK clips=156 frames=24636 points=907426 ' -or
     $ui -notmatch 'AF_PROJECTS_OK variants=108 cycles=5' -or
     $ui -notmatch 'AF_EDIT_ROLLBACK_OK variants=12' -or
     $ui -notmatch 'AF_CONTINUOUS_OK variants=12 cycles=5 ticks=22600' -or
@@ -69,6 +71,11 @@ foreach ($rig in 'human', 'dinosaur', 'crocodile', 'cheetah', 'giraffe', 'elepha
     foreach ($suffix in '', '-prop') {
         foreach ($motion in 'walk', 'jump', 'leap') {
             $example = Join-Path $folder "Projects/$rig-$motion$suffix.af.json"
+            $export = Join-Path $folder "check-$rig-$motion$suffix.glb"
+            & "$folder/Tools/actionfigure-physics.exe" --project $example --glb $export
+            if ($LASTEXITCODE -ne 0 -or (Get-Item -LiteralPath $export).Length -lt 28) {
+                throw "GLB export failed for $rig-$motion$suffix"
+            }
             $rows = & "$folder/Tools/actionfigure-physics.exe" --project $example --trace 5
             if ($LASTEXITCODE -ne 0 -or $rows.Count -ne 121) {
                 throw "Project replay failed for $rig-$motion$suffix"

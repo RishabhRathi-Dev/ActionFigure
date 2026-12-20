@@ -11,7 +11,7 @@ from threading import Timer
 
 from mathutils import Matrix, Vector
 
-from .reader import Bone, MAX_NODES
+from .reader import Bone, MAX_BYTES, MAX_NODES
 
 
 RIGS = {
@@ -378,13 +378,15 @@ def _parse_trace(reply, species, movement, acting, point, cycles, capacity, cond
     return DriveTrace(tuple(samples), "\r\n".join(lines).encode("ascii"))
 
 
-def project(path, payload, species, acting, physics, trace_point=None):
+def project(path, payload, species, acting, physics, trace_point=None, *, glb=False):
     """Send a validated, bounded copy of the editor's complete take to the native preview."""
     if (not isinstance(payload, bytes) or not 0 < len(payload) <= MAX_PROFILE or
             type(acting) is not bool or species not in PHYSICS_RIGS):
         raise ValueError("Invalid physics project")
     cycles = physics.get("cycles", 1)
     _check_cycles(cycles)
+    if glb and trace_point is not None:
+        raise ValueError("Choose a GLB or a drive trace")
     if trace_point is not None and (not physics["muscleOnly"] or type(trace_point) is not int or
                                     not 1 <= trace_point < PHYSICS_RIGS[species][0] + int(acting)):
         raise ValueError("Select an active joint or grip in Muscles only mode")
@@ -392,6 +394,18 @@ def project(path, payload, species, acting, physics, trace_point=None):
         snapshot = Path(directory).resolve() / "project.af.json"
         snapshot.write_bytes(payload)
         arguments = ["--project", str(snapshot)]
+        if glb:
+            # Give the executable only a fresh private path. The adapter will
+            # publish the bytes after checking the clip against the request.
+            output = snapshot.with_name("take.glb")
+            reply = _run(path, "actionfigure-physics", [*arguments, "--glb", str(output)])
+            if reply or output.is_symlink() or not output.is_file():
+                raise ValueError("Expected one physical GLB")
+            with output.open("rb") as stream:
+                result = stream.read(MAX_BYTES + 1)
+            if len(result) > MAX_BYTES:
+                raise ValueError("GLB exceeds 8 MiB")
+            return result
         if trace_point is not None:
             reply = _run(path, "actionfigure-physics", [*arguments, "--trace", str(trace_point)])
             c = physics.get("condition")

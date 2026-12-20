@@ -27,6 +27,12 @@ Start with `Projects/human-leap-prop.af.json` in the extracted Windows package o
 
 All four support the six bundled skeletons, prop selection, walks, jumps, turning leaps, the three drive modes, local drive conditions, muscle routes and one to five continuous muscle-driven strides. Godot live needs the bundled stride, lift, gesture, speed, gravity, friction, load and strength. It rejects unrepresentable edits before replacing the current take. The live solver uses its own tick grid and landing hold. Use an offline bake for exact sampled playback.
 
+For baked playback, choose **Export GLB** in Studio or Lab (**Ctrl+E** in Lab), or **Export Physical GLB** in Blender. In Godot, use **Project → Open baked GLB…**. Press **Space** to pause, use **←** and **→** for individual samples and **Esc** to return to the live take. Try `PhysicsExamples/human-anatomy-leap-prop.glb` in the Windows package. The baked player reads the skeletal tracks and prop socket. Keep the project file to edit the physics again.
+
+```powershell
+./build/native/Release/actionfigure-physics.exe --project out/Projects/human-leap-prop.af.json --glb out/sword.glb
+```
+
 Studio, Lab and Blender can replay the same keyed walk and change its speed and gravity. Jump and leap require no walk keys, 1× speed and 9.81 m/s² gravity. A lateral kick in m/s is converted to impulse using total mass, including the scaled prop. Save copies of Studio reviews separately. Lab warns before flattening a reviewed physical take. Blender and Godot reject protected projects.
 
 ## Make a take

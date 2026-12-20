@@ -1,5 +1,6 @@
 #include "dialogs.hpp"
 
+#include <af/glb.hpp>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -13,9 +14,10 @@ constexpr wchar_t title[] = L"ActionFigure · Physics Lab";
 
 namespace {
 
-bool prepareCsv(std::ostream& output, const Session& session, Action action) {
+bool prepareExport(std::ostream& output, const Session& session, Action action) {
     const auto* clip = session.clip();
-    if (!clip) return false;
+    if (!clip || session.busy()) return false;
+    if (action == Action::exportGlb) return af::writeGlb(output, *clip, session.trial.travel);
     if (action == Action::exportCsv) return af::writePhysicsCsv(output, *clip);
     return action == Action::exportJointCsv && session.canExportJoint() &&
            af::writeDriveCsv(output, *clip, session.monitorPoint());
@@ -44,44 +46,50 @@ class TemporaryFile final {
 };
 
 // Only a fully written, closed file in the same folder can replace a previous export.
-bool saveCsv(const fs::path& destination, std::string_view data) {
+bool saveExport(const fs::path& destination, std::string_view data) {
     if (destination.empty() || data.empty()) return false;
     TemporaryFile temp(destination.parent_path());
     if (!temp.path()) return false;
     std::ofstream file(temp.path(), std::ios::binary);
-    file << data;
+    file.write(data.data(), static_cast<std::streamsize>(data.size()));
     file.close();
     return file && temp.publish(destination);
 }
 
 void exportClip(HWND window, const Session& session, Action action) {
     // Snapshot the approved take before entering the dialog's nested message loop.
-    std::ostringstream buffer;
-    if (!prepareCsv(buffer, session, action)) {
-        MessageBoxW(window, L"Could not prepare this CSV for export.", title, MB_ICONERROR);
+    std::ostringstream buffer(std::ios::binary);
+    if (!prepareExport(buffer, session, action)) {
+        MessageBoxW(window, L"Could not prepare this trial for export.", title, MB_ICONERROR);
         return;
     }
     std::array<wchar_t, MAX_PATH> name{};
     const auto motion =
         std::array{L"walk", L"jump", L"leap"}.at(static_cast<std::size_t>(session.trial.physics.movement));
     const int cycles = session.trial.cycles();
+    const bool glb = action == Action::exportGlb;
     const bool joint = action == Action::exportJointCsv;
-    const auto point = session.monitorPoint();
-    const auto suffix = !joint                                ? L""
-                        : point == session.reference(0).count ? L"-grip"
-                                                              : std::format(L"-joint-{}", point);
-    const auto suggestion = std::format(L"{}-{}-{}{}{}.csv", session.trial.preset().filename, motion,
+    const auto extension = glb ? L"glb" : L"csv";
+    std::wstring suffix;
+    if (glb) suffix = session.trial.travel ? L"-world" : L"-in-place";
+    if (joint) {
+        const auto point = session.monitorPoint();
+        suffix = point == session.reference(0).count ? L"-grip" : std::format(L"-joint-{}", point);
+    }
+    const auto suggestion = std::format(L"{}-{}-{}{}{}.{}", session.trial.preset().filename, motion,
                                         session.trial.controls.acting ? L"act" : L"plain",
-                                        cycles > 1 ? std::format(L"-{}cycles", cycles) : L"", suffix);
+                                        cycles > 1 ? std::format(L"-{}cycles", cycles) : L"", suffix, extension);
     if (suggestion.size() < name.size()) std::copy(suggestion.begin(), suggestion.end(), name.begin());
     OPENFILENAMEW picker{};
     picker.lStructSize = sizeof picker;
     picker.hwndOwner = window;
-    picker.lpstrFilter = joint ? L"Joint drive (*.csv)\0*.csv\0" : L"Physics trial (*.csv)\0*.csv\0";
-    picker.lpstrTitle = joint ? L"Export joint CSV" : L"Export trial CSV";
+    picker.lpstrFilter = glb   ? L"glTF animation (*.glb)\0*.glb\0"
+                         : joint ? L"Joint drive (*.csv)\0*.csv\0"
+                                 : L"Physics trial (*.csv)\0*.csv\0";
+    picker.lpstrTitle = glb ? L"Export trial GLB" : joint ? L"Export joint CSV" : L"Export trial CSV";
     picker.lpstrFile = name.data();
     picker.nMaxFile = static_cast<DWORD>(name.size());
-    picker.lpstrDefExt = L"csv";
+    picker.lpstrDefExt = extension;
     picker.Flags = OFN_NOCHANGEDIR | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
     if (!GetSaveFileNameW(&picker)) {
         if (CommDlgExtendedError())
@@ -90,8 +98,8 @@ void exportClip(HWND window, const Session& session, Action action) {
         return;
     }
 
-    if (!saveCsv(name.data(), buffer.view()))
-        MessageBoxW(window, L"Could not save the CSV. Check the output folder.", title, MB_ICONERROR);
+    if (!saveExport(name.data(), buffer.view()))
+        MessageBoxW(window, L"Could not write the export. Check the output folder.", title, MB_ICONERROR);
 }
 
 class Window final {
@@ -409,8 +417,10 @@ class Window final {
             s.seek(6);
             break;
         }
+        case Action::exportGlb:
         case Action::exportCsv:
         case Action::exportJointCsv:
+            if (s.busy() || !s.clip()) return;
             s.playing = false;
             exportClip(hwnd, s, id);
             break;
@@ -574,6 +584,7 @@ class Window final {
                 if ((data & (LPARAM{1} << 30)) == 0) {
                     if (key == 'O') activate(hwnd, Action::openProject);
                     if (key == 'S') activate(hwnd, Action::saveProject);
+                    if (key == 'E') activate(hwnd, Action::exportGlb);
                 }
                 return 0;
             }
@@ -647,16 +658,16 @@ int runWindow(HINSTANCE instance, int show) {
 
 // Keep a read handle open without FILE_SHARE_DELETE. A failed replacement
 // must leave the prior bytes intact, including after we relinquish the lock.
-bool checkCsvReplacement(const fs::path& folder, std::string_view data) {
+bool checkExportReplacement(const fs::path& folder, std::string_view data) {
     if (folder.empty()) return true;
     TemporaryFile prior(folder);
-    if (!prior.path() || !saveCsv(prior.path(), "original")) return false;
+    if (!prior.path() || !saveExport(prior.path(), "original")) return false;
     {
         const auto handle = CreateFileW(prior.path(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                                         FILE_ATTRIBUTE_NORMAL, nullptr);
         if (handle == INVALID_HANDLE_VALUE) return false;
         std::unique_ptr<void, decltype(&CloseHandle)> lock(handle, CloseHandle);
-        if (saveCsv(prior.path(), data)) return false;
+        if (saveExport(prior.path(), data)) return false;
     }
     std::ifstream input(prior.path(), std::ios::binary);
     std::string text;
@@ -680,8 +691,8 @@ bool checkWorker() {
         if (auto result = jobs.collect()) {
             if (!s.accept(std::move(*result)) || !s.clip() || s.clip()->propMass <= 0) return false;
             std::ostringstream csv;
-            return !prepareCsv(csv, s, Action::exportJointCsv) && csv.view().empty() &&
-                   prepareCsv(csv, s, Action::exportCsv) && !csv.view().empty();
+            return !prepareExport(csv, s, Action::exportJointCsv) && csv.view().empty() &&
+                   prepareExport(csv, s, Action::exportCsv) && !csv.view().empty();
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
@@ -692,6 +703,15 @@ std::string projectText(const af::Project& project) {
     std::ostringstream json;
     if (!af::writeProject(json, project)) return {};
     return std::move(json).str();
+}
+
+// The core GLB tests reconstruct every joint. Here check that the UI routes
+// the accepted take and its selected travel mode to that same encoder.
+bool checkGlb(const Session& session, bool travel) {
+    std::ostringstream expected(std::ios::binary), actual(std::ios::binary);
+    return session.clip() && af::writeGlb(expected, *session.clip(), travel) &&
+           prepareExport(actual, session, Action::exportGlb) && actual.view().starts_with("glTF") &&
+           actual.view() == expected.view();
 }
 
 bool checkProjects(const fs::path& folder, const CLSID& png) {
@@ -723,10 +743,12 @@ bool checkProjects(const fs::path& folder, const CLSID& png) {
                                         !af::loadProject(file.path(), incoming))) return false;
                 const auto before = s.clip();
                 const auto request = s.open(std::move(incoming));
+                std::ostringstream pending;
                 if (!request || !s.opening() || before != s.clip() || s.revise() ||
                     s.accept({request->revision - 1, nullptr}) || !s.opening() ||
+                    prepareExport(pending, s, Action::exportGlb) || !pending.view().empty() ||
                     (!folder.empty() && s.saveProject(file.path())) || !run(request) ||
-                    s.opening() || s.frame || s.playing || expected.empty() ||
+                    s.opening() || s.frame || s.playing || expected.empty() || !checkGlb(s, p.travel) ||
                     projectText(s.project()) != expected || s.clip()->species != p.controls.species ||
                     s.clip()->movement != motion || (s.clip()->propMass > 0) != prop ||
                     std::abs(s.trialOffset(s.lastFrame()) - (prop ? s.travel() : 0)) > 1e-12 ||
@@ -773,22 +795,34 @@ bool checkProjects(const fs::path& folder, const CLSID& png) {
         ui.paint(paint, 1440, 900);
         if (surface.GetLastStatus() != gd::Ok || ui.hit({710, 27}).action != Action::openProject ||
             ui.hit({855, 27}).action != Action::saveProject ||
+            ui.hit({1220, 27}).action != Action::exportGlb ||
+            ui.hit({1350, 27}).action != Action::exportCsv ||
             ui.hit({1330, 84}).action != Action::travel) return false;
     }
+    std::ostringstream world(std::ios::binary), stationary(std::ios::binary);
+    if (!checkGlb(s, true) || !prepareExport(world, s, Action::exportGlb)) return false;
     if (!folder.empty()) {
         fs::create_directories(folder / "editor");
-        if (bitmap.Save((folder / "editor/project.png").c_str(), &png, nullptr) != gd::Ok) return false;
+        const auto path = folder / "editor/project.glb";
+        if (bitmap.Save((folder / "editor/project.png").c_str(), &png, nullptr) != gd::Ok ||
+            !checkExportReplacement(folder, world.view()) || !saveExport(path, world.view())) return false;
+        std::ifstream saved(path, std::ios::binary);
+        std::string bytes(world.view().size(), '\0');
+        if (!saved.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
+            bytes != world.view() || saved.peek() != std::char_traits<char>::eof()) return false;
     }
     const auto* prior = s.clip();
     s.toggleTravel();
-    if (!s.wouldReplaceEdits(keyed) || !s.unsavedProjects() || s.clip() != prior) return false;
+    if (!s.wouldReplaceEdits(keyed) || !s.unsavedProjects() || s.clip() != prior ||
+        !checkGlb(s, false) || !prepareExport(stationary, s, Action::exportGlb) ||
+        stationary.view() == world.view()) return false;
     const auto accepted = projectText(s.project());
     auto invalid = keyed;
     invalid.keys[0].joint = -1;
     if (s.open(invalid) || s.clip() != prior || s.opening()) return false;
     if (!folder.empty()) {
         af::Project ignored;
-        if (!saveCsv(file.path(), "{") || af::loadProject(file.path(), ignored)) return false;
+        if (!saveExport(file.path(), "{") || af::loadProject(file.path(), ignored)) return false;
     }
     // Roll the entire human upside down. The authored pose is legal, but
     // beginning a dynamic solve with a buried head must fail.
@@ -803,6 +837,8 @@ bool checkProjects(const fs::path& folder, const CLSID& png) {
     if (!stale || !latest || s.accept({stale->revision, nullptr}) || !s.accept(runTrial(*latest)) ||
         !s.rejected() || s.clip() != prior || s.frame != 260 || projectText(s.project()) != accepted)
         return false;
+    std::ostringstream restored(std::ios::binary);
+    if (!prepareExport(restored, s, Action::exportGlb) || restored.view() != stationary.view()) return false;
     if (!folder.empty() && (!s.saveProject(file.path()) || s.wouldReplaceEdits(keyed))) return false;
     return true;
 }
@@ -868,7 +904,7 @@ bool checkCalibration(Dashboard& ui, const auto& render) {
 
 bool checkJointReport(const Session& s) {
     std::ostringstream csv;
-    if (!s.canExportJoint() || !prepareCsv(csv, s, Action::exportJointCsv)) return false;
+    if (!s.canExportJoint() || !prepareExport(csv, s, Action::exportJointCsv)) return false;
     const auto rows = csv.view();
     const auto last =
         std::format("\n{},{},{},{},{},{},", s.trial.index(), static_cast<int>(s.trial.physics.movement),
@@ -899,7 +935,7 @@ bool checkWalkRuns(Dashboard& ui, const auto& render) {
             const double duration = s.duration(), travel = s.travel();
             if (!request || s.clip() || s.canExportJoint() || s.firstLimitFrame() || s.lastFrame() != last ||
                 !s.accept(runTrial(*request)) || !s.clip() || s.duration() != duration ||
-                s.travel() != travel || (s.clip()->propMass > 0) != acting)
+                s.travel() != travel || (s.clip()->propMass > 0) != acting || !checkGlb(s, t.travel))
                 return false;
             if (!s.monitor(acting ? s.reference(0).count : 3) || s.edits.condition.point ||
                 s.firstLimitFrame() || !checkJointReport(s))
@@ -1060,8 +1096,8 @@ bool checkEditor(Dashboard& ui, gd::Bitmap& bitmap, const CLSID& png, const fs::
         ui.hit({1090, 533}).action != Action::exportJointCsv)
         return false;
     std::ostringstream joint;
-    if (!prepareCsv(joint, s, Action::exportJointCsv) || joint.view().empty() ||
-        !checkCsvReplacement(folder, joint.view()))
+    if (!prepareExport(joint, s, Action::exportJointCsv) || joint.view().empty() ||
+        !checkExportReplacement(folder, joint.view()))
         return false;
     s.trial.tensionScale = 1;
     e.condition = {s.reference(0).count, 4, .85, 4};
@@ -1171,6 +1207,9 @@ int smoke(std::wstring_view args) {
                         ui.hit({110, 700}).action != Action::play ||
                         ui.hit({223, 30}).action != Action::openProject ||
                         ui.hit({293, 30}).action != Action::saveProject ||
+                        ui.hit({1070, 30}).action != Action::exportGlb ||
+                        ui.hit({1190, 30}).action != Action::exportCsv ||
+                        ui.hit({145, 494}).action != Action::reset ||
                         ui.hit({1200, 83}).action != Action::travel)
                         return 3;
                 }

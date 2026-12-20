@@ -2,7 +2,9 @@ param(
     [string] $Godot = "$PSScriptRoot/../../build/godot-tools/godot/Godot_v4.4.1-stable_win64_console.exe",
     [string] $Build = "$PSScriptRoot/../../build/godot-player",
     [string] $Profiles = '',
-    [string] $Takes = ''
+    [string] $Takes = '',
+    [string] $Baked = '',
+    [string] $Samples = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,6 +21,16 @@ if ($Profiles) {
 if ($Takes) {
     $folder = (Resolve-Path -LiteralPath $Takes).Path.Replace('\', '/')
     $uiOptions += "--takes-dir=$folder"
+}
+
+if ($Baked) {
+    $folder = (Resolve-Path -LiteralPath $Baked).Path.Replace('\', '/')
+    $uiOptions += "--baked-dir=$folder"
+}
+if ($Samples) {
+    if (-not $Baked) { throw 'Supply -Baked with -Samples.' }
+    $folder = (Resolve-Path -LiteralPath $Samples).Path.Replace('\', '/')
+    $uiOptions += "--samples-dir=$folder"
 }
 
 function Invoke-LiveTrial {
@@ -54,6 +66,9 @@ function Invoke-LiveTrial {
     $landing = @($lines | Select-String '^AF_LANDING_OK variants=24 steps=[1-9][0-9]* ')
     if ($ui -and -not ($lines -match '^AF_ANATOMY_OK variants=36 regions=89 steps=16484 ')) {
         throw "Calibration matrix failed"
+    }
+    if ($ui -and $Baked -and -not ($lines -match '^AF_BAKED_OK clips=156 frames=24636 points=907426 ')) {
+        throw "$Label failed the baked clip check. See $log"
     }
     if ($ui -and -not ($lines -match '^AF_PROJECTS_OK variants=108 cycles=5$')) {
         throw "$Label failed Studio project exchange. See $log"

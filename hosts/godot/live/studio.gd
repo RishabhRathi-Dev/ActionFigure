@@ -12,7 +12,7 @@ const INTRO := "Drag to orbit   ·   Wheel to zoom   ·   F to fit"
 const STRIDE := Profiles.STRIDE
 enum Movement { WALK, JUMP, LEAP }
 enum Drive { MUSCLES, MOTORS, GUIDED }
-enum Document { PROFILE, LIVE, PROJECT }
+enum Document { PROFILE, LIVE, PROJECT, BAKED }
 const ASSISTED_GROUPS := Projects.ASSISTED_GROUPS
 const UNASSISTED_GROUPS := Projects.UNASSISTED_GROUPS
 
@@ -100,7 +100,9 @@ var document := Document.PROFILE
 # Studio's root-motion export preference does not change the live camera.
 var project_travel := {}
 var project_menu := MenuButton.new()
-enum ProjectItem { OPEN, SAVE, TRAVEL }
+enum ProjectItem { OPEN, SAVE, TRAVEL, BAKED }
+const BakedView = preload("res://baked_view.gd")
+var baked_view: BakedView
 
 
 func _ready() -> void:
@@ -152,6 +154,7 @@ func draw_shell() -> void:
     popup.add_item("Open project…", ProjectItem.OPEN, KEY_MASK_CTRL | KEY_MASK_SHIFT | KEY_O)
     popup.add_item("Save project…", ProjectItem.SAVE, KEY_MASK_CTRL | KEY_MASK_SHIFT | KEY_S)
     popup.add_check_item("Export root motion", ProjectItem.TRAVEL)
+    popup.add_item("Open baked GLB…", ProjectItem.BAKED)
     popup.set_item_tooltip(ProjectItem.TRAVEL, "Use forward travel in Studio and Blender exports. The live camera follows the rig.")
     popup.id_pressed.connect(project_action)
     mode_text = label("", 400, 21, 340, 14, TEAL)
@@ -834,6 +837,8 @@ func save_trace(path: String) -> void:
 
 func project_action(item: int) -> void:
     match item:
+        ProjectItem.BAKED:
+            open_file(false, Document.BAKED)
         ProjectItem.OPEN, ProjectItem.SAVE:
             open_file(item == ProjectItem.SAVE, Document.PROJECT)
         ProjectItem.TRAVEL:
@@ -847,6 +852,7 @@ func open_file(save: bool, kind := Document.PROFILE) -> void:
     if kind == Document.PROJECT and save and (drop_at_apex or not impulses.is_empty()):
         notice(Projects.LIVE_ONLY, true)
         return
+    dialog.filters = PackedStringArray(["*.glb ; ActionFigure GLB" if kind == Document.BAKED else "*.json ; ActionFigure JSON"])
     document = kind
     playing = false
     play.text = "Play"
@@ -856,6 +862,8 @@ func open_file(save: bool, kind := Document.PROFILE) -> void:
     if kind == Document.LIVE:
         dialog.title = "Save live take" if save else "Open live take"
         dialog.current_file = RIGS[variant >> 1].to_lower() + ".aftake.json" if save else ""
+    elif kind == Document.BAKED:
+        dialog.title = "Play a baked ActionFigure GLB"
     elif kind == Document.PROJECT:
         dialog.title = "Save Studio project" if save else "Open Studio project"
         dialog.current_file = RIGS[variant >> 1].to_lower() + "-project.af.json" if save else ""
@@ -886,9 +894,35 @@ func save_project(path: String) -> bool:
     return ok
 
 
+func open_bake(path: String) -> bool:
+    var clip := BakedView.Clip.new()
+    if baked_view or not clip.read(path):
+        return false
+    playing = false
+    play.text = "Play"
+    project_menu.set_disable_shortcuts(true)
+    var focus := get_viewport().gui_get_focus_owner()
+    if focus:
+        focus.release_focus()
+    baked_view = BakedView.new()
+    baked_view.clip = clip
+    baked_view.closed.connect(close_bake)
+    place(baked_view, 0, 0, 1440, 900)
+    return true
+
+
+func close_bake() -> void:
+    baked_view = null
+    project_menu.set_disable_shortcuts(false)
+
+
 func file_chosen(path: String) -> void:
     var kind := document
     document = Document.PROFILE
+    if kind == Document.BAKED:
+        if not open_bake(path):
+            notice("Choose a valid ActionFigure GLB. The live take is unchanged.", true)
+        return
     if kind == Document.PROJECT:
         if dialog.file_mode == FileDialog.FILE_MODE_SAVE_FILE:
             save_project(path)
@@ -981,6 +1015,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
     if dialog.visible or trace_dialog.visible or editor.visible or estimator.visible or anatomy_prompt.visible:
         return
     if not event is InputEventKey or not event.pressed or event.echo:
+        return
+    if baked_view:
+        baked_view.key(event.keycode)
         return
     match event.keycode:
         KEY_SPACE: toggle_play()
@@ -1161,6 +1198,8 @@ func simulate_time(delta: float) -> void:
 
 
 func _process(_delta: float) -> void:
+    if baked_view:
+        return
     if not test:
         return
     if pending_edit:
@@ -1260,6 +1299,15 @@ func run_ui_checks() -> void:
     # Exercise the same rig picker, authoring commands and rendering callbacks
     # as the windowed project in a headless process.
     playing = false
+    var bakes := ""
+    var references := ""
+    for arg in OS.get_cmdline_user_args():
+        if arg.begins_with("--baked-dir="):
+            bakes = arg.trim_prefix("--baked-dir=")
+        if arg.begins_with("--samples-dir="):
+            references = arg.trim_prefix("--samples-dir=")
+    if not bakes.is_empty() and not preload("res://baked_checks.gd").verify(self, bakes, references):
+        return fatal("Baked playback")
     if not preload("res://project_checks.gd").verify(self):
         return fatal("Studio project exchange")
     if not check_anatomy():

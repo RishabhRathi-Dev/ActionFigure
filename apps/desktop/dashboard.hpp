@@ -26,6 +26,7 @@ enum class Action {
     openProject,
     saveProject,
     travel,
+    exportGlb,
     exportCsv,
     exportJointCsv,
     firstLimit,
@@ -251,9 +252,9 @@ class Dashboard {
         const auto color = session.rejected() ? apricot : session.busy() ? gold : clip ? mint : apricot;
         g.oval(circle({width_ - 398, 30}, 4), color);
         g.label(status, {width_ - 387, 0, 125, top}, 13, color);
-        button(g, Action::reset, {width_ - 251, 13, 97, 34}, L"Reset trial");
-        button(g, Action::exportCsv, {width_ - 144, 13, 126, 34}, L"Export trial CSV", clip != nullptr, 0,
-               clip != nullptr);
+        const bool ready = clip && !session.busy();
+        button(g, Action::exportGlb, {width_ - 251, 13, 97, 34}, L"Export GLB", ready, 0, ready);
+        button(g, Action::exportCsv, {width_ - 144, 13, 126, 34}, L"Export trial CSV", false, 0, ready);
     }
 
     void library(Paint& g) {
@@ -278,7 +279,8 @@ class Dashboard {
         }
         float y = top + 3 * h + 86;
         g.line({16, y}, {left - 16, y}, rule);
-        g.label(L"Movement", {16, y + 6, 170, 30}, 15, ink, true);
+        g.label(L"Movement", {16, y + 6, 96, 30}, 15, ink, true);
+        button(g, Action::reset, {115, y + 7, 85, 28}, L"Reset trial");
         constexpr std::array names{L"Walk", L"Jump", L"Leap"};
         for (int i = 0; i < 3; ++i)
             button(g, Action::movement, {16 + 63.f * i, y + 41, 58, 32}, names[i],
@@ -334,8 +336,8 @@ class Dashboard {
         button(g, Action::firstLimit, {x, 492, 115, 29},
                first ? std::format(L"First limit · {}", first) : L"First limit", false, 0, first != 0);
         button(g, Action::resetDrive, {x + 121, 492, w - 121, 29}, L"Reset drive");
-        button(g, Action::exportJointCsv, {x, 526, w, 29}, L"Export joint CSV", session.canExportJoint(), 0,
-               session.canExportJoint());
+        const bool ready = session.canExportJoint() && !session.busy();
+        button(g, Action::exportJointCsv, {x, 526, w, 29}, L"Export joint CSV", ready, 0, ready);
     }
 
     void estimateEditor(Paint& g, float x, float w) {

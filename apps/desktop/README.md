@@ -20,6 +20,7 @@ The human opens mid-stride. Press **Space** to play and **P** to add the sword. 
 | P | Toggle the rig's prop |
 | M | Open the muscle editor or return to trial settings |
 | Ctrl+O / Ctrl+S | Open a Studio project / save the active physical take |
+| Ctrl+E | Export the simulated take as GLB |
 | R | Toggle root motion |
 | Space / Home | Play or pause / return to sample zero |
 | Left / Right | Pause and step one sample |
@@ -38,6 +39,12 @@ Use **Open project** or **Ctrl+O** and choose a Studio `.af.json` file. In compa
 **Save project** or **Ctrl+S** writes the current physical take for Studio, including the rig, movement, prop, pose keys, root motion, speed, stride, lift, gesture, muscle routes, gravity, load, friction, strength, capacity, drive condition, kick and cycle count. A dot marks unsaved changes. Saving requires a successful simulation. Studio's review history and Godot's live events have separate formats. Use **Save profile** in the muscle editor for just the current muscle layer.
 
 Lab remembers trial controls and pose keys for each rig and movement while the window is open. Muscle routes are shared across movements of the same rig. Imported walk keys appear as lilac diamonds on each stride. Use **Root motion** to show the whole world-space path, or turn it off to keep the camera centered on the walk. This also controls the saved Studio travel option. CSV exports always use world coordinates.
+
+## Export a baked animation
+
+Use **Export GLB** or **Ctrl+E** after the trial finishes. The animation contains the simulated joint hierarchy, motion and attached prop, including all walk cycles. It uses the successful simulation even while viewing **Target**. If an edit fails, Lab restores the previous valid take for export.
+
+With **Root motion** enabled, the suggested filename ends in `-world.glb`. Turn it off for `-in-place.glb`, which removes planned forward travel and keeps physical drift, jumping and landings. Use the ActionFigure baked animation tools in Godot or Blender to view the skeleton. The GLB contains animated nodes without a character mesh. Save a separate `.af.json` project to keep editing muscles and physics settings.
 
 ## Run a continuous walk
 
@@ -85,4 +92,4 @@ To see a limit, try the human walk with a sword and set **All capacities** to 0.
 ctest --preset native -R '^desktop$'
 ```
 
-The test renders all 36 rig, motion and prop combinations in `build/native/native-views` and the four editor panels in its `editor` subdirectory. It runs the full matrix with assisted motion, generated muscle drive, an excited route with local channel scaling and an anatomical profile with a changed knee capacity. It checks timing, grip removal, route limits, refitting, rejected edits, per-rig state, rapid resubmission and stale results. Export checks cover joint and grip rows, first-limit navigation and preservation of the previous file when replacement fails. Five-cycle trials cover all six rigs with and without props, including scrubbing and playback across seams. A separate matrix opens and saves 36 physical projects. A keyed three-cycle trial checks rig and motion switches, stale results, malformed files and rollback after a rejected simulation. The `editor/project.png` view shows world travel and pose keys. The `editor/cycles.png` view shows a five-cycle muscle trace. To run without saving images, invoke the executable with `--smoke` and omit the output folder.
+The test renders all 36 rig, motion and prop combinations in `build/native/native-views` and the four editor panels in its `editor` subdirectory. It runs the full matrix with assisted motion, generated muscle drive, an excited route with local channel scaling and an anatomical profile with a changed knee capacity. It checks timing, grip removal, route limits, refitting, rejected edits, per-rig state, rapid resubmission and stale results. Export checks cover joint and grip rows, first-limit navigation and preservation of the previous file when replacement fails. Five-cycle trials cover all six rigs with and without props, including scrubbing and playback across seams. A separate matrix opens and saves 36 physical projects and checks the exported GLB for each trial. A keyed three-cycle trial checks rig and motion switches, stale results, malformed files and rollback after a rejected simulation. The test compares both root motion settings, checks the previous animation survives a failed edit and verifies the saved bytes of `editor/project.glb`. The matching `editor/project.png` shows world travel and pose keys. The `editor/cycles.png` view shows a five-cycle muscle trace. To run without saving images, invoke the executable with `--smoke` and omit the output folder.

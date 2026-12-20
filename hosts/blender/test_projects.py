@@ -1,4 +1,4 @@
-"""Round-trip editable Studio physical projects and verify the baked Actions."""
+"""Round-trip Studio physical projects and verify both Actions and exported GLBs."""
 
 import json
 from math import floor, isclose
@@ -50,6 +50,45 @@ def make_take(species, acting):
             "muscles": routes, "physics": physics, "preview": "physics"}
 
 
+def check_glb(source, state, bones, times, points):
+    output = source.with_name("θ-trial.glb")
+    scene = bpy.context.scene
+    before = (len(bpy.data.objects), len(bpy.data.actions), bpy.context.active_object, scene.frame_current_final)
+    require("FINISHED" in bpy.ops.actionfigure.export_glb(filepath=str(output)), "Export failed")
+    after = (len(bpy.data.objects), len(bpy.data.actions), bpy.context.active_object, scene.frame_current_final)
+    require(before == after, "Export changed the scene")
+    clip = addon.read_clip(output)
+    require([(t.name, t.parent) for t in clip.tracks] == [(b.name, b.parent) for b in bones], "Different bones")
+    require(len(clip.times) == len(times) and all(isclose(a, b, rel_tol=1e-7)
+            for a, b in zip(clip.times, times)), "Different GLB timing")
+    lengths, poses = addon._poses(clip)
+    peak = 0.0
+    for sample, pose in zip(points, poses):
+        for i, transform in enumerate(pose):
+            endpoint = transform.translation
+            if i:
+                endpoint = endpoint + transform.to_3x3().col[1] * lengths[i]
+            peak = max(peak, (sample[i] - endpoint).length)
+    require(peak < .0001, f"GLB pose or prop mismatch of {peak} m")
+    return peak
+
+
+def check_motions(source, state):
+    bpy.ops.actionfigure.pose_key(operation="RESET")
+    peak = 0.0
+    # Exercise both root-motion settings for every rig and prop state.
+    state.travel = not state.travel
+    for motion, cycles in (("walk", 5), ("jump", 1), ("leap", 1)):
+        state.movement = motion
+        state.cycles = cycles
+        write(source, muscles._snapshot(state))
+        raw = worker._run(exe, "actionfigure-physics", ["--project", str(source), "--bake"],
+                          bake=(state.species, state.acting, cycles))
+        samples = worker._parse_physics(raw, state.species, state.acting, 1, False, cycles)
+        peak = max(peak, check_glb(source, state, *samples))
+    return peak
+
+
 def check_bake(source, state, take):
     scene = bpy.context.scene
     fps = scene.render.fps / scene.render.fps_base
@@ -81,7 +120,7 @@ def check_bake(source, state, take):
     bpy.data.objects.remove(obj, do_unlink=True)
     bpy.data.actions.remove(action)
     bpy.data.armatures.remove(armature)
-    return peak
+    return max(peak, check_glb(source, state, bones, times, points))
 
 
 def check_take(folder, state, species, acting):
@@ -111,7 +150,44 @@ def check_take(folder, state, species, acting):
     require(json.loads(destination.read_bytes()) == take, "Editing one field changed another")
     ops.pose_key(operation="CLEAR")
     require(not state.pose_keys, "Cannot remove pose keys")
-    return error
+    return max(error, check_motions(source, state))
+
+
+def check_export_errors(folder, state):
+    output = folder / "θ-trial.glb"
+    valid = output.read_bytes()
+    previous = b"keep this file"
+    output.write_bytes(previous)
+    before = muscles._snapshot(state)
+    paths = []
+
+    def export():
+        return bpy.ops.actionfigure.export_glb(filepath=str(output))
+
+    def simulate(path, program, args):
+        project, temporary = Path(args[1]), Path(args[3])
+        paths.extend((project, temporary))
+        require(path == exe and program == "actionfigure-physics", "Wrong executable")
+        require(args[0::2] == ["--project", "--glb"], "Unexpected GLB options")
+        require(project.parent == temporary.parent != folder and not temporary.exists(), "Unprotected output")
+        require(json.loads(project.read_bytes()) == before, "Changed project")
+        if payload is not None:
+            temporary.write_bytes(payload)
+        return b""
+
+    with patch.object(worker, "_run", side_effect=simulate):
+        for payload, reason in ((None, "Expected one"), (b"bad", "Malformed"),
+                                (valid.replace(b"Physics", b"Runtime"), "motion"),
+                                (valid.replace(b"Pelvis", b"NoBody"), "hierarchy")):
+            rejected(export, reason)
+            require(output.read_bytes() == previous, "Invalid GLB replaced an existing file")
+        payload = valid
+        with patch.object(worker, "MAX_BYTES", len(valid) - 1):
+            rejected(export, "exceeds")
+    require(output.read_bytes() == previous and muscles._snapshot(state) == before, "Rejected GLB changed state")
+    require(all(not p.parent.exists() for p in paths), "GLB temporary files leaked")
+    with patch.object(worker, "_run", side_effect=AssertionError("Invalid path reached worker")):
+        rejected(lambda: bpy.ops.actionfigure.export_glb(filepath=str(folder / "bad.af.json")), ".glb")
 
 
 def check_errors(folder, state):
@@ -147,6 +223,8 @@ def check_errors(folder, state):
     ops.open_project(filepath=str(path))
     state.pose_keys[1].step = 0
     rejected(lambda: ops.save_profile(filepath=str(path)), "Duplicate")
+    rejected(lambda: ops.export_glb(filepath=str(folder / "invalid.glb")), "Duplicate")
+    require(not (folder / "invalid.glb").exists(), "Invalid edit produced a clip")
     require(json.loads(path.read_bytes()) == take, "Rejected edit overwrote the project")
     state.pose_keys[1].step = 43
     state.movement = "leap"
@@ -179,8 +257,10 @@ def main():
             folder = Path(directory)
             peak = max(check_take(folder, state, species, acting)
                        for species in muscles.SPECIES for acting in (False, True))
+            check_export_errors(folder, state)
             check_errors(folder, state)
-            print(f"Passed 12 keyed, retimed projects, bakes and drive traces. Peak endpoint error {peak:.9f} m")
+            print("Passed 12 keyed, retimed projects, bakes and drive traces and 48 GLB exports. "
+                  f"Peak endpoint error {peak:.9f} m")
     finally:
         addon.unregister()
 

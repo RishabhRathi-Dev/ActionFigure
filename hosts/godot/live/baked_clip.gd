@@ -1,0 +1,243 @@
+extends RefCounted
+
+# The player accepts the animation-only GLB layout emitted by ActionFigure.
+# It never resolves URIs, loads external resources or instantiates file nodes.
+const Projects = preload("res://projects.gd")
+const Profiles = preload("res://profiles.gd")
+const RIGS := ["Human", "Dinosaur", "Crocodile", "Cheetah", "Giraffe", "Elephant"]
+const PROPS := ["Sword", "Stone", "Fish", "Fish", "Grass", "Tree"]
+const MAX_BYTES := 2097152
+const MAX_FRAMES := 601
+
+var rig: AFBody
+var species := -1
+var loaded := false
+var parents := PackedInt32Array()
+var times := PackedFloat32Array()
+var offsets: Array[PackedVector3Array] = []
+var rotations: Array[Array] = []
+var prop_length := 0.0
+var title := ""
+
+
+static func _only_one(items: Variant) -> bool:
+    return items is Array and items.size() == 1 and items[0] is Dictionary
+
+
+static func _has_number(data: Dictionary, key: String, expected: int) -> bool:
+    return Profiles.numeric(data.get(key)) and data[key] == expected
+
+
+# Return one dense float accessor. Both byte ranges must fit the current
+# chunk regardless of the counts or offsets supplied by the document.
+static func _array(doc: Dictionary, binary: PackedByteArray, index: int, width: int) -> PackedFloat32Array:
+    var empty := PackedFloat32Array()
+    var a: Variant = doc.accessors[index]
+    var view: Variant = doc.bufferViews[index]
+    if not a is Dictionary or not view is Dictionary:
+        return empty
+    var kind: String = "SCALAR" if width == 1 else "VEC%d" % width
+    if not a.get("type") is String or a.type != kind or not _has_number(a, "componentType", 5126):
+        return empty
+    if not _has_number(a, "bufferView", index) or not _has_number(view, "buffer", 0):
+        return empty
+    if a.has("sparse") or a.has("normalized") or a.has("byteOffset") or view.has("byteStride"):
+        return empty
+    if not Projects._index(a.get("count"), 2, MAX_FRAMES) or not Projects._index(view.get("byteOffset"), 0, binary.size()):
+        return empty
+    var size := int(a.count) * width * 4
+    var start := int(view.byteOffset)
+    if start % 4 or not _has_number(view, "byteLength", size) or start + size > binary.size():
+        return empty
+    var values := binary.slice(start, start + size).to_float32_array()
+    for value in values:
+        if not is_finite(value) or absf(value) > 1000:
+            return empty
+    return values
+
+
+func _bind(nodes: Array, name: String) -> bool:
+    species = RIGS.find(name.get_slice(" · ", 0))
+    if species < 0 or not nodes[-1] is Dictionary or not nodes[-1].get("name") is String:
+        return false
+    loaded = nodes[-1].name == "Prop " + PROPS[species]
+    var id := species * 2 + int(loaded)
+    rig = AFBody.new()
+    if not rig.load_motion(id, FileAccess.get_file_as_bytes("res://%d.afmotion" % id), true):
+        return false
+    parents = rig.get_parents()
+    var names := rig.get_labels()
+    if loaded:
+        names.append("Prop " + PROPS[species])
+        var extra: Variant = nodes[-1].get("extras")
+        if not extra is Dictionary or not Profiles.numeric(extra.get("length")):
+            return false
+        prop_length = extra.length
+        var points := rig.get_positions()
+        var length := 2 * points[-1].distance_to(points[parents[-1]])
+        if absf(prop_length - length) > 0.00001:
+            return false
+    if names.size() != nodes.size() or parents.size() != nodes.size():
+        return false
+    var edges := 0
+    var seen := {}
+    for i in range(nodes.size()):
+        var node: Variant = nodes[i]
+        if not node is Dictionary or not node.get("name") is String or node.name != names[i]:
+            return false
+        for key in ["matrix", "scale", "skin", "mesh", "extensions"]:
+            if node.has(key):
+                return false
+        var children: Variant = node.get("children", [])
+        if not children is Array or children.size() >= nodes.size():
+            return false
+        for child in children:
+            if not Projects._index(child, i + 1, nodes.size() - 1) or parents[int(child)] != i or seen.has(int(child)):
+                return false
+            seen[int(child)] = true
+            edges += 1
+    return edges == nodes.size() - 1
+
+
+func _tracks(doc: Dictionary, binary: PackedByteArray) -> bool:
+    var n := parents.size()
+    var animation: Dictionary = doc.animations[0]
+    for key in ["samplers", "channels"]:
+        if not animation.get(key) is Array or animation[key].size() != 2 * n:
+            return false
+    for key in ["accessors", "bufferViews"]:
+        if not doc.get(key) is Array or doc[key].size() != 2 * n + 1:
+            return false
+    times = _array(doc, binary, 0, 1)
+    if times.size() < 2 or times[0] != 0 or times[-1] > 120:
+        return false
+    for i in range(1, times.size()):
+        if times[i] - times[i - 1] < 0.0001:
+            return false
+    var cursor := 4 * times.size()
+    if not _has_number(doc.bufferViews[0], "byteOffset", 0):
+        return false
+    for i in range(2 * n):
+        var channel: Variant = animation.channels[i]
+        var sampler: Variant = animation.samplers[i]
+        if not channel is Dictionary or not sampler is Dictionary or not channel.get("target") is Dictionary:
+            return false
+        var path: String = "translation" if i % 2 == 0 else "rotation"
+        if not channel.target.get("path") is String or channel.target.path != path or not _has_number(channel.target, "node", i >> 1):
+            return false
+        if not _has_number(channel, "sampler", i) or not _has_number(sampler, "input", 0) or not _has_number(sampler, "output", i + 1):
+            return false
+        if not sampler.get("interpolation") is String or sampler.interpolation != "LINEAR":
+            return false
+        var width := 3 + i % 2
+        var data := _array(doc, binary, i + 1, width)
+        if data.size() != width * times.size():
+            return false
+        if not _has_number(doc.bufferViews[i + 1], "byteOffset", cursor):
+            return false
+        cursor += 4 * data.size()
+        if width == 3:
+            var track := PackedVector3Array()
+            for j in range(0, data.size(), 3):
+                var v := Vector3(data[j], data[j + 1], data[j + 2])
+                if loaded and i == 2 * (n - 1) and v.length_squared() > 1e-12:
+                    return false
+                track.append(v)
+            offsets.append(track)
+        else:
+            var spin: Array[Quaternion] = []
+            for j in range(0, data.size(), 4):
+                var q := Quaternion(data[j], data[j + 1], data[j + 2], data[j + 3])
+                if absf(q.length() - 1) > 0.0001:
+                    return false
+                spin.append(q.normalized())
+            # An incoming bone is rigid and its local +Y points down the
+            # link. As in Blender, check both at keys before publishing.
+            var joint := i >> 1
+            if joint > 0 and not (loaded and joint == n - 1):
+                var rest := offsets[joint][0].length()
+                if rest < 0.0001:
+                    return false
+                for frame in range(times.size()):
+                    var vector := offsets[joint][frame]
+                    var size := vector.length()
+                    var axis: Vector3 = spin[frame] * Vector3.UP
+                    if absf(size - rest) > 0.0001 or vector.distance_to(axis * size) > 0.0001:
+                        return false
+            rotations.append(spin)
+    return cursor == binary.size()
+
+
+# Decode into a fresh owner. Failure cannot partially replace an open clip.
+func decode(bytes: PackedByteArray) -> bool:
+    if rig or bytes.size() < 28 or bytes.size() > MAX_BYTES:
+        return false
+    if bytes.decode_u32(0) != 0x46546c67 or bytes.decode_u32(4) != 2 or bytes.decode_u32(8) != bytes.size():
+        return false
+    var split := 20 + bytes.decode_u32(12)
+    if split % 4 or split + 8 > bytes.size() or bytes.decode_u32(16) != 0x4e4f534a:
+        return false
+    if bytes.decode_u32(split + 4) != 0x004e4942 or split + 8 + bytes.decode_u32(split) != bytes.size():
+        return false
+    var raw := bytes.slice(20, split)
+    var text := raw.get_string_from_utf8()
+    if text.to_utf8_buffer() != raw or not Projects._safe_json(text):
+        return false
+    var doc: Variant = JSON.parse_string(text)
+    if not doc is Dictionary or not doc.get("asset") is Dictionary or not doc.get("nodes") is Array:
+        return false
+    if doc.nodes.size() < 2 or doc.nodes.size() > 81 or not _only_one(doc.get("animations")) or not _only_one(doc.get("buffers")):
+        return false
+    if not doc.asset.get("version") is String or doc.asset.version != "2.0":
+        return false
+    if not doc.asset.get("generator") is String or doc.asset.generator != "ActionFigure Studio":
+        return false
+    if not Projects._only(doc, ["asset", "scene", "scenes", "nodes", "buffers", "bufferViews", "accessors", "animations"]):
+        return false
+    if not _has_number(doc, "scene", 0) or not _only_one(doc.get("scenes")):
+        return false
+    var roots: Variant = doc.scenes[0].get("nodes")
+    if not roots is Array or roots.size() != 1 or not Projects._index(roots[0], 0, 0):
+        return false
+    if doc.buffers[0].has("uri") or not _has_number(doc.buffers[0], "byteLength", bytes.size() - split - 8):
+        return false
+    if not doc.animations[0].get("name") is String or doc.animations[0].name.length() > 128:
+        return false
+    title = doc.animations[0].name
+    return _bind(doc.nodes, title) and _tracks(doc, bytes.slice(split + 8))
+
+
+func read(path: String) -> bool:
+    var file := FileAccess.open(path, FileAccess.READ)
+    if not file:
+        return false
+    var size := file.get_length()
+    if size < 28 or size > MAX_BYTES:
+        return false
+    var bytes := file.get_buffer(size)
+    return bytes.size() == size and file.get_length() == size and decode(bytes)
+
+
+# Evaluate local transforms before composing the hierarchy. Use the prop
+# node's rotated +Y and socket length to recover the physical midpoint.
+func sample(seconds: float) -> PackedVector3Array:
+    var points := PackedVector3Array()
+    if not is_finite(seconds) or times.size() < 2 or rotations.size() != parents.size():
+        return points
+    var t := clampf(seconds, 0, times[-1])
+    var b := clampi(times.bsearch(t), 1, times.size() - 1)
+    var a := b - 1
+    var fraction := clampf((t - times[a]) / (times[b] - times[a]), 0, 1)
+    var world: Array[Quaternion] = []
+    for i in range(parents.size()):
+        var v := offsets[i][a].lerp(offsets[i][b], fraction)
+        var q: Quaternion = rotations[i][a].slerp(rotations[i][b], fraction)
+        var parent := parents[i]
+        if parent >= 0:
+            v = points[parent] + world[parent] * v
+            q = (world[parent] * q).normalized()
+        world.append(q)
+        if loaded and i == parents.size() - 1:
+            v += q * Vector3.UP * (prop_length * 0.5)
+        points.append(v)
+    return points

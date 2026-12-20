@@ -1,7 +1,7 @@
 """Scene-local muscle authoring and native ActionFigure physics baking."""
 
 import json
-from math import dist
+from math import dist, isclose
 from pathlib import Path
 from struct import pack, unpack
 from tempfile import NamedTemporaryFile
@@ -11,7 +11,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
                        FloatVectorProperty, IntProperty, PointerProperty, StringProperty)
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 
-from . import worker
+from . import reader, worker
 
 
 SPECIES = tuple(worker.PHYSICS_RIGS)
@@ -396,7 +396,7 @@ class AF_Editor(bpy.types.PropertyGroup):
     key_index: IntProperty(min=0)
     speed: FloatProperty(name="Speed", default=1, min=.25, max=2, precision=3)
     travel: BoolProperty(name="Root motion", default=True,
-                         description="Include planned forward travel when baking the Action")
+                         description="Include planned forward travel in the Action or exported GLB")
     acting: BoolProperty(name="Hold and act with prop", update=_prop_changed)
     movement: EnumProperty(name="Motion", update=_motion_changed, items=[(m, m.title(), "") for m in worker.MOVEMENTS])
     drive: EnumProperty(name="Drive", update=_motion_changed, items=[("MUSCLES", "Muscles only", ""),
@@ -678,10 +678,10 @@ class AF_OT_save(_Edit, bpy.types.Operator, ExportHelper):
         _save(Path(bpy.path.abspath(self.filepath)), _encode(_snapshot(state)))
 
 
-def _trial(engine, data, trace_point=None):
-    """Run exactly the same inputs for the armature and the drive monitor."""
+def _trial(engine, data, trace_point=None, *, glb=False):
+    """Run exactly the same inputs for the armature, GLB and drive monitor."""
     return worker.project(engine, _encode(data), SPECIES[data["species"]], data["acting"],
-                          data["physics"], trace_point)
+                          data["physics"], trace_point, glb=glb)
 
 
 def _monitor_point(state):
@@ -738,6 +738,45 @@ class AF_OT_export_drive(_Edit, bpy.types.Operator, ExportHelper):
         if trace is None:
             raise ValueError("Refresh the drive before exporting")
         _save(Path(bpy.path.abspath(self.filepath)), trace.csv, ".csv")
+
+
+def _validate_glb(payload, state):
+    from . import _poses
+    motion = "Turning leap" if state.movement == "leap" else state.movement.title()
+    title = f"{state.species.title()} · {motion} · Physics"
+    clip = reader.decode_clip(payload, expected_name=title)
+    steps = worker.STEPS * state.cycles
+    # Compare float32 sample times against the final float32 duration.
+    if len(clip.times) != steps + 1 or any(
+            not isclose(t, i * clip.times[-1] / steps, rel_tol=2e-7)
+            for i, t in enumerate(clip.times)):
+        raise ValueError("Unexpected physical GLB timeline")
+    expected = [(name, parent) for name, parent, _ in _skeleton(state)]
+    if state.acting:
+        prop, grip = worker.RIGS[state.species]
+        expected.append(("Prop " + prop.title(), state.joints.find(grip)))
+    if [(t.name, t.parent) for t in clip.tracks] != expected:
+        raise ValueError("Unexpected physical GLB hierarchy or prop")
+    # Use the importer's complete direction and length checks without
+    # creating a Blender object or changing the playhead.
+    _poses(clip)
+
+
+class AF_OT_export_glb(_Edit, bpy.types.Operator, ExportHelper):
+    bl_idname = "actionfigure.export_glb"
+    bl_label = "Export Physical GLB"
+    bl_description = "Simulate the current sidebar project and export its motion as a Studio GLB"
+    filename_ext = ".glb"
+    filter_glob: StringProperty(default="*.glb", options={"HIDDEN"})
+
+    def apply(self, context, state):
+        path = Path(bpy.path.abspath(self.filepath))
+        if path.suffix.lower() != self.filename_ext:
+            raise ValueError("Choose a file ending in .glb")
+        payload = _trial(context.window_manager.af_engine, _snapshot(state), glb=True)
+        _validate_glb(payload, state)
+        _save(path, payload, self.filename_ext)
+        self.report({"INFO"}, f"Exported {worker.STEPS * state.cycles + 1} samples to {path.name}")
 
 
 class AF_OT_bake(_Edit, bpy.types.Operator):
@@ -882,6 +921,7 @@ class AF_PT_physics(bpy.types.Panel):
                 layout.prop(state, "channel")
                 layout.prop(state, "scale", slider=True)
         layout.operator("actionfigure.bake", icon="ACTION")
+        layout.operator("actionfigure.export_glb", icon="EXPORT")
 
 
 class AF_PT_drive(bpy.types.Panel):
@@ -926,7 +966,7 @@ class AF_PT_drive(bpy.types.Panel):
 
 _CLASSES = (AF_Joint, AF_Key, AF_Route, AF_Editor, AF_OT_presets, AF_OT_estimate, AF_OT_route,
             AF_OT_pose_key, AF_OT_open_project, AF_OT_open, AF_OT_save, AF_OT_refresh_drive,
-            AF_OT_export_drive, AF_OT_bake, AF_PT_muscles, AF_PT_keys, AF_PT_physics, AF_PT_drive)
+            AF_OT_export_drive, AF_OT_export_glb, AF_OT_bake, AF_PT_muscles, AF_PT_keys, AF_PT_physics, AF_PT_drive)
 
 
 def register():

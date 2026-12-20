@@ -79,7 +79,7 @@ def _accessor(doc, binary, index, kind):
     return values
 
 
-def _parse(doc, binary):
+def _parse(doc, binary, expected_name=None):
     _require(doc["asset"]["version"] == "2.0" and doc["asset"]["generator"] == "ActionFigure Studio",
              "Select a GLB exported by ActionFigure Studio")
     _require(not any(doc.get(k) for k in ("extensionsRequired", "meshes", "skins")),
@@ -109,6 +109,8 @@ def _parse(doc, binary):
     _require(parents.count(-1) == 1, "Expected a single root")
 
     animation, = doc["animations"]
+    if expected_name is not None:
+        _require(animation.get("name") == expected_name, "Unexpected GLB motion or rig")
     _require(len(animation["channels"]) == 2 * len(nodes), "Incomplete skeletal animation")
     times_index = animation["samplers"][0]["input"]
     times = tuple(v for v, in _accessor(doc, binary, times_index, "SCALAR"))
@@ -146,7 +148,12 @@ def _parse(doc, binary):
 def read_clip(path):
     with open(path, "rb") as source:
         data = source.read(MAX_BYTES + 1)
+    return decode_clip(data)
+
+
+def decode_clip(data, *, expected_name=None):
+    """Validate the exact bytes that will be imported or published."""
     try:
-        return _parse(*_chunks(data))
+        return _parse(*_chunks(data), expected_name=expected_name)
     except (AttributeError, IndexError, KeyError, TypeError, RecursionError, struct.error) as exc:
         raise ValueError("Malformed ActionFigure clip") from exc

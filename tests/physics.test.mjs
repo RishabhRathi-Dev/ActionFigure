@@ -116,9 +116,8 @@ function checkPhysicalFrames({ frames, take, movement, muscleOnly, cycles }) {
 
 // Read the GLB through a separate animation engine. Compare every sampled
 // world position, including the final root displacement and distal prop tip.
-async function checkBake(core, trial) {
+async function checkBake(core, trial, bytes = bake(core, trial.take, trial)) {
   const { take, frames } = trial;
-  const bytes = bake(core, take, trial);
   const { issues } = await validateBytes(bytes, { format: 'glb' });
   assert.equal(issues.numErrors + issues.numWarnings, 0, JSON.stringify(issues.messages));
   const { scene, animations } = await new GLTFLoader().parseAsync(bytes.buffer, '');
@@ -304,8 +303,9 @@ test(
 test(
   'Portable physical projects replay authored keys, speed, gravity and treadmill in the native worker',
   { skip: !cli },
-  () => {
+  async () => {
     const folder = mkdtempSync('build/portable-');
+    const clip = folder + '/Baked 力.glb';
     const path = folder + '/Rig 力.af.json';
     const core = new Core(wasm);
     try {
@@ -339,6 +339,8 @@ test(
         const trial = core.simulate(project);
         writeFileSync(path, JSON.stringify(trial.take));
         checkNative(trial, ['--project', path, '--bake'], project.travel);
+        assert.equal(execFileSync(cli, ['--project', path, '--glb', clip]).length, 0);
+        await checkBake(core, trial, new Uint8Array(readFileSync(clip)));
         if (!project.travel) checkNative(trial, ['--project', path]);
         const trace = execFileSync(cli, ['--project', path, '--trace', '5'], { encoding: 'utf8' })
           .trim()
@@ -355,6 +357,13 @@ test(
             near(a[k], b[k], 'project channel', k % 2 ? 2e-6 : 1e-4 * trial.frames[0].stats.mass);
         }
       }
+      const saved = readFileSync(path);
+      assert.equal(spawnSync(cli, ['--project', path, '--glb', path]).status, 2);
+      assert.deepEqual(saved, readFileSync(path));
+      const accepted = readFileSync(clip);
+      writeFileSync(path, '{}');
+      assert.equal(spawnSync(cli, ['--project', path, '--glb', clip]).status, 2);
+      assert.deepEqual(accepted, readFileSync(clip));
       for (const patch of [
         { acting: 1 },
         { version: 1.2 },
@@ -377,6 +386,7 @@ test(
         assert.equal(result.stdout, '');
       }
     } finally {
+      if (existsSync(clip)) unlinkSync(clip);
       if (existsSync(path)) unlinkSync(path);
       rmdirSync(folder);
     }
