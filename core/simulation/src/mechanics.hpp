@@ -49,6 +49,10 @@ struct Symmetric {
     }
 };
 
+bool recruit(const BodyModel& model, const BodyState& state, PointVectors& requests,
+             double dt, const PhysicsSettings& settings, Channels& activation,
+             LocomotionReport& report) noexcept;
+
 bool constrain(const BodyModel& model, const PointVectors& x, const PointVectors& free,
                double dt, double friction, PointVectors& v, StepReport& report) noexcept;
 

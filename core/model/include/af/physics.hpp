@@ -21,6 +21,19 @@ struct PhysicsSettings {
     double gravity{9.81};
     Movement movement{Movement::walk};
     std::optional<LaunchGoal> launch{};
+    bool muscleOnly{}; // generated tension actuators, no guide or direct motors
+    double capacity{1}; // scale installed locomotor force independently of the planner
+};
+
+// Three antagonist pairs per incoming rod. Within each joint the order
+// is +X, -X, +Y, -Y, +Z, -Z in the moving hip/chest frame. Root is unused.
+using Channels = std::array<std::array<double, 6>, max_points>;
+
+struct LocomotionReport {
+    PointVectors impulse{}; // all endpoint and moving-origin reactions, N s
+    Channels tension{};     // interval means in N
+    double peakTension{}, peakActivation{}, work{};
+    int saturated{}, routes{};
 };
 
 struct BodyState {
@@ -30,6 +43,7 @@ struct BodyState {
     PointVectors target{};
     PointVectors targetVelocity{};
     MuscleState muscles{};
+    Channels activation{};
 };
 
 // Joules over one accepted tick. Work uses the midpoint velocity dotted
@@ -57,6 +71,7 @@ struct StepReport {
     int contacts{};         // loaded pads
     WorkBalance work{};
     MuscleReport muscles{};
+    LocomotionReport locomotion{};
 };
 
 [[nodiscard]] bool valid(const PhysicsSettings& settings) noexcept;

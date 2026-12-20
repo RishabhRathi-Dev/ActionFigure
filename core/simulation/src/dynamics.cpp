@@ -118,7 +118,7 @@ void planSupport(const BodyModel& model, const BodyState& state, const PointVect
 // the remaining torque and is included explicitly in the impulse ledger.
 bool driveBody(const BodyModel& model, const BodyState& state, const PointVectors& goals,
                const PhysicsSettings& settings, double dt, PointVectors& free,
-               StepReport& report) noexcept {
+               PointVectors& motor, Channels& activation, StepReport& report) noexcept {
     const Vec3 gravity{0, 0, -settings.gravity};
     const auto c = center(model, state.position);
     const bool balancing = !settings.assisted && settings.movement == Movement::walk;
@@ -126,7 +126,7 @@ bool driveBody(const BodyModel& model, const BodyState& state, const PointVector
     const double inv = 1 / (1 + 2*rate*dt + rate*rate*dt*dt);
     PointVectors drive{};
     const bool stepping = balancing &&
-                          (model.species == Species::human || model.species == Species::dinosaur);
+                          (settings.muscleOnly || model.species == Species::human || model.species == Species::dinosaur);
     Vec3 landing{};
     if (stepping) {
         // Linear inverted pendulum capture point relative to the plan.
@@ -164,8 +164,11 @@ bool driveBody(const BodyModel& model, const BodyState& state, const PointVector
         const auto accel = flying ? command : limited(command - gravity, 145 * settings.strength);
         drive[i] = accel * (model.points[i].mass * dt);
     }
-    if (settings.strength == 0) return true;
-    if (!settings.assisted)
+    if (settings.strength == 0) {
+        // With the command off, stored activation still decays.
+        if (!settings.muscleOnly) return true;
+        drive = {};
+    } else if (!settings.assisted)
         stanceDrive(model, state, goals, settings, dt, drive);
     else
         planSupport(model, state, goals, settings, dt, drive);
@@ -220,7 +223,18 @@ bool driveBody(const BodyModel& model, const BodyState& state, const PointVector
         const auto internal = drive[i]/m - linear - cross(angular,r);
         report.assist[i] = cross(guide,r) * m;
         report.assistForce += norm(report.assist[i]) / dt;
-        free[i] = free[i] + scale * internal + report.assist[i] / m;
+        if (settings.muscleOnly) {
+            drive[i] = (m * scale) * internal;
+        } else {
+            motor[i] = (m * scale) * internal;
+            free[i] = free[i] + scale * internal + report.assist[i] / m;
+        }
+    }
+    if (settings.muscleOnly) {
+        if (!recruit(model, state, drive, dt, settings, activation, report.locomotion))
+            return false;
+        for (std::size_t i = 0; i < model.count; ++i)
+            free[i] = free[i] + report.locomotion.impulse[i] / model.points[i].mass;
     }
     return true;
 }
@@ -230,7 +244,8 @@ bool driveBody(const BodyModel& model, const BodyState& state, const PointVector
 // by a reverse pass, then measure its work on the two ends. Any unmatched
 // transverse work remains visible in the independent endpoint balance.
 bool account(const BodyModel& model, const BodyState& state, const PointVectors& free,
-             const BodyState& next, Vec3 push, double gravity, double dt, StepReport& report) noexcept {
+             const BodyState& next, const PointVectors& motor, Vec3 push, double gravity,
+             double dt, StepReport& report) noexcept {
     auto& w = report.work;
     PointVectors reaction{};
     const Vec3 g{0, 0, -gravity};
@@ -239,11 +254,12 @@ bool account(const BodyModel& model, const BodyState& state, const PointVectors&
         const auto before = state.velocity[i], after = next.velocity[i];
         const auto mean = (before + after) * .5;
         const auto external = i == 2 ? push : Vec3{};
-        const auto motor = m * (free[i] - before - g*dt) - external - report.assist[i];
+        const double locomotion = dot(report.locomotion.impulse[i], mean);
         w.kinetic += .5 * m * (dot(after, after) - dot(before, before));
         w.potential += m * gravity * (next.position[i].z - state.position[i].z);
-        w.motors += dot(motor - report.muscles.impulse[i], mean);
-        w.muscle += dot(report.muscles.impulse[i], mean);
+        w.motors += dot(motor[i], mean);
+        report.locomotion.work += locomotion;
+        w.muscle += dot(report.muscles.impulse[i], mean) + locomotion;
         w.guide += dot(report.assist[i], mean);
         w.floor += dot(report.contact[i], mean);
         w.push += dot(external, mean);
@@ -279,7 +295,10 @@ bool trialBody(const BodyModel& model, const BodyState& state, const PhysicsSett
     }
     PointVectors free{};
     report = {};
-    if (!driveBody(model, state, next.target, settings, dt, free, report)) return false;
+    PointVectors motor{};
+    next.activation = {};
+    if (!driveBody(model, state, next.target, settings, dt, free, motor, next.activation, report))
+        return false;
     next.muscles = state.muscles;
     if (muscles && muscles->count()) {
         // The clip duration includes retiming. Excitation is phase-based
@@ -334,6 +353,6 @@ bool trialBody(const BodyModel& model, const BodyState& state, const PhysicsSett
     report.com = center(model, next.position);
     return report.maxStretch <= 1e-6 && finite(report.com) && finite(report.groundForce) &&
            std::isfinite(report.assistForce) && std::isfinite(report.trackingError) &&
-           account(model, state, free, next, impulse, settings.gravity, dt, report);
+           account(model, state, free, next, motor, impulse, settings.gravity, dt, report);
 }
 } // namespace af

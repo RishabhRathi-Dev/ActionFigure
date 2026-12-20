@@ -83,7 +83,7 @@ if(AF_BUILD_RUNTIME)
     af_library(simulation core/simulation core/simulation/src/arm.cpp
         core/simulation/src/tool.cpp
         core/simulation/src/material.cpp core/simulation/src/catch.cpp
-        core/simulation/src/dynamics.cpp core/simulation/src/constraints.cpp)
+        core/simulation/src/dynamics.cpp core/simulation/src/locomotion.cpp core/simulation/src/constraints.cpp)
     target_link_libraries(af_simulation PUBLIC af_model)
 
     af_library(runtime application/runtime application/runtime/src/runtime.cpp
@@ -119,8 +119,13 @@ if(AF_BUILD_AUTHORING AND AF_BUILD_RUNTIME)
     target_link_libraries(af_csv PUBLIC af_preview)
     af_test(flight af_preview)
     af_test(preview af_csv af_runtime af_planning)
+    af_test(recruitment af_runtime af_simulation af_authoring)
     af_test(balance af_preview af_runtime af_planning)
     af_test(landing af_preview af_runtime af_planning)
+    if(BUILD_TESTING)
+        add_test(NAME muscle_walk COMMAND af_balance_tests --muscles)
+        add_test(NAME muscle_land COMMAND af_landing_tests --muscles)
+    endif()
     af_test(release af_runtime af_planning)
     af_test(muscle_session af_runtime af_simulation af_preview af_planning)
     af_app(actionfigure-physics physics af_csv)

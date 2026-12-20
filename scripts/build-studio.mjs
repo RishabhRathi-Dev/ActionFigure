@@ -47,6 +47,7 @@ execFileSync(
     'core/planning/src/retime.cpp',
     'core/simulation/src/constraints.cpp',
     'core/simulation/src/dynamics.cpp',
+    'core/simulation/src/locomotion.cpp',
     'core/simulation/src/catch.cpp',
     'core/simulation/src/material.cpp',
     'application/runtime/src/door.cpp',

@@ -1,4 +1,5 @@
 #include <af/balance.hpp>
+#include "locomotion.hpp"
 #include <af/body_session.hpp>
 #include <af/jump.hpp>
 #include <af/preview.hpp>
@@ -122,9 +123,9 @@ void auditStep(const BodyModel& model, const BodySession& session, const BodySta
     require(length(ground / dt - r.groundForce) <= 1e-6 && r.contacts == pads &&
             length(mean(model, state.position) - r.com) <= 1e-8, "incorrect mass or contact report");
     const auto& w = r.work;
-    require(w.guide == 0 && w.push == 0 && w.muscle == 0 && std::abs(w.residual()) <= tolerance &&
+    require(w.guide == 0 && w.push == 0 && (settings.muscleOnly || w.muscle == 0) && std::abs(w.residual()) <= tolerance &&
             std::abs(floorWork - w.floor) <= tolerance &&
-            std::abs(internalWork - w.motors - w.rods) <= tolerance, "unexplained energy transfer");
+            std::abs(internalWork - w.motors - w.muscle - w.rods) <= tolerance, "unexplained energy transfer");
     m.peakForce = std::max(m.peakForce, r.groundForce.z / (model.totalMass * settings.gravity));
     if (ground.z == 0) {
         require(m.supported, "launched before loading soles");
@@ -167,9 +168,9 @@ void checkHold(const BodySession& session, const Pose& goal, Vec3 origin, Metric
     }
 }
 
-void trial(const Rig& rig, Movement movement, bool loaded, int rate) {
+void trial(const Rig& rig, Movement movement, bool loaded, int rate, bool muscleOnly) {
     Controls c{.species = rig.species, .acting = loaded};
-    PhysicsSettings settings{.assisted = false, .movement = movement};
+    PhysicsSettings settings{.assisted = false, .movement = movement, .muscleOnly = muscleOnly};
     Pose first;
     BodyModel model;
     require(jumpTarget(c, settings, first) && compileBody(rig.species, first, settings.loadScale, model),
@@ -223,6 +224,7 @@ void trial(const Rig& rig, Movement movement, bool loaded, int rate) {
     for (int t = 1; t <= end; ++t) {
         const auto old = body.state();
         require(body.advance(t, poses.at(std::min(t, ticks))), "integration rejected");
+        if (settings.muscleOnly) audit::locomotion(body, old, settings);
         auditStep(model, body, old, settings, origin, m);
         if (rate == 1 && t <= ticks && t % stride == 0) checkFrame(clip.frames.at(t / stride), body, first);
         if (t == ticks) m.landed = body.report().com;
@@ -241,14 +243,15 @@ void trial(const Rig& rig, Movement movement, bool loaded, int rate) {
 }
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    const bool muscleOnly = argc == 2 && std::string_view(argv[1]) == "--muscles";
     int failed{};
     for (int rate : {1, 2}) for (const auto& rig : rigs) {
         for (auto movement : {Movement::jump, Movement::leap}) for (bool loaded : {false, true}) {
             std::cout << rig.label << (movement == Movement::jump ? " jump" : " leap")
                       << (loaded ? " loaded" : " empty") << " at " << rate << 'x';
             try {
-                trial(rig, movement, loaded, rate);
+                trial(rig, movement, loaded, rate, muscleOnly);
             } catch (const std::exception& error) {
                 ++failed;
                 std::cout << " failed (" << error.what() << ")\n";

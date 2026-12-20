@@ -67,6 +67,7 @@ bool BodySession::releaseProp(ReleasedProp& out) noexcept {
     out = {model_.prop, model_.propMass, state_.position[i], state_.velocity[i]};
     model_ = free;
     settings_.launch.reset();
+    state_.activation[i] = {};
     state_.position[i] = state_.velocity[i] = state_.target[i] = state_.targetVelocity[i] = {};
     report_.com = {};
     for (std::size_t j = 0; j < model_.count; ++j)

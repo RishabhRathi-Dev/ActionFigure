@@ -1,4 +1,5 @@
 #include <af/balance.hpp>
+#include "locomotion.hpp"
 #include <af/body_session.hpp>
 #include <af/preview.hpp>
 
@@ -179,12 +180,12 @@ void auditStep(const BodySession& body, const BodyState& old, const PhysicsSetti
     require(length(momentum) <= 1e-8 * mass, "linear momentum mismatch");
     require(length(angular) <= 1e-7 * mass, "angular momentum mismatch");
     require(length(floor / dt - r.groundForce) < 1e-6, "floor ledger mismatch");
-    require(w.guide == 0 && w.push == 0 && w.muscle == 0, "unrequested external or muscle work");
+    require(w.guide == 0 && w.push == 0 && (settings.muscleOnly || w.muscle == 0), "unrequested external or muscle work");
     const double tolerance = 1e-8 * mass;
     require(std::abs(kinetic - w.kinetic) <= tolerance && std::abs(potential - w.potential) <= tolerance &&
             std::abs(contactWork - w.floor) <= tolerance &&
             std::abs(gravityWork + potential - w.integration) <= tolerance, "reported work mismatch");
-    require(std::abs(kinetic - gravityWork - contactWork - w.motors - w.rods) <= tolerance,
+    require(std::abs(kinetic - gravityWork - contactWork - w.motors - w.muscle - w.rods) <= tolerance,
             "unexplained energy transfer");
 }
 
@@ -203,6 +204,7 @@ void auditIntegration(const PhysicsClip& clip, const BodyModel& model, const Tak
     for (int t = 1; t <= clip.ticks; ++t) {
         const auto old = body.state();
         require(body.advance(t, samples.at(t)), "replay step failed");
+        if (settings.muscleOnly) audit::locomotion(body, old, settings);
         auditStep(body, old, settings);
         if (t % stride == 0) {
             const auto& frame = clip.frames.at(t / stride);
@@ -212,11 +214,27 @@ void auditIntegration(const PhysicsClip& clip, const BodyModel& model, const Tak
             }
         }
     }
+    if (!settings.muscleOnly) return;
+
+    // Continue from the previous accepted state, including muscle memory.
+    // Resetting the session each loop can hide unstable gaits.
+    for (int cycle = 1; cycle < 5; ++cycle) {
+        for (int t = 1; t <= clip.ticks; ++t) {
+            auto goal = samples.at(t);
+            for (std::size_t i = 0; i < goal.count; ++i)
+                goal.joints[i].position.x += cycle * clip.travel;
+            const auto old = body.state();
+            require(body.advance(cycle * clip.ticks + t, goal), "continuous walk failed");
+            audit::locomotion(body, old, settings);
+            auditStep(body, old, settings);
+            require(body.report().trackingError < .05 * model.height, "unstable repeated gait");
+        }
+    }
 }
 
-void walk(const Rig& rig, bool loaded) {
+void walk(const Rig& rig, bool loaded, bool muscleOnly) {
     const Controls controls{.species = rig.species, .acting = loaded};
-    const PhysicsSettings settings{.assisted = false};
+    const PhysicsSettings settings{.assisted = false, .muscleOnly = muscleOnly};
     Take take;
     require(take.replace(controls, {}), "invalid take");
     const auto start = reference(take, 0);
@@ -266,12 +284,13 @@ void walk(const Rig& rig, bool loaded) {
 }
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    const bool muscleOnly = argc == 2 && std::string_view(argv[1]) == "--muscles";
     int failed = 0;
     for (const auto& rig : rigs) {
         for (const bool loaded : {false, true}) {
             try {
-                walk(rig, loaded);
+                walk(rig, loaded, muscleOnly);
             } catch (const std::exception& error) {
                 ++failed;
                 std::cerr << rig.label << (loaded ? " with prop" : " empty")
