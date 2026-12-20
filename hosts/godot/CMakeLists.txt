@@ -28,19 +28,28 @@ if(AF_BUILD_AUTHORING AND AF_BUILD_RUNTIME)
     add_executable(af_godot_reference reference.cpp)
     af_target(af_godot_reference)
     target_link_libraries(af_godot_reference PRIVATE af_planning)
-    set(goals "${CMAKE_CURRENT_BINARY_DIR}/walk_goals.hpp")
-    add_custom_command(OUTPUT "${goals}"
-        COMMAND af_godot_reference "${goals}"
+    set(goals "${CMAKE_CURRENT_BINARY_DIR}/walk_bind.hpp")
+    set(assets)
+    foreach(index RANGE 23)
+        list(APPEND assets "${CMAKE_CURRENT_BINARY_DIR}/live/${index}.afwalk")
+    endforeach()
+    add_custom_command(OUTPUT "${goals}" ${assets}
+        COMMAND af_godot_reference "${goals}" "${CMAKE_CURRENT_BINARY_DIR}/live"
         DEPENDS af_godot_reference
         VERBATIM)
 
-    add_library(af_godot_body SHARED body.cpp "${goals}")
+    add_library(af_godot_body SHARED body.cpp "${goals}" ${assets})
     target_include_directories(af_godot_body PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     target_link_libraries(af_godot_body PRIVATE af_runtime godot::cpp)
     set_target_properties(af_godot_body PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/live>"
         PREFIX "")
-    foreach(resource project.godot body.gdextension live.gd live.tscn export_presets.cfg)
-        configure_file("live/${resource}" "live/${resource}" COPYONLY)
-    endforeach()
+    set(scene_files project.godot body.gdextension live.gd live.tscn export_presets.cfg
+                    checks.gd kit.gd profiles.gd studio.gd stage.gd)
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/live")
+    add_custom_target(af_godot_scene
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${scene_files} "${CMAKE_CURRENT_BINARY_DIR}/live"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/live"
+        VERBATIM)
+    add_dependencies(af_godot_body af_godot_scene)
 endif()

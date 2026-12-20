@@ -14,11 +14,10 @@ const IMPULSE_LIMIT := 1e-7
 const FRAME_US := 4000
 enum Reading {
     PADS, FLOOR_N, GUIDE_N, TRACK_M, STRETCH_M, SLIP, IMPULSE_ERROR, WORK_ERROR,
-    KINETIC, POTENTIAL, MOTORS, GUIDE, FLOOR, PUSH, RODS, INTEGRATION, COUNT
+    KINETIC, POTENTIAL, MOTORS, GUIDE, FLOOR, PUSH, RODS, INTEGRATION, MUSCLE, COUNT
 }
 
 var rng := RandomNumberGenerator.new()
-var headless := false
 var replaying := false
 var tick := 0
 var hit_tick := 0
@@ -40,7 +39,6 @@ var peak_slip := 0.0
 var peak_stretch := 0.0
 var supported := 0
 var rejected := 0
-var response := PackedFloat32Array()
 
 
 func fail(reason: String) -> void:
@@ -50,10 +48,18 @@ func fail(reason: String) -> void:
 
 
 func _ready() -> void:
-    headless = DisplayServer.get_name() == "headless"
     if "--expect-release" in OS.get_cmdline_user_args():
         if OS.has_feature("editor") or not OS.has_feature("release"):
             return fail("expected Windows release")
+    if DisplayServer.get_name() != "headless" or "--exercise-ui" in OS.get_cmdline_user_args():
+        set_physics_process(false)
+        add_child(load("res://studio.gd").new())
+        return
+    if not load("res://checks.gd").new().verify():
+        return fail("walk matrix")
+    var goals := FileAccess.get_file_as_bytes("res://1.afwalk")
+    if not control.load_walk(1, goals, true) or not test.load_walk(1, goals, true):
+        return fail("reference load")
     rng.randomize()
     if control.get_tick() != 0 or test.get_tick() != 0 or test.restore_checkpoint():
         return fail("invalid initial state")
@@ -103,12 +109,9 @@ func _physics_process(delta: float) -> void:
     var pair_elapsed := Time.get_ticks_usec() - pair_start
     if left.size() != POINTS or right.size() != POINTS or metrics.size() != Reading.COUNT:
         return fail("incomplete host read")
-    if not headless:
-        update_display()
-        return
 
     var current := snapshot()
-    if current.size() != 7 + 18 * POINTS + Reading.COUNT:
+    if current.size() != 7 + 18 * POINTS + Reading.COUNT + 9:
         return fail("incomplete state read")
     if replaying:
         if current != recorded[tick - CHECKPOINT]:
@@ -193,96 +196,3 @@ func finish() -> void:
     print(report + summary(timings, "step") + summary(pair_timings, "pair"))
     set_physics_process(false)
     get_tree().quit()
-
-# Windowed mode displays both native sessions and the displacement history.
-# The headless verification above excludes all drawing and interaction time.
-const PARENTS := [-1, 0, 1, 0, 3, 4, 5, 6, 2, 8, 9, 10, 0, 12, 13, 14, 15, 2, 17, 18, 19, 2, 21, 22]
-const INK := Color("eff1ff")
-const MUTED := Color("a5a9c5")
-const MINT := Color("63e1cb")
-const LILAC := Color("b79cff")
-const AMBER := Color("ffbc7c")
-
-
-func reset_display() -> void:
-    tick = 0
-    hit_tick = 0
-    kick = Vector3.ZERO
-    response.clear()
-    control = AFBody.new()
-    test = AFBody.new()
-    left = control.get_positions()
-    right = test.get_positions()
-    metrics = test.get_measurements()
-    queue_redraw()
-
-
-func _unhandled_key_input(event: InputEvent) -> void:
-    if headless or not event is InputEventKey or not event.pressed or event.echo:
-        return
-    if event.keycode == KEY_R:
-        reset_display()
-    elif event.keycode == KEY_SPACE:
-        hit_tick = tick + 1
-
-
-func update_display() -> void:
-    if tick == STEPS:
-        reset_display()
-        return
-    if tick == CHECKPOINT and hit_tick == 0:
-        hit_tick = rng.randi_range(70, 165)
-    response.append(1000 * right[CHEST].distance_to(left[CHEST]))
-    queue_redraw()
-
-
-func label(x: float, y: float, value: String, size: int, color: Color) -> void:
-    draw_string(ThemeDB.fallback_font, Vector2(x, y), value, HORIZONTAL_ALIGNMENT_LEFT, -1, size, color)
-
-
-func draw_body(origin: float, points: PackedVector3Array, tint: Color) -> void:
-    var display := PackedVector2Array()
-    var travel := 1.06 * tick / STEPS
-    for p in points:
-        var horizontal := p.x - travel + 0.5 * p.z
-        display.append(Vector2(origin + 168 * horizontal, 530 - 168 * p.y + 18 * p.z))
-    draw_line(Vector2(origin - 198, 541), Vector2(origin + 290, 541), Color("41455b"), 2, true)
-    for i in range(1, PARENTS.size()):
-        var parent: Vector2 = display[PARENTS[i]]
-        draw_line(parent, display[i], Color("8086a1"), 9, true)
-        draw_line(parent, display[i], INK, 4, true)
-    var blade := display[SWORD] - display[GRIP]
-    var guard := blade.normalized().orthogonal() * 13
-    var hilt := display[GRIP] + 0.24 * blade
-    draw_line(display[GRIP], display[GRIP] + blade * 2, Color("bbe3ff"), 6, true)
-    draw_line(hilt - guard, hilt + guard, AMBER, 5, true)
-    for i in range(PARENTS.size()):
-        draw_circle(display[i], 7, Color("30344a"), true, -1, true)
-        draw_circle(display[i], 4, tint, true, -1, true)
-    draw_circle(display[22], 17, INK, true, -1, true)
-    draw_circle(display[22] + Vector2(7, 0), 5, Color("27293a"), true, -1, true)
-
-
-func _draw() -> void:
-    if headless or left.size() != POINTS or right.size() != POINTS or metrics.size() != Reading.COUNT:
-        return
-    label(28, 43, "ActionFigure   /   Live body comparison", 23, INK)
-    label(824, 40, "250 Hz     ·     Space to kick     ·     R to reset", 15, MUTED)
-    draw_rect(Rect2(24, 72, 544, 498), Color("1c1e2b"))
-    draw_rect(Rect2(584, 72, 544, 498), Color("1c1e2b"))
-    label(48, 109, "Control", 22, MINT)
-    label(608, 109, "Disturbed", 22, LILAC)
-    label(48, 134, "Human   /   Assisted walk with sword", 14, MUTED)
-    var status := "Awaiting lateral impulse" if kick.is_zero_approx() else "Last kick   %+.2f N·s" % kick.z
-    label(608, 134, status, 14, AMBER)
-    draw_body(240, left, MINT)
-    draw_body(800, right, LILAC)
-    label(30, 610, "Chest displacement from control   /   mm", 17, INK)
-    label(840, 610, "Pads   %d       Floor   %.0f N" % [metrics[Reading.PADS], metrics[Reading.FLOOR_N]], 16, MUTED)
-    draw_line(Vector2(32, 684), Vector2(1120, 684), MUTED, 1)
-    for i in range(1, response.size()):
-        var x := 32.0 + 1088.0 * i / STEPS
-        var prev := Vector2(x - 1088.0 / STEPS, 684 - minf(54, response[i - 1] * 10))
-        draw_line(prev, Vector2(x, 684 - minf(54, response[i] * 10)), LILAC, 2, true)
-    if not response.is_empty():
-        label(410, 610, "%.3f mm" % response[-1], 16, LILAC)

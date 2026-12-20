@@ -15,13 +15,19 @@ function Invoke-LiveTrial {
         Out-String -Stream
     $code = $LASTEXITCODE
     $lines | Write-Output
-    $summary = @($lines | Select-String '^AF_LIVE_OK ticks=270 replayed=246 rejected=1080 ')
-    if ($code -ne 0 -or $summary.Count -ne 1) { throw "$Label failed. See $log" }
+    $ui = $Options -contains '--exercise-ui'
+    $pattern = if ($ui) { '^AF_STUDIO_OK variants=24$' } else { '^AF_LIVE_OK ticks=270 replayed=246 rejected=1080 ' }
+    $summary = @($lines | Select-String $pattern)
+    $walks = @($lines | Select-String '^AF_WALKS_OK variants=24 steps=9040$')
+    if ($code -ne 0 -or $summary.Count -ne 1 -or (-not $ui -and $walks.Count -ne 1)) {
+        throw "$Label failed. See $log"
+    }
 }
 
 & $engine --headless --path $project --import
 if ($LASTEXITCODE -ne 0) { throw 'Live project import failed' }
 Invoke-LiveTrial $engine @('--path', $project) 'project'
+Invoke-LiveTrial $engine @('--path', $project, '--', '--exercise-ui') 'project-ui'
 
 $game = Join-Path $release 'LiveBody.exe'
 & $engine --headless --path $project --export-release Windows $game
@@ -30,3 +36,4 @@ foreach ($file in 'LiveBody.exe', 'LiveBody.pck', 'af_godot_body.dll') {
     if (-not (Test-Path -LiteralPath "$release/$file" -PathType Leaf)) { throw "Missing $file" }
 }
 Invoke-LiveTrial $game @('--', '--expect-release') 'packaged'
+Invoke-LiveTrial $game @('--', '--expect-release', '--exercise-ui') 'packaged-ui'

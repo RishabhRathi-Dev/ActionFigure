@@ -61,9 +61,11 @@ The 240 Hz physics callback changes the applied force from 10 N to 15 N at tick 
 
 The p50 and p95 times cover the accepted GDScript-to-native call only. The microsecond timer can round short calls to zero. This short replay is a host integration check, with no frame-budget guarantee.
 
-## Live full-body comparison
+## Muscle Studio
 
-Build this second GDExtension using the same Windows toolchain as the arm. The build-time helper `af_godot_reference` samples a human walking with a sword at 250 Hz. It generates immutable world-space motor targets for 270 intervals over 1.08 s. The game DLL links the runtime, solver, model and Godot bindings. The planner runs only during the build. No solved trajectory is embedded.
+The native Godot application opens on a human walking with a sword. It runs two independent full-body simulations at 250 Hz. The reference has the default muscles. The edited body accepts muscle changes and chest impulses. Both use the selected balance mode.
+
+Use the same Windows toolchain as the arm. The build helper `af_godot_reference` generates 24 world-space motor target files for the six species with and without props, each in assisted and unassisted modes. The unassisted targets are planned for Earth gravity, level ground and the standard payload. The DLL links the runtime, solver, model and Godot bindings. All particle states and contact forces are computed at runtime.
 
 ```powershell
 $cpp = (Resolve-Path build/godot-tools/godot-cpp-e4b7c25e721ce3435a029087e3917a30aa73f06b).Path
@@ -72,11 +74,29 @@ cmake --build build/godot-ninja --target af_godot_body --parallel 6
 ./hosts/godot/verify-live.ps1
 ```
 
-Open `build/godot-ninja/live-release/LiveBody.exe` with its sibling `LiveBody.pck` and `af_godot_body.dll`. The left panel shows a control and the right panel runs the same assisted walk with a lateral chest impulse. Press **Space** to kick on the next physics tick or **R** to reset. Without input, Godot chooses a new impulse each cycle. The graph displays the three-dimensional chest displacement between the two sessions in millimetres. The drawing uses a projected view with forward travel removed from both figures.
+Open `build/godot-ninja/live-release/LiveBody.exe` with its sibling `LiveBody.pck` and `af_godot_body.dll`. For a different build folder, use that same path for `cmake -B`, `cmake --build` and `verify-live.ps1 -Build`.
+
+### Try a walk
+
+- Press **1** through **6** to select the human, dinosaur, crocodile, cheetah, giraffe or elephant. **P** toggles the sword, stone, fish, fish, grass or tree action for that species.
+- **Space** pauses or resumes. **Left** and **Right** step by 4 ms. **Home** rewinds. Drag the timeline to replay to any tick. Playback restarts from the initial state each cycle.
+- Drag in either view to orbit, scroll to zoom and press **F** to fit. The camera follows forward travel. **Compare** switches between paired and edited views. The point difference is the largest separation across corresponding particles on the current frame.
+- **Unassisted** leaves the external guide off. The model still has internal motors, planned balance and elastic constraints. Click the balance control to try the assisted walk.
+- **Kick left** or **Kick right** applies a lateral impulse of 0.05 m/s times the loaded mass at the next tick. Scrubbing and looping replay the recorded events. **Clear impulse** removes them all. Changing the rig, prop or balance mode also clears events.
+
+### Edit and share muscles
+
+Choose a route, then raise excitation to see activation, tension and step work. **Show route** draws the cable and its attachments. The fraction runs from a bone's parent to the named joint. Changing an anchor or the optional guide refits the resting length. **Parameters** edits the name, capacity, resting length, stiffness, damping and activation time. **+** copies the route with zero excitation. **−** removes it. Each rig can have 0–32 muscles. **Reset** restores a named preset. **Refit** on a custom route fits its length and clears excitation. **Reset rig** restores the species defaults.
+
+The application retains edits per species for this session. **Save profile** writes local Studio version 1 JSON with the muscle array, selected rig and prop, default walking controls and no keys. **Open profile** reads only the muscle array from a matching profile or Studio take of up to 1 MiB. Save to a separate profile so you retain the original take's animation and timing. Impulses are session-only.
+
+The solver can reject a step after a disturbance or route edit. The app pauses and restores the last valid pair of states. Clear impulses, reduce excitation or reset the rig. For example, the unassisted dinosaur rejected a trial near 0.83 s with the first knee at 30% excitation. The nominal walks all complete. The controller does not provide general fall recovery or interaction with Godot collision objects.
 
 ### What the verification checks
 
-The script runs the headless project, exports Windows x64, then runs the standalone game. In both processes the host picks a tick between 70 and 165 after saving tick 24. At the chosen tick, it samples the sign and size of a 3–6 N·s impulse along Godot Z. It injects that impulse once through `AFBody.advance` and retains the exact input for replay. The control remains undisturbed.
+The script tests the headless project, exports Windows x64 and runs the standalone game. Both versions must report `AF_WALKS_OK variants=24 steps=9040` and `AF_STUDIO_OK variants=24`. Tests include full cycles, zero external guide force on unassisted walks, floor bounds, work and impulse residuals, asset validation, muscle edits, preset round trips, empty and oversized profiles, replay after an impulse and UI commands.
+
+A separate assisted human sword check saves tick 24, then picks an event tick from 70 to 165. At the chosen tick it samples the sign and size of a 3–6 N·s impulse along Godot Z. It injects that impulse once through `AFBody.advance` and retains the exact input for replay. The control remains undisturbed.
 
 - Independent native sessions must agree before the event, respond at the event, retain the sword and keep all particles above the floor within 1 µm. Peak chest displacement must exceed 0.5 mm.
 - The disturbed session rejects 1,080 duplicate, stale, skipped or non-finite updates without changing its history or measurements. The probe also checks the limit at the end of the finite clip.
@@ -95,4 +115,4 @@ One Godot 4.4.1 release run applied +3.420851 N·s at tick 159. Peak separation 
 
 Twenty further randomized release runs passed with no measured overruns in these segments. A separate native sweep tested all 96 event ticks at ±3 and ±6 N·s. All 384 variants finished. The minimum immediate chest response was 0.797 mm. The controller can keep the grip almost still despite a chest disturbance.
 
-This is a single assisted rig against a solver-owned floor. The reported cost excludes drawing, validation, rollback and the rest of a game frame. Godot collision coupling, production frame budgets and cross-machine determinism remain untested.
+These timings cover one assisted rig against the solver's floor. They exclude drawing, validation, rollback and the rest of a game frame. Godot collision coupling, production frame budgets and cross-machine determinism remain untested.

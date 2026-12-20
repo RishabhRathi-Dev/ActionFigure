@@ -1,0 +1,72 @@
+#pragma once
+
+#include "walk_bind.hpp"
+#include "walk_format.hpp"
+#include <af/body.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
+
+#include <cstring>
+#include <iterator>
+#include <optional>
+
+namespace walk {
+static_assert(std::size(bind) == 24);
+
+class Asset final {
+    godot::PackedByteArray bytes_; // copy-on-write owner independent of the caller
+    std::size_t id_{};
+    unsigned count_{};
+
+    Asset(std::size_t id, const godot::PackedByteArray& bytes)
+        : bytes_(bytes), id_(id), count_(intervals(bind[id])) {}
+
+public:
+    const af::Pose& start() const noexcept { return bind[id_]; }
+    unsigned steps() const noexcept { return count_; }
+    af::Species species() const noexcept { return static_cast<af::Species>((id_ % 12) / 2); }
+
+    // Index and allocation bounds come from the compiled rig. The file
+    // cannot control offsets, allocate arbitrary counts or supply labels.
+    bool target(unsigned step, af::Pose& out) const {
+        if (step > count_) return false;
+        out = start();
+        if (step == 0) return true;
+        const auto offset = sizeof(Header) + (step - 1) * (out.count + 1) * sizeof(Record);
+        const auto* base = bytes_.ptr() + offset;
+        for (std::size_t i = 0; i <= out.count; ++i) {
+            Record r{};
+            std::memcpy(r.data(), base + i * sizeof(Record), sizeof(Record));
+            const af::Vec3 p{r[0], r[1], r[2]};
+            if (!af::finite(p) || !(r[3] == 0 || r[3] == 1)) return false;
+            if (i == out.count) {
+                if (r[3] != 0) return false;
+                out.prop.axis = p;
+            } else {
+                out.joints[i].position = p;
+                out.joints[i].planted = r[3] == 1;
+            }
+        }
+        return true;
+    }
+
+    static std::optional<Asset> open(std::int64_t index, const godot::PackedByteArray& bytes) {
+        if (index < 0 || index >= std::ssize(bind)) return std::nullopt;
+        const auto id = static_cast<std::size_t>(index);
+        const auto& pose = bind[id];
+        const unsigned steps = intervals(pose);
+        const auto size = sizeof(Header) + steps * (pose.count + 1) * sizeof(Record);
+        if (!steps || bytes.size() != static_cast<std::int64_t>(size)) return std::nullopt;
+        const Header expected{version, static_cast<unsigned>(id), steps, static_cast<unsigned>(pose.count)};
+        if (std::memcmp(expected.data(), bytes.ptr(), sizeof(expected))) return std::nullopt;
+        Asset candidate(id, bytes);
+        af::BodyModel model;
+        if (!af::compileBody(candidate.species(), pose, 1, model)) return std::nullopt;
+        af::Pose frame;
+        std::array<af::Vec3, af::max_points> points{};
+        for (unsigned t = 1; t <= steps; ++t) {
+            if (!candidate.target(t, frame) || !af::bodyTargets(model, frame, points)) return std::nullopt;
+        }
+        return candidate;
+    }
+};
+} // namespace walk

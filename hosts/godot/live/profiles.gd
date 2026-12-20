@@ -1,0 +1,93 @@
+extends RefCounted
+
+const STRIDE := 12
+const ANCHORS := ["origin", "insertion", "guide"]
+const COEFFICIENTS := ["capacity", "excitation", "restLength", "stiffness", "damping", "activationTime"]
+
+
+static func encode(species: int, names: PackedStringArray, values: PackedFloat64Array, prop := false) -> String:
+    var muscles := []
+    for i in range(names.size()):
+        var row := {"name": names[i]}
+        var offset := STRIDE * i
+        for key in ANCHORS:
+            row[key] = {"joint": int(values[offset]), "fraction": values[offset + 1]}
+            offset += 2
+        for key in COEFFICIENTS:
+            row[key] = values[offset]
+            offset += 1
+        muscles.append(row)
+    return JSON.stringify({"version": 1, "species": species, "muscles": muscles, "stride": 1,
+                           "lift": 1, "action": 1, "speed": 1, "acting": prop, "travel": true,
+                           "keys": []}, "  ", true, true)
+
+
+static func numeric(x: Variant) -> bool:
+    return (x is float or x is int) and is_finite(x)
+
+
+# Accept a local preset or the muscle array in a Studio take for this rig.
+# Native set_profile checks the full model before any state is replaced.
+static func decode(text: String, species: int) -> Dictionary:
+    var empty := {}
+    var names := PackedStringArray()
+    var source := JSON.new()
+    if source.parse(text) != OK:
+        return empty
+    var parsed: Variant = source.data
+    if not parsed is Dictionary:
+        return empty
+    if parsed.has("take") and parsed.take is Dictionary:
+        parsed = parsed.take
+    if not numeric(parsed.get("species")) or parsed.species != species:
+        return empty
+    if not numeric(parsed.get("version")) or parsed.version != 1 or not parsed.get("muscles") is Array:
+        return empty
+    if parsed.muscles.size() > 32:
+        return empty
+    var result := PackedFloat64Array()
+    for row in parsed.muscles:
+        if not row is Dictionary or not row.get("name") is String or not valid_name(row.name):
+            return empty
+        names.append(row.name)
+        for key in ANCHORS:
+            var anchor: Variant = row.get(key)
+            if not anchor is Dictionary or not numeric(anchor.get("joint")) or not numeric(anchor.get("fraction")):
+                return empty
+            result.append(anchor.joint)
+            result.append(anchor.fraction)
+        for key in COEFFICIENTS:
+            if not numeric(row.get(key)):
+                return empty
+            result.append(row[key])
+        if row.restLength <= 0:
+            return empty
+    return {"values": result, "names": names}
+
+
+static func valid_name(title: String) -> bool:
+    return not title.strip_edges().is_empty() and title.to_utf16_buffer().size() <= 128
+
+
+static func read(path: String, species: int) -> Dictionary:
+    var file := FileAccess.open(path, FileAccess.READ)
+    if not file or file.get_length() > 1048576:
+        return {}
+    return decode(file.get_as_text(), species)
+
+
+static func write(path: String, species: int, names: PackedStringArray, values: PackedFloat64Array, prop: bool) -> bool:
+    var temp := path + "." + str(Time.get_ticks_usec()) + ".part"
+    if FileAccess.file_exists(temp):
+        return false
+    var file := FileAccess.open(temp, FileAccess.WRITE)
+    if not file:
+        return false
+    var ok := file.store_string(encode(species, names, values, prop))
+    file.flush()
+    ok = ok and file.get_error() == OK
+    file.close()
+    if ok and DirAccess.rename_absolute(temp, path) == OK:
+        return true
+    DirAccess.remove_absolute(temp)
+    return false
