@@ -42,6 +42,7 @@ try {
   const $ = (id) => page.locator('#' + id);
   const click = (id) => $(id).click();
   const status = () => $('captureStatus').textContent();
+  const extended = process.argv[2] === '--long';
   async function save(button, filename) {
     const waiter = page.waitForEvent('download');
     await click(button);
@@ -108,7 +109,9 @@ try {
   }
   async function run(task) {
     await click(task);
-    await page.waitForFunction(() => document.querySelector('#captureStop').hidden, null, { timeout: 45000 });
+    await page.waitForFunction(() => document.querySelector('#captureStop').hidden, null, {
+      timeout: extended ? 240000 : 45000,
+    });
     console.log(await status());
     assert.notEqual(await $('captureStatus').getAttribute('data-state'), 'error', await status());
   }
@@ -123,8 +126,11 @@ try {
     await click('videoCapture');
     assert.equal(await $('captureOutput').inputValue(), 'once');
     assert.equal(await $('captureMode').inputValue(), 'body');
-    const jump = resolve(process.argv[3] ?? '.', 'fixtures/video/Jump.webm');
-    await load({ name: 'Jump.webm', mimeType: 'video/webm', buffer: await readFile(jump) });
+    // The extended fixture holds the opening pose for two minutes. Only
+    // the last 3.5 seconds contain motion, beyond the old recording limit.
+    const name = extended ? 'LongJump.webm' : 'Jump.webm';
+    const jump = resolve(process.argv[3] ?? '.', 'fixtures/video', name);
+    await load({ name, mimeType: 'video/webm', buffer: await readFile(jump) });
     await run('captureTrack');
     assert.equal(await page.locator('#captureMarks span').count(), 1);
     await page.locator('#captureMarks button').first().click();
@@ -139,37 +145,48 @@ try {
     await click('captureApply');
     await $('recording').waitFor();
     await click('recordingCompare');
-    await $('recordingScrub').evaluate((el) => {
-      el.value = '95';
-      el.dispatchEvent(new Event('input'));
-    });
+    await $('recordingJump').selectOption({ index: 1 });
     await page.waitForFunction(() =>
       document.querySelector('#recordingStats').textContent.includes('Airborne'),
     );
     await page.screenshot({ path: 'build/screens/jump-air.png' });
-    const motion = JSON.parse(await save('recordingSave', 'build/Jump.afmotion.json'));
-    assert.equal(motion.track.seconds, 3.5);
-    assert.equal(motion.track.rotations.length, 43 * 4 * motion.track.joints.length);
+    const stem = extended ? 'build/Extended' : 'build/Jump';
+    const motion = JSON.parse(await save('recordingSave', stem + '.afmotion.json'));
+    assert.equal(motion.track.seconds, extended ? 123.5 : 3.5);
+    assert.equal(motion.track.rotations.length, (extended ? 1483 : 43) * 4 * motion.track.joints.length);
     assert.equal(motion.track.jumps.length, 1);
+    assert.ok(Math.abs(motion.track.jumps[0].apex - (extended ? 121.6 : 1.6)) < 0.1);
     assert.ok(!JSON.stringify(motion).includes('webm'));
-    const jumpGlb = await save('recordingExport', 'build/Jump.glb');
+    const jumpGlb = await save('recordingExport', stem + '.glb');
     assert.equal((await validateBytes(new Uint8Array(jumpGlb))).issues.numErrors, 0);
     await click('recordingClose');
     await click('captureClose');
-    await $('file').setInputFiles('build/Jump.afmotion.json');
+    await $('file').setInputFiles(stem + '.afmotion.json');
     await $('recording').waitFor();
+    if (extended) {
+      await $('recordingJump').selectOption({ index: 1 });
+      const apex = Number(await $('recordingScrub').inputValue());
+      await click('recordingBack');
+      assert.equal(Number(await $('recordingScrub').inputValue()), apex - 600);
+      await page.keyboard.press('l');
+      assert.equal(Number(await $('recordingScrub').inputValue()), apex);
+      await click('recordingPlay');
+    }
     await page.waitForFunction(
       () => document.querySelector('#recordingPlay').textContent === 'Replay',
       {},
       { timeout: 15000 },
     );
-    assert.match(await $('recordingTime').textContent(), /3.50 \/ 3.50/);
+    assert.match(
+      await $('recordingTime').textContent(),
+      extended ? /0:02:03\.50 \/ 0:02:03\.50/ : /3\.50 \/ 3\.50/,
+    );
     await click('recordingPlay');
     await page.waitForFunction(() => Number(document.querySelector('#recordingScrub').value) < 100);
     await click('recordingClose');
     assert.deepEqual(errors, []);
     console.log('Detected, solved, exported, reopened, held and replayed a full jump recording.');
-    if (process.argv[2] === '--jump') {
+    if (extended || process.argv[2] === '--jump') {
       await browser.close();
       process.exit(0);
     }

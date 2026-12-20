@@ -36,6 +36,13 @@ void stanceDrive(const BodyModel& model, const BodyState& state, const PointVect
     // Asking the ground to resolve the full pose error in one step unloads
     // a pad after even a small disturbance.
     constexpr double rate = 3; // s^-1
+    const auto com = center(model, state.position);
+    // Repeated vertical jumps give the narrow human stance little time
+    // to settle a heading error before the next release. Dampen only the
+    // yaw mode about the loaded COM. Keep translation and pressure intact.
+    const bool settleYaw = model.species == Species::human && settings.movement == Movement::jump &&
+                           !settings.assisted;
+    constexpr double yawRate = 20; // s^-1
     for (std::size_t i = 0; i < model.count; ++i) {
         const auto dv = state.targetVelocity[i] - state.velocity[i];
         const auto dx = state.target[i] - state.position[i];
@@ -44,6 +51,10 @@ void stanceDrive(const BodyModel& model, const BodyState& state, const PointVect
                            dx*(rate*rate) + dv*(2*rate)));
         required = required + demand;
         moment = moment + cross(state.position[i],demand);
+        if (settleYaw) {
+            const auto delta = (yawRate-rate) * ((yawRate+rate)*dx + 2*dv);
+            moment.z += dt * model.points[i].mass * cross(state.position[i]-com,delta).z;
+        }
         const bool pad = model.points[i].foot || (i > 0 && model.points[i-1].foot);
         if (pad && pads.count < index.size() && goals[i].z < 1e-8 &&
             state.target[i].z < 1e-8 && state.position[i].z < .03) {
@@ -54,7 +65,6 @@ void stanceDrive(const BodyModel& model, const BodyState& state, const PointVect
     }
     if (!pads.count || required.z <= 0) return;
     const auto normal = std::min(required.z, 55 * model.totalMass * dt * settings.strength);
-    const auto com = center(model, state.position);
     // Apply any change to total vertical drive through the COM. The
     // requested pressure must be independent of the world origin.
     moment = moment + cross(com, {0,0,normal-required.z});
