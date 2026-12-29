@@ -325,16 +325,77 @@ func key_index(seconds: float, before := true) -> int:
     return low
 
 
-# Evaluate local transforms before composing the hierarchy. Use the prop
-# node's rotated +Y and socket length to recover the physical midpoint.
+# A rotation arc can dip below the floor even if both keys are clear.
+# Translate the sole as one piece, then find the knee on the intersection
+# of the two spheres, preserving the bend side. Reject singular or
+# unreachable configurations before replacing any of the points.
+static func _lift_sole(points: PackedVector3Array, pad: int) -> void:
+    var rise := -minf(points[pad - 1].y, minf(points[pad].y, points[pad + 1].y))
+    if rise <= 0.000001:
+        return
+    var hip := points[pad - 3]
+    var knee := points[pad - 2]
+    var ankle := points[pad - 1]
+    var upper := hip.distance_to(knee)
+    var lower := ankle.distance_to(knee)
+    var shift := Vector3.UP * rise
+    var axis := ankle + shift - hip
+    var span := axis.length()
+    if span < 0.000001 or span < absf(upper - lower) or span > upper + lower:
+        return
+    axis /= span
+    var along := (span * span + upper * upper - lower * lower) / (2 * span)
+    var center := hip + axis * along
+    var bend := (knee - center).slide(axis)
+    if bend.length_squared() < 1e-12:
+        return
+    var projected := center + bend.normalized() * sqrt(maxf(0, upper * upper - along * along))
+    if projected.y < 0 or not projected.is_finite():
+        return
+    points[pad - 2] = projected
+    for i in range(pad - 1, pad + 2):
+        points[i] += shift
+
+
+func _clear_blade(points: PackedVector3Array, a: int, b: int) -> void:
+    var grip := parents[-1]
+    var hand := points[grip]
+    if 2 * points[-1].y - hand.y >= -0.000001 or hand.y < 0 or hand.y >= prop_length:
+        return
+    # Uncorrected footage may intentionally carry a low blade. Avoid
+    # changing that trajectory or introducing a snap next to the key.
+    for key in [a, b]:
+        var pose := _compose(key, key, 0)
+        if 2 * pose[-1].y - pose[grip].y < -0.000001:
+            return
+    var direction := points[-1] - hand
+    direction.y = 0
+    if direction.length_squared() < 1e-12:
+        return
+    var reach := sqrt(maxf(0, prop_length * prop_length - hand.y * hand.y))
+    points[-1] = hand + (direction.normalized() * reach - Vector3.UP * hand.y) * 0.5
+
+
 func sample(seconds: float) -> PackedVector3Array:
-    var points := PackedVector3Array()
     if not is_finite(seconds) or times.size() < 2 or rotations.size() != parents.size():
-        return points
+        return PackedVector3Array()
     var t := clampf(seconds, 0, times[-1])
     var b := clampi(key_index(t), 1, times.size() - 1)
     var a := b - 1
     var fraction := clampf((t - times[a]) / (times[b] - times[a]), 0, 1)
+    var points := _compose(a, b, fraction)
+    if capture and not custom and species == 0 and title == "Human · Video motion" and fraction > 0 and fraction < 1:
+        _lift_sole(points, 6)
+        _lift_sole(points, 15)
+        if loaded:
+            _clear_blade(points, a, b)
+    return points
+
+
+# Evaluate local transforms before composing the hierarchy. Use the prop
+# node's rotated +Y and socket length to recover the physical midpoint.
+func _compose(a: int, b: int, fraction: float) -> PackedVector3Array:
+    var points := PackedVector3Array()
     var world: Array[Quaternion] = []
     for i in range(parents.size()):
         var v := _position(offsets[i], a).lerp(_position(offsets[i], b), fraction)

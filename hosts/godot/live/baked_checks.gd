@@ -301,8 +301,50 @@ static func _late_capture() -> bool:
     return clip.key_index(86400, false) == 3 and clip.sample(86401) == clip.sample(86400)
 
 
+static func _video_clearance() -> bool:
+    # The pad is clear, but the toe dipped below the floor during a turn.
+    var p := PackedVector3Array([Vector3(0, 0.9, 0), Vector3(0.15, 0.49, 0),
+        Vector3(0, 0.09, 0), Vector3(0, 0.01, 0), Vector3(0, -0.02, 0.18)])
+    var old := p.duplicate()
+    Clip._lift_sole(p, 3)
+    if p[0] != old[0] or p[1].x < 0 or absf(p[4].y) > 0.000001:
+        return false
+    for j in range(1, p.size()):
+        if absf(p[j].distance_to(p[j - 1]) - old[j].distance_to(old[j - 1])) > 0.000001:
+            return false
+        if j >= 2 and (p[j].x != old[j].x or p[j].z != old[j].z):
+            return false
+    var clear := p.duplicate()
+    Clip._lift_sole(p, 3)
+    if p != clear:
+        return false
+    # The sword is stored at the midpoint. Both end keys clear the
+    # floor, but the interpolated tip cuts through it.
+    var clip := Clip.new()
+    clip.loaded = true
+    clip.prop_length = 1
+    clip.parents = PackedInt32Array([-1, 0])
+    clip.offsets.append(PackedFloat32Array([0,0.95,0, 0,0.95,0]))
+    clip.offsets.append(PackedFloat32Array([0,0,0, 0,0,0]))
+    clip.rotations.append(PackedFloat32Array([0,0,0,1, 0,0,0,1]))
+    var a := Quaternion(Vector3.BACK, PI - 0.4)
+    var b := Quaternion(Vector3.BACK, PI + 0.6)
+    clip.rotations.append(PackedFloat32Array([a.x,a.y,a.z,a.w, b.x,b.y,b.z,b.w]))
+    var pose := clip._compose(0, 1, 0.5)
+    if pose[-1].y * 2 >= pose[0].y:
+        return false
+    clip._clear_blade(pose, 0, 1)
+    if absf(pose[0].distance_to(pose[-1]) - 0.5) > 0.000001 or absf(2 * pose[-1].y - pose[0].y) > 0.000001:
+        return false
+    clip.offsets[0][1] = 0.6
+    pose = clip._compose(0, 1, 0.5)
+    var low := pose.duplicate()
+    clip._clear_blade(pose, 0, 1)
+    return pose == low
+
+
 static func _guards(path: String) -> bool:
-    if not _late_capture():
+    if not _late_capture() or not _video_clearance():
         return false
     var source := FileAccess.get_file_as_bytes(path)
     if source.size() < 28 or Clip.new().decode(source.slice(0, -1)):
