@@ -76,6 +76,7 @@ try {
   assert.equal(await page.locator('#muscleTab').isVisible(), true);
   // The offline guide can be opened mid-playback, including over another dialog.
   await click('help');
+  assert.equal(await page.locator('#offlineDownload').count(), 0);
   const index = page.locator('#guideTopics button');
   const search = page.locator('#guideSearch');
   assert.equal(await index.count(), 15);

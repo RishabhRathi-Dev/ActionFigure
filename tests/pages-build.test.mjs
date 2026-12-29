@@ -6,6 +6,15 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { pagesBase } from '../scripts/pages-base.mjs';
 
+test('Reject invalid release metadata before invoking the compiler', () => {
+  const result = spawnSync(process.execPath, ['scripts/build-studio.mjs'], {
+    encoding: 'utf8',
+    env: { ...process.env, STUDIO_REVISION: '"><script>', WASI_SDK_PATH: 'missing-sdk' },
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /STUDIO_REVISION must be a full Git commit ID/);
+});
+
 test('Pages bases accept a domain root or a single repository name', () => {
   assert.equal(pagesBase(''), '/');
   assert.equal(pagesBase('/'), '/');
@@ -15,7 +24,7 @@ test('Pages bases accept a domain root or a single repository name', () => {
     assert.throws(() => pagesBase(path), /PAGES_BASE_PATH/);
 });
 
-test('A stray recording in a nested output folder stops staging before any file changes', async (t) => {
+test('Pages requires a built editor and refuses to overwrite a folder containing a recording', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'actionfigure-pages-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'scripts'));
@@ -26,6 +35,9 @@ test('A stray recording in a nested output folder stops staging before any file 
   const editor = join(root, 'ActionFigure.html');
   const output = join(root, 'dist', 'pages');
   const extra = join(output, 'apps', 'studio', 'take.afmotion.json');
+  const missing = stage();
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /npm run build before staging/);
   await writeFile(editor, 'original');
   const first = stage();
   assert.equal(first.status, 0, first.stderr);

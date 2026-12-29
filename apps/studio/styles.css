@@ -780,6 +780,9 @@ dialog dl {
   font-weight: 600;
   color: #f3efff;
 }
+#guideBody a {
+  color: #c4aeff;
+}
 #guideBody p {
   color: #c1c3d2;
   font-size: 14px;

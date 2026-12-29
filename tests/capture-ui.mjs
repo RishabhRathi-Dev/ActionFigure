@@ -56,23 +56,14 @@ try {
     errors.push(request.url());
     return route.abort();
   });
-  if (live) {
-    // Verify the public build before opening it. Chromium can evict the
-    // large document from its inspector cache during a normal navigation.
-    const deployed = await page.request.get(url, { maxRedirects: 0, timeout: 60000 });
-    assert.equal(deployed.status(), 200);
-    const html = await deployed.text();
-    await deployed.dispose();
-    const expected = await readFile('ActionFigure.html', 'utf8');
-    assert.ok(
-      html.replaceAll('\r\n', '\n') === expected.replaceAll('\r\n', '\n'),
-      'The public site does not match the standalone editor in this checkout.',
-    );
-  }
   const response = await page.goto(url, { timeout: 60000 });
   if (live) {
     assert.equal(response.status(), 200);
     assert.equal(page.url(), url);
+  }
+  if (live || port) {
+    const revision = await page.locator('meta[name="actionfigure-revision"]').getAttribute('content');
+    assert.equal(revision, process.env.STUDIO_REVISION ?? 'local', 'Unexpected Studio revision');
   }
   const $ = (id) => page.locator('#' + id);
   const click = (id) => $(id).click();

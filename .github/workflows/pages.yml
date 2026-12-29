@@ -3,17 +3,6 @@ name: Publish WASM Studio
 on:
   push:
     branches: [main]
-    paths:
-      - ActionFigure.html
-      - .github/workflows/pages.yml
-      - scripts/build-pages.mjs
-      - scripts/pages-base.mjs
-      - tests/pages.mjs
-      - tests/pages-build.test.mjs
-      - tests/capture-ui.mjs
-      - fixtures/video/Jump.webm
-      - package.json
-      - package-lock.json
   workflow_dispatch:
   public:
 
@@ -27,10 +16,12 @@ jobs:
   build:
     if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 25
     permissions:
       contents: read
       pages: read
+    outputs:
+      editor_digest: ${{ steps.digest.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,12 +32,34 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - name: Install the locked browser test dependencies
+      - name: Install locked build and test dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Stage the standalone editor and test it in Chrome
+      - name: Install WASI SDK 27 for Linux x86-64
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          sdk=wasi-sdk-27.0-x86_64-linux
+          curl --fail --silent --show-error --location --retry 3 --max-time 180 \
+            "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-27/$sdk.tar.gz" -o sdk.tar.gz
+          echo "b7d4d944c88503e4f21d84af07ac293e3440b1b6210bfd7fe78e0afd92c23bc2  sdk.tar.gz" | sha256sum --check
+          tar -xzf sdk.tar.gz
+          echo "WASI_SDK_PATH=$RUNNER_TEMP/$sdk" >> "$GITHUB_ENV"
+      - name: Compile C++ to WebAssembly and bundle Studio
+        env:
+          STUDIO_REVISION: ${{ github.sha }}
+        run: npm run build
+      - name: Test the WASM solver, motion and exports
+        run: npm test
+      - name: Test the offline editor in Chrome
+        run: npm run test:ui
+      - name: Stage and test Pages routes, download and video capture
         env:
           PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
+          STUDIO_REVISION: ${{ github.sha }}
         run: npm run test:pages
+      - name: Record the tested editor checksum
+        id: digest
+        run: echo "sha256=$(sha256sum dist/pages/index.html | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: dist/pages
@@ -64,3 +77,18 @@ jobs:
     steps:
       - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         id: publish
+      - name: Verify the published editor matches the tested build
+        env:
+          SITE: ${{ steps.publish.outputs.page_url }}
+          DIGEST: ${{ needs.build.outputs.editor_digest }}
+        run: |
+          set -euo pipefail
+          for attempt in {1..6}; do
+            if curl --fail --silent --show-error --max-time 30 "${SITE%/}/?revision=$GITHUB_SHA" -o editor.html &&
+              echo "$DIGEST  editor.html" | sha256sum --check; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Pages did not return the tested editor for $GITHUB_SHA"
+          exit 1

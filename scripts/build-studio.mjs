@@ -6,6 +6,9 @@ import { captureAssets, notices } from './build-capture.mjs';
 
 const sdk = process.env.WASI_SDK_PATH || 'build/tools/wasi-sdk-27.0-x86_64-windows';
 const compiler = resolve(sdk, 'bin', process.platform === 'win32' ? 'clang++.exe' : 'clang++');
+const revision = process.env.STUDIO_REVISION ?? 'local';
+if (revision !== 'local' && !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(revision))
+  throw new Error('STUDIO_REVISION must be a full Git commit ID.');
 const modules = [
   'core/math',
   'core/model',
@@ -91,6 +94,7 @@ const bundle = await build({
 const read = (path) => readFileSync(path, 'utf8');
 const assets = await captureAssets();
 const html = read('apps/studio/studio.template.html')
+  .replace('/*REVISION*/', revision)
   .replace('<!--CAPTURE-->', () => read('apps/studio/capture.template.html'))
   .replace('/*POSE_ASSETS*/', () => assets)
   .replace('/*STYLES*/', () =>
@@ -103,4 +107,8 @@ writeFileSync(
   'ActionFigure.html',
   html + '\n<!--\n' + read('node_modules/three/LICENSE') + '\n' + notices() + '\n-->\n',
 );
+// Only create the checkout's shortcuts when the offline editor exists.
+const launcher = read('apps/studio/launcher.template.html');
+writeFileSync('index.html', launcher.replaceAll('{{editor}}', './ActionFigure.html'));
+writeFileSync('apps/studio/index.html', launcher.replaceAll('{{editor}}', '../../ActionFigure.html'));
 console.log('Built ActionFigure.html with', wasm.length, 'bytes of embedded WebAssembly');

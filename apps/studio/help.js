@@ -19,6 +19,16 @@ export function createHelp(el, goToPanel) {
   const picker = el('guidePicker');
   const body = el('guideBody');
   const go = el('guideGo');
+  const download = el('offlineDownload');
+  if (location.protocol === 'http:' || location.protocol === 'https:') {
+    // Pages serves the editor at index.html. A local HTTP server may
+    // instead serve a small launcher there and the editor at ActionFigure.html.
+    const file = new URL(location.href);
+    file.search = file.hash = '';
+    if (file.pathname.endsWith('/')) file.pathname += 'index.html';
+    download.querySelector('a').href = file.href;
+    download.hidden = false;
+  } else download.remove();
   const topics = Array.from(dialog.querySelectorAll('article'), (article) => {
     const { title, icon: symbol, panel } = article.dataset;
     const button = document.createElement('button');

@@ -4,6 +4,12 @@ import { siteBase } from './pages-base.mjs';
 const source = new URL('../ActionFigure.html', import.meta.url);
 const output = new URL('../dist/pages/', import.meta.url);
 
+const editor = await lstat(source).catch((error) => {
+  if (error.code !== 'ENOENT') throw error;
+});
+if (!editor?.isFile() || editor.nlink !== 1)
+  throw new Error('Expected a local ActionFigure.html. Run npm run build before staging Pages.');
+
 // The checkout's index redirects *to* ActionFigure.html. On Pages the
 // editor lives at index.html, so generate the opposite redirects here.
 const routes = new Map([

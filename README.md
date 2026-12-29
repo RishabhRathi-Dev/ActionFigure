@@ -1,18 +1,18 @@
 # ActionFigure
 
-**[Launch ActionFigure Studio](https://rishabhrathi-dev.github.io/ActionFigure/)** · [Offline HTML](ActionFigure.html) · [Hosting and routing](docs/github-pages.md)
+**[Launch ActionFigure Studio](https://rishabhrathi-dev.github.io/ActionFigure/)** · [Offline HTML](docs/github-pages.md#download-studio) · [Hosting and routing](docs/github-pages.md)
 
 Open the web editor in Chrome or Edge. The WASM solver and video tracking run on your device. Save your work locally before refreshing.
 
 ## Find the right workflow
 
-Each editor includes **Help**. For a first exercise, play the human walk, add the sword and compare the motion. Then try **Kick recovery** with the crocodile and fish. To try video capture immediately, open [Studio](ActionFigure.html) in Chrome or Edge, choose **Open** and select [Jump.afmotion.json](fixtures/video/Jump.afmotion.json). Use **F1** in the player for the landing checklist.
+Each editor includes **Help**. For a first exercise, play the human walk, add the sword and compare the motion. Then try **Kick recovery** with the crocodile and fish. To try video capture immediately, open [Studio](https://rishabhrathi-dev.github.io/ActionFigure/) in Chrome or Edge, choose **Open** and select [Jump.afmotion.json](fixtures/video/Jump.afmotion.json). Use **F1** in the player for the landing checklist.
 
 | I want to… | Open | Find help |
 | --- | --- | --- |
 | Run a live simulation, compare a change or play a baked clip | [Godot Muscle Studio](hosts/godot/README.md) | **Help** or **F1** in live and baked playback |
-| Pose a skeleton, add keys or compare two edits | [Studio](ActionFigure.html) in Chrome or Edge | **Help**, **F1** or **?**. Search and choose **Go to** to open the controls for a topic. |
-| Capture a video, jump or landing | [Studio](ActionFigure.html) → **Video to rig** | Choose **Full video** to play once or **Walk cycle** to edit a loop. |
+| Pose a skeleton, add keys or compare two edits | [Studio](https://rishabhrathi-dev.github.io/ActionFigure/) in Chrome or Edge | **Help**, **F1** or **?**. Search and choose **Go to** to open the controls for a topic. |
+| Capture a video, jump or landing | [Studio](https://rishabhrathi-dev.github.io/ActionFigure/) → **Video to rig** | Choose **Full video** to play once or **Walk cycle** to edit a loop. |
 | Inspect contact forces, test a kick or export a trace | [Windows Physics Lab](apps/desktop/README.md) | **Help** or **F1**. Use the arrow keys to change topics. |
 | Bake a project into an Action or use a GLB in a scene | [Blender add-on](hosts/blender/README.md) | In the 3D Viewport press **N**, then open **ActionFigure → Help**. |
 
@@ -33,7 +33,7 @@ Press **Esc** to close Help in Godot, Studio or Lab. In Studio, **Help** or **F1
 
 ### Play a full recording once
 
-To see the result immediately, open [Studio](ActionFigure.html), click **Open** and choose [Jump.afmotion.json](fixtures/video/Jump.afmotion.json). In Windows Lab, use **Ctrl+O** on the same file to run the native solver. It contains the rig, local rotations, jump marks and drive settings. It omits the footage. You can also open [Jump.glb](fixtures/video/Jump.glb) in the Godot baked viewer or import it with the Blender add-on.
+To see the result immediately, open [Studio](https://rishabhrathi-dev.github.io/ActionFigure/), click **Open** and choose [Jump.afmotion.json](fixtures/video/Jump.afmotion.json). In Windows Lab, use **Ctrl+O** on the same file to run the native solver. It contains the rig, local rotations, jump marks and drive settings. It omits the footage. You can also open [Jump.glb](fixtures/video/Jump.glb) in the Godot baked viewer or import it with the Blender add-on.
 
 1. Choose the rig, prop and drive in Studio. Open **Video to rig**, leave **Full video · play once** selected, then choose [Jump.webm](fixtures/video/Jump.webm) or a local video. The example is an original 3.5-second animation with a jump and a raised hand at the end. For the example use Human, full body, motion from first frame, 12 samples per second and 65% influence.
 2. The full duration is selected for videos from 0.2 seconds to 24 hours. To work on a shorter section, set the start and end. **Use full video** restores both endpoints. For longer sources, select a section of up to 24 hours. Choose **Track movement**. For one person, keep the camera still and show the whole body. A simultaneous rise of both ankles and hips suggests a jump. For manual tracking, select a bone and mark its parent and tip. Use **Mark apex here** at the highest point of each jump.
@@ -49,7 +49,7 @@ Recordings use a stationary stance at Earth gravity. The rig supplies leg reach,
 
 **Try the example** with [ArmRaise.webm](fixtures/video/ArmRaise.webm), an original two-second animated figure. Start with Human, choose upper body, use 16 samples, 60% smoothing and 100% video influence. Leave **Motion from first frame** off. For immediate playback, open the [editable result](fixtures/video/ArmRaise.af.json) or the [baked GLB](fixtures/video/ArmRaise.glb). Both wrists should rise above the shoulders near the middle of the cycle.
 
-1. Open **ActionFigure.html** in desktop Chrome or Edge. Choose a rig, optional prop and drive, then **Video to rig → Walk cycle → Choose video**. Trim a local MP4 or WebM to a repeating section of 0.2–12 seconds. Choose 8–24 samples. The end returns to the first pose.
+1. Open [Studio](https://rishabhrathi-dev.github.io/ActionFigure/) or the offline `ActionFigure.html` in desktop Chrome or Edge. Choose a rig, optional prop and drive, then **Video to rig → Walk cycle → Choose video**. Trim a local MP4 or WebM to a repeating section of 0.2–12 seconds. Choose 8–24 samples. The end returns to the first pose.
 2. For a person, choose **Human · upper body** or **Human · full body**. Keep a single person and both shoulders visible. The [MediaPipe Pose Landmarker](https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker?tab=Web) runs locally. It estimates depth from one view. For a different species or a custom branch, use **Track bone** in side or front view. Select the target bone and mark two distinct, textured points on the parent and tip at the start. Track another branch by reopening the tool after applying the first one.
 3. Click **Track movement**. Scrub or select a numbered sample. Drag a misplaced dot to correct it. Orange indicates low confidence. With **Motion from first frame** on, movement is relative to the first reliable measurement on each bone. With it off, the measured directions steer the rig directly. Adjust smoothing and influence. Bones with too few measurements are skipped.
 4. **Keep foot contacts** redirects leg movements to a limited swing of each hip or shoulder. The gait solver places the feet. Turn this off to write direct lower-leg keys, which can break support. **Test physics** overlays the simulated pose in mint on the purple target. The largest correction compares those poses. Solver error is measured against the internally planned target. The figures use playback samples. If sampled error exceeds 50 mm or slip exceeds 100 mm/s, **Allow slower timing** tries lower speeds without changing the keys. Check the resulting duration and any warnings.
@@ -83,7 +83,7 @@ Each design keeps the movement base's support chains, gait and prop type. A desi
 
 **Try a timed pull.** With Human selected, open `Profiles/human.af.json`. Compare the original and edited sides. The right elbow muscle activates at 18% and releases at 55% of the clip. Adjust excitation, switch a segment attachment or add a guide point. Save the profile under a new name. Each character has a matching example. **Open profile** imports only the muscle array for the selected skeleton, so keep any full Studio project separately.
 
-**Open [ActionFigure.html](ActionFigure.html) in Chrome or Edge** for the WebAssembly editor, pose keys, comparison, physics playback and GLB export. Both `index.html` and `apps/studio/index.html` open this editor from the checkout. In the GitHub file browser, download the HTML first. Studio needs WebGL 2. The browser runs the C++20 solver in a worker. Godot uses the same body sessions with bundled or edited targets. For static hosting, see the [GitHub Pages guide](docs/github-pages.md).
+**Open [Studio](https://rishabhrathi-dev.github.io/ActionFigure/) in Chrome or Edge** for the WebAssembly editor, pose keys, comparison, physics playback and GLB export. For an offline copy, choose **Help → Choose an editor → Download Studio for offline use**. The Windows package also includes `ActionFigure.html`. Studio needs WebGL 2. The browser runs the C++20 solver in a worker. Godot uses the same body sessions with bundled or edited targets. For static hosting, see the [GitHub Pages guide](docs/github-pages.md).
 
 **Windows Physics Lab** is also available as `ActionFigure Lab.exe` or `build/native/Release/actionfigure-lab.exe` in a Release checkout. [Lab](apps/desktop/README.md) compares physical motion to the target, lets you change the load or kick and exports a contact trace.
 
@@ -218,7 +218,9 @@ With a Visual Studio generator the executables are in `build/native/Release`. Wi
 
 ## Rebuild Studio
 
-Use Node 24, npm and [WASI SDK 27](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-27). Set `WASI_SDK_PATH` to the unpacked SDK directory. The Windows default is `build/tools/wasi-sdk-27.0-x86_64-windows`. A rebuild replaces the generated HTML. Make source changes in `apps/studio`, `adapters/studio` and the native libraries.
+GitHub Actions builds and tests Studio on every push to `main`. Commit the sources. The workflow generates `ActionFigure.html` and publishes the tested editor to Pages.
+
+For local development, use Node 24, npm and [WASI SDK 27](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-27). Set `WASI_SDK_PATH` to the unpacked SDK directory. The Windows default is `build/tools/wasi-sdk-27.0-x86_64-windows`. A local build writes `ActionFigure.html` and both offline launchers (`index.html` and `apps/studio/index.html`). Git ignores these three files. Make source changes in `apps/studio`, `adapters/studio` and the native libraries.
 
 ```powershell
 npm ci --ignore-scripts
@@ -237,7 +239,7 @@ For video, the first Studio build downloads [Pose Landmarker Lite, float16 revis
 
 Run `npm run test:video` to track the jump, animated arm raise and a marker recording offline, exercise Help, cancellation and invalid footage, and save the browser projects. Use `node tests/capture-ui.mjs --long` for a jump after two minutes and `npm run test:recording-parity` for native and WASM replay. With Godot and native tools built, run `npm run test:video-parity` to replay all six marker transfers and the arm raise, each with and without a prop, on all three runtimes. Optionally pass a local full-body test JPEG to `node tests/capture-ui.mjs path/to/person.jpg` to exercise human detection on a panning clip.
 
-Run `npm run build:pages` to stage the standalone editor and its routing files in `dist/pages/`. Run `npm run test:pages` for local capture and navigation tests or `npm run test:pages:live` to verify the public release. GitHub Actions publishes the tested site on relevant updates to `main`.
+Run `npm run build:pages` to stage the standalone editor and its routing files in `dist/pages/`. Run `npm run test:pages` for local capture and navigation tests or `npm run test:pages:live` to verify the public release. The live test checks the deployed revision against `HEAD` and requires no local WASM build.
 
 ## Package for Windows
 
