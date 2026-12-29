@@ -175,6 +175,9 @@ export function recordingPose(sequence, index, target = false) {
   return { ...rig, joints, prop, stats };
 }
 
+export const trackingLimit = 0.05;
+export const slipLimit = 0.1;
+
 export function assess(sequence, jumps) {
   const {
     samples,
@@ -207,23 +210,25 @@ export function assess(sequence, jumps) {
       if (supported(left) && supported(right) && time(left) > lower && time(right) <= upper) ++landed;
     }
   }
-  const warning = error > 0.05 || slip > 0.1 || landed !== jumps.length || !supported(count - 1);
+  const endSupported = supported(count - 1);
+  const warning = error > trackingLimit || slip > slipLimit || landed !== jumps.length || !endSupported;
   const { trackingPeak, slipTime } = sequence;
   const where =
-    error > 0.05 && trackingPeak
+    error > trackingLimit && trackingPeak
       ? ' (' +
         (rig.joints[trackingPeak.point]?.name ?? 'prop') +
         ' at ' +
         trackingPeak.seconds.toFixed(2) +
         ' s)'
       : '';
-  const when = slip > 0.1 && Number.isFinite(slipTime) ? ' at ' + slipTime.toFixed(2) + ' s' : '';
+  const when = slip > slipLimit && Number.isFinite(slipTime) ? ' at ' + slipTime.toFixed(2) + ' s' : '';
   const advice =
-    landed !== jumps.length || !supported(count - 1)
+    landed !== jumps.length || !endSupported
       ? ' Check jump marks and foot contacts.'
       : ' Inspect fast movements or cuts. Try more smoothing or lower influence.';
   return {
     warning,
+    endSupported,
     landed,
     message:
       (jumps.length ? landed + ' / ' + jumps.length + ' supported landings · ' : '') +

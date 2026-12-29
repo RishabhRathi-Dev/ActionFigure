@@ -12,12 +12,24 @@ export function createTakePicker(get, video, read, activate, say) {
     serial = 0,
     cuts = [];
   const nextName = () => 'Take ' + String(++serial).padStart(2, '0');
-  const label = (take) => take.name + ' · ' + take.start.toFixed(2) + '–' + take.end.toFixed(2) + ' s';
+  function label(take) {
+    const badge = take.auto === false ? 'Manual' : take.problem ? 'Review' : take.tuning?.badge;
+    return (
+      take.name +
+      ' · ' +
+      take.start.toFixed(2) +
+      '–' +
+      take.end.toFixed(2) +
+      ' s' +
+      (badge ? ' · ' + badge : '')
+    );
+  }
   function menu() {
     list.replaceChildren(...takes.map((t, i) => new Option(label(t), i)));
     list.selectedIndex = takes.indexOf(current);
     name.value = current?.name ?? '';
     get('Remove').disabled = takes.length < 2;
+    get('TuneAll').hidden = takes.length < 2;
   }
   function refresh(frames) {
     cuts = shotCuts(frames);
@@ -42,6 +54,7 @@ export function createTakePicker(get, video, read, activate, say) {
     const { jumps, seeds } = read();
     current.settings = Object.fromEntries(settings.map((k) => [k, get(k).value]));
     current.relative = get('Relative').checked;
+    current.auto = get('AutoTune').checked;
     current.jumps = jumps;
     current.seeds = seeds;
   }
@@ -51,12 +64,24 @@ export function createTakePicker(get, video, read, activate, say) {
     if (take.settings) {
       for (const k of settings) get(k).value = take.settings[k];
       get('Relative').checked = take.relative;
+      get('AutoTune').checked = take.auto;
     }
     get('In').value = take.start;
     get('Out').value = take.end;
     const frames = trackedRange(take);
     refresh(frames);
     activate(take, frames);
+  }
+  // A new range may need a different fit. Start siblings from the same
+  // artist settings, never from a correction for the whole compilation.
+  function newRange(take) {
+    if (take.auto && take.tuning?.start) {
+      const { blend, smooth } = take.tuning.start;
+      take.settings = { ...take.settings, Blend: String(blend), Smooth: String(smooth) };
+    }
+    take.tuning = undefined;
+    take.problem = undefined;
+    return take;
   }
   function range(start, end) {
     if (!current) return;
@@ -68,7 +93,7 @@ export function createTakePicker(get, video, read, activate, say) {
       get('Out').value = current.end;
       return say('Choose at least 0.2 seconds between sample boundaries.', 'warn');
     }
-    const trimmed = trimTake(current, a, b);
+    const trimmed = newRange(trimTake(current, a, b));
     if (a !== current.start) trimmed.seeds = [];
     takes[takes.indexOf(current)] = trimmed;
     choose(trimmed);
@@ -84,7 +109,7 @@ export function createTakePicker(get, video, read, activate, say) {
       return say('Select a shorter range. The take list holds up to 256 entries.', 'warn');
     if (!automatic && Math.min(at - current.start, current.end - at) < 0.2 - 1e-9)
       return say('Scrub inside the take. Leave at least 0.2 seconds on both sides.', 'warn');
-    const parts = splitTake(current, bounds);
+    const parts = splitTake(current, bounds).map(newRange);
     for (const part of parts.slice(1)) {
       part.name = nextName();
       part.seeds = [];
@@ -109,7 +134,7 @@ export function createTakePicker(get, video, read, activate, say) {
       edits: new Map(),
       seeds: [],
     };
-    takes.push(take);
+    takes.push(newRange(take));
     choose(take);
   };
   get('Remove').onclick = () => {
@@ -136,6 +161,48 @@ export function createTakePicker(get, video, read, activate, say) {
     range,
     save,
     restore: () => current && choose(current),
+    refresh,
+    tuning: () => (current?.problem ? { ...current.tuning, text: current.problem } : current?.tuning),
+    clearTuning() {
+      if (!current) return false;
+      current.auto = get('AutoTune').checked;
+      // Corrections invalidate the fit, not the original slider values.
+      // Never compound an automatic influence reduction on each edit.
+      const start = current.auto && current.tuning?.start;
+      if (start) {
+        get('Blend').value = start.blend;
+        get('Smooth').value = start.smooth;
+      }
+      current.tuning = undefined;
+      current.problem = undefined;
+      list.options[list.selectedIndex].text = label(current);
+      return !!start;
+    },
+    queue(all) {
+      save();
+      // Process the current take last. Only its result is kept for playback.
+      return all ? [...takes.filter((t) => t !== current), current] : [current];
+    },
+    markForReview(take, message) {
+      take.problem = message;
+      list.options[takes.indexOf(take)].text = label(take);
+    },
+    applyTuning(take, summary) {
+      take.problem = undefined;
+      take.tuning = summary;
+      if (summary.settings) {
+        take.settings = {
+          ...take.settings,
+          Blend: String(summary.settings.blend),
+          Smooth: String(summary.settings.smooth),
+        };
+        if (take === current) {
+          get('Blend').value = take.settings.Blend;
+          get('Smooth').value = take.settings.Smooth;
+        }
+      }
+      list.options[takes.indexOf(take)].text = label(take);
+    },
     restoreRange() {
       get('In').value = current.start;
       get('Out').value = current.end;

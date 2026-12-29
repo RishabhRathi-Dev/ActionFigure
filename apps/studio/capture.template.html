@@ -38,6 +38,7 @@
           <button id="captureSplit" class="secondary">Split here</button>
           <button id="captureSetOut">Set out</button>
           <button id="captureCuts" title="Create separate takes at detected scene changes after tracking">Split at cuts</button>
+          <button id="captureTuneAll" class="secondary" title="Check each tracked take with auto-tuning enabled. Manual settings stay locked." hidden>Tune all takes</button>
         </div>
         <small id="captureTakeInfo">Scrub to a boundary and split. Save or export each take before closing.</small>
       </fieldset>
@@ -70,6 +71,11 @@
       <label class="switch" title="Steer hips and shoulders with leg motion so the gait can place the feet. Turn off for direct bone keys.">Keep foot contacts<input type="checkbox" id="captureFeet" checked><span></span></label>
       <label>Video influence <output id="captureBlendValue"></output><input type="range" id="captureBlend" min="5" max="100" value="65" step="5"></label>
       <label>Smoothing <output id="captureSmoothValue"></output><input type="range" id="captureSmooth" min="0" max="100" value="60" step="5"></label>
+      <div id="captureTuning">
+        <label class="switch">Auto-tune this take<input type="checkbox" id="captureAutoTune" checked><span></span></label>
+        <small id="captureTuningInfo"></small>
+        <button id="captureRestoreTune" hidden>Restore settings</button>
+      </div>
       <label class="switch" title="If tracking error or foot slip is high, try slower playback using the same captured keys.">Allow slower timing<input type="checkbox" id="captureFit" checked><span></span></label>
       <button id="captureTrack" class="secondary" disabled>Track movement</button>
       <div id="capturePreview">

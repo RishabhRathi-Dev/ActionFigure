@@ -53,6 +53,12 @@ Recordings use a stationary stance at Earth gravity. The rig supplies leg reach,
 4. Choose **Test physics → Play recording** for a simulated animation. High tracking error or slip leaves playback available. A supported landing only checks the flight and return to support. The worst tracking error and foot slip can occur elsewhere. Times are relative to the selected take. Use **Go to peak** to inspect the larger warning relative to its threshold. Split at a discontinuity, increase smoothing, reduce influence or fix jump marks as appropriate.
 5. Save each take as a motion file or export a GLB before closing the capture window or changing videos. The list is local to this session. It holds up to 256 takes and 216,002 distinct cached tracking samples. Splits share the original observations.
 
+### Tune each take
+
+**Auto-tune this take** starts on. **Test physics** keeps a supported motion within 50 mm of peak error and 100 mm/s of slip unchanged. Otherwise it tries progressively stronger smoothing before reducing video influence. The search keeps timing, jump marks, rig, drive, prop and gravity fixed. It stops at the first passing trial. If warnings remain, it prefers end support, supported landings and the smallest worst error relative to the two limits. Long takes use fewer trials. Impossible jump timing still needs a manual correction.
+
+Choose **Tune all takes** after splitting to check tracked takes in sequence. The menu shows which takes are ready, tuned, manual or need review. Studio stores the chosen slider values and a short comparison. Select a take and choose **Test physics** to replay the chosen settings. **Restore** returns to the starting values. Editing either slider switches that take to manual, so batch tuning will skip it. Enable auto-tuning again to start from your new settings. **Preview poses** and warnings remain available throughout editing.
+
 ### Edit a repeating walk cycle
 
 **Try the example** with [ArmRaise.webm](fixtures/video/ArmRaise.webm), an original two-second animated figure. Start with Human, choose upper body, use 16 samples, 60% smoothing and 100% video influence. Leave **Motion from first frame** off. For immediate playback, open the [editable result](fixtures/video/ArmRaise.af.json) or the [baked GLB](fixtures/video/ArmRaise.glb). Both wrists should rise above the shoulders near the middle of the cycle.

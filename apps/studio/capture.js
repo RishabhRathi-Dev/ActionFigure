@@ -1,9 +1,18 @@
 import { Core, rigs } from './core.js';
 import { captureStep, links, retarget, recordMotion, landmark, landmarkIds } from './retarget.js';
 import { maxRecordingSeconds, maxRecordingJumps } from './recording-limits.js';
-import { detectJumps, rawPose, assess, recordingPose, recordingIndex } from './recording.js';
+import {
+  detectJumps,
+  rawPose,
+  trackingLimit,
+  slipLimit,
+  recordingPose,
+  recordingIndex,
+} from './recording.js';
 import { runRecording } from './recording-player.js';
 import { createTakePicker } from './take-picker.js';
+import { trackedRange } from './video-takes.js';
+import { tuneTake, tuningSummary } from './take-tuning.js';
 import { until, trackVideo, correctLandmark, recordingSampling } from './video-track.js';
 
 function preview(canvas, poses, front) {
@@ -122,8 +131,20 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
       'Fit',
       'Blend',
       'Smooth',
+      'AutoTune',
+      'RestoreTune',
     ])
       get(key).disabled = busy;
+    get('Tuning').hidden = !once();
+    const info = picker.tuning();
+    get('TuningInfo').textContent = get('AutoTune').checked
+      ? (info?.text ??
+        'Test physics adjusts smoothing, then influence if needed. Move a slider to lock your values.')
+      : 'Manual settings. Test physics uses these values. Tune all skips this take.';
+    get('RestoreTune').hidden = !info?.start;
+    if (info?.start)
+      get('RestoreTune').textContent =
+        'Restore ' + info.start.blend + '% influence · ' + info.start.smooth + '% smoothing';
     for (const key of ['Count', 'Fit', 'Feet']) get(key).parentElement.hidden = once();
     get('Rate').parentElement.hidden = !once();
     get('Range').hidden = !once() || !ready;
@@ -169,7 +190,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     get('PreviewTake').hidden = !once();
     get('PreviewTake').disabled = busy || !candidate;
     get('Peak').hidden =
-      !once() || !solved?.trackingPeak || !(solved.peaks[0] > 0.05 || solved.peaks[1] > 0.1);
+      !once() || !solved?.trackingPeak || !(solved.peaks[0] > trackingLimit || solved.peaks[1] > slipLimit);
     get('Peak').disabled = busy;
     get('Apply').disabled = busy || !candidate || (once() && !solved);
     get('Apply').textContent = once() ? 'Play recording' : solved ? 'Apply & play' : 'Edit keys';
@@ -389,7 +410,10 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
   function reset() {
     stopVideo();
     clearResult();
-    if (once()) picker.track([]);
+    if (once()) {
+      picker.clearTuning();
+      picker.track([]);
+    }
     seeds = [];
     if (sourceUrl && validRange()) video.currentTime = Number(get('In').value);
     say(marker() ? 'Select two points in the video.' : 'Ready to track one person.');
@@ -493,10 +517,31 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     get('Relative').checked = once() || marker() || source.species !== 0;
     reset();
   };
-  for (const key of ['Relative', 'Feet', 'Fit', 'Bone']) get(key).oninput = rebuild;
+  for (const key of ['Relative', 'Feet', 'Fit', 'Bone'])
+    get(key).oninput = () => {
+      if (once()) picker.clearTuning();
+      rebuild();
+    };
+  get('AutoTune').onchange = () => {
+    picker.clearTuning();
+    sync();
+  };
+  get('RestoreTune').onclick = () => {
+    const start = picker.tuning()?.start;
+    if (!start || job) return;
+    get('Blend').value = start.blend;
+    get('Smooth').value = start.smooth;
+    get('AutoTune').checked = false;
+    picker.clearTuning();
+    rebuild();
+  };
   // Large retargets run once on release instead of on every pointer event.
   for (const key of ['Blend', 'Smooth']) {
     get(key).oninput = () => {
+      if (once()) {
+        get('AutoTune').checked = false;
+        picker.clearTuning();
+      }
       if (frames.length < 2000) return rebuild();
       candidate = solved = undefined;
       sync();
@@ -543,7 +588,10 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     if (once() && !picker.fits(sampling().count))
       return say('Save and remove unused takes to free space for tracking.', 'warn');
     clearResult();
-    if (once()) picker.track([]);
+    if (once()) {
+      picker.clearTuning();
+      picker.track([]);
+    }
     core.load(source);
     await run(async (signal) => {
       say(marker() ? 'Tracking your marks…' : 'Starting the local pose detector…');
@@ -627,8 +675,9 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     );
   }
   function updateJumps() {
+    const restored = picker.clearTuning();
     showJumps();
-    if (!candidate) return rebuild();
+    if (!candidate || restored) return rebuild();
     solved = undefined;
     candidate.track.jumps = jumps;
     sync();
@@ -686,32 +735,127 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     if (!solved?.trackingPeak) return;
     stopVideo();
     const time =
-      solved.peaks[0] / 0.05 >= solved.peaks[1] / 0.1 ? solved.trackingPeak.seconds : solved.slipTime;
+      solved.peaks[0] / trackingLimit >= solved.peaks[1] / slipLimit
+        ? solved.trackingPeak.seconds
+        : solved.slipTime;
     video.currentTime = get('In').valueAsNumber + time;
   };
   get('Stop').onclick = () => {
     job?.abort();
     job = undefined;
     if (!video.readyState) release();
-    say('Stopped. The original take is unchanged.');
+    say('Stopped. Completed takes keep their settings.');
     sync();
     render();
   };
+  async function checkTake(item, observations, active, signal, prefix) {
+    const { Mode, Bone, Blend, Smooth } = item.settings;
+    const initial = { blend: Number(Blend), smooth: Number(Smooth) };
+    const duration = Math.max(0.2, item.end - item.start);
+    core.load(source);
+    const marks = active
+      ? jumps
+      : (item.jumps ??
+        (['side', 'front'].includes(Mode)
+          ? []
+          : detectJumps(observations, duration, core.stance(source.physics?.load).duration)));
+    if (marks.length > maxRecordingJumps)
+      throw new Error('Too many jump marks. Trim or mark jumps manually.');
+    const motion = (settings) => {
+      if (active && settings === initial) return candidate;
+      return recordMotion(core, source, observations, {
+        jumps: marks,
+        mode: Mode,
+        joint: Number(Bone),
+        relative: item.relative,
+        seconds: duration,
+        blend: settings.blend / 100,
+        smoothing: settings.smooth / 100,
+      });
+    };
+    const result = await tuneTake({
+      initial,
+      seconds: duration,
+      jumps: marks,
+      signal,
+      // Replay an already fitted take exactly until its inputs change.
+      auto: item.auto && !item.tuning?.settings,
+      evaluate(settings, attempt) {
+        const label =
+          prefix +
+          'Trial ' +
+          attempt +
+          ' · ' +
+          settings.blend +
+          '% influence · ' +
+          settings.smooth +
+          '% smoothing';
+        say(label);
+        const m = motion(settings);
+        return runRecording(bytes, m.take, m.track, signal, (fraction) => {
+          if (!signal.aborted) say(label + ' · ' + Math.floor(100 * fraction) + '%');
+        });
+      },
+    });
+    signal.throwIfAborted();
+    // Publish a matched target and solve together only after the search.
+    if (active) {
+      candidate = motion(result.settings);
+      solved = result.sequence;
+    }
+    if (item.auto)
+      picker.applyTuning(item, item.tuning?.settings ? item.tuning : tuningSummary(initial, result));
+    return result.score.report;
+  }
+  function checkRecordings(all) {
+    return run(async (signal) => {
+      const queue = picker.queue(all);
+      let ready = 0,
+        review = 0,
+        skipped = 0;
+      for (const [i, item] of queue.entries()) {
+        signal.throwIfAborted();
+        const active = i === queue.length - 1;
+        const observations = active ? frames : trackedRange(item);
+        if (all && (!item.auto || !observations.length)) {
+          ++skipped;
+          continue;
+        }
+        const prefix = all ? item.name + ' (' + (i + 1) + '/' + queue.length + ') · ' : '';
+        try {
+          if (active && (!candidate || missedJumps)) throw new Error('Check tracking and jump marks.');
+          const report = await checkTake(item, observations, active, signal, prefix);
+          signal.throwIfAborted();
+          if (report.warning) ++review;
+          else ++ready;
+          if (!all)
+            say(
+              (report.warning ? 'Playable with warnings. ' : '') + report.message,
+              report.warning ? 'warn' : 'ok',
+            );
+        } catch (error) {
+          signal.throwIfAborted();
+          if (!all) throw error;
+          ++review;
+          picker.markForReview(item, error.message);
+        }
+      }
+      if (all)
+        say(
+          ready +
+            ' ready · ' +
+            review +
+            ' to review · ' +
+            skipped +
+            ' manual or untracked. Select a take and test physics to play it.',
+          review ? 'warn' : 'ok',
+        );
+    });
+  }
+  get('TuneAll').onclick = () => checkRecordings(true);
   get('Solve').onclick = () =>
     once()
-      ? run(async (signal) => {
-          say('Planning support and simulating the full recording…');
-          const result = await runRecording(bytes, candidate.take, candidate.track, signal, (fraction) => {
-            if (!signal.aborted) say('Simulating recording · ' + Math.floor(100 * fraction) + '%');
-          });
-          if (signal.aborted) return;
-          solved = result;
-          const report = assess(result, jumps);
-          say(
-            (report.warning ? 'Playable with warnings. ' : '') + report.message,
-            report.warning ? 'warn' : 'ok',
-          );
-        })
+      ? checkRecordings(false)
       : run(
           (signal) =>
             new Promise((resolve, reject) => {
@@ -861,16 +1005,26 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
       say('Too few visible anchors to correct this sample.', 'error');
       return;
     }
+    if (once() && !drag.edited) picker.clearTuning();
+    drag.edited = true;
     if (frames.length < 2000) rebuild();
     else {
-      drag.edited = true;
       solved = undefined;
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
       overlay(frame);
     }
   };
   canvas.onlostpointercapture = () => {
-    if (drag?.edited && !job && source) rebuild();
+    if (drag?.edited && !job && source) {
+      if (once()) {
+        picker.refresh(frames);
+        if (!manualJumps && !marker()) {
+          core.load(source);
+          findJumps();
+        }
+      }
+      rebuild();
+    }
     drag = undefined;
   };
   get('PreviewTake').onclick = () => {
@@ -910,6 +1064,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     get('Mode').value = source.species === 0 ? (once() ? 'body' : 'upper') : 'side';
     if (once() && source.species !== 0) get('Blend').value = 40;
     get('Feet').checked = true;
+    get('AutoTune').checked = true;
     get('Fit').checked = true;
     get('Relative').checked = once() || source.species !== 0;
     front = source.species === 0;

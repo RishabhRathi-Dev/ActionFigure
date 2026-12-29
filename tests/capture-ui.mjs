@@ -174,6 +174,11 @@ try {
     assert.equal(await page.locator('#captureMarks span').count(), 0);
     await rename('Recovery');
     await $('captureBlend').fill('50');
+    assert.ok(!(await $('captureAutoTune').isChecked()));
+    await run('captureTuneAll');
+    assert.match(await status(), /1 ready · 0 to review · 1 manual or untracked/);
+    assert.match(await page.locator('#captureTake option').first().textContent(), /Ready/);
+    assert.equal(await $('captureBlend').inputValue(), '50');
     await click('capturePreviewTake');
     await $('recording').waitFor();
     assert.match(await $('recordingTitle').textContent(), /Recovery · Tracked poses/);
@@ -188,6 +193,8 @@ try {
     );
     await click('recordingClose');
     await $('captureTake').selectOption('0');
+    assert.ok(await $('captureAutoTune').isChecked());
+    assert.match(await $('captureTuningInfo').textContent(), /Settings kept/);
     assert.equal(await $('captureName').inputValue(), 'First strike');
     assert.equal(await $('captureBlend').inputValue(), '65');
     assert.equal(await $('captureOut').inputValue(), '2.5');
@@ -215,6 +222,14 @@ try {
     await click('recordingClose');
     await $('captureTake').selectOption('1');
     assert.equal(await $('captureBlend').inputValue(), '50');
+    assert.ok(!(await $('captureAutoTune').isChecked()));
+    await page
+      .locator('label')
+      .filter({ has: $('captureAutoTune') })
+      .click();
+    await run('captureTuneAll');
+    assert.match(await status(), /2 ready · 0 to review · 0 manual or untracked/);
+    assert.ok(await $('captureApply').isEnabled());
     await click('captureAdd');
     assert.equal(await count(), 3);
     await click('captureRemove');

@@ -33,13 +33,16 @@ export function runRecording(bytes, take, track, signal, onProgress) {
     }
     worker.onerror = worker.onmessageerror = () => finish(new Error('Recording simulation unavailable.'));
     worker.onmessage = ({ data }) => {
-      if (Number.isFinite(data.progress)) {
+      if (Number.isFinite(data?.progress)) {
         refreshTimeout();
         onProgress?.(data.progress);
         return;
       }
-      if (data.recording) finish(null, data.recording);
-      else finish(new Error(data.error));
+      if (data?.recording) return finish(null, data.recording);
+      if (typeof data?.error !== 'string') return finish(new Error('Recording simulation unavailable.'));
+      const error = new Error(data.error);
+      if (data.retryable === true) error.retryable = true;
+      finish(error);
     };
     signal.addEventListener('abort', abort, { once: true });
     try {

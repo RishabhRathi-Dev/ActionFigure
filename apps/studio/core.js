@@ -171,6 +171,25 @@ export function trialOptions(data) {
   return options;
 }
 
+// The reactor returns the negated af::RecordingStatus on failure. A new
+// pose fit can change reach, balance or contact, but cannot repair the
+// input format or the scheduling of a jump.
+export class RecordingError extends Error {
+  constructor(status) {
+    super(
+      [
+        '',
+        'Check the rig, muscle routes and recording channels.',
+        'Leave space for takeoff and landing. Move jumps apart or lower their lift.',
+        'A limb cannot reach its target. Reduce video influence or correct the pose.',
+        'Could not balance this motion. Reduce influence, increase smoothing or check the jump marks.',
+        'Simulation lost contact or exceeded its limits. Reduce influence or check the drive.',
+      ][status] ?? 'Simulation interrupted.',
+    );
+    this.retryable = status === 3 || status === 4 || status === 5;
+  }
+}
+
 export class Core {
   #active;
   #api;
@@ -396,17 +415,7 @@ export class Core {
       condition.responseMs,
     );
     const check = (result) => {
-      if (result >= 0) return;
-      throw new Error(
-        [
-          '',
-          'Check the rig, muscle routes and recording channels.',
-          'Leave space for takeoff and landing. Move jumps apart or lower their lift.',
-          'A limb cannot reach its target. Reduce video influence or correct the pose.',
-          'Could not balance this motion. Reduce influence, increase smoothing or check the jump marks.',
-          'Simulation lost contact or exceeded its limits. Reduce influence or check the drive.',
-        ][-result] ?? 'Simulation interrupted.',
-      );
+      if (result < 0) throw new RecordingError(-result);
     };
     check(count);
     if (count !== Math.min(maxRecordingSamples, Math.ceil(seconds * 60) + 1)) fail();
