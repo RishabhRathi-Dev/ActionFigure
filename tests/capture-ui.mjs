@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { validateBytes } from 'gltf-validator';
 import { Core } from '../apps/studio/core.js';
+import { siteBase } from '../scripts/pages-base.mjs';
 
 await mkdir('build/screens', { recursive: true });
 const browser = await chromium.launch({
@@ -37,7 +38,7 @@ try {
   });
   const port = process.env.AF_TEST_PAGES_PORT;
   const url = port
-    ? `http://127.0.0.1:${Number(port)}/ActionFigure/`
+    ? `http://127.0.0.1:${Number(port)}${siteBase}`
     : pathToFileURL(resolve(process.argv[3] ?? '.', 'ActionFigure.html')).href;
   // Only the initial Pages navigation may use HTTP. In particular, no
   // tracking inputs, model weights or WASM may travel over the network.
