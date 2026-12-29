@@ -9,3 +9,4 @@ export function pagesBase(value) {
 }
 
 export const siteBase = pagesBase(process.env.PAGES_BASE_PATH ?? '/ActionFigure');
+export const liveOrigin = 'https://rishabhrathi-dev.github.io';

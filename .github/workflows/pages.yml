@@ -9,6 +9,7 @@ on:
       - scripts/build-pages.mjs
       - scripts/pages-base.mjs
       - tests/pages.mjs
+      - tests/pages-build.test.mjs
       - tests/capture-ui.mjs
       - fixtures/video/Jump.webm
       - package.json

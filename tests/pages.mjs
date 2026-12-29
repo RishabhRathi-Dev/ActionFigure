@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import { readFile, readdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { chromium } from 'playwright';
-import { siteBase } from '../scripts/pages-base.mjs';
+import { liveOrigin, siteBase } from '../scripts/pages-base.mjs';
 
 const files = ['index.html', '404.html', 'ActionFigure.html', 'studio/index.html', 'apps/studio/index.html'];
 const staged = await readdir('dist/pages', { recursive: true });
@@ -45,6 +45,7 @@ async function checkRoutes(origin) {
   });
   try {
     const page = await browser.newPage({ serviceWorkers: 'block' });
+    page.setDefaultNavigationTimeout(60000);
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await page.context().route(/^https?:/i, (route) => {
@@ -98,18 +99,27 @@ async function checkRoutes(origin) {
   }
 }
 
-server.listen(0, '127.0.0.1');
-await once(server, 'listening');
-try {
-  const { port } = server.address();
-  const child = fork('tests/capture-ui.mjs', ['--jump'], {
-    env: { ...process.env, AF_TEST_PAGES_PORT: String(port) },
-  });
+async function checkJump(args, env) {
+  const child = fork('tests/capture-ui.mjs', ['--jump', ...args], { env });
   const [code, signal] = await once(child, 'exit');
   assert.equal(code, 0, `Hosted Studio failed (${signal ?? code})`);
-  assert.equal(loads, 1);
-  console.log('Pages smoke test passed under ' + siteBase + ' with a single HTML request.');
-  await checkRoutes('http://127.0.0.1:' + port);
-} finally {
-  server.close();
+}
+
+if (process.argv.includes('--live')) {
+  assert.equal(siteBase, '/ActionFigure/', 'Use the production project path for live checks.');
+  await checkJump(['--live'], process.env);
+  console.log('The published Studio matches this checkout at ' + liveOrigin + siteBase);
+  await checkRoutes(liveOrigin);
+} else {
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const { port } = server.address();
+    await checkJump([], { ...process.env, AF_TEST_PAGES_PORT: String(port) });
+    assert.equal(loads, 1);
+    console.log('Pages smoke test passed under ' + siteBase + ' with a single HTML request.');
+    await checkRoutes('http://127.0.0.1:' + port);
+  } finally {
+    server.close();
+  }
 }

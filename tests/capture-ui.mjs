@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { validateBytes } from 'gltf-validator';
 import { Core } from '../apps/studio/core.js';
-import { siteBase } from '../scripts/pages-base.mjs';
+import { liveOrigin, siteBase } from '../scripts/pages-base.mjs';
 
 await mkdir('build/screens', { recursive: true });
 const browser = await chromium.launch({
@@ -37,9 +37,13 @@ try {
     }
   });
   const port = process.env.AF_TEST_PAGES_PORT;
-  const url = port
-    ? `http://127.0.0.1:${Number(port)}${siteBase}`
-    : pathToFileURL(resolve(process.argv[3] ?? '.', 'ActionFigure.html')).href;
+  const live = process.argv[2] === '--jump' && process.argv[3] === '--live';
+  const root = live ? '.' : (process.argv[3] ?? '.');
+  const url = live
+    ? liveOrigin + siteBase
+    : port
+      ? `http://127.0.0.1:${Number(port)}${siteBase}`
+      : pathToFileURL(resolve(root, 'ActionFigure.html')).href;
   // Only the initial Pages navigation may use HTTP. In particular, no
   // tracking inputs, model weights or WASM may travel over the network.
   let initial = true;
@@ -52,7 +56,24 @@ try {
     errors.push(request.url());
     return route.abort();
   });
-  await page.goto(url);
+  if (live) {
+    // Verify the public build before opening it. Chromium can evict the
+    // large document from its inspector cache during a normal navigation.
+    const deployed = await page.request.get(url, { maxRedirects: 0, timeout: 60000 });
+    assert.equal(deployed.status(), 200);
+    const html = await deployed.text();
+    await deployed.dispose();
+    const expected = await readFile('ActionFigure.html', 'utf8');
+    assert.ok(
+      html.replaceAll('\r\n', '\n') === expected.replaceAll('\r\n', '\n'),
+      'The public site does not match the standalone editor in this checkout.',
+    );
+  }
+  const response = await page.goto(url, { timeout: 60000 });
+  if (live) {
+    assert.equal(response.status(), 200);
+    assert.equal(page.url(), url);
+  }
   const $ = (id) => page.locator('#' + id);
   const click = (id) => $(id).click();
   const status = () => $('captureStatus').textContent();
@@ -143,7 +164,7 @@ try {
   }
   try {
     await $('rig5').waitFor({ timeout: 30000 });
-    if (port) {
+    if (port || live) {
       await click('help');
       await $('guideSearch').fill('video to rig');
       assert.equal(await $('guideStatus').textContent(), 'Video to rig');
@@ -157,7 +178,7 @@ try {
     // The extended fixture holds the opening pose for two minutes. Only
     // the last 3.5 seconds contain motion, beyond the old recording limit.
     const name = extended ? 'LongJump.webm' : 'Jump.webm';
-    const jump = resolve(process.argv[3] ?? '.', 'fixtures/video', name);
+    const jump = resolve(root, 'fixtures/video', name);
     await load({ name, mimeType: 'video/webm', buffer: await readFile(jump) });
     await click('captureHelp');
     await checkGuide('Video to rig', 'capture');
@@ -299,7 +320,7 @@ try {
     }
     // An original animated figure raises both arms and lowers them again.
     // Exercise the real detector without a network dependency or personal footage.
-    const demo = resolve(process.argv[3] ?? '.', 'fixtures/video/ArmRaise.webm');
+    const demo = resolve(root, 'fixtures/video/ArmRaise.webm');
     await load({ name: 'ArmRaise.webm', mimeType: 'video/webm', buffer: await readFile(demo) });
     await $('captureCount').selectOption({ label: '16' });
     await $('captureBlend').evaluate((el) => {

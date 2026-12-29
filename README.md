@@ -1,5 +1,9 @@
 # ActionFigure
 
+**[Launch ActionFigure Studio](https://rishabhrathi-dev.github.io/ActionFigure/)** · [Offline HTML](ActionFigure.html) · [Hosting and routing](docs/github-pages.md)
+
+Open the web editor in Chrome or Edge. The WASM solver and video tracking run on your device. Save your work locally before refreshing.
+
 ## Find the right workflow
 
 Each editor includes **Help**. For a first exercise, play the human walk, add the sword and compare the motion. Then try **Kick recovery** with the crocodile and fish. To try video capture immediately, open [Studio](ActionFigure.html) in Chrome or Edge, choose **Open** and select [Jump.afmotion.json](fixtures/video/Jump.afmotion.json). Use **F1** in the player for the landing checklist.
@@ -233,7 +237,7 @@ For video, the first Studio build downloads [Pose Landmarker Lite, float16 revis
 
 Run `npm run test:video` to track the jump, animated arm raise and a marker recording offline, exercise Help, cancellation and invalid footage, and save the browser projects. Use `node tests/capture-ui.mjs --long` for a jump after two minutes and `npm run test:recording-parity` for native and WASM replay. With Godot and native tools built, run `npm run test:video-parity` to replay all six marker transfers and the arm raise, each with and without a prop, on all three runtimes. Optionally pass a local full-body test JPEG to `node tests/capture-ui.mjs path/to/person.jpg` to exercise human detection on a panning clip.
 
-Run `npm run build:pages` to stage the checked-in editor as `dist/pages/index.html`. Run `npm run test:pages` to verify capture, physics, export and replay under the project path in local Chrome. Neither command publishes anything.
+Run `npm run build:pages` to stage the standalone editor and its routing files in `dist/pages/`. Run `npm run test:pages` for local capture and navigation tests or `npm run test:pages:live` to verify the public release. GitHub Actions publishes the tested site on relevant updates to `main`.
 
 ## Package for Windows
 
