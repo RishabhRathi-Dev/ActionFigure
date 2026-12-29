@@ -1,5 +1,6 @@
 import { createDesigner } from './designer.js';
 import { createCapture } from './capture.js';
+import { openVideoMotion } from './video-file.js';
 import { createPlayer } from './recording-player.js';
 import { sameSkeleton } from './rig.js';
 import { createComparison } from './comparison.js';
@@ -612,6 +613,12 @@ function start() {
     if (!file) return;
     const revision = ++serial;
     try {
+      if (file.name.toLowerCase().endsWith('.afvideo')) {
+        const { name, sequence } = await openVideoMotion(new Core(bytes), file);
+        if (revision !== serial) return notify('Take changed while opening. Try again.');
+        await showRecording({ name }, null, { sequence });
+        return;
+      }
       const motion = file.name.toLowerCase().endsWith('.afmotion.json');
       if (file.size > (motion ? 192 * 1024 * 1024 : 256 * 1024))
         throw new Error(motion ? 'Motion files must fit in 192 MiB.' : 'Take files must fit in 256 KB.');

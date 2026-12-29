@@ -14,11 +14,11 @@ When you play a **Video motion** clip in this viewer, it also checks for toes an
 | --- | --- | --- |
 | Edit a repeating walk and test live physics | In **Video to rig**, switch to **Walk cycle**, trim one stride, then choose **Track movement → Test physics → Apply & play**. Save the physical `.af.json` project. | Choose **Project → Open project**. Try **Compare**, switch the prop with **P** or adjust keys with **K**. |
 | Follow a human performance, including steps and turns | Choose a stock or custom rig, **Full video · play once → Human · full body → Track movement**. Split at cuts as needed. Compare **Play video motion** with the source, then **Export motion GLB**. | Choose **Project → Open baked GLB…**. The viewer follows the exported timing and holds the final pose. |
-| Inspect a stationary physics recording | Track and check jumps. Choose **Test in place → Play simulation** for full-body Human, or **Test physics → Play recording** for other modes. Choose **Export GLB**. | Use the same baked GLB viewer. |
+| Inspect a stationary physics recording | Track and check jumps. Choose **Playback → In-place physics test → Test in place → Play in-place test** for full-body footage, or **Test physics → Play recording** for other modes. Choose **Export GLB**. | Use the same baked GLB viewer. |
 
 To create a recording, open [Studio](https://rishabhrathi-dev.github.io/ActionFigure/) or the offline `ActionFigure.html` in desktop Chrome or Edge, choose a rig and prop, then choose **Video to rig → Choose video**. Start with [Jump.webm](../../fixtures/video/Jump.webm) or your own footage. Choose **Track movement**. Check the detected jump marks, scrub to any missed high point and use **Mark apex here**. Leave room for takeoff and landing. The recording uses an in-place stance with vertical jumps. If a fast gesture is missing, shorten the range for a higher sampling rate. **Use full video** restores the full range for clips up to 24 hours.
 
-**Save motion** keeps a separate `.afmotion.json` for replay in Studio or Windows Lab. Keep the source footage to revise tracking or jump marks. To change a recorded landing, solve again in Studio and export a new GLB. Use **Save take** for live Godot events such as manual pushes or prop releases.
+**Save video motion** saves a travelling performance for Studio as `.afvideo`. **Save in-place test** keeps a separate `.afmotion.json` for replay in Studio or Windows Lab. Keep the source footage to revise tracking or jump marks. To change a recorded landing, solve again in Studio and export a new GLB. Use **Save take** for live Godot events such as manual pushes or prop releases.
 
 ## Export a baked GLB from Muscle Studio
 

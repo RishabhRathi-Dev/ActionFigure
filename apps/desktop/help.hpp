@@ -117,7 +117,7 @@ inline constexpr HelpTopic helpTopics[] = {
     {L"Video recordings", L"Inspect a jump and landing",
      L"Close Help, press Ctrl+O and open fixtures/video/Jump.afmotion.json from the package.",
      {{{L"Capture your own motion in Studio",
-        L"Choose Video to rig → Full video. Load a video, then Track movement. Check the jump marks. Choose Test physics → Play recording → Save motion."},
+        L"Choose Video to rig → Full video. Load a video, then Track movement. Check the jump marks. For full-body footage choose In-place physics test → Test in place → Play in-place test. Save in-place test for Lab. Use Save video motion for travelling playback in Studio."},
        {L"Open the .afmotion.json file here",
         L"Lab simulates up to 24 hours. Long clips use fewer samples per second. Esc cancels the solve or returns to your trial. Playback holds the last pose."},
        {L"Find the jump",

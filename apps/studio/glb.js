@@ -36,7 +36,7 @@ export function bake(core, take, trial = null) {
   });
 }
 
-function checkRecording({ take, rig, count, times }) {
+export function checkRecording({ take, rig, count, times }) {
   const nodes = rig.joints.length + Number(!!rig.prop);
   if (
     !Number.isInteger(count) ||

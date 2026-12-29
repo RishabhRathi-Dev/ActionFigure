@@ -339,8 +339,12 @@
   color: var(--muted);
   line-height: 1.35;
 }
-#captureSourcePanel label,
-#captureMotion {
+#captureTestPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+#captureSourcePanel label {
   margin-top: 9px;
   width: 100%;
 }

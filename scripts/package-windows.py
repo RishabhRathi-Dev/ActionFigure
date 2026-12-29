@@ -106,7 +106,7 @@ def main():
                 "In ActionFigure.html open fixtures/video/Jump.afmotion.json to play a recording.\n"
                 "Video to rig defaults to Full video and keeps up to 24 hours at the displayed sample rate. Try fixtures/video/Jump.webm.\n"
                 "Track movement, Test physics and Play recording. Press F1 inside either window for help.\n"
-                "Choose a jump to inspect its landing. J and L seek ten seconds. Save motion for Studio or Lab.\n"
+                "Choose a jump to inspect its landing. J and L seek ten seconds. Save in-place test for Lab or Save video motion for Studio.\n"
                 "In Lab press Ctrl+O for .afmotion.json. For Godot or Blender use Export GLB in the recording player.\n"
                 "Try fixtures/video/Jump.glb in Godot under Project > Open baked GLB.\n"
                 "For a repeating motion, switch to Walk cycle and trim to one stride.\n"

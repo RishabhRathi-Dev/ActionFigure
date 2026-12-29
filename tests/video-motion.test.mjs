@@ -8,6 +8,7 @@ import { bakeTracked } from '../apps/studio/glb.js';
 import { validateBytes } from 'gltf-validator';
 import { packLandmarks } from '../apps/studio/retarget.js';
 import { trackedPose } from '../apps/studio/tracked-preview.js';
+import { openVideoMotion, saveVideoMotion } from '../apps/studio/video-file.js';
 import { videoMotion } from '../apps/studio/video-motion.js';
 
 const core = new Core(readFileSync('build/studio.wasm'));
@@ -359,4 +360,56 @@ test('Adaptive grip uses the thumb side of the palm when the other hand is out o
     assert.ok(trackedPose(seq, 30).prop.axis.y > 0.99);
     checkBones(seq);
   }
+});
+
+test('Video files keep travel, corrections and prop axes independently of in-place targets', async () => {
+  const frames = clip((t) => actor({ x: 0.52 * t, arm: t * 1.9, step: Math.sin(5 * t) }));
+  for (const physics of [false, true]) {
+    const source = capture(frames, true, { physics });
+    const bytes = saveVideoMotion(source, 'Turning strike');
+    const { name, sequence } = await openVideoMotion(core, bytes);
+    assert.equal(name, 'Turning strike');
+    assert.equal(sequence.sourceMotion, true);
+    assert.deepEqual(sequence.track.positions, source.track.positions);
+    assert.deepEqual(sequence.before, source.before);
+    assert.deepEqual(sequence.times, source.times);
+    assert.deepEqual(bakeTracked(sequence), bakeTracked(source));
+    assert.ok(
+      Math.abs(trackedPose(sequence, 60).joints[0].p.x - trackedPose(sequence, 0).joints[0].p.x) > 0.5,
+    );
+  }
+});
+
+test('Video file validation checks both pose banks, layout and timeline before playback', async () => {
+  const seq = capture(
+    clip((t) => actor({ arm: t })),
+    true,
+  );
+  const file = saveVideoMotion(seq, 'Strike');
+  const buffer = await file.arrayBuffer();
+  const n = new DataView(buffer).getUint32(4, true);
+  const start = 8 + 4 * Math.ceil(n / 4);
+  const invalid = (x) => assert.rejects(openVideoMotion(core, x));
+  await invalid(new Blob());
+  await invalid(file.slice(0, -1));
+  await invalid(new Blob([file, '!']));
+  for (const [offset, value] of [
+    [0, 0],
+    [4, Infinity],
+    [start, NaN],
+    [start + 12, 30],
+    [start + seq.track.positions.byteLength, Infinity],
+  ]) {
+    const b = buffer.slice(0);
+    new DataView(b).setFloat32(offset, value, true);
+    await invalid(new Blob([b]));
+  }
+  const bytes = buffer.slice(0);
+  new Float32Array(bytes, bytes.byteLength - 12, 3).fill(0);
+  await invalid(new Blob([bytes]));
+  const times = seq.times.slice();
+  times[1] *= 0.95;
+  assert.throws(() => saveVideoMotion({ ...seq, times }));
+  seq.before.fill(NaN, 0, 1);
+  assert.throws(() => saveVideoMotion(seq));
 });

@@ -1,3 +1,4 @@
+import { saveVideoMotion } from './video-file.js';
 import { Viewport } from './viewport.js';
 import { Core, rigs, restoreVectors } from './core.js';
 import { recordingPose, assess, recordingIndex } from './recording.js';
@@ -298,7 +299,18 @@ export function createPlayer(el, bytes, download, pauseEditor) {
     }
   };
   get('Save').onclick = () => {
-    if (!sequence || sequence.tracked) return;
+    if (!sequence) return;
+    if (sequence.sourceMotion) {
+      try {
+        const title = stem.slice(0, -'-Motion'.length);
+        download(title + '.afvideo', saveVideoMotion(sequence, title));
+      } catch (error) {
+        get('Status').textContent = error.message;
+        get('Status').dataset.warning = true;
+      }
+      return;
+    }
+    if (sequence.tracked) return;
     download(
       stem + '.afmotion.json',
       new Blob(
@@ -335,11 +347,15 @@ export function createPlayer(el, bytes, download, pauseEditor) {
     // treat extra fields inside a recording opened from disk as trusted.
     const motion = reference?.sequence?.sourceMotion === true;
     const tracked = motion || isTrackedPreview(candidate);
-    const mode = motion ? 'Video motion' : tracked ? 'Tracked poses' : 'Recording';
+    const mode = motion ? 'Video motion' : tracked ? 'Tracked poses' : 'In-place simulation';
     job = new AbortController();
     const signal = job.signal;
     buttons.forEach((k) => (get(k).disabled = true));
-    get('Save').hidden = tracked;
+    get('Save').hidden = tracked && !motion;
+    get('Save').textContent = motion ? 'Save video motion' : 'Save in-place test';
+    get('Save').title = motion
+      ? 'Reopen this exact performance in Studio (.afvideo)'
+      : 'Replay stationary targets in Studio or Windows Lab (.afmotion.json)';
     get('Compare').hidden = tracked && !(motion && reference.sequence.before);
     get('Compare').textContent = motion ? 'Show original' : 'Show target';
     get('Compare').setAttribute('aria-pressed', 'false');
@@ -392,7 +408,9 @@ export function createPlayer(el, bytes, download, pauseEditor) {
         ? recordingStem(loaded.species, name)
         : (loaded.design?.name ?? rigs[loaded.species][0]);
       get('Title').textContent = title + ' · ' + mode;
-      get('Status').textContent = assessment.message;
+      get('Status').textContent = tracked
+        ? assessment.message
+        : 'Fixed stance · Error measures the in-place target. ' + assessment.message;
       get('Status').dataset.warning = assessment.warning;
       if (motion && reference.video) attachSource(reference, signal);
       view = new Viewport(

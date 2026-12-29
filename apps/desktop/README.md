@@ -9,7 +9,7 @@ Physics Lab is an offline Windows editor for custom rigs, walk poses, muscles an
 ### Transfer your own footage
 
 1. In Studio, select the rig, prop and drive. Open **Video to rig → Full video · play once** and load a local video. Keep the whole body visible in a fixed shot. To undo a trim, click **Use full video**. Choose **Track movement**.
-2. Review the detected jumps. For a missed jump, scrub to its highest point and choose **Mark apex here**. Leave space on each side for takeoff and landing. Choose **Test physics → Play recording → Save motion**.
+2. Review the detected jumps. For a missed jump, scrub to its highest point and choose **Mark apex here**. Leave space on each side for takeoff and landing. For full-body footage use **Playback → In-place physics test → Test in place → Play in-place test → Save in-place test**. Other modes use **Test physics → Play recording → Save in-place test**. For travelling motion use **Play video motion** and save a Studio `.afvideo` or export a baked GLB for Godot or Blender.
 3. In Lab, open the saved `.afmotion.json` with **Ctrl+O**. Lab simulates the recorded rotations, muscles, prop and drive locally in the background. The document omits the source footage. The rig jumps in place at Earth gravity. Travel across the camera frame is not reconstructed.
 4. The recording viewer leaves your editable trial intact. To change a mark or adjust the video influence, return to the video in Studio and save a new motion. Use **Export GLB** in Studio’s recording player for baked playback in Godot or Blender. For editable repeating motion instead, use **Walk cycle** in Studio and save an `.af.json` project.
 

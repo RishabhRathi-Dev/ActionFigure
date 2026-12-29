@@ -53,6 +53,7 @@ class Clip:
     times: tuple[float, ...]
     tracks: tuple[Track, ...]
     capture: bool = False
+    video_pads: tuple[int, ...] = ()
 
 
 def _require(condition, message):
@@ -120,6 +121,66 @@ def _accessor(doc, binary, index, kind, limit):
     if kind == "VEC4":
         _require(all(abs(math.hypot(*q) - 1) < 1e-4 for q in values), "Non-unit rotation")
     return values
+
+
+def _video_pads(animation, extras, tracks):
+    """Resolve only complete, unbranched support chains in Studio video motion."""
+    name = animation.get("name")
+    tag = " · Video motion"
+    if not isinstance(name, str) or not name.endswith(tag):
+        return ()
+    rigs = ("Human", "Dinosaur", "Crocodile", "Cheetah", "Giraffe", "Elephant")
+    loaded = tracks[-1].prop_length is not None
+    n = len(tracks) - int(loaded)
+    if any(t.prop_length is not None for t in tracks[:n]):
+        return ()
+    custom = "actionFigureRig" in extras
+    if custom:
+        design = extras["actionFigureRig"]
+        if not isinstance(design, dict):
+            return ()
+        species = design.get("species")
+        sources = design.get("sources")
+        if (type(species) is not int or not 0 <= species < len(rigs) or
+                not isinstance(sources, list) or len(sources) != n or
+                not all(type(index) is int and -1 <= index < MAX_NODES for index in sources)):
+            return ()
+        if loaded and (type(design.get("grip")) is not int or design["grip"] != tracks[-1].parent):
+            return ()
+        canonical = [s for s in sources if s >= 0]
+        if (sources[:3] != [0, 1, 2] or sources[:len(canonical)] != canonical or
+                canonical != sorted(set(canonical))):
+            return ()
+    else:
+        if name[:-len(tag)] not in rigs:
+            return ()
+        species = rigs.index(name[:-len(tag)])
+        sources = list(range(n))
+
+    children = [[] for _ in tracks]
+    for j, track in enumerate(tracks[1:], start=1):
+        children[track.parent].append(j)
+    pads = []
+    for pad in ((6, 15) if species < 2 else (6, 11, 16, 21)):
+        if sources.count(pad) != 1:
+            return ()
+        i = sources.index(pad)
+        if i < 3 or sources[i-3:i+2] != list(range(pad-3, pad+2)):
+            return ()
+        if not custom:
+            side = "Left" if pad < 15 else "Right"
+            roles = (("hip", "knee", "ankle", "foot", "toe") if pad in (6, 15, 16)
+                     else ("shoulder", "elbow", "wrist", "paw", "claw"))
+            if any(track.name != f"{side} {role}" for track, role in zip(tracks[i-3:i+2], roles)):
+                return ()
+        # Rotating a bend, ankle or sole must never displace an unrelated
+        # branch, even when a hand-authored file advertises video metadata.
+        if tracks[i-2].parent != i-3 or any(children[j] != [j+1] for j in range(i-2, i+1)):
+            return ()
+        if children[i+1]:
+            return ()
+        pads.append(i)
+    return tuple(pads)
 
 
 def _parse(doc, binary, capture, expected_name=None):
@@ -191,7 +252,8 @@ def _parse(doc, binary, capture, expected_name=None):
             has_prop = True
         tracks.append(Track(node["name"], parents[i], channels[i, "translation"],
                             channels[i, "rotation"], length))
-    return Clip(times, tuple(tracks), capture)
+    return Clip(times, tuple(tracks), capture,
+                _video_pads(animation, doc["asset"]["extras"], tracks) if capture else ())
 
 
 def read_clip(path):

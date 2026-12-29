@@ -14,6 +14,7 @@ from mathutils import Quaternion, Vector
 archive = Path(__file__).resolve().parents[2] / "out" / "ActionFigure-Blender.zip"
 sys.path.insert(0, str(archive))
 import actionfigure_glb as addon
+from actionfigure_glb.reader import Clip, Track, _video_pads
 
 
 def require(condition, message):
@@ -196,6 +197,85 @@ def test_rollback(path):
     require(state() == original, "Import rollback left stale data or changed selection")
 
 
+def test_video_contacts():
+    """Build a renamed, reduced biped with a free grip and two clear endpoint poses."""
+    parents = (-1, 0, 1, 0, 3, 4, 5, 6, 0, 8, 9, 10, 11, 2, 13)
+    sources = [*range(8), *range(12, 17), -1]
+    tracks = [Track(f"Bone {i}" if i < 13 else ("Left paw" if i == 13 else "Prop Sword"),
+                    parent, [], [], 1.0 if i == 14 else None) for i, parent in enumerate(parents)]
+    times = (0.0, 0.4, 0.7, 1.0)
+    for flip in (False, True, True, False):
+        # Both toe and prop point through vertical between clear keys.
+        angle = 1.0 if flip else -0.8
+        swing = 0.6 if flip else -0.4
+        points = [(0, 0.9, 0), (0, 1.05, 0), (0, 1.2, 0)]
+        for z in (-0.15, 0.15):
+            points.extend([(0, 0.9, z), (0.15, 0.49, z), (0.01, 0.17, z), (0.01, 0.15, z),
+                           (0.01 + 0.18 * math.sin(angle), 0.15 - 0.18 * math.cos(angle), z)])
+        points.extend([(0.4, 0.95, 0), (0.4 + math.sin(swing), 0.95 - math.cos(swing), 0)])
+        worlds = []
+        for i, track in enumerate(tracks):
+            offset = Vector(points[i])
+            world = Quaternion()
+            if i:
+                offset -= Vector(points[track.parent])
+                world = Vector((0, 1, 0)).rotation_difference(offset)
+                offset = worlds[track.parent].conjugated() @ offset
+            worlds.append(world)
+            q = worlds[track.parent].conjugated() @ world if i else world
+            track.rotations.append((q.x, q.y, q.z, q.w))
+            track.translations.append((0, 0, 0) if track.prop_length else tuple(offset))
+    animation = {"name": "Renamed rig · Video motion"}
+    metadata = {"actionFigureRig": {"species": 0, "grip": 13, "sources": sources}}
+    pads = _video_pads(animation, metadata, tracks)
+    require(pads == (6, 11), "Did not resolve reduced rig support chains")
+    require(not _video_pads({"name": "Tracked poses"}, metadata, tracks), "Changed raw video")
+    require(not _video_pads(animation, {}, tracks), "Guessed support roles from artist labels")
+    for change in ({"grip": 2}, {"sources": sources[:-1] + [6]}, {"species": True}):
+        extras = {"actionFigureRig": {**metadata["actionFigureRig"], **change}}
+        require(not _video_pads(animation, extras, tracks), "Trusted ambiguous rig metadata")
+
+    scene = bpy.context.scene
+    scene.frame_set(7)
+    rigs = []
+    try:
+        for supports in ((), pads):
+            clip = Clip(times, tracks, True, supports)
+            with patch.object(addon, "read_clip", return_value=clip):
+                rigs.append(addon.import_take(bpy.context, "test-video.glb"))
+        raw, fixed = rigs
+        curves = [obj.animation_data.action.layers[0].strips[0].channelbags[0].fcurves
+                  for obj in rigs]
+        require(len(curves[0]) == len(curves[1]), "Added channels")
+        editable = {fixed.pose.bones[tracks[i].name].path_from_id("rotation_quaternion")
+                    for i in (4, 5, 6, 9, 10, 11, 14)}
+        for a, b in zip(*curves):
+            require([tuple(k.co) for k in a.keyframe_points] == [tuple(k.co) for k in b.keyframe_points],
+                    "A contact edit changed saved poses or timestamps")
+            require(all(k.interpolation == "LINEAR" for k in a.keyframe_points), "Changed raw playback")
+            require(b.keyframe_points[1].interpolation == "LINEAR", "Changed clear interval")
+            if b.data_path not in editable:
+                require(all(k.interpolation == "LINEAR" for k in b.keyframe_points),
+                        "Changed an unrelated channel")
+        for i in range(1, 32):
+            frame = 7 + times[1] * (i / 32) * scene.render.fps / scene.render.fps_base
+            scene.frame_set(math.floor(frame), subframe=frame % 1)
+            for j in (7, 12, 14):
+                name = tracks[j].name
+                if i == 16:
+                    require(raw.pose.bones[name].tail.z < -0.01, "Missing control floor crossing")
+                require(fixed.pose.bones[name].tail.z > -1e-5, f"{name} crossed the floor")
+            prop = fixed.pose.bones["Prop Sword"]
+            require((prop.head - fixed.pose.bones["Left paw"].tail).length < 1e-5 and
+                    abs((prop.tail - prop.head).length - 1) < 1e-5, "Prop attachment or length changed")
+    finally:
+        for obj in rigs:
+            data, action = obj.data, obj.animation_data.action
+            bpy.data.objects.remove(obj, do_unlink=True)
+            bpy.data.actions.remove(action)
+            bpy.data.armatures.remove(data)
+
+
 def test_worker(path):
     worker = addon.worker
     request = "AF1 457 human act --frames 120\n"
@@ -332,6 +412,7 @@ def main():
             return
         with patch.object(addon.worker, "_run", side_effect=AssertionError("GLB launched an executable")):
             test_rollback(paths[0])
+            test_video_contacts()
             rigs = [test_pose(path) for path in paths]
             rigs.append(test_pose(paths[0]))
         if worker_path:

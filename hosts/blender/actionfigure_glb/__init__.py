@@ -21,6 +21,7 @@ from mathutils import Matrix, Quaternion, Vector
 
 from . import help as help_panel
 from . import muscles, worker
+from .contact import clear_video_contacts
 from .reader import read_clip
 
 
@@ -117,11 +118,12 @@ def _capture_deltas(tracks, index, length, inverse_rest):
         yield undo_rotation @ q, inverse_rest @ v
 
 
-def _animate(rig, action, tracks, frames, poses, capture_lengths=None):
+def _animate(rig, action, tracks, frames, poses, capture_lengths=None, video_pads=()):
     slot = action.slots.new(id_type="OBJECT", name=rig.name)
     layer = action.layers.new("ActionFigure")
     bag = layer.strips.new(type="KEYFRAME").channelbags.new(slot)
     rests = [rig.data.bones[track.name].matrix_local.copy() for track in tracks]
+    curves = [[] for _ in tracks]
     for i, track in enumerate(tracks):
         bone = rig.pose.bones[track.name]
         bone.rotation_mode = "QUATERNION"
@@ -152,12 +154,16 @@ def _animate(rig, action, tracks, frames, poses, capture_lengths=None):
                 curve.update()
                 if len(curve.keyframe_points) != len(frames):
                     raise ValueError("Frame rate too low to retain all keys")
+                if video_pads and prop == "rotation_quaternion":
+                    curves[i].append(curve)
+    if video_pads:
+        clear_video_contacts(tracks, capture_lengths, video_pads, curves)
     animation = rig.animation_data_create()
     animation.action = action
     animation.action_slot = slot
 
 
-def _bake(context, title, tracks, times, lengths, poses, *, capture=False):
+def _bake(context, title, tracks, times, lengths, poses, *, capture=False, video_pads=()):
     if context.mode != "OBJECT":
         raise ValueError("Switch to Object Mode before importing")
     scene = context.scene
@@ -186,7 +192,7 @@ def _bake(context, title, tracks, times, lengths, poses, *, capture=False):
         context.view_layer.objects.active = rig
         _build_rest(data, tracks, lengths, poses[0])
         action = bpy.data.actions.new(name)
-        _animate(rig, action, tracks, frames, poses, lengths if capture else None)
+        _animate(rig, action, tracks, frames, poses, lengths if capture else None, video_pads)
         rig.show_in_front = True
         context.view_layer.update()
         return rig
@@ -206,7 +212,8 @@ def _bake(context, title, tracks, times, lengths, poses, *, capture=False):
 def import_take(context, path):
     clip = read_clip(path)
     return _bake(context, Path(path).stem, clip.tracks, clip.times,
-                 *_poses(clip, rest_only=clip.capture), capture=clip.capture)
+                 *_poses(clip, rest_only=clip.capture), capture=clip.capture,
+                 video_pads=clip.video_pads)
 
 
 class IMPORT_OT_actionfigure_worker(bpy.types.Operator, ImportHelper):

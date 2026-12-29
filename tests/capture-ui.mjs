@@ -160,7 +160,10 @@ try {
     await $('recording').waitFor();
     assert.equal(await $('recordingTitle').textContent(), name + ' · Video motion');
     assert.ok(await $('recordingVideo').isVisible());
-    assert.ok(await $('recordingSave').isHidden());
+    assert.equal(await $('recordingSave').textContent(), 'Save video motion');
+    const [videoFile] = await Promise.all([page.waitForEvent('download'), click('recordingSave')]);
+    assert.equal(videoFile.suggestedFilename(), name + '.afvideo');
+    await videoFile.saveAs('build/split.afvideo');
     assert.equal(await $('recordingExport').textContent(), 'Export motion GLB');
     assert.equal(await $('recordingScrub').getAttribute('max'), String(count - 1));
     assert.doesNotMatch(await $('recordingStatus').textContent(), /supported landings|mm peak error/);
@@ -205,6 +208,7 @@ try {
       const [file] = await Promise.all([page.waitForEvent('download'), click('recordingExport')]);
       assert.equal(file.suggestedFilename(), name + '-Motion.glb');
       const bytes = await readFile(await file.path());
+      await writeFile('build/split.glb', bytes);
       assert.equal((await validateBytes(new Uint8Array(bytes))).issues.numErrors, 0);
       const jsonEnd = 20 + bytes.readUInt32LE(12);
       const glb = JSON.parse(bytes.toString('utf8', 20, jsonEnd));
@@ -234,6 +238,7 @@ try {
       await $('captureName').blur();
     }
     const count = () => page.locator('#captureTake option').count();
+    await $('captureWorkflow').selectOption('video');
     await rename('First strike');
     await seek(2.5);
     await click('captureSplit');
@@ -251,6 +256,7 @@ try {
     assert.ok(await $('recordingCompare').isHidden());
     assert.doesNotMatch(await $('recordingStatus').textContent(), /Physics corrected/);
     await click('recordingClose');
+    await $('captureWorkflow').selectOption('stationary');
     await $('captureBlend').fill('50');
     assert.ok(!(await $('captureAutoTune').isChecked()));
     await run('captureTuneAll');
@@ -279,9 +285,11 @@ try {
     assert.equal(await $('captureBlend').inputValue(), '65');
     assert.equal(await $('captureOut').inputValue(), '2.5');
     assert.equal(await page.locator('#captureMarks span').count(), 1);
+    await $('captureWorkflow').selectOption('video');
     await checkVideoMotion('First strike', 0, 31, 19);
     console.log('Video motion playback, split timing, stepping, comparison and jump GLB passed.');
     // An intentional timing conflict must leave unsolved playback available.
+    await $('captureWorkflow').selectOption('stationary');
     await seek(1.85);
     await click('captureMark');
     await click('captureSolve');
@@ -393,8 +401,13 @@ try {
           if (acting) assert.equal(glb.nodes.at(-1).name, 'Prop ' + prop);
           if (custom && acting)
             assert.ok(glb.nodes[take.design.grip].children.includes(glb.nodes.length - 1));
+          await save('recordingSave', 'build/rig.afvideo');
           await click('recordingClose');
           await click('captureClose');
+          await $('file').setInputFiles('build/rig.afvideo');
+          await $('recording').waitFor();
+          assert.deepEqual(await save('recordingExport', 'build/rig-restored.glb'), bytes);
+          await click('recordingClose');
           console.log('Video target passed', target, acting ? prop : 'unloaded');
         }
     }
@@ -438,11 +451,18 @@ try {
     await click('captureMark');
     assert.equal(await page.locator('#captureMarks span').count(), 1);
     await click('captureDetect');
+    assert.equal(await $('captureWorkflow').inputValue(), 'video');
+    assert.ok(await $('captureSolve').isHidden());
+    assert.ok(await $('captureApply').isHidden());
+    await $('captureWorkflow').selectOption('stationary');
+    assert.ok(await $('captureMotion').isHidden());
     await run('captureSolve');
     assert.match(await status(), /1 \/ 1 supported landings/);
     await page.screenshot({ path: 'build/screens/jump-capture.png' });
     await click('captureApply');
     await $('recording').waitFor();
+    assert.match(await $('recordingTitle').textContent(), /In-place simulation/);
+    assert.equal(await $('recordingSave').textContent(), 'Save in-place test');
     await click('recordingCompare');
     await $('recordingJump').selectOption({ index: 1 });
     await page.waitForFunction(() =>
@@ -465,6 +485,18 @@ try {
     await click('recordingClose');
     if (!extended) await checkTakes();
     await click('captureClose');
+    if (!extended) {
+      await $('file').setInputFiles('build/split.afvideo');
+      await $('recording').waitFor();
+      assert.equal(await $('recordingTitle').textContent(), 'First strike · Video motion');
+      assert.ok(await $('recordingReference').isHidden());
+      assert.ok(await $('recordingCompare').isVisible());
+      assert.deepEqual(
+        await save('recordingExport', 'build/reopened.glb'),
+        await readFile('build/split.glb'),
+      );
+      await click('recordingClose');
+    }
     await $('file').setInputFiles(stem + '.afmotion.json');
     await $('recording').waitFor();
     if (extended) {

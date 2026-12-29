@@ -26,8 +26,8 @@ TOPICS = {
          "Open it here to bake an Action or in Godot for live kicks and comparison."),
         ("Transfer jumps and landings", "Choose Video to rig → Full video · play once in Studio. "
          "Track movement and check each jump. Use Mark apex here for missed jumps. "
-         "Choose Test physics → Play recording → Export GLB. Follow Import a GLB here."),
-        ("Run the recording again", "Save motion keeps an .afmotion.json file for Studio or Windows Lab. "
+         "For full-body footage choose Play video motion → Export motion GLB. For a stationary test use Export GLB. Follow Import a GLB here."),
+        ("Run the recording again", "Save video motion keeps a Studio .afvideo. Save in-place test keeps an .afmotion.json file for Studio or Windows Lab. "
          "Keep the original video to adjust tracking or jump marks."),
     )),
     "TOOLS": ("Find the tools", (
