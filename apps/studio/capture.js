@@ -3,6 +3,7 @@ import { captureStep, links, retarget, recordMotion, landmark, landmarkIds } fro
 import { maxRecordingSeconds, maxRecordingJumps } from './recording-limits.js';
 import { detectJumps, rawPose, assess, recordingPose, recordingIndex } from './recording.js';
 import { runRecording } from './recording-player.js';
+import { createTakePicker } from './take-picker.js';
 import { until, trackVideo, correctLandmark, recordingSampling } from './video-track.js';
 
 function preview(canvas, poses, front) {
@@ -40,10 +41,11 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
   const mode = () => get('Mode').value;
   const once = () => get('Output').value === 'once';
   const limit = () => (once() ? maxRecordingSeconds : 12);
-  const seconds = () => get('Out').valueAsNumber - get('In').valueAsNumber;
+  const seconds = () => Math.max(0.2, get('Out').valueAsNumber - get('In').valueAsNumber);
   const sampling = () => recordingSampling(seconds(), Number(get('Rate').value));
   const pageSize = 12;
   let jumps = [],
+    manualJumps = false,
     jumpPage = 0,
     missedJumps = false;
   const marker = () => ['side', 'front'].includes(mode());
@@ -59,6 +61,30 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     index = 0,
     raf,
     drag;
+  const picker = createTakePicker(
+    get,
+    video,
+    () => ({ frames, jumps: manualJumps ? jumps : undefined, seeds }),
+    activateTake,
+    say,
+  );
+  function activateTake(take, observations) {
+    stopVideo();
+    clearResult();
+    seeds = take.seeds ?? [];
+    frames = observations;
+    front = mode() !== 'side';
+    core.load(source);
+    video.currentTime = take.start;
+    if (frames.length) {
+      manualJumps = take.jumps !== undefined;
+      if (manualJumps) jumps = take.jumps.slice();
+      else if (!marker()) findJumps();
+      showJumps();
+      showSamples();
+    } else say(marker() ? 'Select two points at the start of this take.' : 'Ready to track this take.');
+    rebuild();
+  }
   function say(message, state = '') {
     get('Status').textContent = message;
     get('Status').dataset.state = state;
@@ -75,7 +101,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
       start >= 0 &&
       start < end &&
       end <= video.duration + 1e-6 &&
-      end - start >= 0.2 &&
+      end - start >= 0.2 - 1e-9 &&
       end - start <= limit()
     );
   }
@@ -101,6 +127,8 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     for (const key of ['Count', 'Fit', 'Feet']) get(key).parentElement.hidden = once();
     get('Rate').parentElement.hidden = !once();
     get('Range').hidden = !once() || !ready;
+    get('Takes').hidden = !once() || !ready;
+    get('Takes').disabled = busy || !validRange();
     get('Full').disabled = busy || !ready || video.duration > maxRecordingSeconds;
     if (once() && ready) {
       const plan = get('Plan');
@@ -124,6 +152,8 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     }
     get('Events').hidden = !once();
     get('Mark').disabled = busy || !frames.length || jumps.length >= maxRecordingJumps;
+    get('ClearJumps').hidden = !jumps.length;
+    get('ClearJumps').disabled = busy;
     get('Previous').disabled = busy || !jumpPage;
     get('Next').disabled = busy || (jumpPage + 1) * pageSize >= jumps.length;
     get('Detect').disabled =
@@ -136,6 +166,11 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     get('Reset').disabled = busy || (!seeds.length && !frames.length);
     get('Track').disabled = busy || !ready || !validRange() || (marker() && seeds.length !== 2);
     get('Solve').disabled = busy || !candidate || jumps.length > maxRecordingJumps;
+    get('PreviewTake').hidden = !once();
+    get('PreviewTake').disabled = busy || !candidate;
+    get('Peak').hidden =
+      !once() || !solved?.trackingPeak || !(solved.peaks[0] > 0.05 || solved.peaks[1] > 0.1);
+    get('Peak').disabled = busy;
     get('Apply').disabled = busy || !candidate || (once() && !solved);
     get('Apply').textContent = once() ? 'Play recording' : solved ? 'Apply & play' : 'Edit keys';
     get('Solved').hidden = !solved;
@@ -201,6 +236,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     index = 0;
     frames = [];
     jumps = [];
+    manualJumps = false;
     jumpPage = 0;
     missedJumps = false;
     get('Pages').hidden = true;
@@ -210,6 +246,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
   }
   function release() {
     stopVideo();
+    picker.clear();
     job?.abort();
     job = undefined;
     video.removeAttribute('src');
@@ -308,7 +345,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
           preserveFeet: get('Feet').checked,
           blend: get('Blend').value / 100,
           smoothing: get('Smooth').value / 100,
-          seconds: Number(get('Out').value) - Number(get('In').value),
+          seconds: seconds(),
         });
         const missing = frames.reduce((n, f) => n + Number(!f.image && !f.pair), 0);
         const retimed = Math.abs(candidate.duration - (get('Out').value - get('In').value)) > 0.01;
@@ -317,7 +354,9 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
             (retimed ? 'Retimed to the available speed range. ' : '') +
             (missedJumps
               ? 'Too many jump detections. Mark jumps manually or shorten the selected range.'
-              : 'Check the purple pose. Test physics to compare the solved rig.'),
+              : once()
+                ? 'Preview poses now or test physics to plan contacts and jumps.'
+                : 'Check the purple pose. Test physics to compare the solved rig.'),
           missedJumps ? 'warn' : '',
         );
       } catch (error) {
@@ -350,6 +389,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
   function reset() {
     stopVideo();
     clearResult();
+    if (once()) picker.track([]);
     seeds = [];
     if (sourceUrl && validRange()) video.currentTime = Number(get('In').value);
     say(marker() ? 'Select two points in the video.' : 'Ready to track one person.');
@@ -357,6 +397,10 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
   }
   function timing() {
     if (!validRange()) {
+      if (once() && picker.title() && video.duration <= maxRecordingSeconds) {
+        picker.restoreRange();
+        return say('Choose at least 0.2 seconds inside the video. Kept the previous range.', 'warn');
+      }
       say('Select 0.2 to ' + limit() + ' seconds inside this clip.', 'error');
       stopVideo();
       clearResult();
@@ -366,7 +410,8 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
       render();
       return;
     }
-    reset();
+    if (once() && sourceUrl) picker.range(get('In').valueAsNumber, get('Out').valueAsNumber);
+    else reset();
   }
   get('Open').onclick = get('Browse').onclick = () => get('File').click();
   get('File').onchange = () => {
@@ -404,6 +449,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
         for (const key of ['In', 'Out', 'Scrub']) get(key).max = video.duration;
         get('In').value = 0;
         get('Out').value = once() ? video.duration : Math.min(limit(), video.duration);
+        picker.start();
         timing();
       } catch (error) {
         if (!signal.aborted) {
@@ -422,12 +468,15 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     timing();
   };
   get('Output').onchange = () => {
-    if (sourceUrl) {
-      if (once()) get('In').value = 0;
-      get('Out').value = once()
-        ? video.duration
-        : Math.min(video.duration, get('In').valueAsNumber + limit());
+    if (sourceUrl && !once()) picker.save();
+    if (sourceUrl && once()) {
+      if (!picker.title()) picker.start();
+      get('Relative').checked = true;
+      if (source.species !== 0) get('Blend').value = 40;
+      picker.restore();
+      return;
     }
+    if (sourceUrl) get('Out').value = Math.min(video.duration, get('In').valueAsNumber + limit());
     get('Relative').checked = once() || marker() || source.species !== 0;
     if (once() && source.species !== 0) get('Blend').value = 40;
     if (sourceUrl && !validRange()) return timing();
@@ -491,7 +540,10 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     }
   };
   get('Track').onclick = async () => {
+    if (once() && !picker.fits(sampling().count))
+      return say('Save and remove unused takes to free space for tracking.', 'warn');
     clearResult();
+    if (once()) picker.track([]);
     core.load(source);
     await run(async (signal) => {
       say(marker() ? 'Tracking your marks…' : 'Starting the local pose detector…');
@@ -512,6 +564,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
         },
       });
       if (signal.aborted) return;
+      if (once()) picker.track(frames);
       if (once() && !marker()) findJumps();
       showSamples();
       video.currentTime = start;
@@ -564,6 +617,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
         remove.textContent = '×';
         remove.title = 'Remove jump at ' + time.toFixed(2) + ' s';
         remove.onclick = () => {
+          manualJumps = true;
           jumps.splice(i, 1);
           updateJumps();
         };
@@ -593,6 +647,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     sync();
   };
   function findJumps() {
+    manualJumps = false;
     const detected = detectJumps(
       frames,
       get('Out').valueAsNumber - get('In').valueAsNumber,
@@ -609,6 +664,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     if (apex <= 0 || apex >= get('Out').valueAsNumber - get('In').valueAsNumber)
       return say('Choose an apex inside the selected section.', 'error');
     jumps = jumps.filter((j) => Math.abs(j.apex - apex) > 0.025);
+    manualJumps = true;
     jumps.push({ apex, lift: Number(get('Lift').value) });
     jumps.sort((a, b) => a.apex - b.apex);
     jumpPage = Math.floor(jumps.findIndex((j) => j.apex === apex) / pageSize);
@@ -618,6 +674,20 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
   get('Detect').onclick = () => {
     findJumps();
     updateJumps();
+  };
+  get('ClearJumps').onclick = () => {
+    manualJumps = true;
+    jumps = [];
+    jumpPage = 0;
+    missedJumps = false;
+    updateJumps();
+  };
+  get('Peak').onclick = () => {
+    if (!solved?.trackingPeak) return;
+    stopVideo();
+    const time =
+      solved.peaks[0] / 0.05 >= solved.peaks[1] / 0.1 ? solved.trackingPeak.seconds : solved.slipTime;
+    video.currentTime = get('In').valueAsNumber + time;
   };
   get('Stop').onclick = () => {
     job?.abort();
@@ -637,7 +707,10 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
           if (signal.aborted) return;
           solved = result;
           const report = assess(result, jumps);
-          say(report.message, report.warning ? 'warn' : 'ok');
+          say(
+            (report.warning ? 'Playable with warnings. ' : '') + report.message,
+            report.warning ? 'warn' : 'ok',
+          );
         })
       : run(
           (signal) =>
@@ -773,7 +846,10 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
         dist = d;
       }
     }
-    if (drag) canvas.setPointerCapture(e.pointerId);
+    if (drag) {
+      if (once()) drag.frame = frames[index] = picker.edit(frame);
+      canvas.setPointerCapture(e.pointerId);
+    }
   };
   canvas.onpointermove = (e) => {
     if (!drag || !canvas.hasPointerCapture(e.pointerId) || job) return;
@@ -797,6 +873,11 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     if (drag?.edited && !job && source) rebuild();
     drag = undefined;
   };
+  get('PreviewTake').onclick = () => {
+    if (job || !candidate || !once()) return;
+    stopVideo();
+    showRecording({ ...candidate, name: picker.title(), preview: true });
+  };
   get('Apply').onclick = () => {
     if (job || !candidate) return;
     if (take() !== source) {
@@ -805,7 +886,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     }
     if (once()) {
       stopVideo();
-      if (solved) showRecording(candidate, solved);
+      if (solved) showRecording({ ...candidate, name: picker.title() }, solved);
       return;
     }
     if (apply({ ...source, ...candidate.take }, candidate.channels[0], solved)) dialog.close();

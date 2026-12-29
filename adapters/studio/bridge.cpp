@@ -278,6 +278,13 @@ AF_EXPORT(nextWindow) int nextWindow() {
 
 AF_EXPORT(recordPeaks) const double* recordPeaks() { return stats.data(); }
 
+AF_EXPORT(recordPeakDetails) const double* recordPeakDetails() {
+    const auto& r = stream.window();
+    static std::array<double, 3> details{};
+    details = {r.peakErrorTime, static_cast<double>(r.peakErrorPoint), r.peakSlipTime};
+    return details.data();
+}
+
 AF_EXPORT(recordFrame) const double* recordFrame(unsigned i, unsigned points) {
     const auto& recorded = stream.window();
     if (i >= recorded.frames.size() || points > af::max_points) return nullptr;

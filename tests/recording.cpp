@@ -12,6 +12,30 @@ using namespace af;
 void check(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
+
+// A sharp elbow motion makes the sword lose tracking before the planted
+// foot slips. The later planning window must retain both peak locations.
+void peakLocations() {
+    Controls c{.species=Species::human,.acting=true};
+    Pose base;
+    check(recordingStance(c,1,base),"strike stance");
+    std::size_t elbow = 0;
+    while (elbow < base.count && base.joints[elbow].name != "Right elbow") ++elbow;
+    check(elbow < base.count,"strike elbow");
+    Recording strike{8,{elbow},std::vector<RecordedRotation>(97),{}};
+    strike.rotations[24] = {{0,std::sin(.55),0},std::cos(.55)};
+    PhysicsSettings drive{.assisted=false,.muscleOnly=true};
+    RecordingResult result;
+    check(simulateRecording(c,drive,strike,result)==RecordingStatus::ok,"strike simulation");
+    check(result.peakErrorPoint==base.count && result.peakError>.1 &&
+          result.peakErrorTime>2 && result.peakErrorTime<2.1,"tracking peak at prop");
+    check(result.peakSlip>.1 && result.peakSlipTime>result.peakErrorTime &&
+          result.peakSlipTime<2.15,"separate foot slip peak");
+    for (const auto& frame : result.frames)
+        check(frame.slip<result.peakSlip && std::abs(frame.seconds-result.peakSlipTime)>1e-6,
+              "slip peak between display frames");
+}
+
 // With no idle stance between jumps, small heading errors must decay
 // during contact. A lateral impulse seeds the same mode deliberately.
 void recovery(Controls c, const Pose& neutral, std::size_t head, int jumps, double lift,
@@ -114,6 +138,7 @@ void exercise(Controls c, double duration = 3) {
 }
 int main() {
     try {
+        peakLocations();
         for (int i = 0; i < 6; ++i)
             for (bool load : {false,true}) exercise({.species=static_cast<af::Species>(i),.acting=load});
         exercise({.acting=true},13);

@@ -145,19 +145,37 @@ std::vector<int> displayTicks(std::span<const Arc> arcs, int ticks, int spacing,
     return times;
 }
 
-void capture(const BodySession& session, int tick, double dt, bool retain, RecordingResult& result) {
+void capture(const BodySession& session, double seconds, double dt, bool retain, RecordingResult& result) {
     const auto& r = session.report();
     if (r.groundForce.z > result.peakForce) {
         result.peakForce = r.groundForce.z;
-        result.peakTime = tick*dt;
+        result.peakTime = seconds;
     }
-    result.peakError = std::max(result.peakError,r.trackingError);
-    result.peakSlip = std::max(result.peakSlip,r.slip);
+    // The worst point can be the held prop. Find it only on a new maximum,
+    // before discarding the integration ticks between display samples.
+    if (r.trackingError > result.peakError) {
+        result.peakError = r.trackingError;
+        result.peakErrorTime = seconds;
+        const auto& state = session.state();
+        double largest = 0;
+        for (std::size_t i = 0; i < session.model().count; ++i) {
+            const auto delta = state.position[i] - state.target[i];
+            const auto squared = dot(delta,delta);
+            if (squared > largest) {
+                largest = squared;
+                result.peakErrorPoint = i;
+            }
+        }
+    }
+    if (r.slip > result.peakSlip) {
+        result.peakSlip = r.slip;
+        result.peakSlipTime = seconds;
+    }
     result.peakAssist = std::max(result.peakAssist,r.assistForce);
     result.peakStretch = std::max(result.peakStretch,r.maxStretch);
     if (!retain) return;
     auto& f = result.frames.emplace_back();
-    f.seconds = tick*dt;
+    f.seconds = seconds;
     f.solved = session.state().position;
     f.target = session.state().target;
     f.com = r.com;
@@ -306,11 +324,8 @@ struct RecordingStream::Impl {
                 landing(t);
                 const bool retain = times.empty() ? t%spacing == 0 :
                                     nextFrame < times.size() && t == times[nextFrame];
-                capture(session,t,dt,retain,result);
-                if (retain) {
-                    ++nextFrame;
-                    if (t == result.ticks) result.frames.back().seconds = input.seconds;
-                }
+                capture(session,t == result.ticks ? input.seconds : t*dt,dt,retain,result);
+                if (retain) ++nextFrame;
             }
             if (progress && t%100 == 0 && !progress(std::max(0,t)*100/result.ticks))
                 return Status::cancelled;

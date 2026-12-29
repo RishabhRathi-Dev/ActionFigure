@@ -433,9 +433,31 @@ export class Core {
     }
     const peaks = Array.from(new Float64Array(api.memory.buffer, api.recordPeaks(), 8));
     const supportedLandings = peaks.pop();
+    // Older reactors expose the magnitudes but only time the peak floor force.
+    let trackingPeak, slipTime;
+    if (api.recordPeakDetails) {
+      const ptr = api.recordPeakDetails();
+      if (!ptr) fail();
+      const [time, point, slip] = new Float64Array(api.memory.buffer, ptr, 3);
+      if (!(time >= 0 && time <= seconds && slip >= 0 && slip <= seconds && integer(point, points))) fail();
+      trackingPeak = { seconds: time, point };
+      slipTime = slip;
+    }
     const template = take.design && this.rigTemplate(take.species);
     const roles = take.design?.bones.map((b) => template.bones[b.source]?.name ?? 'Custom');
-    return { rig, count, width, samples, times, peaks, take, roles, supportedLandings };
+    return {
+      rig,
+      count,
+      width,
+      samples,
+      times,
+      peaks,
+      take,
+      roles,
+      supportedLandings,
+      trackingPeak,
+      slipTime,
+    };
   }
 
   simulate(data, options = data?.physics ?? {}) {

@@ -1,49 +1,113 @@
 import { Quaternion, Vector3 } from 'three';
 import { landmark } from './retarget.js';
+import { isShotBoundary } from './video-cuts.js';
 
 // A stationary camera and two reliable feet are required. A high step,
 // crouch, isolated outlier or take cut during flight is not a complete jump.
 export function detectJumps(frames, seconds, nominalDuration) {
-  if (frames.length < 3 || !(seconds > 0 && nominalDuration > 0)) return [];
+  if (
+    !Array.isArray(frames) ||
+    frames.length < 6 ||
+    !Number.isFinite(seconds) ||
+    !Number.isFinite(nominalDuration) ||
+    seconds <= 0 ||
+    nominalDuration <= 0
+  )
+    return [];
   const dt = seconds / (frames.length - 1);
-  const rows = frames.map(({ image }) => {
-    const points = [11, 12, 23, 24, 27, 28].map((j) => landmark(image, j));
+  const rows = frames.map((frame, i) => {
+    const points = [11, 12, 23, 24, 27, 28].map((j) => landmark(frame?.image, j));
     if (!points.every((p) => p && (p.visibility ?? 1) >= 0.55 && Number.isFinite(p.y))) return null;
+    const x = ((points[2].x ?? 0) + (points[3].x ?? 0)) / 2;
     const hip = (points[2].y + points[3].y) / 2;
-    const torso = hip - (points[0].y + points[1].y) / 2;
-    return torso > 0.035 ? { hip, torso, left: points[4].y, right: points[5].y } : null;
+    const shoulder = (points[0].y + points[1].y) / 2;
+    const torso = hip - shoulder;
+    if (!Number.isFinite(x) || !Number.isFinite(torso) || torso <= 0.035) return null;
+    return { x, hip, shoulder, torso, left: points[4].y, right: points[5].y, cut: isShotBoundary(frames, i) };
   });
-  const events = [];
-  // The tracker samples at most 30 Hz. Keep neighbourhoods bounded
-  // even when callers provide an oversampled sequence.
-  const radius = Math.min(26, Math.ceil(0.85 / dt));
+  // Both ankles and the torso must rise from the same ground pose. Check
+  // raw image displacement and displacement after removing a centred zoom.
+  // The second best frame on either side rejects isolated landmark glitches.
+  const radius = Math.min(26, Math.ceil(0.75 / dt));
+  function clearance(i, step) {
+    const air = rows[i];
+    let prior = air,
+      best = 0,
+      second = 0;
+    for (let k = 1; k <= radius; ++k) {
+      const at = i + step * k;
+      const ground = rows[at];
+      if (!ground || (step < 0 ? prior : ground).cut) break;
+      // Never borrow ground across a cut, missing person or change of scale.
+      const size = Math.max(prior.torso, ground.torso);
+      if (
+        size > 1.35 * Math.min(prior.torso, ground.torso) ||
+        Math.abs(ground.hip - prior.hip) > 0.65 * size ||
+        Math.abs(ground.x - prior.x) > 0.6 * size
+      )
+        break;
+      prior = ground;
+      const rise = (key) =>
+        Math.min(
+          (ground[key] - air[key]) / Math.max(air.torso, ground.torso),
+          (ground[key] - 0.5) / ground.torso - (air[key] - 0.5) / air.torso,
+        );
+      const score = Math.min(
+        rise('left') / 0.14,
+        rise('right') / 0.14,
+        rise('hip') / 0.1,
+        rise('shoulder') / 0.08,
+      );
+      second = Math.max(second, Math.min(best, score));
+      best = Math.max(best, score);
+    }
+    return second;
+  }
   const high = rows.map((row, i) => {
-    if (!row) return false;
-    const span = rows.slice(Math.max(0, i - radius), i + radius + 1).filter(Boolean);
-    const baseline = (key) =>
-      span.map((p) => p[key]).sort((a, b) => a - b)[Math.floor(0.8 * (span.length - 1))];
-    return (
-      baseline('left') - row.left > 0.14 * row.torso &&
-      baseline('right') - row.right > 0.14 * row.torso &&
-      baseline('hip') - row.hip > 0.1 * row.torso
-    );
+    const before = row ? clearance(i, -1) : 0;
+    return before > 1 ? Math.min(before, clearance(i, 1)) : 0;
   });
+  const candidates = [];
+  // Flight spans 2 v/g of the 7.74 v/g vertical jump reference. The
+  // planner also reserves the entire crouch and recovery on each side.
+  const flightFraction = 2 / 7.74;
   for (let i = 1; i < rows.length - 1; ) {
-    if (!high[i]) {
+    if (!(high[i] > 1)) {
       ++i;
       continue;
     }
     const first = i;
-    while (high[i]) ++i;
-    if (i - first < 2 || !rows[first - 1] || !rows[i] || high[first - 1]) continue;
+    let score = 0;
+    while (high[i] > 1) score = Math.max(score, high[i++]);
     const time = (i - first) * dt;
-    if (time < 0.12 || time > 0.9) continue;
+    // Brief, low-clearance fluctuations are common in alternating steps.
+    if (i - first < 2 || time < 0.12 || time > 0.9 || (time < 0.2 && score < 2)) continue;
     const apex = ((first + i - 1) * dt) / 2;
-    // Flight spans 2 v/g of the 7.74 v/g vertical jump reference.
-    const lift = Math.min(1.5, Math.max(0.5, (time / ((nominalDuration * 2) / 7.74)) ** 2));
-    events.push({ apex, lift: Math.round(lift * 100) / 100 });
+    const estimate = (time / (nominalDuration * flightFraction)) ** 2;
+    const lift = Math.round(100 * Math.min(1.5, Math.max(0.5, estimate))) / 100;
+    const half = (nominalDuration * Math.sqrt(lift)) / 2;
+    if (Math.min(apex, seconds - apex) < half * flightFraction + 1 / 60) continue;
+    candidates.push({ event: { apex, lift }, start: apex - half, end: apex + half, score });
   }
-  return events;
+  // Weighted interval scheduling keeps the strongest compatible set.
+  // Manual marks bypass detection and remain subject to solver validation.
+  candidates.sort((a, b) => a.end - b.end);
+  const best = [{ score: 0 }];
+  for (const candidate of candidates) {
+    let lo = 0,
+      hi = best.length - 1;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (candidates[mid].end <= candidate.start) lo = mid + 1;
+      else hi = mid;
+    }
+    const prior = best[lo];
+    const score = prior.score + candidate.score;
+    best.push(score > best.at(-1).score ? { score, prior, event: candidate.event } : best.at(-1));
+  }
+  const events = [];
+  for (let node = best.at(-1); node.event; node = node.prior) events.push(node.event);
+  return events.reverse();
 }
 
 // Forward kinematics preview for the measured pose before the worker
@@ -63,7 +127,11 @@ export function rawPose({ base, track }, index) {
   });
   for (const [i, j] of joints.entries())
     if (j.parent >= 0) j.p.sub(base.joints[j.parent].p).applyQuaternion(parents[i]).add(joints[j.parent].p);
-  return { ...base, joints };
+  const prop = base.prop && {
+    ...base.prop,
+    axis: base.prop.axis.clone().applyQuaternion(parents[base.prop.joint]).normalize(),
+  };
+  return { ...base, joints, prop };
 }
 
 // Playback holds the last time at or before the playhead. Scrubbing
@@ -140,15 +208,32 @@ export function assess(sequence, jumps) {
     }
   }
   const warning = error > 0.05 || slip > 0.1 || landed !== jumps.length || !supported(count - 1);
+  const { trackingPeak, slipTime } = sequence;
+  const where =
+    error > 0.05 && trackingPeak
+      ? ' (' +
+        (rig.joints[trackingPeak.point]?.name ?? 'prop') +
+        ' at ' +
+        trackingPeak.seconds.toFixed(2) +
+        ' s)'
+      : '';
+  const when = slip > 0.1 && Number.isFinite(slipTime) ? ' at ' + slipTime.toFixed(2) + ' s' : '';
+  const advice =
+    landed !== jumps.length || !supported(count - 1)
+      ? ' Check jump marks and foot contacts.'
+      : ' Inspect fast movements or cuts. Try more smoothing or lower influence.';
   return {
     warning,
     landed,
     message:
       (jumps.length ? landed + ' / ' + jumps.length + ' supported landings · ' : '') +
       (error * 1000).toFixed(1) +
-      ' mm peak error · ' +
+      ' mm peak error' +
+      where +
+      ' · ' +
       (slip * 1000).toFixed(1) +
       ' mm/s slip' +
-      (warning ? '. Check contacts, lower influence or adjust the jump marks.' : ''),
+      when +
+      (warning ? '.' + advice : ''),
   };
 }

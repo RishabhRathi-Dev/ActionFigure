@@ -11,6 +11,65 @@ const elbow = core.rigTemplate(0).bones.findIndex((bone) => bone.name === 'Left 
 const blend = 0.65;
 const radians = MathUtils.degToRad;
 
+test('A fast sword strike keeps its timing and motion without a tracking spike across capture rates', () => {
+  const joint = core.rigTemplate(0).bones.findIndex((b) => b.name === 'Right elbow');
+  for (const rate of [6, 12, 24, 30]) {
+    const frames = Array.from({ length: 4 * rate + 1 }, (_, i) => {
+      const angle = i >= 2 * rate && i < 2.25 * rate ? radians(170) : 0;
+      return {
+        pair: [
+          { x: 0, y: 0 },
+          { x: 100 * Math.sin(angle), y: 100 * Math.cos(angle) },
+        ],
+      };
+    });
+    for (const acting of [false, true]) {
+      const source = { ...fresh(), acting };
+      const options = { mode: 'side', joint, seconds: 4 };
+      const { take, track } = recordMotion(core, source, frames, options);
+      const seq = core.solveRecording(take, track);
+      assert.equal(assess(seq, []).warning, false);
+      assert.equal(track.seconds, 4);
+      assert.equal(track.rotations.length, frames.length * 4);
+      const start = new Quaternion().fromArray(track.rotations);
+      const mid = new Quaternion().fromArray(track.rotations, 4 * Math.round(2.125 * rate));
+      assert.ok(start.angleTo(mid) > radians(55), 'Strike was flattened');
+      assert.deepEqual(track.rotations.slice(0, 4), track.rotations.slice(-4));
+      if (rate === 12 && acting) {
+        const raw = recordMotion(core, source, frames, { ...options, smoothing: 0 });
+        const sharp = core.solveRecording(raw.take, raw.track);
+        const report = assess(sharp, []);
+        assert.equal(report.warning, true);
+        assert.match(report.message, /prop at .*mm\/s slip at/);
+        assert.equal(sharp.trackingPeak.point, sharp.rig.joints.length);
+        assert.ok(Math.abs(sharp.slipTime - sharp.trackingPeak.seconds) > 0.1);
+      }
+    }
+  }
+});
+
+test('Large crocodile head swings stop at the first jaw clearance limit', () => {
+  const joint = core.rigTemplate(2).bones.findIndex((b) => b.name === 'Head');
+  const frames = Array.from({ length: 49 }, (_, i) => ({
+    pair: [
+      { x: 0, y: 0 },
+      { x: Math.cos((i * Math.PI) / 48), y: Math.sin((i * Math.PI) / 48) },
+    ],
+  }));
+  for (const smoothing of [0, 0.6, 1]) {
+    const m = recordMotion(core, fresh(2), frames, { mode: 'side', joint, seconds: 4, blend: 1, smoothing });
+    let prior;
+    for (let i = 0; i < frames.length; i++) {
+      const q = new Quaternion().fromArray(m.track.rotations, 4 * i);
+      if (prior) assert.ok(prior.angleTo(q) < radians(4));
+      prior = q;
+      const jaw = rawPose(m, i).joints.find((j) => j.name === 'Jaw');
+      assert.ok(jaw.p.y > jaw.radius);
+    }
+    assert.equal(assess(core.solveRecording(m.take, m.track), []).warning, false);
+  }
+});
+
 // The human upper arm points down in the recording stance. Check the
 // reconstructed arm in viewer coordinates and the local quaternion. A smooth
 // elbow direction alone could still hide a forearm twist at the half-turn.

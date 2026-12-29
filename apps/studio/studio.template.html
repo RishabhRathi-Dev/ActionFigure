@@ -514,6 +514,9 @@
       <h3>Make editable walk keys</h3>
       <p>Choose <strong>Walk cycle</strong> for a repeating 0.2–12 second section. Try <strong>ArmRaise.webm</strong> with Human · upper body, 16 samples, 100% influence and Motion from first frame off. Keep foot contacts lets the gait place the feet. Switch it off for direct leg keys.</p>
       <p>Track, correct and test the movement. Allow slower timing can retry a difficult loop. <strong>Apply &amp; play</strong> replaces keys on tracked bones for one cycle. Undo restores the previous take. Save a physical <strong>.af.json</strong> project for live use in Godot.</p>
+      <h3>Get several takes from one video</h3>
+      <p>In <strong>Full video</strong>, track once and choose <strong>Split at cuts</strong> to separate likely scene changes. Check each proposed boundary. For a continuous shot, scrub to a break and press <strong>Split here</strong>. Use the take menu to switch, rename the selected take and trim with <strong>Set in</strong> and <strong>Set out</strong>. Tracked trims snap to sample times. <strong>+ Take</strong> starts a new range without removing the other takes.</p>
+      <p>Choose <strong>Preview poses</strong> to play the tracked skeleton or export a raw GLB, even if a jump cannot be solved. For the simulated version, choose <strong>Test physics → Play recording</strong>. Take settings and corrections stay separate while you work. Save or export each animation before closing Video to rig or replacing the video.</p>
     </article>
     <article data-title="Recording playback" data-icon="play">
       <h3>Check a landing and keep the final pose</h3>
@@ -525,6 +528,7 @@
         <li><strong>Save motion</strong> stores a local <strong>.afmotion.json</strong> with no footage. Open it again in Studio or Windows Lab. <strong>Export GLB</strong> sends the solved motion to a file for Godot’s baked viewer or Blender’s ActionFigure add-on.</li>
       </ol>
       <h3>Long videos</h3>
+      <p>A supported landing counts a return to foot contact after flight. A warning can still appear during a different part of the take. <strong>Go to peak</strong> seeks the largest tracking or slip warning in the video. Check for cuts and sudden joint changes. Try increasing <strong>Smoothing</strong> or lowering <strong>Video influence</strong>. A completed solve remains playable with warnings.</p>
       <p>Full video preserves the source timing from 0.2 seconds to 24 hours. Set <strong>In</strong> and <strong>Out</strong> for a shorter range or choose <strong>Use full video</strong> to reset it. Check the displayed sample rate before tracking. The 108,001-sample limit fits 2½ hours at 12 Hz. At 24 hours the rate drops to 1.25 Hz. Short gestures can disappear. Trim for finer detail or mark jumps manually.</p>
     </article>
     <article data-title="Choose an editor" data-icon="cube">

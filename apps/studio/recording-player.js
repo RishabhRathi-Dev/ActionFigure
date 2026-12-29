@@ -1,7 +1,8 @@
 import { Viewport } from './viewport.js';
-import { rigs } from './core.js';
+import { Core, rigs } from './core.js';
 import { recordingPose, assess, recordingIndex } from './recording.js';
-import { bakeRecording } from './glb.js';
+import { bakeRecording, bakeTracked } from './glb.js';
+import { isTrackedPreview, recordingStem, trackedPose, trackedPreview } from './tracked-preview.js';
 
 export function runRecording(bytes, take, track, signal, onProgress) {
   return new Promise((resolve, reject) => {
@@ -56,6 +57,7 @@ export function createPlayer(el, bytes, download, pauseEditor) {
   let view,
     sequence,
     track,
+    stem,
     job,
     raf,
     origin = 0,
@@ -83,6 +85,9 @@ export function createPlayer(el, bytes, download, pauseEditor) {
     get('Play').textContent = playing ? 'Pause' : slider.value === slider.max ? 'Replay' : 'Play';
   };
   let last = -1;
+  function poseAt(i) {
+    return sequence.tracked ? trackedPose(sequence, i) : recordingPose(sequence, i);
+  }
   function draw(now) {
     if (!sequence || !dialog.open) return;
     if (playing && el('guide').open) play(false);
@@ -96,22 +101,26 @@ export function createPlayer(el, bytes, download, pauseEditor) {
     const i = slider.valueAsNumber;
     if (i !== last) {
       last = i;
-      const pose = recordingPose(sequence, i);
+      const pose = poseAt(i);
       view.pose(pose, i / end, false, -1, 0, null);
       view.compare(compare ? { pose: recordingPose(sequence, i, true), x: 0 } : null);
-      const { force, contacts, error } = pose.stats;
-      get('Stats').textContent =
-        (force > 0 ? contacts + ' loaded pads' : 'Airborne') +
-        ' · ' +
-        Math.round(force) +
-        ' N · ' +
-        (error * 1000).toFixed(2) +
-        ' mm error · Peak ' +
-        Math.round(peaks[2]) +
-        ' N at ' +
-        peaks[5].toFixed(3) +
-        ' s' +
-        (peaks[3] > 0 ? ' · Peak guide ' + Math.round(peaks[3]) + ' N' : '');
+      if (sequence.tracked) {
+        get('Stats').textContent = 'Tracked poses · Sample ' + (i + 1) + ' / ' + count;
+      } else {
+        const { force, contacts, error } = pose.stats;
+        get('Stats').textContent =
+          (force > 0 ? contacts + ' loaded pads' : 'Airborne') +
+          ' · ' +
+          Math.round(force) +
+          ' N · ' +
+          (error * 1000).toFixed(2) +
+          ' mm error · Peak ' +
+          Math.round(peaks[2]) +
+          ' N at ' +
+          peaks[5].toFixed(3) +
+          ' s' +
+          (peaks[3] > 0 ? ' · Peak guide ' + Math.round(peaks[3]) + ' N' : '');
+      }
       const fmt = (t) => {
         const cs = Math.round(t * 100);
         const pad = (n) => String(n).padStart(2, '0');
@@ -139,17 +148,20 @@ export function createPlayer(el, bytes, download, pauseEditor) {
     job?.abort();
     job = null;
     cancelAnimationFrame(raf);
-    sequence = track = null;
-    playing = false;
+    sequence = track = stem = null;
+    playing = compare = false;
     last = -1;
     view?.dispose();
     view = null;
     get('Axes').replaceChildren();
   }
-  dialog.onclose = release;
+  dialog.onclose = () => {
+    if (!dialog.open) release();
+  };
   get('Close').onclick = () => dialog.close();
   get('Fit').onclick = () => view.fit('orbit');
   get('Compare').onclick = () => {
+    if (!sequence || sequence.tracked) return;
     compare = !compare;
     last = -1;
     get('Compare').setAttribute('aria-pressed', compare);
@@ -170,15 +182,16 @@ export function createPlayer(el, bytes, download, pauseEditor) {
       play(!playing);
     }
   };
-  const stem = () => rigs[sequence.take.species][0] + '-Capture';
-  get('Save').onclick = () =>
+  get('Save').onclick = () => {
+    if (!sequence || sequence.tracked) return;
     download(
-      stem() + '.afmotion.json',
+      stem + '.afmotion.json',
       new Blob(
         [
           JSON.stringify({
             format: 'ActionFigure motion',
             version: 1,
+            name: stem,
             take: sequence.take,
             track,
           }),
@@ -186,46 +199,74 @@ export function createPlayer(el, bytes, download, pauseEditor) {
         { type: 'application/json' },
       ),
     );
+  };
   get('Export').onclick = () => {
+    if (!sequence) return;
     play(false);
     try {
-      download(stem() + '.glb', new Blob([bakeRecording(sequence)], { type: 'model/gltf-binary' }));
+      const data = sequence.tracked ? bakeTracked(sequence) : bakeRecording(sequence);
+      download(stem + '.glb', new Blob([data], { type: 'model/gltf-binary' }));
     } catch (error) {
       get('Status').textContent = error.message;
+      get('Status').dataset.warning = true;
     }
   };
-  return async ({ take, track: input }, solved = null) => {
+  return async (candidate, solved = null) => {
     if (dialog.open) return;
     pauseEditor();
     release();
+    const { take, track: input, name } = candidate;
+    const tracked = isTrackedPreview(candidate);
+    const mode = tracked ? 'Tracked poses' : 'Recording';
     job = new AbortController();
     const signal = job.signal;
     buttons.forEach((k) => (get(k).disabled = true));
-    get('Status').textContent = 'Solving motion…';
-    get('Title').textContent = 'Recording';
+    get('Compare').hidden = get('Save').hidden = tracked;
+    get('Compare').textContent = 'Show target';
+    get('Compare').setAttribute('aria-pressed', 'false');
+    get('Export').textContent = tracked ? 'Export raw GLB' : 'Export GLB';
+    get('Canvas').setAttribute(
+      'aria-label',
+      (tracked ? 'Tracked poses' : 'Physics recording') + '. Drag to orbit and scroll to zoom.',
+    );
+    const jumpMenu = get('Jump');
+    jumpMenu.hidden = true;
+    jumpMenu.replaceChildren(new Option('Jumps', ''));
+    get('Status').textContent = tracked ? 'Preparing tracked poses…' : 'Solving motion…';
+    get('Status').dataset.warning = false;
+    get('Title').textContent = mode;
     get('Stats').textContent = get('Time').textContent = '';
     get('Ghost').setAttribute('hidden', '');
     dialog.showModal();
     try {
-      const result =
-        solved ??
-        (await runRecording(bytes, take, input, signal, (progress) => {
-          get('Status').textContent = 'Solving motion… ' + Math.floor(progress * 100) + '%';
-        }));
+      const result = tracked
+        ? trackedPreview(new Core(bytes), candidate)
+        : (solved ??
+          (await runRecording(bytes, take, input, signal, (progress) => {
+            get('Status').textContent = 'Solving motion… ' + Math.floor(progress * 100) + '%';
+          })));
       if (signal.aborted || !dialog.open) return;
       sequence = result;
-      track = input;
+      track = tracked ? null : input;
       const { rig, count, take: loaded } = sequence;
-      const assessment = assess(sequence, track.jumps);
+      stem = recordingStem(loaded.species, name, tracked);
+      const jumps = tracked ? [] : track.jumps;
+      const assessment = tracked
+        ? {
+            message: 'Raw poses before jump and contact planning. Export a GLB or close to test physics.',
+            warning: false,
+          }
+        : assess(sequence, jumps);
       for (const k of ['Back', 'Ahead']) get(k).hidden = rig.duration < 20;
-      const jumpMenu = get('Jump');
-      jumpMenu.hidden = track.jumps.length === 0;
-      jumpMenu.replaceChildren(new Option('Jumps', ''));
-      for (const [index, event] of track.jumps.entries())
+      jumpMenu.hidden = !jumps.length;
+      for (const [index, event] of jumps.entries())
         jumpMenu.add(
           new Option('#' + (index + 1) + ' · ' + event.apex.toFixed(2) + ' s', String(event.apex)),
         );
-      get('Title').textContent = (loaded.design?.name ?? rigs[loaded.species][0]) + ' · Recording';
+      const title = name
+        ? recordingStem(loaded.species, name)
+        : (loaded.design?.name ?? rigs[loaded.species][0]);
+      get('Title').textContent = title + ' · ' + mode;
       get('Status').textContent = assessment.message;
       get('Status').dataset.warning = assessment.warning;
       view = new Viewport(
@@ -235,7 +276,7 @@ export function createPlayer(el, bytes, download, pauseEditor) {
         get('Ghost'),
         () => {},
       );
-      view.rebuild(recordingPose(sequence, 0), loaded.species === 0, !!loaded.design, sequence.roles);
+      view.rebuild(poseAt(0), loaded.species === 0, !!loaded.design, sequence.roles);
       const stride = Math.max(1, Math.floor(count / 240));
       const indices = new Set([count - 1]);
       for (let i = 0; i < count; i += stride) indices.add(i);
@@ -244,7 +285,7 @@ export function createPlayer(el, bytes, download, pauseEditor) {
       for (const target of [false, true]) {
         let highest = 0,
           top = -Infinity;
-        for (const { apex } of track.jumps) {
+        for (const { apex } of jumps) {
           const index = recordingIndex(sequence, apex);
           const row = index * sequence.width + 8 + (target ? 3 : 0);
           for (let j = 0; j < rig.joints.length; ++j) {
@@ -257,15 +298,13 @@ export function createPlayer(el, bytes, download, pauseEditor) {
         }
         indices.add(highest);
       }
-      const bounds = [...indices].flatMap((i) => [
-        recordingPose(sequence, i),
-        recordingPose(sequence, i, true),
-      ]);
+      const bounds = [...indices].map(poseAt);
+      if (!tracked) for (const i of indices) bounds.push(recordingPose(sequence, i, true));
       view.bounds(bounds, false);
       view.fit('orbit');
       slider.max = count - 1;
       slider.value = 0;
-      buttons.forEach((k) => (get(k).disabled = false));
+      buttons.forEach((k) => (get(k).disabled = get(k).hidden));
       play(true);
       draw(performance.now());
     } catch (error) {

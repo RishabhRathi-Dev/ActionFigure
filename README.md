@@ -45,6 +45,14 @@ To see the result immediately, open [Studio](https://rishabhrathi-dev.github.io/
 
 Recordings use a stationary stance at Earth gravity. The rig supplies leg reach, grip, propulsion, flight and braking. Lower-limb measurements steer the mounts within six degrees, and the solver places the feet. This mode does not reconstruct travel through the scene, infer object trajectories or identify arbitrary animal anatomy. Occluded segments can be interpolated or omitted. Check the actual pads and visual motion before using a bake. A supported landing requires a force-free apex with loaded feet on both sides of flight.
 
+### Make several animations from one video
+
+1. Open **Video to rig → Full video · play once** and choose the source. For a compilation, click **Track movement** once. **Split at cuts** uses abrupt scene changes and sideways resets of the tracked torso. Treat the results as candidate boundaries. Camera motion can cause false cuts, and continuous shots can contain several attacks.
+2. To split manually, scrub to the break and choose **Split here**. This also works before tracking. Each side needs at least 0.2 seconds. Pick a take from the menu, name it and trim with **Set in** and **Set out**. Tracked ranges snap to the nearest sample. **+ Take** creates another editable range. Switching takes preserves settings, corrections and manual jump marks. Studio keeps only the active physics result, so test again after switching.
+3. **Preview poses** plays the retargeted poses in 3D before the solver plans foot support and jumps. Use **Export raw GLB** for this version, including when physics cannot solve the selected range. The filename ends in `-Raw.glb`.
+4. Choose **Test physics → Play recording** for a simulated animation. High tracking error or slip leaves playback available. A supported landing only checks the flight and return to support. The worst tracking error and foot slip can occur elsewhere. Times are relative to the selected take. Use **Go to peak** to inspect the larger warning relative to its threshold. Split at a discontinuity, increase smoothing, reduce influence or fix jump marks as appropriate.
+5. Save each take as a motion file or export a GLB before closing the capture window or changing videos. The list is local to this session. It holds up to 256 takes and 216,002 distinct cached tracking samples. Splits share the original observations.
+
 ### Edit a repeating walk cycle
 
 **Try the example** with [ArmRaise.webm](fixtures/video/ArmRaise.webm), an original two-second animated figure. Start with Human, choose upper body, use 16 samples, 60% smoothing and 100% video influence. Leave **Motion from first frame** off. For immediate playback, open the [editable result](fixtures/video/ArmRaise.af.json) or the [baked GLB](fixtures/video/ArmRaise.glb). Both wrists should rise above the shoulders near the middle of the cycle.

@@ -1,6 +1,7 @@
 import { Vector3, Quaternion, Matrix4 } from 'three';
 import { rigs, steps, movements, validCycles } from './core.js';
 import { maxRecordingSamples, maxRecordingSeconds } from './recording-limits.js';
+import { trackedPose } from './tracked-preview.js';
 
 // Keep a single roll reference over the whole clip. Choosing it per frame
 // can flip a bone as it crosses a principal axis.
@@ -35,7 +36,7 @@ export function bake(core, take, trial = null) {
   });
 }
 
-export function bakeRecording({ take, rig, count, width, samples, times }) {
+function checkRecording({ take, rig, count, times }) {
   const nodes = rig.joints.length + Number(!!rig.prop);
   if (
     !Number.isInteger(count) ||
@@ -45,8 +46,6 @@ export function bakeRecording({ take, rig, count, width, samples, times }) {
     !(rig.duration > 0 && rig.duration <= maxRecordingSeconds) ||
     nodes < 2 ||
     nodes > 81 ||
-    width !== 8 + 7 * nodes ||
-    samples.length !== count * width ||
     take.speed !== 1 ||
     take.travel
   )
@@ -66,6 +65,14 @@ export function bakeRecording({ take, rig, count, width, samples, times }) {
       throw new Error('Recording keys need distinct increasing times.');
     previous = Math.fround(t);
   }
+}
+
+export function bakeRecording(sequence) {
+  checkRecording(sequence);
+  const { take, rig, count, width, samples, times } = sequence;
+  const nodes = rig.joints.length + Number(!!rig.prop);
+  if (width !== 8 + 7 * nodes || samples?.length !== count * width)
+    throw new Error('Invalid recording length or layout.');
 
   // The solver owns a packed frame-major array. Read just the solved
   // positions, including the prop centre, without materializing poses.
@@ -82,6 +89,33 @@ export function bakeRecording({ take, rig, count, width, samples, times }) {
       return v;
     },
     { times },
+  );
+}
+
+// The encoder visits all bones of a frame together. Reuse that one pose
+// rather than allocating a second, solver-sized buffer for tracked clips.
+export function bakeTracked(sequence) {
+  if (!sequence?.tracked) throw new Error('Expected tracked poses.');
+  checkRecording(sequence);
+  const { take, rig, count, times } = sequence;
+  let pose,
+    last = -1;
+  return encode(
+    take,
+    rig,
+    count,
+    null,
+    (i, parent, t, v) => {
+      if (t !== last) {
+        pose = trackedPose(sequence, t);
+        last = t;
+      }
+      if (i === pose.joints.length) return v.copy(pose.prop.axis);
+      v.copy(pose.joints[i].p);
+      if (parent >= 0) v.sub(pose.joints[parent].p);
+      return v;
+    },
+    { times, tracked: true },
   );
 }
 
@@ -185,7 +219,9 @@ function encode(take, rig, count, trial, offset, recording = null) {
   // Serialize defaults before allocating the one final, aligned GLB.
   writeFrame(0, null);
   const label = recording
-    ? 'Capture · Physics'
+    ? recording.tracked
+      ? 'Tracked poses'
+      : 'Capture · Physics'
     : trial
       ? movements[trial.movement] + ' · Physics'
       : take.acting

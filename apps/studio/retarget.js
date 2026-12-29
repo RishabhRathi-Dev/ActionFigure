@@ -292,6 +292,121 @@ function continuousSwing({ joint, track, first }, joints, relative) {
   return result;
 }
 
+// Smoothing direction vectors alone misses abrupt changes of the swing
+// plane. Filter the blended world rotations before removing parent motion.
+// A symmetric [1,2,1] pass has variance 1/2 sample². Scale the pass count
+// with rate² for a consistent time window (about 118 ms at 60% and 12 Hz).
+function smoothSwings(rotations, channels, seconds, smoothing) {
+  const stride = 4 * channels;
+  const count = rotations.length / stride;
+  if (!smoothing || count < 3) return;
+  const rate = Math.min(30, (count - 1) / seconds);
+  const passes = (4 * smoothing * (rate / 12) ** 2) / 0.6;
+  // Leave gentle accelerations (10 rad/s²) alone. The midpoint correction
+  // is one quarter of the angular second difference, hence dt² / 4.
+  const tolerance = 10 / (4 * rate * rate);
+  if (tolerance >= Math.PI) return;
+  const threshold = Math.cos(tolerance / 2);
+  const prev = new Quaternion(),
+    q = new Quaternion(),
+    next = new Quaternion(),
+    mid = new Quaternion();
+  for (let pass = 0; pass < passes; pass++) {
+    const weight = Math.min(1, passes - pass);
+    for (let c = 0; c < stride; c += 4) {
+      prev.fromArray(rotations, c);
+      for (let i = c + stride; i < rotations.length - stride; i += stride) {
+        q.fromArray(rotations, i);
+        next.fromArray(rotations, i + stride);
+        // q and -q describe the same pose. Align both to the centre sample.
+        const a = prev.dot(q) < 0 ? -1 : 1;
+        const b = next.dot(q) < 0 ? -1 : 1;
+        mid
+          .set(
+            a * prev.x + 2 * q.x + b * next.x,
+            a * prev.y + 2 * q.y + b * next.y,
+            a * prev.z + 2 * q.z + b * next.z,
+            a * prev.w + 2 * q.w + b * next.w,
+          )
+          .normalize();
+        // Save the unmodified centre before overwriting it in place.
+        prev.copy(q);
+        if (q.dot(mid) < threshold) {
+          const amount = weight * (1 - tolerance / q.angleTo(mid));
+          q.slerp(mid, amount).normalize().toArray(rotations, i);
+        }
+      }
+    }
+  }
+}
+
+// A quadruped's spine also moves both forelegs. Limit each measured
+// ancestor of a support mount including the hip or shoulder. Rotating a
+// chain of total length L by at most a moves its tip by <= 2L sin(a/2).
+// Allocate a third of the reach margin to retargeting and reserve the
+// rest for support planning and interpolation between samples.
+function supportLimits(bones, groups) {
+  const limits = new Map();
+  const distance = (i, j) => bones[i].p.distanceTo(bones[j].p);
+  for (const pad of bones) {
+    if (!pad.foot) continue;
+    const ankle = pad.parent,
+      bend = bones[ankle].parent,
+      mount = bones[bend].parent;
+    const span = distance(mount, ankle);
+    const upper = distance(mount, bend),
+      lower = distance(bend, ankle);
+    const margin = Math.max(0, Math.min(upper + lower - span, span - Math.abs(upper - lower)));
+    const chain = [];
+    let length = 0;
+    for (let i = mount; i > 0; i = bones[i].parent) {
+      chain.push(i);
+      length += distance(i, bones[i].parent);
+    }
+    const limit = length > 0 ? 2 * Math.asin(Math.min(1, margin / (6 * length))) : 0;
+    for (const i of chain)
+      if (groups.has(i)) limits.set(i, Math.min(limits.get(i) ?? MathUtils.degToRad(6), limit));
+  }
+  return limits;
+}
+
+// A low head and a long jaw can put the tip through the ground during a
+// human nod. Only restrict swings that actually lower a free branch too
+// far. Work in model coordinates where +Z is up. The solver still checks
+// the final position after the parent moves and the stance is refitted.
+function groundClearance(bones, groups, limits) {
+  const checks = new Map();
+  for (const [i, bone] of bones.entries()) {
+    let j = i;
+    while (j > 0 && !groups.has(j)) j = bones[j].parent;
+    if (j <= 0 || limits.has(j)) continue;
+    const pivot = bones[bones[j].parent].p;
+    const offset = model(bone.p).sub(model(pivot));
+    if (pivot.y - offset.length() >= bone.radius) continue;
+    if (!checks.has(j)) checks.set(j, []);
+    const clearance = Math.max(0, bone.p.y - bone.radius);
+    checks.get(j).push({ offset, min: offset.z - 0.6 * clearance });
+  }
+  return (j, axis, angle) => {
+    const tips = checks.get(j);
+    if (!tips || !angle) return angle;
+    // Rodrigues' formula gives z(t) = c + a cos(t) + b sin(t).
+    // Stop at the first downward crossing, even if the end of a large
+    // swing would come back above the ground on the other side.
+    for (const { offset, min } of tips) {
+      const c = axis.z * axis.dot(offset);
+      const a = offset.z - c,
+        b = axis.x * offset.y - axis.y * offset.x;
+      const radius = Math.hypot(a, b);
+      if (radius > 0 && c - radius < min) {
+        const crossing = Math.atan2(b, a) + Math.acos(MathUtils.clamp((min - c) / radius, -1, 1));
+        angle = Math.min(angle, Math.max(0, crossing));
+      }
+    }
+    return angle;
+  };
+}
+
 // A play-once recording has its own inclusive time axis. Keep local
 // quaternions rather than quantizing the clip onto the walk key grid.
 export function recordMotion(
@@ -328,7 +443,9 @@ export function recordMotion(
   if (!channels.size) throw new Error('Too few reliable samples. Adjust the trim or mark a bone.');
   const groups = drivers(base.joints, channels, true, []);
   const joints = [...groups.keys()].sort((a, b) => a - b);
-  const refits = joints.filter((j) => !channels.has(j));
+  const limits = supportLimits(base.joints, groups);
+  const clearGround = groundClearance(base.joints, groups, limits);
+  const refits = joints.filter((j) => limits.has(j));
   const rotations = new Array(4 * frames.length * joints.length).fill(0);
   let cursor = 0;
   const continuous = new Map();
@@ -337,27 +454,35 @@ export function recordMotion(
       j,
       group.map((channel) => continuousSwing(channel, base.joints, relative)),
     );
-  const parents = base.joints.map(() => new Quaternion());
   const v = new Vector3(),
     item = new Vector3(),
-    local = new Quaternion();
-  const limit = MathUtils.degToRad(6);
+    swing = new Quaternion();
   for (let i = 0; i < frames.length; ++i) {
-    for (let j = 1; j < base.joints.length; ++j) {
-      const parent = parents[base.joints[j].parent];
+    for (const j of joints) {
       const tracks = continuous.get(j);
-      if (!tracks) {
-        parents[j].copy(parent);
-        continue;
-      }
       v.set(0, 0, 0);
       for (const track of tracks) v.add(item.fromArray(track, i * 3));
       const angle = (v.length() * blend) / tracks.length;
-      const swing = parents[j].setFromAxisAngle(
-        v.normalize(),
-        refits.includes(j) ? limit * Math.tanh(angle / limit) : angle,
-      );
-      local.copy(parent).invert().multiply(swing).normalize().toArray(rotations, cursor);
+      const limit = limits.get(j);
+      const amount = limit === undefined ? angle : limit > 0 ? limit * Math.tanh(angle / limit) : 0;
+      v.normalize();
+      swing.setFromAxisAngle(v, clearGround(j, v, amount));
+      swing.toArray(rotations, cursor);
+      cursor += 4;
+    }
+  }
+  smoothSwings(rotations, joints.length, seconds, smoothing);
+  const parents = base.joints.map(() => new Quaternion());
+  cursor = 0;
+  for (let i = 0; i < frames.length; ++i) {
+    for (let j = 1; j < base.joints.length; ++j) {
+      const parent = parents[base.joints[j].parent];
+      if (!continuous.has(j)) {
+        parents[j].copy(parent);
+        continue;
+      }
+      parents[j].fromArray(rotations, cursor);
+      swing.copy(parent).invert().multiply(parents[j]).normalize().toArray(rotations, cursor);
       cursor += 4;
     }
   }

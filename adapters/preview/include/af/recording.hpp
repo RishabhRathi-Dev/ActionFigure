@@ -33,9 +33,11 @@ struct RecordedFrame {
 struct RecordingResult {
     std::vector<RecordedFrame> frames;
     double peakError{}, peakSlip{}, peakForce{}, peakAssist{}, peakStretch{};
-    double peakTime{};
+    double peakTime{}; // floor reaction
     int ticks{};
     std::size_t supportedLandings{};
+    double peakErrorTime{}, peakSlipTime{}; // seconds from the start, before display sampling
+    std::size_t peakErrorPoint{}; // joint index or the prop centre after the last joint
 };
 
 // Neutral metadata and grip shared by the native and WASM recording readers.

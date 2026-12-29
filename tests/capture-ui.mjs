@@ -153,6 +153,74 @@ try {
     const box = await $('captureCanvas').boundingBox();
     return [box.x + (x / 640) * box.width, box.y + (y / 360) * box.height];
   }
+  async function checkTakes() {
+    async function seek(seconds) {
+      await $('captureScrub').fill(String(seconds));
+      await page.waitForFunction((t) => {
+        const video = document.querySelector('#captureVideo');
+        return !video.seeking && Math.abs(video.currentTime - t) < 0.01;
+      }, seconds);
+    }
+    async function rename(value) {
+      await $('captureName').fill(value);
+      await $('captureName').blur();
+    }
+    const count = () => page.locator('#captureTake option').count();
+    await rename('First strike');
+    await seek(2.5);
+    await click('captureSplit');
+    assert.equal(await count(), 2);
+    assert.equal(await $('captureIn').inputValue(), '2.5');
+    assert.equal(await page.locator('#captureMarks span').count(), 0);
+    await rename('Recovery');
+    await $('captureBlend').fill('50');
+    await click('capturePreviewTake');
+    await $('recording').waitFor();
+    assert.match(await $('recordingTitle').textContent(), /Recovery · Tracked poses/);
+    assert.ok(await $('recordingSave').isHidden());
+    assert.ok(await $('recordingCompare').isHidden());
+    assert.match(await $('recordingTime').textContent(), /1\.00 s/);
+    const [file] = await Promise.all([page.waitForEvent('download'), click('recordingExport')]);
+    assert.equal(file.suggestedFilename(), 'Recovery-Raw.glb');
+    assert.equal(
+      (await validateBytes(new Uint8Array(await readFile(await file.path())))).issues.numErrors,
+      0,
+    );
+    await click('recordingClose');
+    await $('captureTake').selectOption('0');
+    assert.equal(await $('captureName').inputValue(), 'First strike');
+    assert.equal(await $('captureBlend').inputValue(), '65');
+    assert.equal(await $('captureOut').inputValue(), '2.5');
+    assert.equal(await page.locator('#captureMarks span').count(), 1);
+    // An intentional timing conflict must leave unsolved playback available.
+    await seek(1.85);
+    await click('captureMark');
+    await click('captureSolve');
+    await $('captureStop').waitFor({ state: 'hidden' });
+    assert.equal(await $('captureStatus').getAttribute('data-state'), 'error');
+    assert.ok(await $('captureApply').isDisabled());
+    await click('capturePreviewTake');
+    await $('recording').waitFor();
+    assert.match(await $('recordingStats').textContent(), /Tracked poses/);
+    await click('recordingClose');
+    await click('captureClearJumps');
+    await click('captureDetect');
+    await run('captureSolve');
+    await click('captureApply');
+    await $('recording').waitFor();
+    assert.ok(await $('recordingCompare').isVisible());
+    const [doc] = await Promise.all([page.waitForEvent('download'), click('recordingSave')]);
+    assert.equal(doc.suggestedFilename(), 'First strike.afmotion.json');
+    assert.equal(JSON.parse(await readFile(await doc.path())).track.seconds, 2.5);
+    await click('recordingClose');
+    await $('captureTake').selectOption('1');
+    assert.equal(await $('captureBlend').inputValue(), '50');
+    await click('captureAdd');
+    assert.equal(await count(), 3);
+    await click('captureRemove');
+    assert.equal(await count(), 2);
+    console.log('Split takes, independent settings, failed solve preview and named exports passed.');
+  }
   try {
     await $('rig5').waitFor({ timeout: 30000 });
     if (port || live) {
@@ -207,6 +275,7 @@ try {
     const jumpGlb = await save('recordingExport', stem + '.glb');
     assert.equal((await validateBytes(new Uint8Array(jumpGlb))).issues.numErrors, 0);
     await click('recordingClose');
+    if (!extended) await checkTakes();
     await click('captureClose');
     await $('file').setInputFiles(stem + '.afmotion.json');
     await $('recording').waitFor();

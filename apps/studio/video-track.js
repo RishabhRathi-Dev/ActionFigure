@@ -2,6 +2,7 @@ import { captureStep, landmark, packLandmarks, setLandmark } from './retarget.js
 import { maxRecordingSeconds, maxRecordingSamples } from './recording-limits.js';
 import { followPatch, markPatch } from './point-track.js';
 import { openDetector } from './pose-detector.js';
+import { videoCuts } from './video-cuts.js';
 
 export function until(video, event, signal, action) {
   signal.throwIfAborted();
@@ -62,13 +63,14 @@ export async function trackVideo({
   pair,
   progress,
   recording = false,
+  detectCuts = recording,
 }) {
   if (
     !Number.isFinite(start) ||
     !Number.isFinite(end) ||
     start < 0 ||
     end > video.duration + 1e-6 ||
-    end - start < 0.2 ||
+    end - start < 0.2 - 1e-9 ||
     end - start > (recording ? maxRecordingSeconds : 12) ||
     !Number.isInteger(count) ||
     count < 2 ||
@@ -85,6 +87,7 @@ export async function trackVideo({
   source.height = canvas.height;
   const ctx = source.getContext('2d', { willReadFrequently: true });
   const frames = [];
+  const cuts = recording && detectCuts ? videoCuts() : null;
   let patches;
   const detector = pair ? null : await openDetector(signal);
   let previous = start;
@@ -107,6 +110,10 @@ export async function trackVideo({
       }
     }
     previous = t;
+    if (cuts) {
+      const cut = cuts(source, t);
+      if (cut >= 0) frames[cut].cut = true;
+    }
     const sample = detector
       ? await detector(source, Math.round((t - start) * 1000))
       : { pair: patches.map(({ x, y, confidence }) => ({ x, y, confidence })) };
