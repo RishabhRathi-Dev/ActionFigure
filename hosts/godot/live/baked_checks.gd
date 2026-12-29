@@ -54,6 +54,8 @@ static func custom_projects(s) -> bool:
             return false
         if loaded and view.clip.parents[-1] != tip:
             return false
+        if not _video_roles(view.clip):
+            return false
         view.close()
         bones[tip].parent = tip
         if s.import_project(Projects.decode(JSON.stringify(data))) or s.baked_view or s.test != live:
@@ -301,6 +303,34 @@ static func _late_capture() -> bool:
     return clip.key_index(86400, false) == 3 and clip.sample(86401) == clip.sample(86400)
 
 
+# Reuse the decoded custom and stock hierarchies. The reduced bipeds omit
+# the first arm and all source joints have artist-selected names.
+static func _video_roles(source: Clip) -> bool:
+    var probe := Clip.new()
+    probe.species = source.species
+    probe.custom = source.custom
+    probe.loaded = source.loaded
+    probe.roles = source.roles
+    probe.labels = source.labels.duplicate()
+    probe.parents = source.parents
+    if probe.custom:
+        # A misleading label on a free grip must not add a support.
+        probe.labels[-1] = "Extra paw"
+    probe.title = "Test · Video motion"
+    if not probe._bind_video() or not probe._video_pads.is_empty():
+        return false
+    probe.capture = true
+    probe.title = "Test · Tracked poses"
+    if not probe._bind_video() or not probe._video_pads.is_empty():
+        return false
+    probe.title = "Test · Video motion"
+    if not probe._bind_video():
+        return false
+    if source.species < 2:
+        return probe._video_pads == PackedInt32Array([6, 11 if probe.custom else 15])
+    return probe._video_pads == PackedInt32Array([6, 11, 16, 21])
+
+
 static func _video_clearance() -> bool:
     # The pad is clear, but the toe dipped below the floor during a turn.
     var p := PackedVector3Array([Vector3(0, 0.9, 0), Vector3(0.15, 0.49, 0),
@@ -318,28 +348,33 @@ static func _video_clearance() -> bool:
     Clip._lift_sole(p, 3)
     if p != clear:
         return false
-    # The sword is stored at the midpoint. Both end keys clear the
+    # A prop is stored at the midpoint. Both end keys clear the
     # floor, but the interpolated tip cuts through it.
     var clip := Clip.new()
     clip.loaded = true
     clip.prop_length = 1
-    clip.parents = PackedInt32Array([-1, 0])
-    clip.offsets.append(PackedFloat32Array([0,0.95,0, 0,0.95,0]))
+    clip.parents = PackedInt32Array([-1, 0, 1])
+    clip.offsets.append(PackedFloat32Array([0,0.7,0, 0,0.7,0]))
+    clip.offsets.append(PackedFloat32Array([0,0.25,0, 0,0.25,0]))
     clip.offsets.append(PackedFloat32Array([0,0,0, 0,0,0]))
     clip.rotations.append(PackedFloat32Array([0,0,0,1, 0,0,0,1]))
+    clip.rotations.append(PackedFloat32Array([0,0,0,1, 0,0,0,1]))
     var a := Quaternion(Vector3.BACK, PI - 0.4)
-    var b := Quaternion(Vector3.BACK, PI + 0.6)
-    clip.rotations.append(PackedFloat32Array([a.x,a.y,a.z,a.w, b.x,b.y,b.z,b.w]))
+    clip.rotations.append(PackedFloat32Array())
+    for angle in [0.6, 0.4]:
+        # The symmetric pair points vertically down at the midpoint.
+        var b := Quaternion(Vector3.BACK, PI + angle)
+        clip.rotations[-1] = PackedFloat32Array([a.x,a.y,a.z,a.w, b.x,b.y,b.z,b.w])
+        var middle := clip._compose(0, 1, 0.5)
+        if middle[-1].y * 2 >= middle[1].y:
+            return false
+        clip._clear_prop(middle, 0, 1)
+        if absf(middle[1].distance_to(middle[-1]) - 0.5) > 0.000001 or absf(2 * middle[-1].y - middle[1].y) > 0.000001:
+            return false
+    clip.offsets[0][1] = 0.35
     var pose := clip._compose(0, 1, 0.5)
-    if pose[-1].y * 2 >= pose[0].y:
-        return false
-    clip._clear_blade(pose, 0, 1)
-    if absf(pose[0].distance_to(pose[-1]) - 0.5) > 0.000001 or absf(2 * pose[-1].y - pose[0].y) > 0.000001:
-        return false
-    clip.offsets[0][1] = 0.6
-    pose = clip._compose(0, 1, 0.5)
     var low := pose.duplicate()
-    clip._clear_blade(pose, 0, 1)
+    clip._clear_prop(pose, 0, 1)
     return pose == low
 
 
@@ -444,6 +479,8 @@ static func _keyed_walks(root: String) -> bool:
             if not clip.read(root.path_join("KeyedWalks/" + name + ".glb")):
                 return false
             if clip.species != rig or clip.loaded != loaded or clip.times.size() != 121:
+                return false
+            if not _video_roles(clip):
                 return false
             var start := clip.sample(0)
             var pose := clip.sample(clip.times[88])

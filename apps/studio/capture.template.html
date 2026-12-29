@@ -74,9 +74,11 @@
         <label class="switch">Correct with physics<input type="checkbox" id="captureCorrect" checked><span></span></label>
         <label>Motion smoothing <output id="captureMotionSmoothValue"></output><input type="range" id="captureMotionSmooth" min="0" max="100" step="5" value="35"></label>
         <label class="switch">Estimate travel in depth<input type="checkbox" id="captureDepth" checked><span></span></label>
-        <label id="captureGripRow">Weapon direction<select id="captureGrip"><option value="track">Track from video</option><option value="track-reverse">Track · reverse grip</option><option value="hand">From hand</option><option value="adaptive">Two hands with release</option><option value="both">Along both hands</option><option value="forearm">Along forearm</option></select></label>
+        <label id="captureForelegsRow" hidden>Front legs<select id="captureForelegs"><option value="steps">Opposite steps</option><option value="arms">Follow arms</option></select></label>
+        <label id="captureGripRow" hidden>Prop direction<select id="captureGrip"><option value="rig">Rig grip · tracking off</option><option value="track">Track weapon from video</option><option value="track-reverse">Track weapon · reverse grip</option><option value="hand">From hand</option><option value="adaptive">Two hands with release</option><option value="both">Along both hands</option><option value="forearm">Along forearm</option></select></label>
         <div id="captureAim" hidden>
-          <small>Shift-click the blade tip in the video to correct its direction from the right wrist.</small>
+          <label>Weapon size<select id="captureWeapon"><option value="standard">Medium · sword</option><option value="short">Short · knife or hatchet</option><option value="long">Long · spear or staff</option></select></label>
+          <small>Shift-click the tip in the video to aim from the performer’s right wrist. The rig keeps its own prop and attachment.</small>
           <button id="captureUndoAim" hidden>Clear direction here</button>
         </div>
         <button id="captureMotion" class="primary" disabled>Play video motion</button>

@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { Vector3 } from 'three';
-import { Core, fresh } from '../apps/studio/core.js';
+import { Core, fresh, rigs } from '../apps/studio/core.js';
+import { newSkeleton } from '../apps/studio/designer.js';
+import { bakeTracked } from '../apps/studio/glb.js';
+import { validateBytes } from 'gltf-validator';
 import { packLandmarks } from '../apps/studio/retarget.js';
 import { trackedPose } from '../apps/studio/tracked-preview.js';
 import { videoMotion } from '../apps/studio/video-motion.js';
@@ -61,7 +64,8 @@ function capture(frames, acting = false, options = {}) {
 }
 
 const vector = (pose, a, b) => pose.joints[b].p.clone().sub(pose.joints[a].p);
-const ground = (pose) => Math.min(...[6, 7, 15, 16].map((i) => pose.joints[i].p.y));
+const ground = (pose) =>
+  Math.min(...pose.joints.flatMap((j, i) => (j.foot ? [j.p.y, pose.joints[i + 1].p.y] : [])));
 function checkBones(sequence) {
   const rest = sequence.rig.joints;
   for (let i = 0; i < sequence.count; i++) {
@@ -204,15 +208,110 @@ test('A missing frame between opposite wrist directions cannot collapse the hand
   }
 });
 
-test('Reject insufficient evidence, invalid settings and incompatible rigs', () => {
+test('Reject insufficient evidence, invalid settings and corrupt designs', () => {
   const frames = clip(() => actor());
   assert.throws(() => capture(clip(() => ({}))), /missing poses/);
   assert.throws(() => capture([]), /settings/);
-  for (const options of [{ aspect: 0 }, { seconds: NaN }, { smoothing: 1.1 }, { grip: 'unknown' }])
+  for (const options of [
+    { aspect: 0 },
+    { seconds: NaN },
+    { smoothing: 1.1 },
+    { grip: 'unknown' },
+    { forelegs: 'none' },
+    { depth: 'yes' },
+  ])
     assert.throws(() => capture(frames, false, options), /settings/);
-  for (const source of [fresh(1), { ...fresh(), design: {} }])
-    assert.throws(() => videoMotion(core, source, frames, { aspect, seconds: 2 }), /stock Human/);
+  assert.throws(
+    () => videoMotion(core, { ...fresh(), design: {} }, frames, { aspect, seconds: 2 }),
+    /Invalid rig/,
+  );
 });
+
+// Every new performer feature must survive a change of destination,
+// including driver renumbering, an unrelated branch and a moved socket.
+for (const [species, [name]] of rigs.entries()) {
+  for (const custom of [false, true]) {
+    test(
+      name +
+        (custom ? ' custom' : ' stock') +
+        ' transfers travel, occlusion, jumps and optional weapon direction',
+      async () => {
+        const source = custom ? newSkeleton(core, species, 'Custom ' + name, true) : fresh(species);
+        if (custom) {
+          const { bones } = source.design;
+          bones.forEach((b, i) => (b.name = 'Part ' + i));
+          source.design.size = 1.15;
+          source.design.grip = bones.length;
+          bones.push({
+            name: 'Carried socket',
+            parent: 2,
+            source: -1,
+            offset: [0.16, 0.08, 0.12],
+            scale: 1,
+            radius: 0.02,
+            mass: 0.2,
+          });
+        }
+        const frames = clip((t, i) => {
+          const { image, world } = actor({
+            yaw: t * 0.48,
+            x: 0.41 * t,
+            arm: 1.2 - t,
+            step: Math.sin(Math.PI * t) * 0.55,
+            lift: Math.max(0, 0.31 - 4.905 * (t - 1) ** 2),
+          });
+          if (i > 11 && i < 17) for (const id of [14, 25]) image[id].visibility = world[id].visibility = 0.02;
+          return {
+            image: packLandmarks(image),
+            world: packLandmarks(world),
+            weapon: [45, 0.88],
+            weaponAngle: i === 30 ? 60 : undefined,
+          };
+        });
+        const run = (acting, options = {}) =>
+          videoMotion(core, { ...source, acting }, frames, { aspect, seconds: 2, ...options });
+        for (const acting of [false, true]) {
+          const seq = run(acting);
+          assert.equal(seq.weaponFrames, 0);
+          assert.equal(seq.take.species, species);
+          assert.equal(!!seq.rig.prop, acting);
+          if (custom) {
+            assert.equal(seq.rig.joints.at(-1).name, 'Carried socket');
+            if (acting) assert.equal(seq.rig.prop.joint, source.design.grip);
+          }
+          assert.ok(seq.recovered > 0);
+          assert.ok(seq.correction.ticks >= 240 && seq.correction.normalImpulse > 0);
+          assert.deepEqual(seq.before, run(acting, { physics: false }).track.positions);
+          assert.ok(ground(trackedPose(seq, 30)) > 0.2);
+          assert.ok(ground(trackedPose(seq, 60)) < 1e-5);
+          assert.ok(trackedPose(seq, 60).joints[0].p.x - trackedPose(seq, 0).joints[0].p.x > 0.15);
+          checkBones(seq);
+          const g = await validateBytes(new Uint8Array(bakeTracked(seq)));
+          assert.equal(g.issues.numErrors, 0);
+        }
+        const off = run(true);
+        const on = run(true, { grip: 'track' });
+        assert.equal(on.weaponFrames, frames.length);
+        assert.equal(on.rig.prop.joint, off.rig.prop.joint);
+        assert.ok(trackedPose(on, 30).prop.axis.angleTo(new Vector3(0.5, Math.sqrt(0.75), 0)) < 1.2);
+        const axis = trackedPose(on, 30).prop.axis;
+        assert.ok(Math.abs(Math.atan2(axis.y, axis.x) - Math.PI / 3) < 0.001);
+        for (let i = 0; i < frames.length; i++) {
+          const stride = (on.rig.joints.length + 1) * 3;
+          assert.deepEqual(
+            on.before.subarray(i * stride, (i + 1) * stride - 3),
+            off.before.subarray(i * stride, (i + 1) * stride - 3),
+          );
+        }
+        if (species >= 2) {
+          const arm = run(true, { forelegs: 'arms', grip: 'track' });
+          checkBones(arm);
+          assert.notDeepEqual(arm.track.positions, on.track.positions);
+        }
+      },
+    );
+  }
+}
 
 test('One tucked ankle can be uncertain, but two uncertain ankles cannot trigger flight', () => {
   const frames = clip((t) => actor({ lift: Math.max(0, 0.31 - 4.905 * (t - 1) ** 2) }));

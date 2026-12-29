@@ -54,6 +54,7 @@ bool recruit(const BodyModel& model, const BodyState& state, PointVectors& reque
              LocomotionReport& report) noexcept;
 
 bool constrain(const BodyModel& model, const PointVectors& x, const PointVectors& free,
-               double dt, double friction, PointVectors& v, StepReport& report) noexcept;
+               double dt, double friction, PointVectors& v, StepReport& report,
+               const PointVectors* nextGuide = nullptr) noexcept;
 
 } // namespace af::mechanics

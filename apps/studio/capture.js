@@ -13,7 +13,7 @@ import { reconstructVideo, runRecording } from './recording-player.js';
 import { createTakePicker } from './take-picker.js';
 import { trackedRange } from './video-takes.js';
 import { tuneTake, tuningSummary } from './take-tuning.js';
-import { until, trackVideo, correctLandmark, recordingSampling } from './video-track.js';
+import { until, trackVideo, scanWeapon, correctLandmark, recordingSampling } from './video-track.js';
 
 function preview(canvas, poses, front) {
   const ctx = canvas.getContext('2d');
@@ -49,7 +49,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const mode = () => get('Mode').value;
   const once = () => get('Output').value === 'once';
-  const canMatchVideo = () => once() && mode() === 'body' && source?.species === 0 && !source.design;
+  const canMatchVideo = () => once() && mode() === 'body' && !!source;
   const tracksWeapon = () => canMatchVideo() && source.acting && get('Grip').value.startsWith('track');
   const limit = () => (once() ? maxRecordingSeconds : 12);
   const seconds = () => Math.max(0.2, get('Out').valueAsNumber - get('In').valueAsNumber);
@@ -140,11 +140,14 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
       'Correct',
       'UndoAim',
       'Grip',
+      'Weapon',
+      'Forelegs',
     ])
       get(key).disabled = busy;
     get('Tuning').hidden = !once();
     get('SourcePanel').hidden = get('SimulationLabel').hidden = !canMatchVideo();
     get('GripRow').hidden = !source?.acting;
+    get('ForelegsRow').hidden = !(source?.species >= 2);
     get('Aim').hidden = !tracksWeapon();
     get('Motion').disabled = busy || !frames.length || !canMatchVideo();
     get('PreviewTake').textContent = canMatchVideo() ? 'Preview targets' : 'Preview poses';
@@ -637,7 +640,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
         end: Number(get('Out').value),
         count,
         recording: once(),
-        weapon: canMatchVideo() && source.acting,
+        weapon: tracksWeapon() && get('Weapon').value,
         pair: marker() ? seeds : null,
         progress: (frame, i) => {
           overlay(frame);
@@ -1017,7 +1020,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     if (e.shiftKey && tracksWeapon()) {
       const grip = ps[16];
       if (!grip || Math.hypot(grip.x - x, grip.y - y) < 8)
-        return say('Choose a visible blade tip farther from the right wrist.', 'warn');
+        return say('Choose a visible weapon tip farther from the right wrist.', 'warn');
       const edit = (frames[index] = picker.edit(frame));
       edit.weaponAngle = (Math.atan2(grip.y - y, x - grip.x) * 180) / Math.PI;
       render();
@@ -1085,6 +1088,16 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
   get('Motion').onclick = () => {
     if (job || !frames.length || !canMatchVideo()) return;
     run(async (signal) => {
+      if (tracksWeapon()) {
+        await scanWeapon({
+          video,
+          canvas,
+          frames,
+          profile: get('Weapon').value,
+          signal,
+          progress: (i) => say('Tracking weapon direction ' + (i + 1) + ' of ' + frames.length + '…'),
+        });
+      }
       say('Matching the rig to the video…');
       const sequence = await reconstructVideo(
         bytes,
@@ -1095,6 +1108,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
           seconds: seconds(),
           smoothing: get('MotionSmooth').valueAsNumber / 100,
           grip: get('Grip').value,
+          forelegs: get('Forelegs').value,
           depth: get('Depth').checked,
           physics: get('Correct').checked,
           jumps: manualJumps ? jumps : undefined,
@@ -1140,13 +1154,16 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     get('Target').textContent = source.design?.name ?? rigs[source.species][0];
     get('Bone').replaceChildren(...rig.joints.slice(1).map((j, i) => new Option(j.name, i + 1)));
     get('Bone').selectedIndex = 1;
-    get('Mode').value = source.species === 0 ? (once() ? 'body' : 'upper') : 'side';
+    get('Mode').value = once() ? 'body' : source.species === 0 ? 'upper' : 'side';
+    get('Grip').value = 'rig';
+    get('Weapon').value = 'standard';
+    get('Forelegs').value = 'steps';
     if (once() && source.species !== 0) get('Blend').value = 40;
     get('Feet').checked = true;
     get('AutoTune').checked = true;
     get('Fit').checked = true;
     get('Relative').checked = once() || source.species !== 0;
-    front = source.species === 0;
+    front = mode() !== 'side';
     dialog.showModal();
     say(
       once()

@@ -13,6 +13,7 @@
     "test:pages": "node --test tests/pages-build.test.mjs && npm run build:pages && node tests/pages.mjs",
     "test:pages:live": "node tests/pages.mjs --live",
     "test:video": "node tests/capture-ui.mjs",
+    "test:video:rigs": "node tests/capture-ui.mjs --rigs",
     "test:recording-parity": "node scripts/check-recording-parity.mjs",
     "test:video-parity": "node scripts/check-walk-parity.mjs --captures build/video-projects",
     "check": "prettier --check \"apps/studio/*.{css,js}\" \"scripts/*.mjs\" \"tests/*.mjs\""

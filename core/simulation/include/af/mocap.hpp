@@ -3,6 +3,8 @@
 #include <af/body.hpp>
 
 namespace af {
+inline constexpr std::size_t max_mocap_feet = 4;
+
 // A stationary foot observed in world space. Weight ramps on the edges
 // of support. Zero weight leaves the moving foot free.
 struct FootAnchor {
@@ -12,7 +14,8 @@ struct FootAnchor {
 
 struct MocapSample {
     PointVectors points{}; // Z up, metres. The optional last point is the prop centre.
-    std::array<FootAnchor, 2> feet{};
+    // One anchor per foot in compiled skeleton order, including forepaws.
+    std::array<FootAnchor, max_mocap_feet> feet{};
 };
 
 struct MocapResult {
@@ -27,13 +30,17 @@ struct MocapResult {
 // Do not carry a contact impulse or a previous target through a cut.
 class MocapCorrector {
 public:
-    [[nodiscard]] bool begin(const Pose& human, double load, double friction) noexcept;
+    [[nodiscard]] bool begin(Species, const Pose& stance, double load, double friction) noexcept;
+    [[nodiscard]] const BodyModel& model() const noexcept { return model_; }
+    [[nodiscard]] std::size_t footCount() const noexcept { return footCount_; }
     // The first frame initializes the state. Failure leaves both the state
     // and the caller's output untouched, including after a failed substep.
     [[nodiscard]] bool advance(const MocapSample&, double seconds, MocapResult&) noexcept;
 
 private:
     BodyModel model_{};
+    std::array<std::size_t, max_mocap_feet> pads_{};
+    std::size_t footCount_{};
     PointVectors target_{}, positions_{}, residual_{};
     double friction_{};
     bool started_{};

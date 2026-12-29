@@ -54,6 +54,15 @@ test('The grip finds a shaft of either polarity through a partial occlusion', ()
     assert.equal(weaponEvidence(pixels, w, h, image), undefined);
   }
 });
+test('Shaft search range follows the selected weapon size', () => {
+  const { w, h, pixels, image } = still(0);
+  for (let y = 0; y < h; y++) pixels.fill(210, y * w + 210, (y + 1) * w);
+  const short = weaponEvidence(pixels, w, h, image, 'short');
+  assert.ok(short?.[1] > 0.32);
+  assert.equal(trajectory([{ weapon: short }]).matched, 1);
+  assert.equal(trajectory([{ weapon: weaponEvidence(pixels, w, h, image, 'long') }]).matched, 0);
+  assert.throws(() => weaponEvidence(pixels, w, h, image, 'unknown'), /size/);
+});
 test('A missing wrist, a lone contrast edge or bad pixel data cannot suggest a shaft', () => {
   const { pixels, w, h, image } = still(0);
   assert.equal(weaponEvidence(pixels, w + 1, h, image), undefined);

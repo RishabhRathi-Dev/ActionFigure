@@ -30,6 +30,7 @@ var offsets: Array[PackedFloat32Array] = []
 var rotations: Array[PackedFloat32Array] = []
 var prop_length := 0.0
 var title := ""
+var _video_pads := PackedInt32Array()
 
 
 static func _only_one(items: Variant) -> bool:
@@ -38,6 +39,10 @@ static func _only_one(items: Variant) -> bool:
 
 static func _has_number(data: Dictionary, key: String, expected: int) -> bool:
     return Profiles.numeric(data.get(key)) and data[key] == expected
+
+
+static func _is_pad(role: String) -> bool:
+    return role.ends_with(" foot") or role.ends_with(" paw")
 
 
 # Return one dense float accessor. Both byte ranges must fit the current
@@ -87,7 +92,7 @@ func _custom_binding(meta: Dictionary) -> bool:
     var required := {0: true, 1: true, 2: true}
     var refitted := {}
     for i in range(basis.size()):
-        if basis[i].ends_with("foot") or basis[i].ends_with("paw"):
+        if _is_pad(basis[i]):
             for j in range(i - 3, i + 2):
                 required[j] = true
                 if j != i - 3:
@@ -168,6 +173,26 @@ func _bind(nodes: Array, name: String, extra: Dictionary) -> bool:
     roles = rig.get_labels()
     radii = rig.get_radii()
     return labels == roles and parents == expected
+
+
+# Bind once, after verifying the stock hierarchy or mapping the design's
+# source drivers. Removing optional branches shifts the dense indices.
+# Ignore artist labels, including a free segment named "Left foot".
+func _bind_video() -> bool:
+    _video_pads.clear()
+    if not capture or not title.ends_with(" · Video motion"):
+        return true
+    for pad in range(roles.size()):
+        if not _is_pad(roles[pad]):
+            continue
+        if pad < 3 or pad + 1 >= roles.size():
+            return false
+        # The solver refits the four contiguous links below the mount.
+        for joint in range(pad - 2, pad + 2):
+            if parents[joint] != joint - 1:
+                return false
+        _video_pads.append(pad)
+    return not _video_pads.is_empty()
 
 
 # Materialize only the two keys needed for interpolation. The validated
@@ -297,7 +322,7 @@ func decode(bytes: PackedByteArray) -> bool:
     if not doc.animations[0].get("name") is String or doc.animations[0].name.length() > 128:
         return false
     title = doc.animations[0].name
-    return _bind(doc.nodes, title, extra) and _tracks(doc, bytes, split + 8)
+    return _bind(doc.nodes, title, extra) and _bind_video() and _tracks(doc, bytes, split + 8)
 
 
 func read(path: String) -> bool:
@@ -357,23 +382,32 @@ static func _lift_sole(points: PackedVector3Array, pad: int) -> void:
         points[i] += shift
 
 
-func _clear_blade(points: PackedVector3Array, a: int, b: int) -> void:
+func _clear_prop(points: PackedVector3Array, a: int, b: int) -> void:
     var grip := parents[-1]
-    var hand := points[grip]
-    if 2 * points[-1].y - hand.y >= -0.000001 or hand.y < 0 or hand.y >= prop_length:
+    var socket := points[grip]
+    # A low interpolated socket can leave the midpoint below the floor
+    # even if the tip is clear. Rotate about the actual grip in both cases.
+    var drop := minf(socket.y, 2 * socket.y)
+    if minf(points[-1].y, 2 * points[-1].y - socket.y) >= -0.000001 or absf(drop) > prop_length:
         return
-    # Uncorrected footage may intentionally carry a low blade. Avoid
+    var direction := points[-1] - socket
+    direction.y = 0
+    # Uncorrected footage may intentionally carry a low prop. Avoid
     # changing that trajectory or introducing a snap next to the key.
     for key in [a, b]:
         var pose := _compose(key, key, 0)
-        if 2 * pose[-1].y - pose[grip].y < -0.000001:
+        # Allow float32 hierarchy roundoff at a grounded source key.
+        if minf(pose[-1].y, 2 * pose[-1].y - pose[grip].y) < -0.00001:
             return
-    var direction := points[-1] - hand
-    direction.y = 0
+        # At a vertical crossing every ground heading is equally close.
+        # Use the first available key direction to keep the swing plane.
+        if direction.length_squared() < 1e-12:
+            direction = pose[-1] - pose[grip]
+            direction.y = 0
     if direction.length_squared() < 1e-12:
         return
-    var reach := sqrt(maxf(0, prop_length * prop_length - hand.y * hand.y))
-    points[-1] = hand + (direction.normalized() * reach - Vector3.UP * hand.y) * 0.5
+    var reach := sqrt(maxf(0, prop_length * prop_length - drop * drop))
+    points[-1] = socket + (direction.normalized() * reach - Vector3.UP * drop) * 0.5
 
 
 func sample(seconds: float) -> PackedVector3Array:
@@ -384,11 +418,11 @@ func sample(seconds: float) -> PackedVector3Array:
     var a := b - 1
     var fraction := clampf((t - times[a]) / (times[b] - times[a]), 0, 1)
     var points := _compose(a, b, fraction)
-    if capture and not custom and species == 0 and title == "Human · Video motion" and fraction > 0 and fraction < 1:
-        _lift_sole(points, 6)
-        _lift_sole(points, 15)
+    if not _video_pads.is_empty() and fraction > 0 and fraction < 1:
+        for pad in _video_pads:
+            _lift_sole(points, pad)
         if loaded:
-            _clear_blade(points, a, b)
+            _clear_prop(points, a, b)
     return points
 
 

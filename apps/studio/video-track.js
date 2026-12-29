@@ -92,7 +92,8 @@ export async function trackVideo({
   const cuts = recording && detectCuts ? videoCuts() : null;
   let patches;
   const detector = pair ? null : await openDetector(signal);
-  const trackWeapon = weapon && recording && detector ? weaponTracker(ctx) : null;
+  const profile = weapon === true ? 'standard' : weapon;
+  const trackWeapon = profile && recording && detector ? weaponTracker(ctx, profile) : null;
   let previous = start;
   for (let i = 0; i < count; i++) {
     const t = recording
@@ -123,13 +124,43 @@ export async function trackVideo({
     signal.throwIfAborted();
     if (recording && detector) {
       const frame = { image: packLandmarks(sample.image), world: packLandmarks(sample.world), time: t };
-      if (trackWeapon) frame.weapon = trackWeapon(sample.image);
+      if (trackWeapon) {
+        frame.weapon = trackWeapon(sample.image);
+        frame.weaponProfile = profile;
+      }
       frames.push(frame);
     } else frames.push({ ...sample, time: t });
     context.drawImage(source, 0, 0);
     progress(frames.at(-1), i);
   }
   return frames;
+}
+
+// Scan just this take when tracking is enabled after pose capture or
+// when the user changes the search length. Leave edited landmarks intact.
+export async function scanWeapon({ video, canvas, frames, profile, signal, progress }) {
+  if (!frames.some((f) => f.image && f.weaponProfile !== profile)) return;
+  const temp = document.createElement('canvas');
+  temp.width = canvas.width;
+  temp.height = canvas.height;
+  const ctx = temp.getContext('2d', { willReadFrequently: true });
+  const scan = weaponTracker(ctx, profile);
+  const original = video.currentTime;
+  try {
+    for (const [i, frame] of frames.entries()) {
+      if (!frame.image || frame.weaponProfile === profile) continue;
+      await seekVideo(video, frame.time, signal);
+      signal.throwIfAborted();
+      ctx.drawImage(video, 0, 0, temp.width, temp.height);
+      frame.weapon = scan(frame.image);
+      frame.weaponProfile = profile;
+      progress(i);
+    }
+  } finally {
+    if (!signal.aborted) await seekVideo(video, original, signal);
+    else if (video.hasAttribute('src') && video.readyState >= 1) video.currentTime = original;
+    temp.width = temp.height = 0;
+  }
 }
 
 export function correctLandmark(frame, index, x, y, aspect) {
@@ -166,6 +197,9 @@ export function correctLandmark(frame, index, x, y, aspect) {
   setLandmark(frame.image, index, p);
   setLandmark(frame.world, index, v);
   // Moving the grip invalidates lines measured at the old position.
-  if (index === 16 || index === 18 || index === 20) delete frame.weapon;
+  if ([11, 12, 14, 16, 18, 20, 23, 24].includes(index)) {
+    delete frame.weapon;
+    delete frame.weaponProfile;
+  }
   return true;
 }

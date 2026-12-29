@@ -1,12 +1,20 @@
 import { Vector3 } from 'three';
+import { maxRecordingSamples } from './recording-limits.js';
 import { landmark } from './retarget.js';
 
-// Only an in-frame, nearly stationary ankle is evidence of a plant.
-// In particular the detector extrapolates points below a cropped frame.
+// Reject extrapolated landmarks outside the camera frame.
+// Distances in both tracking modes are measured in image heights.
 function observed(frame, id, aspect) {
   const p = landmark(frame?.image, id);
   if (!p || !(p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1 && (p.visibility ?? 1) >= 0.55)) return;
   return { x: p.x * aspect, y: p.y };
+}
+
+function markerPoint(frame, aspect, height) {
+  const p = frame?.pair?.[1];
+  if (!p || !(p.x >= 0 && p.x < height * aspect && p.y >= 0 && p.y < height && (p.confidence ?? 1) >= 0.55))
+    return;
+  return { x: p.x / height, y: p.y / height };
 }
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -45,16 +53,79 @@ function smoothPath(series, locked, rate, orientation = false) {
   return delta;
 }
 
+// The detector is always fitted on this canonical Human skeleton first.
+export function planContacts(input) {
+  return planRanges(input, [
+    { pad: 6, id: 27, scale: 1 },
+    { pad: 15, id: 28, scale: 1 },
+  ]);
+}
+
+// The compiler preserves the order and ancestry of all five drivers per
+// leg, even when other branches are omitted or the user renames them.
+// The point sample is the actual pad, which can be well ahead of the ankle.
+export function planTargetContacts(input) {
+  const { rig, frames, positions, stride, start, end, aspect, marker, markerHeight } = input;
+  const bones = rig?.joints;
+  if (
+    !Array.isArray(bones) ||
+    bones.length > 80 ||
+    !Array.isArray(frames) ||
+    !Number.isInteger(start) ||
+    !Number.isInteger(end) ||
+    start < 0 ||
+    end < start ||
+    end > Math.min(frames.length, maxRecordingSamples) ||
+    stride !== (bones.length + Number(!!rig.prop)) * 3 ||
+    !(positions?.length >= end * stride) ||
+    !Number.isFinite(aspect) ||
+    aspect < 0.05 ||
+    aspect > 20 ||
+    (marker != null &&
+      !(
+        Number.isInteger(marker) &&
+        marker > 0 &&
+        marker < bones.length &&
+        Number.isFinite(markerHeight) &&
+        markerHeight > 0
+      ))
+  )
+    throw new Error('Invalid target contact data.');
+  const pads = [];
+  for (const [i, bone] of bones.entries()) if (bone?.foot) pads.push(i);
+  const landmarks = input.landmarks ?? (pads.length === 2 ? [27, 28] : [27, 15, 28, 16]);
+  if ((pads.length !== 2 && pads.length !== 4) || landmarks.length !== pads.length)
+    throw new Error('Invalid target support mapping.');
+  const link = (i) => {
+    const a = bones[i].p,
+      b = bones[i - 1].p;
+    return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+  };
+  const supports = pads.map((pad, index) => {
+    const id = landmarks[index];
+    if (pad < 3 || ![27, 28, 15, 16].includes(id)) throw new Error('Invalid target support mapping.');
+    for (let j = pad - 2; j <= pad + 1; j++)
+      if (bones[j]?.parent !== j - 1) throw new Error('Invalid target leg chain.');
+    const reach = link(pad - 2) + link(pad - 1);
+    if (!(reach > 0 && Number.isFinite(reach))) throw new Error('Invalid target leg reach.');
+    // Match the native reach limits in units of the Human leg span.
+    return { pad, id, scale: Math.max(0.25, reach / 0.927) };
+  });
+  return planRanges(input, supports);
+}
+
 // A cut must split the entire solve, including the soft offsets and
 // support fades on either side. A short shot can still carry a cut mark.
-export function planContacts(input) {
+function planRanges(input, supports) {
   const { frames, start, end, rate } = input;
-  const anchors = new Float64Array(10 * (end - start));
+  const width = 5 * supports.length;
+  const anchors = new Float64Array(width * (end - start));
   if (!(rate >= 5 && rate <= 30)) return anchors;
   let first = start;
   for (let i = first + 1; i <= end; ++i) {
     if (i !== end && !frames[i]?.cut) continue;
-    if (i - first >= 2) planShot(input, first, i, anchors.subarray(10 * (first - start), 10 * (i - start)));
+    if (i - first >= 2)
+      planShot(input, supports, first, i, anchors.subarray(width * (first - start), width * (i - start)));
     first = i;
   }
   return anchors;
@@ -62,18 +133,24 @@ export function planContacts(input) {
 
 // Evidence lives on edges, so a two-sample pause constrains exactly
 // one interval. Never carry a lock across occlusion or actual flight.
-function planShot({ frames, aspect, positions, stride, rate }, start, end, anchors) {
+function planShot(input, supports, start, end, anchors) {
+  const { frames, aspect, positions, stride, rate, marker, markerHeight } = input;
   const n = end - start;
   const low = (i, j) => Math.min(positions[i * stride + 3 * j + 1], positions[i * stride + 3 * j + 4]);
-  for (const [pad, id, offset] of [
-    [6, 27, 0],
-    [15, 28, 5],
-  ]) {
+  const grounded = new Uint8Array(n);
+  for (const { pad } of supports)
+    for (let i = start; i < end; ++i) if (low(i, pad) < 1e-5) grounded[i - start] = 1;
+  for (const [slot, { pad, id, scale }] of supports.entries()) {
+    // A marked ankle, pad or toe only provides evidence for its own leg.
+    if (marker != null && Math.abs(marker - pad) > 1) continue;
     const locked = new Uint8Array(n);
     const at = (i) => i * stride + 3 * pad;
     const hasHeading = (k) =>
       Math.hypot(positions[k + 3] - positions[k], positions[k + 5] - positions[k + 2]) >= 1e-5;
-    const eligible = (i) => Math.min(low(i, 6), low(i, 15)) < 1e-5 && low(i, pad) < 0.02 && hasHeading(at(i));
+    const visible = (i) => {
+      if (!grounded[i - start] || low(i, pad) >= 0.02 * scale || !hasHeading(at(i))) return;
+      return marker == null ? observed(frames[i], id, aspect) : markerPoint(frames[i], aspect, markerHeight);
+    };
     let prev,
       first,
       begin = start,
@@ -88,7 +165,7 @@ function planShot({ frames, aspect, positions, stride, rate }, start, end, ancho
       locked.fill(1, begin + 1 - start, until - start);
     }
     for (let i = start; i < end; ++i) {
-      const curr = eligible(i) ? observed(frames[i], id, aspect) : undefined;
+      const curr = visible(i);
       const step = prev && curr ? distance(prev, curr) : Infinity;
       if (step * rate > 0.135 || distance(first, curr) > 0.023) {
         hold(i);
@@ -128,14 +205,17 @@ function planShot({ frames, aspect, positions, stride, rate }, start, end, ancho
     for (let i = 0; i < n; ++i) {
       if (strength[i] < 0.03) continue;
       const sample = i + start;
-      if (Math.min(low(sample, 6), low(sample, 15)) > 1e-5 || !hasHeading(at(sample))) continue;
-      const clearance = low(sample, pad);
+      if (!grounded[i] || !hasHeading(at(sample))) continue;
+      const clearance = low(sample, pad) / scale;
       const w = strength[i] * Math.max(0, Math.min(1, (0.115 - clearance) / 0.05));
       if (!w) continue;
       // Stay in the measured hemisphere so fading the anchor can
       // never interpolate between opposite directions.
       const angle = heading[i] + Math.max(-Math.PI / 2, Math.min(Math.PI / 2, rotation[i]));
-      anchors.set([x[i] + sx[i], z[i] + sz[i], Math.cos(angle), Math.sin(angle), w], i * 10 + offset);
+      anchors.set(
+        [x[i] + sx[i], z[i] + sz[i], Math.cos(angle), Math.sin(angle), w],
+        5 * (i * supports.length + slot),
+      );
     }
   }
 }

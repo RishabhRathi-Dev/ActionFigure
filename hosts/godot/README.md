@@ -4,16 +4,16 @@ In the extracted Windows package, open `Godot/LiveBody.exe`. In a source build, 
 
 ## Bring video into Godot
 
-For a travelling Human take, check **Correct with physics** in Studio and use **Show original** to compare each foot plant against the reconstructed pose. With a sword, check the tip through the swing. Shift-click the tip in the capture editor to correct a reversed direction. Replay and export each take. Godot plays the baked result with those corrections already applied.
+For a travelling take on any stock or custom skeleton, check **Correct with physics** in Studio and use **Show original** to compare each foot plant against the reconstructed pose. For optional direction tracking enable the prop in Studio, choose **Track weapon from video**, set the search size and check the swing. Shift-click the tip in the capture editor to correct a reversed direction. Replay and export each take. Godot plays the baked result with those corrections already applied.
 
-When you play a stock **Human · Video motion** clip in this viewer, it also checks for toes and sword tips dipping through the floor between keys. It can bend the knee to lift a sole vertically or rotate the blade about the right hand. Stepping to a saved key always shows the original export. Other GLB players use their own interpolation.
+When you play a **Video motion** clip in this viewer, it also checks for toes and prop tips dipping through the floor between keys. It can bend the knee to lift a sole vertically or rotate the prop about its socket. Stepping to a saved key always shows the original export. Other GLB players use their own interpolation.
 
 **Try the example first.** Choose **Project → Open baked GLB…** and select [Jump.glb](../../fixtures/video/Jump.glb). Press **Space** to pause. Step through takeoff and landing with **←** and **→**. Press **End** to inspect the raised hand in the last pose. Choose **Replay** to start again or **Esc** to return to the live rig.
 
 | Goal | In Studio | In Godot |
 | --- | --- | --- |
 | Edit a repeating walk and test live physics | In **Video to rig**, switch to **Walk cycle**, trim one stride, then choose **Track movement → Test physics → Apply & play**. Save the physical `.af.json` project. | Choose **Project → Open project**. Try **Compare**, switch the prop with **P** or adjust keys with **K**. |
-| Follow a human performance, including steps and turns | Choose the stock Human, **Full video · play once → Human · full body → Track movement**. Split at cuts as needed. Compare **Play video motion** with the source, then **Export motion GLB**. | Choose **Project → Open baked GLB…**. The viewer follows the exported timing and holds the final pose. |
+| Follow a human performance, including steps and turns | Choose a stock or custom rig, **Full video · play once → Human · full body → Track movement**. Split at cuts as needed. Compare **Play video motion** with the source, then **Export motion GLB**. | Choose **Project → Open baked GLB…**. The viewer follows the exported timing and holds the final pose. |
 | Inspect a stationary physics recording | Track and check jumps. Choose **Test in place → Play simulation** for full-body Human, or **Test physics → Play recording** for other modes. Choose **Export GLB**. | Use the same baked GLB viewer. |
 
 To create a recording, open [Studio](https://rishabhrathi-dev.github.io/ActionFigure/) or the offline `ActionFigure.html` in desktop Chrome or Edge, choose a rig and prop, then choose **Video to rig → Choose video**. Start with [Jump.webm](../../fixtures/video/Jump.webm) or your own footage. Choose **Track movement**. Check the detected jump marks, scrub to any missed high point and use **Mark apex here**. Leave room for takeoff and landing. The recording uses an in-place stance with vertical jumps. If a fast gesture is missing, shorten the range for a higher sampling rate. **Use full video** restores the full range for clips up to 24 hours.

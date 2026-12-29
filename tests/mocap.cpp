@@ -1,9 +1,13 @@
 #include <af/mocap.hpp>
+#include <af/motion.hpp>
 #include <af/recording.hpp>
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <stdexcept>
+#include <string>
+#include <utility>
 
 namespace {
 using namespace af;
@@ -19,7 +23,8 @@ void rigid(const BodyModel& model, const MocapResult& result) {
         const auto& rod = model.points[i];
         const auto parent = static_cast<std::size_t>(rod.parent);
         check(std::abs(length(p-result.points[parent])-rod.rest) < 1e-6,"rod length");
-        if (i==24) check(2*p.z-result.points[parent].z >= -1e-7,"weapon tip clearance");
+        if (model.prop != Prop::none && i+1 == model.count)
+            check(2*p.z-result.points[parent].z >= -1e-7,"prop tip clearance");
     }
 }
 
@@ -34,9 +39,9 @@ void run(bool acting) {
     MocapResult result;
     constexpr double dt = 1./30.;
     check(!session.advance(base,dt,result),"uninitialized");
-    check(!session.begin(stance,1,3) && session.begin(stance,1,.8),"friction");
+    check(!session.begin(human.species,stance,1,3) && session.begin(human.species,stance,1,.8),"friction");
     for (std::size_t i=0; i<2; ++i) {
-        const auto p = base.points[5+9*i];
+        const auto p = base.points[6+9*i];
         base.feet[i] = {{p.x,p.y,0},{1,0,0},1};
     }
     for (unsigned n=0; n<=30; ++n) {
@@ -83,7 +88,7 @@ void run(bool acting) {
     };
     const auto start = stride(-1), end = stride(1);
     for (double interval : {1./30.,1./6.,.5}) {
-        check(session.begin(stance,1,.8) && session.advance(start,interval,result),"sweep start");
+        check(session.begin(human.species,stance,1,.8) && session.advance(start,interval,result),"sweep start");
         check(session.advance(end,interval,result),"sparse foot sweep");
         rigid(model,result);
         check(result.normalImpulse > 0,"sweep support impulse");
@@ -96,7 +101,7 @@ void run(bool acting) {
     }
 
     // A new take starts in mid-air. No pad may inherit the old support.
-    check(session.begin(stance,1,.8),"reset");
+    check(session.begin(human.species,stance,1,.8),"reset");
     base.feet = {};
     for (unsigned n=0; n<=12; ++n) {
         auto flying = base;
@@ -114,8 +119,91 @@ void run(bool acting) {
         auto low = base;
         for (auto& p : low.points) p.z -= .4;
         low.points[24] = low.points[20]-Vec3{0,0,model.points[24].rest};
-        check(session.begin(stance,1,.8) && session.advance(low,dt,result),"low sword");
+        check(session.begin(human.species,stance,1,.8) && session.advance(low,dt,result),"low sword");
         rigid(model,result);
+    }
+}
+
+// Remove optional drivers, rename all required roles and attach a new
+// grip. Bipeds lose both arms, changing the second leg's dense indices.
+RigPtr compact(Species species, double scale, bool fill) {
+    RigDesign base;
+    check(describeRig(species,base),"template");
+    RigDesign rig{"Compact",{},2,scale};
+    std::array<int,max_joints> indices{};
+    for (auto bone : base.bones) {
+        if (!requiredSource(species,bone.source)) continue;
+        indices.at(bone.source) = static_cast<int>(rig.bones.size());
+        bone.name = "Bone " + std::to_string(bone.source);
+        if (bone.parent >= 0) bone.parent = indices.at(bone.parent);
+        rig.bones.push_back(bone);
+    }
+    do {
+        rig.grip = static_cast<int>(rig.bones.size());
+        rig.bones.push_back({"Extra " + std::to_string(rig.grip),2,-1,{.08,0,.08},.01,.1});
+    } while (fill && rig.bones.size() < max_joints);
+    check(validRig(species,rig),"valid design");
+    return std::make_shared<const RigDesign>(std::move(rig));
+}
+
+void exercise(MocapCorrector& session, Species species, bool loaded, RigPtr design) {
+    std::cout << "Mocap species " << static_cast<int>(species) << ", loaded " << loaded
+              << ", design " << (design ? design->bones.size() : 0) << '\n';
+    const Controls controls{.species=species,.acting=loaded,.design=design};
+    constexpr double load = 1.5, dt = 1./30.;
+    Pose stance;
+    check(recordingStance(controls,load,stance),"recording stance");
+    check(session.begin(species,stance,load,.8),"rig binding");
+    const auto& body = session.model();
+    check(body.custom == !!design && body.count == stance.count + (loaded ? 1 : 0),"model shape");
+    check(session.footCount() == (species <= Species::dinosaur ? 2 : 4),"pad count");
+    if (loaded && design) check(body.points[stance.count].parent == design->grip,"custom grip");
+    MocapSample rest;
+    check(bodyTargets(body,stance,rest.points),"stance targets");
+    std::size_t foot = 0;
+    for (std::size_t i=0; i<stance.count; ++i) {
+        if (!body.points[i].foot) continue;
+        const auto pad = rest.points[i];
+        rest.feet.at(foot++) = {{pad.x,pad.y,0},{1,0,0},1};
+    }
+    MocapResult result;
+    for (int n=0; n<=12; ++n) {
+        auto moving = rest;
+        const auto shift = body.size*.01*std::sin(n*.35);
+        for (auto& p : moving.points) p.x += shift;
+        check(session.advance(moving,dt,result),"guided motion");
+        rigid(body,result);
+        check(n ? result.normalImpulse > 0 : result.ticks == 0,"support load or fresh session");
+        check(length(moving.points[0]-result.points[0]) < .0001,"follow the guide");
+        for (std::size_t pad=0; pad<stance.count; ++pad) {
+            if (!body.points[pad].foot) continue;
+            check(length(result.points[pad]-rest.points[pad]) < .001,"anchor each pad");
+            check(length(result.points[pad-1]-rest.points[pad-1]) < .001,"keep ankle rake");
+        }
+    }
+    auto invalid = rest;
+    invalid.feet[foot-1].heading = {};
+    check(!session.advance(invalid,dt,result),"validate final foot");
+    if (loaded) {
+        auto low = rest;
+        const auto grip = static_cast<std::size_t>(stance.prop.joint);
+        low.points[stance.count] = low.points[grip]-Vec3{0,0,body.points[stance.count].rest};
+        check(session.advance(low,dt,result),"prop rotation");
+        rigid(body,result);
+    }
+    // A guided slide across a grippy surface must not trap the raked
+    // pad for several frames and then snap it back to the target.
+    check(session.begin(species,stance,load,2),"high friction binding");
+    rest.feet = {};
+    for (int n=0; n<=12; ++n) {
+        auto sliding = rest;
+        for (auto& p : sliding.points) p.x += .012*n;
+        check(session.advance(sliding,dt,result),"guided slide");
+        rigid(body,result);
+        for (std::size_t i=0; i<stance.count; ++i) {
+            if (!body.points[i].foot) continue;
+            check(length(sliding.points[i]-result.points[i]) <= .01,"sliding pad lag");
+        }
     }
 }
 } // namespace
@@ -124,6 +212,15 @@ int main() {
     try {
         run(false);
         run(true);
+        MocapCorrector session;
+        for (const auto species : {Species::human, Species::dinosaur, Species::crocodile,
+                                   Species::cheetah, Species::giraffe, Species::elephant}) {
+            for (bool loaded : {false,true}) {
+                exercise(session,species,loaded,{});
+                exercise(session,species,loaded,compact(species,.65,false));
+                exercise(session,species,loaded,compact(species,1.7,true));
+            }
+        }
         std::cout << "Mocap support, motion, release, load and atomic rejection passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { Vector3 } from 'three';
+import { Core, fresh, rigs } from '../apps/studio/core.js';
+import { newSkeleton } from '../apps/studio/designer.js';
 import { packLandmarks } from '../apps/studio/retarget.js';
-import { planContacts, stabilizeContacts } from '../apps/studio/video-contacts.js';
+import { planContacts, planTargetContacts, stabilizeContacts } from '../apps/studio/video-contacts.js';
 
 // Build two rigid legs with independent camera observations. Include an
 // optional prop axis after the 24 joints to expose any stride mistakes.
@@ -59,6 +62,138 @@ function unchanged(s, before, start, end) {
   const range = (p) => p.subarray(start * s.stride, end * s.stride);
   assert.deepEqual(range(s.positions), range(before));
 }
+
+const core = new Core(readFileSync('build/studio.wasm'));
+function targetShot(species, custom = false, acting = false) {
+  const take = custom ? newSkeleton(core, species, 'Renamed', true) : fresh(species);
+  if (custom) {
+    take.design.size = species % 2 ? 0.5 : 2;
+    for (const [i, bone] of take.design.bones.entries()) bone.name = 'Joint ' + i;
+  }
+  core.load({ ...take, acting });
+  const rig = core.stance();
+  const stride = (rig.joints.length + Number(acting)) * 3;
+  const end = 31;
+  const positions = new Float32Array(stride * end);
+  const frames = Array.from({ length: end }, (_, i) => {
+    const image = [];
+    for (const id of [27, 28, 15, 16]) image[id] = { x: 0.45, y: 0.8, z: 0, visibility: 1 };
+    for (const [j, joint] of rig.joints.entries()) joint.p.toArray(positions, i * stride + 3 * j);
+    if (acting) rig.prop.axis.toArray(positions, (i + 1) * stride - 3);
+    return { image };
+  });
+  return { rig, frames, positions, stride, start: 0, end, rate: 30, aspect: 16 / 9 };
+}
+
+test('all stock and pruned rigs anchor each true pad in solver order with or without a prop', () => {
+  for (const species of rigs.keys())
+    for (const custom of [false, true])
+      for (const acting of [false, true]) {
+        const s = targetShot(species, custom, acting);
+        const pads = s.rig.joints.filter((b) => b.foot);
+        assert.equal(pads.length, species < 2 ? 2 : 4);
+        if (custom && species < 2) assert.ok(s.rig.joints[11].foot);
+        const width = 5 * pads.length;
+        for (const frame of s.frames) frame.image = packLandmarks(frame.image);
+        const original = s.positions.slice();
+        const anchors = planTargetContacts(s);
+        assert.ok(anchors instanceof Float64Array);
+        assert.equal(anchors.length, width * s.end);
+        assert.ok(anchors.every(Number.isFinite));
+        for (let i = 0; i < s.end; ++i)
+          for (const [slot, pad] of pads.entries()) {
+            const k = i * width + slot * 5;
+            assert.equal(anchors[k + 4], 1);
+            assert.ok(Math.abs(anchors[k] - pad.p.x) < 1e-6);
+            assert.ok(Math.abs(anchors[k + 1] - pad.p.z) < 1e-6);
+            assert.ok(Math.abs(Math.hypot(anchors[k + 2], anchors[k + 3]) - 1) < 1e-10);
+          }
+        if (species === 0 && !custom) assert.deepEqual(anchors, planContacts(s));
+        assert.deepEqual(s.positions, original);
+      }
+});
+
+const firstWeights = (anchors) => [4, 9, 14, 19].map((j) => anchors[j]);
+
+test('a trimmed custom quadruped settles pad jitter independently on either side of a cut', () => {
+  const s = targetShot(2, true, true);
+  s.start = 4;
+  s.end = 28;
+  const cut = 14;
+  s.frames[cut].cut = true;
+  const pads = s.rig.joints.filter((b) => b.foot);
+  const width = 5 * pads.length;
+  for (let i = 0; i < s.frames.length; ++i) {
+    const dx = (i < cut ? 0 : 0.5) + (i % 2 ? -0.01 : 0.01);
+    for (let j = 0; j < s.rig.joints.length; ++j) s.positions[i * s.stride + 3 * j] += dx;
+  }
+  const original = s.positions.slice();
+  const anchors = planTargetContacts(s);
+  for (const [start, end] of [
+    [s.start, cut],
+    [cut, s.end],
+  ]) {
+    const part = planTargetContacts({ ...s, start, end });
+    assert.deepEqual(anchors.subarray((start - s.start) * width, (end - s.start) * width), part);
+    for (let i = 0; i < end - start; ++i)
+      for (const [slot, pad] of pads.entries()) {
+        const k = i * width + 5 * slot;
+        assert.equal(part[k + 4], 1);
+        assert.ok(Math.abs(part[k] - (pad.p.x + (start === cut ? 0.5 : 0))) < 0.0001);
+      }
+  }
+  assert.deepEqual(s.positions, original);
+});
+
+test('a quadruped can follow arm motion or contralateral foot motion, and releases all pads in flight', () => {
+  const s = targetShot(3, true, true);
+  for (const [i, frame] of s.frames.entries()) {
+    frame.image[15].visibility = 0.1;
+    frame.image[28].x += 0.015 * i;
+  }
+  for (let i = 10; i < 16; ++i)
+    for (let j = 0; j < s.rig.joints.length; ++j) s.positions[i * s.stride + j * 3 + 1] += 0.05;
+  assert.deepEqual(firstWeights(planTargetContacts(s)), [1, 0, 0, 1]);
+  const landmarks = [27, 28, 28, 27];
+  for (const frame of s.frames) delete frame.image[16];
+  assert.deepEqual(firstWeights(planTargetContacts(s)), [1, 0, 0, 0]);
+  const anchors = planTargetContacts({ ...s, landmarks });
+  assert.deepEqual(firstWeights(anchors), [1, 0, 0, 1]);
+  assert.ok(anchors.subarray(10 * 20, 16 * 20).every((x) => x === 0));
+  assert.deepEqual(firstWeights(anchors.subarray(16 * 20)), [1, 0, 0, 1]);
+});
+
+test('an elevated paw is compared with target reach rather than a fixed metre threshold', () => {
+  for (const species of [2, 4]) {
+    const s = targetShot(species);
+    for (let i = 0; i < s.end; ++i)
+      for (const j of [10, 11, 12]) s.positions[i * s.stride + j * 3 + 1] += 0.015;
+    assert.deepEqual(firstWeights(planTargetContacts(s)), [1, species === 2 ? 0 : 1, 1, 1]);
+  }
+});
+
+test('marker contacts require a visible, reliable endpoint on the indicated leg', () => {
+  const s = { ...targetShot(5, true), marker: 11, markerHeight: 450 };
+  for (const [i, frame] of s.frames.entries()) {
+    delete frame.image;
+    frame.pair = [
+      { x: 180 + i * 2, y: 160 },
+      { x: 200, y: 300, confidence: 1 },
+    ];
+  }
+  for (const marker of [10, 11, 12])
+    assert.deepEqual(firstWeights(planTargetContacts({ ...s, marker })), [0, 1, 0, 0]);
+  assert.ok(planTargetContacts({ ...s, marker: 2 }).every((x) => x === 0));
+  for (const [i, frame] of s.frames.entries()) {
+    if (i < 10) frame.pair[1].confidence = 0.3;
+    else if (i < 20) frame.pair[1].x = 820;
+    else frame.pair[1].x += i * 4;
+  }
+  assert.ok(planTargetContacts(s).every((x) => x === 0));
+  assert.throws(() => planTargetContacts({ ...s, markerHeight: 0 }), /target contact/);
+  assert.throws(() => planTargetContacts({ ...s, stride: s.stride + 3 }), /target contact/);
+  assert.throws(() => planTargetContacts({ ...s, landmarks: [27, 28] }), /target support/);
+});
 
 test('a half turn through the angle wrap keeps a continuous unit toe heading', () => {
   const angles = [90, 90, 90, 90, 150, 210, 270, 270, 270, 270];

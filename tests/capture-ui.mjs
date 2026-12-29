@@ -4,7 +4,8 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { validateBytes } from 'gltf-validator';
-import { Core } from '../apps/studio/core.js';
+import { Core, fresh, rigs } from '../apps/studio/core.js';
+import { newSkeleton } from '../apps/studio/designer.js';
 import { liveOrigin, siteBase } from '../scripts/pages-base.mjs';
 
 await mkdir('build/screens', { recursive: true });
@@ -318,8 +319,94 @@ try {
     assert.equal(await count(), 2);
     console.log('Split takes, independent settings, failed solve preview and named exports passed.');
   }
+  async function checkDestinations() {
+    const core = new Core(await readFile('build/studio.wasm'));
+    const clip = {
+      name: 'Jump.webm',
+      mimeType: 'video/webm',
+      buffer: await readFile('fixtures/video/Jump.webm'),
+    };
+    for (const [species, [name, prop]] of rigs.entries()) {
+      for (const custom of [false, true])
+        for (const acting of [false, true]) {
+          const take = custom ? newSkeleton(core, species, 'Edited ' + name, true) : fresh(species);
+          take.acting = acting;
+          if (custom) {
+            take.design.bones.forEach((b, i) => (b.name = 'Joint ' + i));
+            take.design.grip = take.design.bones.length;
+            take.design.bones.push({
+              name: 'Handle',
+              parent: 2,
+              source: -1,
+              offset: [0.08, 0.04, 0.12],
+              scale: 1,
+              radius: 0.025,
+              mass: 0.3,
+            });
+          }
+          await $('file').setInputFiles({
+            name: 'test.af.json',
+            mimeType: 'application/json',
+            buffer: Buffer.from(JSON.stringify(take)),
+          });
+          const target = take.design?.name ?? name;
+          await page.waitForFunction(
+            ([name, acting]) => {
+              const title = document.getElementById('takeName').textContent;
+              return title.includes(name) && title.includes('Walk cycle') !== acting;
+            },
+            [target, acting],
+          );
+          await click('videoCapture');
+          assert.equal(await $('captureTarget').textContent(), target);
+          assert.equal(await $('captureMode').inputValue(), 'body');
+          assert.equal(await $('captureForelegsRow').isVisible(), species >= 2);
+          assert.equal(await $('captureGripRow').isVisible(), acting);
+          assert.equal(await $('captureGrip').inputValue(), 'rig');
+          if (acting) await $('captureGrip').selectOption('track');
+          if (custom && species >= 2) await $('captureForelegs').selectOption('arms');
+          await $('captureRate').selectOption('12');
+          await load(clip);
+          await run('captureTrack');
+          await click('captureMotion');
+          await $('recording')
+            .waitFor()
+            .catch(async () => {
+              throw new Error(await status());
+            });
+          const result = await $('recordingStatus').textContent();
+          assert.match(result, /Physics corrected/);
+          assert.equal(result.includes('Weapon tracked'), acting);
+          await click('recordingCompare');
+          await page.waitForFunction(() => !document.getElementById('recordingGhost').hasAttribute('hidden'));
+          const bytes = await save(
+            'recordingExport',
+            'build/video-' + species + '-' + Number(custom) + '-' + Number(acting) + '.glb',
+          );
+          assert.equal((await validateBytes(new Uint8Array(bytes))).issues.numErrors, 0);
+          const glb = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)));
+          assert.equal(glb.animations[0].name, target + ' · Video motion');
+          assert.equal(
+            glb.nodes.length,
+            (take.design ?? core.rigTemplate(species)).bones.length + Number(acting),
+          );
+          if (acting) assert.equal(glb.nodes.at(-1).name, 'Prop ' + prop);
+          if (custom && acting)
+            assert.ok(glb.nodes[take.design.grip].children.includes(glb.nodes.length - 1));
+          await click('recordingClose');
+          await click('captureClose');
+          console.log('Video target passed', target, acting ? prop : 'unloaded');
+        }
+    }
+    assert.deepEqual(errors, []);
+  }
   try {
     await $('rig5').waitFor({ timeout: 30000 });
+    if (process.argv[2] === '--rigs') {
+      await checkDestinations();
+      await browser.close();
+      process.exit(0);
+    }
     if (port || live) {
       await click('help');
       await $('guideSearch').fill('video to rig');
@@ -412,7 +499,14 @@ try {
     await click('videoCapture');
     await load({ name, mimeType: 'video/webm', buffer: await readFile(jump) });
     await run('captureTrack');
-    assert.equal(await $('captureGrip').inputValue(), 'track');
+    assert.equal(await $('captureGrip').inputValue(), 'rig');
+    assert.ok(await $('captureAim').isHidden());
+    await click('captureMotion');
+    await $('recording').waitFor();
+    assert.match(await $('recordingStatus').textContent(), /Weapon tracking off/);
+    await click('recordingClose');
+    await $('captureGrip').selectOption('track');
+    await $('captureWeapon').selectOption('short');
     assert.ok(await $('captureAim').isVisible());
     // Capture retains the last take's switches when reopening the panel.
     if (!(await $('captureCorrect').isChecked()))
@@ -430,6 +524,11 @@ try {
     assert.ok(await $('captureUndoAim').isHidden());
     await $('captureGrip').selectOption('track-reverse');
     assert.ok(await $('captureAim').isVisible());
+    await $('captureWeapon').selectOption('long');
+    await click('captureMotion');
+    await $('recording').waitFor();
+    assert.match(await $('recordingStatus').textContent(), /Weapon tracked/);
+    await click('recordingClose');
     await $('captureGrip').selectOption('hand');
     assert.ok(await $('captureAim').isHidden());
     await click('captureClose');

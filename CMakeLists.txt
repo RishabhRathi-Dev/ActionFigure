@@ -124,7 +124,7 @@ if(AF_BUILD_AUTHORING AND AF_BUILD_RUNTIME)
         adapters/preview/src/experiments.cpp adapters/preview/src/recording.cpp)
     target_link_libraries(af_preview PUBLIC af_authoring PRIVATE af_runtime af_simulation af_planning)
     af_test(recording af_preview af_planning)
-    af_test(mocap af_preview af_simulation)
+    af_test(mocap af_preview af_simulation af_planning)
     af_app(actionfigure-scenarios scenarios af_preview)
     af_test(scenarios af_preview)
     af_library(csv adapters/files adapters/files/src/csv.cpp adapters/files/src/profile.cpp

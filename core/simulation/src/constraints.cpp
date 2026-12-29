@@ -214,11 +214,24 @@ struct Floor {
 } // namespace
 
 bool constrain(const BodyModel& model, const PointVectors& x, const PointVectors& free,
-               double dt, double friction, PointVectors& v, StepReport& report) noexcept {
+               double dt, double friction, PointVectors& v, StepReport& report,
+               const PointVectors* nextGuide) noexcept {
     RodTree tree;
     if (!tree.factor(model, x)) return false;
     Floor floor;
     Scalars b{};
+    if (nextGuide) {
+        // A guided velocity already describes a finite chord. Starting
+        // from a tangent can generate a large artificial normal reaction
+        // on a raked foot, trapping a moving pad in static friction.
+        // Only the initial axial guess changes. Refinement below still
+        // enforces every rod, unilateral contact and friction tolerance.
+        for (std::size_t i = 1; i < model.count; ++i) {
+            const auto& edge = tree.edges[i];
+            const auto chord = ((*nextGuide)[i] - x[i]) - ((*nextGuide)[edge.parent] - x[edge.parent]);
+            b[i] = dot(edge.n, chord) / dt;
+        }
+    }
     // A retimed landing can take hundreds of iterations near simultaneous
     // pad and toe contact. Keep a hard limit even for a stalled solve.
     for (int iter = 0; iter < 320; ++iter) {

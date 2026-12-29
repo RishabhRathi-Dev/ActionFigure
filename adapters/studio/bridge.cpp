@@ -28,11 +28,10 @@ af::PhysicsClip clip;
 af::Recording recording;
 af::RecordingStream stream;
 af::MocapCorrector corrector;
-// 24 joint locations, an optional weapon axis, two planar anchors
-// (pad X/Z, heading X/Z, weight), and three output measurements.
-std::array<double,88> mocap{};
+// One bounded reactor row. Compiled joint locations and optional prop
+// axis precede each foot's planar pad X/Z, heading X/Z and weight.
+std::array<double,3*af::max_points + 5*af::max_mocap_feet + 3> mocap{};
 bool correcting{};
-double mocapPropRadius{};
 std::array<double, 12 + 7 * af::max_points> recordedFrame{};
 af::MuscleRig stagedRig, activeRig;
 std::array<double, 20> route{};
@@ -236,21 +235,30 @@ AF_EXPORT(recordStance) const double* recordStance(double load) {
 }
 
 AF_EXPORT(beginMocap) double* beginMocap(double load, double friction) {
-    correcting = controls.species == af::Species::human && !controls.design &&
-        recordStance(load) && corrector.begin(frame,load,friction);
-    mocapPropRadius = correcting && controls.acting ? .5*frame.prop.length : 0.0;
-    return correcting ? mocap.data() : nullptr;
+    correcting = recordStance(load) && corrector.begin(controls.species,frame,load,friction);
+    if (!correcting) return nullptr;
+    // Publish the actual widths once. The first input frame then reuses
+    // these slots. No caller-supplied offset selects a native joint.
+    mocap[0] = static_cast<double>(3*corrector.model().count);
+    mocap[1] = static_cast<double>(5*corrector.footCount());
+    return mocap.data();
 }
 
-AF_EXPORT(stepMocap) bool stepMocap(double seconds, unsigned stride) {
-    if (!correcting || stride != (controls.acting ? 75u : 72u)) return false;
+AF_EXPORT(stepMocap) bool stepMocap(double seconds, unsigned stride, unsigned anchors) {
+    const auto& model = corrector.model();
+    if (!correcting || stride != 3*model.count || anchors != 5*corrector.footCount()) return false;
+    const bool loaded = model.prop != af::Prop::none;
+    const auto joints = model.count - (loaded ? 1u : 0u);
     af::MocapSample sample{};
     auto read = [](std::size_t k) { return af::Vec3{mocap[k],-mocap[k+2],mocap[k+1]}; };
-    for (std::size_t i=0; i<24; ++i) sample.points[i] = read(3*i);
-    if (controls.acting)
-        sample.points[24] = sample.points[20] + read(72)*mocapPropRadius;
-    for (std::size_t j=0; j<2; ++j) {
-        const auto k = 75+5*j;
+    for (std::size_t i=0; i<joints; ++i) sample.points[i] = read(3*i);
+    if (loaded) {
+        const auto& link = model.points[joints];
+        const auto grip = static_cast<std::size_t>(link.parent);
+        sample.points[joints] = sample.points[grip] + read(3*joints)*link.rest;
+    }
+    for (std::size_t j=0; j<corrector.footCount(); ++j) {
+        const auto k = stride+5*j;
         sample.feet[j] = {{mocap[k],-mocap[k+1],0},{mocap[k+2],-mocap[k+3],0},mocap[k+4]};
     }
     af::MocapResult result{};
@@ -260,11 +268,14 @@ AF_EXPORT(stepMocap) bool stepMocap(double seconds, unsigned stride) {
         mocap[k+1] = v.z;
         mocap[k+2] = -v.y;
     };
-    for (std::size_t i=0; i<24; ++i) put(3*i,result.points[i]);
-    if (controls.acting) put(72,af::normalized(result.points[24]-result.points[20]));
-    mocap[85] = result.ticks;
-    mocap[86] = result.normalImpulse;
-    mocap[87] = result.maxCorrection;
+    for (std::size_t i=0; i<joints; ++i) put(3*i,result.points[i]);
+    if (loaded) {
+        const auto grip = static_cast<std::size_t>(model.points[joints].parent);
+        put(3*joints,af::normalized(result.points[joints]-result.points[grip]));
+    }
+    mocap[stride+anchors] = result.ticks;
+    mocap[stride+anchors+1] = result.normalImpulse;
+    mocap[stride+anchors+2] = result.maxCorrection;
     return true;
 }
 

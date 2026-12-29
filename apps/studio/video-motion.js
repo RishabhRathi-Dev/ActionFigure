@@ -3,7 +3,9 @@ import { MathUtils, Quaternion, Vector3 } from 'three';
 import { landmark } from './retarget.js';
 import { maxRecordingJumps, maxRecordingSamples, maxRecordingSeconds } from './recording-limits.js';
 import { shotCuts } from './video-cuts.js';
-import { planContacts, stabilizeContacts } from './video-contacts.js';
+import { planTargetContacts, stabilizeContacts } from './video-contacts.js';
+import { fresh } from './core.js';
+import { transferPerformance } from './video-transfer.js';
 import { recoverOcclusion, fallbackLimb } from './video-occlusion.js';
 import { applyWeaponTrack, softenWeaponMarks } from './video-weapon.js';
 
@@ -333,14 +335,19 @@ function qualityReport(count, missed, cropped, hands, errors, shots) {
   return { message: parts.join(' · '), warning, missed, cropped, hands, typical };
 }
 
-// Human footage is a separate fixed-length kinematic reconstruction. A
-// stationary, foot-planned physics recording cannot represent this motion.
-export function videoMotion(
-  core,
-  source,
-  frames,
-  { aspect, seconds, smoothing = 0.35, jumps, grip = 'track', depth = true, physics = true } = {},
-) {
+// All rigs use the same measured performer. Resolve occlusions, grip and
+// flight on that skeleton, then solve contacts on the actual destination.
+export function videoMotion(core, source, frames, options = {}) {
+  const {
+    aspect,
+    seconds,
+    smoothing = 0.35,
+    jumps,
+    grip = 'rig',
+    depth = true,
+    physics = true,
+    forelegs = 'steps',
+  } = options;
   if (
     !Array.isArray(frames) ||
     frames.length < 2 ||
@@ -357,19 +364,105 @@ export function videoMotion(
         !jumps.every((mark) => Number.isFinite(mark?.apex) && Number.isFinite(mark.lift ?? 1)))) ||
     !(Number.isFinite(smoothing) && smoothing >= 0 && smoothing <= 1) ||
     typeof physics !== 'boolean' ||
-    !['track', 'track-reverse', 'hand', 'adaptive', 'both', 'forearm'].includes(grip)
+    typeof depth !== 'boolean' ||
+    !['steps', 'arms'].includes(forelegs) ||
+    !['rig', 'track', 'track-reverse', 'hand', 'adaptive', 'both', 'forearm'].includes(grip)
   )
     throw new Error('Invalid video motion settings.');
-  if (source?.species !== 0 || source.design) throw new Error('Choose the stock Human rig for video motion.');
   const take = core.load({ ...source, keys: [], travel: false, speed: 1 });
   const rig = core.stance(take.physics?.load);
+  const direct = take.species === 0 && !take.design;
+  let performer = rig;
+  if (!direct) {
+    // The reference is independent of the destination's muscle attachments,
+    // edits and driver count. Restore the destination before any solve.
+    try {
+      core.load({ ...fresh(), acting: !!rig.prop });
+      performer = core.stance();
+    } finally {
+      core.load(take);
+    }
+  }
+  const edges = [0, ...shotCuts(frames), frames.length];
+  const measured = performerMotion(performer, frames, {
+    aspect,
+    seconds,
+    smoothing,
+    jumps,
+    grip,
+    depth,
+    edges,
+  });
+  const count = frames.length,
+    dt = seconds / (count - 1),
+    rate = Math.min(30, 1 / dt);
+  const stride = (rig.joints.length + Number(!!rig.prop)) * 3;
+  const positions = direct
+    ? measured.positions
+    : transferPerformance({
+        rig,
+        take,
+        performer,
+        template: core.rigTemplate(take.species),
+        measured: measured.positions,
+        edges,
+        grip,
+        forelegs,
+        rate,
+      });
+  rig.duration = seconds;
+  rig.travel = 0;
+  for (const joint of rig.joints) joint.planted = false;
+  const { quality, times, recovered, weaponFrames } = measured;
+  if (!direct) quality.message = quality.message.replace('Median wrist offset', 'Source wrist offset');
+  const before = physics ? positions.slice() : undefined;
+  const correction = { ticks: 0, normalImpulse: 0, maxCorrection: 0, plants: 0 };
+  if (physics) {
+    for (let shot = 1; shot < edges.length; ++shot) {
+      const start = edges[shot - 1],
+        end = edges[shot];
+      const input = { frames, aspect, positions, stride, start, end, rate, rig };
+      const contacts = planTargetContacts({
+        ...input,
+        landmarks: take.species >= 2 && forelegs === 'steps' ? [27, 28, 28, 27] : undefined,
+      });
+      for (let i = 4; i < contacts.length; i += 5) if (contacts[i] === 1) correction.plants++;
+      const result = core.correctMocap(positions.subarray(start * stride, end * stride), contacts, dt);
+      correction.ticks += result.ticks;
+      correction.normalImpulse += result.normalImpulse;
+      correction.maxCorrection = Math.max(correction.maxCorrection, result.maxCorrection);
+    }
+    quality.message += ' · Physics corrected';
+  }
+  if (rig.prop)
+    quality.message += grip.startsWith('track')
+      ? ' · Weapon tracked ' + Math.round((100 * weaponFrames) / count) + '%, rest estimated'
+      : ' · Weapon tracking off';
+  if (!positions.every(Number.isFinite)) throw new Error('Invalid video poses. Check tracking and trim.');
+  const template = take.design && core.rigTemplate(take.species);
+  const roles = take.design?.bones.map((b) => template.bones[b.source]?.name ?? 'Custom');
+  return {
+    roles,
+    sourceMotion: true,
+    tracked: true,
+    take,
+    rig,
+    count,
+    times,
+    track: { positions },
+    quality,
+    before,
+    correction: physics ? correction : undefined,
+    recovered,
+    weaponFrames,
+  };
+}
+
+function performerMotion(rig, frames, { aspect, seconds, smoothing, jumps, grip, depth, edges }) {
   const bones = rig.joints;
   if (bones.length !== 24 || bones[20].name !== 'Right hand' || bones[23].name !== 'Face')
     throw new Error('Video motion requires the human skeleton.');
   const nominalDuration = rig.duration;
-  rig.duration = seconds;
-  rig.travel = 0;
-  for (const joint of bones) joint.planted = false;
   const count = frames.length,
     dt = seconds / (count - 1),
     rate = Math.min(30, 1 / dt);
@@ -383,7 +476,6 @@ export function videoMotion(
     centres = new Float64Array(3 * count);
   const times = Float64Array.from({ length: count }, (_, i) => (i === count - 1 ? seconds : i * dt));
   const anchors = new Float64Array(3 * count);
-  const edges = [0, ...shotCuts(frames), count];
   const marks = jumps ?? detectJumps(frames, seconds, nominalDuration, { includeFlight: true });
   const bySample = new Map();
   for (const mark of marks) {
@@ -394,8 +486,6 @@ export function videoMotion(
     cropped = 0,
     hands = 0;
   const errors = [];
-  const before = physics ? new Float32Array(positions.length) : undefined;
-  const correction = { ticks: 0, normalImpulse: 0, maxCorrection: 0, plants: 0 };
   let recovered = 0,
     weaponFrames = 0;
   const tracking = grip.startsWith('track');
@@ -511,7 +601,7 @@ export function videoMotion(
         aspect,
         reverse: grip === 'track-reverse',
       });
-    if (rig.prop && smoothing > 0 && (grip === 'hand' || grip === 'adaptive' || tracking)) {
+    if (rig.prop && smoothing > 0 && (grip === 'rig' || grip === 'hand' || grip === 'adaptive' || tracking)) {
       let from = start;
       // A manual correction must not be averaged away by the automatic filter.
       for (let i = start; i < end; i++)
@@ -570,36 +660,8 @@ export function videoMotion(
       }
     const contactInput = { frames, aspect, positions, stride, start, end, rate, length };
     stabilizeContacts(contactInput);
-    if (physics) {
-      const slice = positions.subarray(start * stride, end * stride);
-      before.set(slice, start * stride);
-      const contacts = planContacts(contactInput);
-      for (let i = 4; i < contacts.length; i += 5) if (contacts[i] === 1) correction.plants++;
-      const result = core.correctMocap(slice, contacts, dt);
-      correction.ticks += result.ticks;
-      correction.normalImpulse += result.normalImpulse;
-      correction.maxCorrection = Math.max(correction.maxCorrection, result.maxCorrection);
-    }
   }
   if (!positions.every(Number.isFinite)) throw new Error('Invalid video poses. Check tracking and trim.');
   const quality = qualityReport(count, missed, cropped, hands, errors, edges.length - 1);
-  if (physics) quality.message += ' · Physics corrected';
-  if (rig.prop)
-    quality.message += tracking
-      ? ' · Weapon tracked ' + Math.round((100 * weaponFrames) / count) + '%, rest estimated'
-      : ' · Weapon direction estimated';
-  return {
-    sourceMotion: true,
-    tracked: true,
-    take,
-    rig,
-    count,
-    times,
-    track: { positions },
-    quality,
-    before,
-    correction: physics ? correction : undefined,
-    recovered,
-    weaponFrames,
-  };
+  return { positions, quality, times, recovered, weaponFrames };
 }

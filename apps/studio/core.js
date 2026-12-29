@@ -350,43 +350,48 @@ export class Core {
   }
 
   correctMocap(positions, anchors, seconds) {
-    const stride = this.#active?.acting ? 75 : 72;
-    const count = positions?.length / stride;
     if (
-      this.#active?.species !== 0 ||
-      this.#active.design ||
+      !this.#active ||
       !(positions instanceof Float32Array) ||
       !(anchors instanceof Float64Array) ||
-      !Number.isInteger(count) ||
-      count < 2 ||
-      count > maxRecordingSamples ||
-      anchors.length !== 10 * count ||
-      !(seconds >= 0.001 && seconds <= 1)
+      !Number.isFinite(seconds) ||
+      seconds < 0.001 ||
+      seconds > 1
     )
       throw new Error('Invalid mocap correction data.');
     const api = this.#api,
       physics = this.#active.physics ?? defaults;
     const address = api.beginMocap(physics.load, physics.friction);
-    if (!address) throw new Error('Cannot prepare the Human for physics correction.');
+    if (!address) throw new Error('Cannot prepare this rig for physics correction.');
+    const [stride, contacts] = new Float64Array(api.memory.buffer, address, 2);
+    const count = positions.length / stride;
+    if (
+      !Number.isInteger(count) ||
+      count < 2 ||
+      count > maxRecordingSamples ||
+      anchors.length !== contacts * count
+    )
+      throw new Error('Invalid mocap correction data.');
     // Borrow one fixed reactor row. Only replace the input after the
     // entire shot succeeds. Reacquire the view if WASM memory grows.
     const solved = new Float32Array(positions.length);
+    const stats = stride + contacts;
     let ticks = 0,
       normalImpulse = 0,
       maxCorrection = 0;
     for (let i = 0; i < count; i++) {
-      let row = new Float64Array(api.memory.buffer, address, 88);
+      let row = new Float64Array(api.memory.buffer, address, stats + 3);
       row.set(positions.subarray(i * stride, (i + 1) * stride));
-      row.set(anchors.subarray(i * 10, (i + 1) * 10), 75);
-      if (!api.stepMocap(seconds, stride))
+      row.set(anchors.subarray(i * contacts, (i + 1) * contacts), stride);
+      if (!api.stepMocap(seconds, stride, contacts))
         throw new Error(
           'Physics could not correct sample ' + (i + 1) + '. Review the pose or switch off correction.',
         );
-      row = new Float64Array(api.memory.buffer, address, 88);
+      row = new Float64Array(api.memory.buffer, address, stats + 3);
       solved.set(row.subarray(0, stride), i * stride);
-      ticks += row[85];
-      normalImpulse += row[86];
-      maxCorrection = Math.max(maxCorrection, row[87]);
+      ticks += row[stats];
+      normalImpulse += row[stats + 1];
+      maxCorrection = Math.max(maxCorrection, row[stats + 2]);
     }
     positions.set(solved);
     return { ticks, normalImpulse, maxCorrection };

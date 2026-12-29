@@ -6,7 +6,18 @@ import { canTrackTake, sampleTime, splitTake, trackedRange, trimTake } from './v
 export function createTakePicker(get, video, read, activate, say) {
   const list = get('Take'),
     name = get('Name');
-  const settings = ['Mode', 'Bone', 'Rate', 'Smooth', 'Blend', 'Lift', 'MotionSmooth', 'Grip'];
+  const settings = [
+    'Mode',
+    'Bone',
+    'Rate',
+    'Smooth',
+    'Blend',
+    'Lift',
+    'MotionSmooth',
+    'Grip',
+    'Weapon',
+    'Forelegs',
+  ];
   let takes = [],
     current,
     serial = 0,

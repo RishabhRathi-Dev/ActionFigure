@@ -55,7 +55,9 @@ function ray(pixels, w, h, x, y, c, s, step, gap) {
 
 // Return a small set of candidate image directions. Store only the line
 // evidence, never retain pixels or media references in the tracking bank.
-export function weaponEvidence(pixels, w, h, image) {
+export function weaponEvidence(pixels, w, h, image, profile = 'standard') {
+  const range = profile === 'short' ? 0.55 : profile === 'long' ? 1.55 : profile === 'standard' ? 1 : 0;
+  if (!range) throw new Error('Choose a weapon size.');
   if (
     !image ||
     !pixels ||
@@ -85,7 +87,10 @@ export function weaponEvidence(pixels, w, h, image) {
   const palm = finger && little ? { x: (finger.x + little.x) / 2, y: (finger.y + little.y) / 2 } : wrist;
   const cx = wrist.x + 0.65 * (palm.x - wrist.x),
     cy = wrist.y + 0.65 * (palm.y - wrist.y);
-  const step = torso * 0.046;
+  // Scale the search along the shaft independently of the hand size.
+  // At short range sample closer to the palm without shrinking its width.
+  const step = torso * 0.046 * range;
+  const start = 0.2 * Math.min(1, range);
   const scores = [];
   for (const [i, [c, s]] of directions.entries()) {
     let score = 0;
@@ -93,8 +98,8 @@ export function weaponEvidence(pixels, w, h, image) {
       ? ((elbow.x - cx) * c - (elbow.y - cy) * s) / Math.max(1, Math.hypot(elbow.x - cx, elbow.y - cy))
       : 0;
     for (let offset = -6; offset <= 6; offset++) {
-      const x = cx + torso * (0.2 * c + 0.02 * offset * s),
-        y = cy + torso * (-0.2 * s + 0.02 * offset * c);
+      const x = cx + torso * (start * c + 0.02 * offset * s),
+        y = cy + torso * (-start * s + 0.02 * offset * c);
       score = Math.max(
         score,
         ray(pixels, w, h, x, y, c, s, step, 0.067 * torso) * (1 - 0.025 * Math.abs(offset)),
@@ -119,7 +124,7 @@ export function weaponEvidence(pixels, w, h, image) {
   return candidates.length ? new Float32Array(candidates) : undefined;
 }
 
-export function weaponTracker(ctx) {
+export function weaponTracker(ctx, profile = 'standard') {
   const { width: w, height: h } = ctx.canvas;
   const pixels = new Uint8Array(w * h);
   return (image) => {
@@ -127,7 +132,7 @@ export function weaponTracker(ctx) {
     const rgba = ctx.getImageData(0, 0, w, h).data;
     for (let i = 0, k = 0; i < pixels.length; i++, k += 4)
       pixels[i] = (rgba[k] + 2 * rgba[k + 1] + rgba[k + 2]) >> 2;
-    return weaponEvidence(pixels, w, h, image);
+    return weaponEvidence(pixels, w, h, image, profile);
   };
 }
 

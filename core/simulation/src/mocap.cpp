@@ -4,13 +4,21 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 
 namespace af {
 namespace {
-constexpr std::array<std::size_t, 2> pads{6, 15};
-constexpr unsigned lastRetry = 3;
+using Pads = std::span<const std::size_t>;
+// A heavy prop can reverse about a very short custom grip in one frame.
+// Refine that interval without multiplying an already long sample by 128.
+constexpr unsigned clearanceRetry = 2;
+constexpr unsigned maxTicks = 960;
 
 Vec3 horizontal(Vec3 v) noexcept { return {v.x, v.y, 0}; }
+
+bool isProp(const BodyModel& model, std::size_t point) noexcept {
+    return model.prop != Prop::none && point + 1 == model.count;
+}
 
 // Restore the measured length while respecting the floor. For the prop
 // the particle is halfway along the shaft, so test the far tip as well.
@@ -34,7 +42,13 @@ void plant(const BodyModel& model, PointVectors& p, std::size_t pad, const FootA
     if (length(pole) < 1e-5) pole = horizontal(anchor.heading);
     const auto reach = std::sqrt(upper*upper-reserve*reserve)
                      + std::sqrt(lower*lower-reserve*reserve);
-    const auto step = mechanics::limited(horizontal(anchor.pad-ankle)*std::min(1.,3*anchor.weight), .18);
+    // A digitigrade ankle can be far behind its pad. Preserve its measured
+    // rake, translating the two together. Scale the correction limits by
+    // leg reach relative to the original 0.927 m human calibration.
+    const auto sole = p[pad]-ankle;
+    const auto floor = std::max(0.,-sole.z);
+    const auto scale = std::max(.25,(upper+lower)/.927);
+    const auto step = mechanics::limited(horizontal(anchor.pad-p[pad])*std::min(1.,3*anchor.weight), .18*scale);
     // Retain part of the measured bend. A completely straight leg makes
     // the knee hypersensitive to tiny variations in the hip height.
     Vec3 bend{}, goal{};
@@ -42,15 +56,13 @@ void plant(const BodyModel& model, PointVectors& p, std::size_t pad, const FootA
     for (int i=0; i<13; ++i) {
         const double fraction = i ? .5*(accepted+rejected) : 1.;
         auto point = ankle + step*fraction;
-        point.z = std::max(model.points[pad].rest, ankle.z +
-            (model.points[pad].rest-ankle.z)*anchor.weight*fraction);
+        point.z = std::max(floor, ankle.z + (floor-ankle.z)*anchor.weight*fraction);
         // Let a planted foot roll onto the toe when a straightening
         // knee cannot reach the requested flat sole. Project in 3D
         // before imposing the pitch limit to avoid a lateral knee pop.
         point = hip + mechanics::limited(point-hip,reach);
-        point.z = std::clamp(point.z,model.points[pad].rest,
-                             model.points[pad].rest+.35*model.points[pad+1].rest+
-                             (1.-anchor.weight*fraction)*std::max(0.,ankle.z-model.points[pad].rest));
+        point.z = std::clamp(point.z,floor, floor+.35*model.points[pad+1].rest+
+                             (1.-anchor.weight*fraction)*std::max(0.,ankle.z-floor));
         const auto dz = hip.z-point.z;
         if (std::abs(dz) <= reach) {
             const auto radius = std::sqrt(std::max(0.,reach*reach-dz*dz));
@@ -58,7 +70,7 @@ void plant(const BodyModel& model, PointVectors& p, std::size_t pad, const FootA
             point = {hip.x+planar.x,hip.y+planar.y,point.z};
             Vec3 candidate{};
             if (solveTwoLink(hip,point,pole,upper,lower,candidate) && candidate.z >= 0 &&
-                length(candidate-knee) <= .15 && length(point-ankle) <= .2) {
+                length(candidate-knee) <= .15*scale && length(point-ankle) <= .2*scale) {
                 accepted = fraction;
                 goal = point;
                 bend = candidate;
@@ -75,7 +87,7 @@ void plant(const BodyModel& model, PointVectors& p, std::size_t pad, const FootA
     auto turn = normalized(toe*(1-blend)+flat*blend);
     p[pad-2] = bend;
     p[pad-1] = goal;
-    p[pad] = goal - Vec3{0,0,model.points[pad].rest};
+    p[pad] = goal + sole;
     if (p[pad].z > 0 && blend > 0) {
         const auto pitch = std::max(-.35,-p[pad].z/model.points[pad+1].rest);
         auto heading = normalized(horizontal(turn));
@@ -86,7 +98,7 @@ void plant(const BodyModel& model, PointVectors& p, std::size_t pad, const FootA
     p[pad+1] = aboveFloor(p[pad],length(turn) > 0 ? turn : toe,model.points[pad+1].rest,false);
 }
 
-bool prepare(const BodyModel& model, const MocapSample& sample, PointVectors& target) noexcept {
+bool prepare(const BodyModel& model, Pads pads, const MocapSample& sample, PointVectors& target) noexcept {
     const auto& points = sample.points;
     if (!finite(points[0]) || points[0].z < 0 || length(points[0]) > 1000) return false;
     target[0] = points[0];
@@ -94,8 +106,9 @@ bool prepare(const BodyModel& model, const MocapSample& sample, PointVectors& ta
         const auto& link = model.points[i];
         const auto parent = static_cast<std::size_t>(link.parent);
         const auto d = points[i]-points[parent];
-        if (!finite(d) || std::abs(length(d)-link.rest) > 1e-4) return false;
-        target[i] = aboveFloor(target[parent],normalized(d),link.rest,i == 24);
+        const auto distance = length(d);
+        if (!(distance > 1e-8) || std::abs(distance-link.rest) > 1e-4) return false;
+        target[i] = aboveFloor(target[parent],normalized(d),link.rest,isProp(model,i));
     }
     for (std::size_t leg = 0; leg < pads.size(); ++leg) {
         const auto& foot = sample.feet[leg];
@@ -132,33 +145,48 @@ void clearSwing(const BodyModel& model, const PointVectors& from, const PointVec
     };
     const auto sole = segment(pad), toe = segment(pad+1);
     auto ankle = guide[pad-2] + segment(pad-1);
-    // A last retry may release a sliding contact by up to 5 mm. The arch
+    // Later retries may release a sliding contact by up to 5 mm. The arch
     // vanishes at both keys and a stationary foot keeps its support.
     const auto travel = std::max(length(to[pad]-from[pad]),length(to[pad+1]-from[pad+1]));
     const auto clearance = allowLift ? 4*t*(1-t)*std::min(.005,.1*travel) : 0.;
     const auto floor = std::max(0.,clearance - sole.z - std::min(0.,toe.z));
-    if (ankle.z >= floor) return;
-    ankle.z = floor;
+    if (allowLift) {
+        // A deep crouch can rotate both links through the floor. The
+        // chord in hip space stays inside maximum reach even on a turn.
+        const auto start = from[pad-1]-from[pad-3], end = to[pad-1]-to[pad-3];
+        ankle = guide[pad-3] + start*(1-t)+end*t;
+    } else if (ankle.z >= floor) return;
+    ankle.z = std::max(ankle.z,floor);
     const auto pole = [&](const PointVectors& p) {
         const auto leg = normalized(p[pad-1]-p[pad-3]);
         const auto upper = p[pad-2]-p[pad-3];
         const auto bend = upper-leg*dot(leg,upper);
         return length(bend) > 1e-5 ? normalized(bend) : normalized(p[pad+1]-p[pad]);
     };
+    const auto hip = guide[pad-3];
+    const auto upper = model.points[pad-2].rest, lower = model.points[pad-1].rest;
     Vec3 knee{};
-    if (!solveTwoLink(guide[pad-3],ankle,swing(pole(from),pole(to),t),
-                      model.points[pad-2].rest,model.points[pad-1].rest,knee) || knee.z < 0) return;
+    if (!solveTwoLink(hip,ankle,swing(pole(from),pole(to),t),upper,lower,knee)) return;
+    if (knee.z < 0) {
+        // Keep the current bend branch through a low crouch. Dropping
+        // the IK solution here can instantly flip the sole sideways.
+        knee = aboveFloor(hip,normalized(knee-hip),upper,false);
+        if (knee.z+lower < floor) return;
+        const Vec3 plane{0,0,floor};
+        ankle = aboveFloor(knee-plane,normalized(ankle-knee),lower,false)+plane;
+    }
     guide[pad-2] = knee;
     guide[pad-1] = ankle;
     guide[pad] = ankle+sole;
     guide[pad+1] = guide[pad]+toe;
 }
 
-bool integrate(const BodyModel& model, const PointVectors& from, const PointVectors& to,
+bool integrate(const BodyModel& model, Pads pads, const PointVectors& from, const PointVectors& to,
                double dt, double mu, unsigned attempt, MocapResult& result, PointVectors& residual) noexcept {
     auto previous = from;
     auto& x = result.points;
     const auto h = dt/result.ticks;
+    const bool chord = attempt >= clearanceRetry;
     PointVectors guide{}, free{}, velocity{};
     for (unsigned k = 1; k <= result.ticks; ++k) {
         const auto t = static_cast<double>(k)/result.ticks;
@@ -167,29 +195,32 @@ bool integrate(const BodyModel& model, const PointVectors& from, const PointVect
             const auto& link = model.points[i];
             const auto parent = static_cast<std::size_t>(link.parent);
             const auto dir = swing(from[i]-from[parent],to[i]-to[parent],t);
-            guide[i] = aboveFloor(guide[parent],dir,link.rest,i == 24);
+            guide[i] = aboveFloor(guide[parent],dir,link.rest,isProp(model,i));
         }
         if (attempt && k < result.ticks)
-            for (auto pad : pads) clearSwing(model,from,to,pad,t,attempt == lastRetry,guide);
+            for (auto pad : pads) clearSwing(model,from,to,pad,t,chord,guide);
         // Feed forward the measured change in velocity. Only damp residual
         // velocity and position error, never the performer's velocity. The
         // captured flight already includes gravity. During support the
         // guide transfers the body's weight to pads in contact. The floor
         // solver determines the normal and friction impulses.
+        // A late retry can discard accumulated tracking lag and use the
+        // complete chord to the next guide as the solver's initial guess.
         for (std::size_t i=0; i<model.count; ++i)
-            free[i] = (guide[i]-previous[i]+.65*(previous[i]-x[i]))/h + residual[i]*.2;
+            free[i] = chord ? (guide[i]-x[i])/h
+                            : (guide[i]-previous[i]+.65*(previous[i]-x[i]))/h + residual[i]*.2;
         // A rolling foot may have only its toe down. Transfer pressure
         // away from fast sliding contacts instead of braking a swing
         // with the entire weight of the body.
-        std::array<double,2> confidence{};
-        std::array<std::size_t,2> site{};
+        std::array<double,max_mocap_feet> confidence{};
+        std::array<std::size_t,max_mocap_feet> site{};
         double sum = 0;
         for (std::size_t side=0; side<pads.size(); ++side) {
             const auto pad = pads[side];
             const auto i = site[side] = guide[pad].z <= guide[pad+1].z+1e-8 ? pad : pad+1;
             if (guide[i].z > 1e-6) continue;
             const auto speed = length(horizontal(guide[i]-previous[i]))/h;
-            // The guide carries the remainder when neither foot is
+            // The guide carries the remainder when no foot is
             // convincingly stationary. Avoid a discontinuous threshold.
             confidence[side] = 1/(1+100*speed*speed);
             sum += confidence[side];
@@ -200,19 +231,25 @@ bool integrate(const BodyModel& model, const PointVectors& from, const PointVect
             free[i].z -= load/model.points[i].mass;
         }
         StepReport report{};
-        if (!mechanics::constrain(model,x,free,h,mu,velocity,report)) return false;
+        if (!mechanics::constrain(model,x,free,h,mu,velocity,report,chord ? &guide : nullptr)) return false;
+        // Retry before a raked pad accumulates enough sliding error to
+        // visibly jump on release. Allow temporary deflection between
+        // sparse keys during recovery, but require a close endpoint.
+        const auto tolerance = !chord ? .005 : (k == result.ticks ? .01 : .08);
         for (std::size_t i=0; i<model.count; ++i) {
             x[i] = x[i] + velocity[i]*h;
-            if (!finite(x[i]) || x[i].z < -1e-7 || length(x[i]-guide[i]) > .08) return false;
+            if (!finite(x[i]) || x[i].z < -1e-7 || length(x[i]-guide[i]) > tolerance) return false;
             residual[i] = velocity[i] - (guide[i]-previous[i])/h;
             result.normalImpulse += report.contact[i].z;
         }
-        if (model.count == 25) {
-            const auto& link = model.points[24];
-            const auto center = aboveFloor(x[20],normalized(x[24]-x[20]),link.rest,true);
-            if (!finite(center) || length(center-guide[24]) > .08) return false;
-            residual[24] = residual[24] + (center-x[24])/h;
-            x[24] = center;
+        if (model.prop != Prop::none) {
+            const auto prop = model.count-1;
+            const auto& link = model.points[prop];
+            const auto grip = static_cast<std::size_t>(link.parent);
+            const auto center = aboveFloor(x[grip],normalized(x[prop]-x[grip]),link.rest,true);
+            if (!finite(center) || length(center-guide[prop]) > tolerance) return false;
+            residual[prop] = residual[prop] + (center-x[prop])/h;
+            x[prop] = center;
         }
         previous = guide;
     }
@@ -220,11 +257,23 @@ bool integrate(const BodyModel& model, const PointVectors& from, const PointVect
 }
 } // namespace
 
-bool MocapCorrector::begin(const Pose& human, double load, double friction) noexcept {
+bool MocapCorrector::begin(Species species, const Pose& stance, double load, double friction) noexcept {
     BodyModel body;
-    if (!(friction >= 0 && friction <= 2) || human.count != 24 ||
-        !compileBody(Species::human,human,load,body) || body.custom ||
-        !body.points[pads[0]].foot || !body.points[pads[1]].foot) return false;
+    if (!(friction >= 0 && friction <= 2) || !compileBody(species,stance,load,body)) return false;
+    // Design compilation preserves the complete mount/knee/ankle/pad/toe
+    // chains, even when optional drivers disappear and indices change.
+    std::array<std::size_t,max_mocap_feet> pads{};
+    std::size_t count = 0;
+    for (std::size_t i=0; i<stance.count; ++i) {
+        if (!body.points[i].foot) continue;
+        if (count == pads.size() || i < 3 || i+1 >= stance.count) return false;
+        for (auto j=i-2; j<=i+1; ++j)
+            if (body.points[j].parent != static_cast<int>(j-1)) return false;
+        pads[count++] = i;
+    }
+    if (!count) return false;
+    footCount_ = count;
+    pads_ = pads;
     model_ = body;
     friction_ = friction;
     started_ = false;
@@ -234,19 +283,21 @@ bool MocapCorrector::begin(const Pose& human, double load, double friction) noex
 
 bool MocapCorrector::advance(const MocapSample& sample, double seconds, MocapResult& out) noexcept {
     PointVectors next{};
-    if (!model_.count || !(seconds >= .001 && seconds <= 1.) || !prepare(model_,sample,next))
+    const Pads pads{pads_.data(),footCount_};
+    if (!model_.count || !(seconds >= .001 && seconds <= 1.) || !prepare(model_,pads,sample,next))
         return false;
     MocapResult trial{};
     auto residual = residual_;
     if (!started_) {
         trial.points = next;
     } else {
-        const auto steps = static_cast<unsigned>(std::ceil(120*seconds-1e-9));
+        auto steps = static_cast<unsigned>(std::ceil(120*seconds-1e-9));
         for (unsigned attempt = 0; ; ++attempt) {
-            trial = {positions_,0,0,steps << attempt};
+            trial = {positions_,0,0,steps};
             residual = residual_;
-            if (integrate(model_,target_,next,seconds,friction_,attempt,trial,residual)) break;
-            if (attempt == lastRetry) return false;
+            if (integrate(model_,pads,target_,next,seconds,friction_,attempt,trial,residual)) break;
+            if (steps == maxTicks) return false;
+            steps = std::min(maxTicks,steps*2);
         }
     }
     for (std::size_t i=0; i<model_.count; ++i)
