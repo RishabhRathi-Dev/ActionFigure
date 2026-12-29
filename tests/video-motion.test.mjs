@@ -78,6 +78,26 @@ function checkBones(sequence) {
 
 for (const acting of [false, true]) {
   const label = acting ? 'with a sword' : 'unarmed';
+  test('Guided contacts keep an independent original and preserve the strike ' + label, () => {
+    const frames = clip((t) => actor({ arm: 1.1 * Math.cos(t * Math.PI), x: 0.012 * Math.sin(t * 4) }));
+    frames[18].world[16].z = NaN;
+    const raw = capture(frames, acting, { physics: false });
+    const result = capture(frames, acting);
+    assert.equal(raw.before, undefined);
+    assert.equal(raw.correction, undefined);
+    assert.deepEqual(result.before, raw.track.positions);
+    assert.deepEqual(result.times, raw.times);
+    assert.notEqual(result.before.buffer, result.track.positions.buffer);
+    assert.ok(result.correction.ticks >= 240);
+    assert.ok(result.correction.normalImpulse > 0);
+    assert.ok(result.correction.plants > 0);
+    for (let i = 0; i < result.count; i++) {
+      const a = trackedPose(result, i);
+      const b = trackedPose(raw, i);
+      assert.ok(vector(a, 18, 19).angleTo(vector(b, 18, 19)) < 1e-5);
+    }
+    checkBones(result);
+  });
   test('Video motion follows the opening guard, strike, half turn and advancing step ' + label, () => {
     const frames = clip((t) =>
       actor({
@@ -125,12 +145,31 @@ for (const acting of [false, true]) {
   });
 }
 
+test('A bad late contact never replaces the first corrected samples or poisons a retry', () => {
+  const raw = capture(
+    clip(() => actor()),
+    false,
+    { physics: false },
+  );
+  const positions = raw.track.positions.slice();
+  const anchors = new Float64Array(raw.count * 10);
+  anchors[anchors.length - 1] = NaN;
+  assert.throws(() => core.correctMocap(positions, anchors, 1 / rate), /sample 61/);
+  assert.deepEqual(positions, raw.track.positions);
+  anchors.fill(0);
+  assert.throws(() => core.correctMocap(positions, anchors, Infinity), /Invalid/);
+  assert.throws(() => core.correctMocap(positions, anchors.subarray(1), 1 / rate), /Invalid/);
+  assert.ok(core.correctMocap(positions, anchors, 1 / rate).ticks > 0);
+  assert.ok(positions.every(Number.isFinite));
+});
+
 test('A scale increase advances the rig in depth only when enabled', () => {
   const frames = clip((t) => actor({ scale: 0.3 + 0.07 * t }));
   const moving = capture(frames),
     fixed = capture(frames, false, { depth: false });
   assert.ok(trackedPose(moving, 60).joints[0].p.z > 0.6);
-  assert.equal(trackedPose(fixed, 60).joints[0].p.z, 0);
+  assert.equal(fixed.before[60 * 72 + 2], 0);
+  assert.ok(Math.abs(trackedPose(fixed, 60).joints[0].p.z) < 1e-6);
 });
 
 test('Cropped limbs warn even at full confidence, and sparse missing poses are filled within each shot', () => {

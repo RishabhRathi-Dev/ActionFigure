@@ -200,10 +200,19 @@ export function createPlayer(el, bytes, download, pauseEditor) {
       last = i;
       const pose = poseAt(i);
       view.pose(pose, i / end, false, -1, 0, null);
-      view.compare(compare ? { pose: recordingPose(sequence, i, true), x: 0 } : null);
+      const reference = compare
+        ? sequence.before
+          ? trackedPose({ ...sequence, track: { positions: sequence.before } }, i)
+          : recordingPose(sequence, i, true)
+        : null;
+      view.compare(reference ? { pose: reference, x: 0 } : null);
       if (sequence.tracked) {
         get('Stats').textContent =
-          (sequence.sourceMotion ? 'Rig' : 'Tracked poses') + ' · Sample ' + (i + 1) + ' / ' + count;
+          (sequence.before ? 'Physics' : sequence.sourceMotion ? 'Rig' : 'Tracked poses') +
+          ' · Sample ' +
+          (i + 1) +
+          ' / ' +
+          count;
       } else {
         const { force, contacts, error } = pose.stats;
         get('Stats').textContent =
@@ -261,11 +270,17 @@ export function createPlayer(el, bytes, download, pauseEditor) {
   get('Close').onclick = () => dialog.close();
   get('Fit').onclick = () => view.fit(sequence.sourceMotion ? 'video' : 'orbit');
   get('Compare').onclick = () => {
-    if (!sequence || sequence.tracked) return;
+    if (!sequence || (sequence.tracked && !sequence.before)) return;
     compare = !compare;
     last = -1;
     get('Compare').setAttribute('aria-pressed', compare);
-    get('Compare').textContent = compare ? 'Hide target' : 'Show target';
+    get('Compare').textContent = sequence.before
+      ? compare
+        ? 'Hide original'
+        : 'Show original'
+      : compare
+        ? 'Hide target'
+        : 'Show target';
   };
   get('Play').onclick = () => play(!playing);
   slider.oninput = () => play(false);
@@ -324,8 +339,9 @@ export function createPlayer(el, bytes, download, pauseEditor) {
     job = new AbortController();
     const signal = job.signal;
     buttons.forEach((k) => (get(k).disabled = true));
-    get('Compare').hidden = get('Save').hidden = tracked;
-    get('Compare').textContent = 'Show target';
+    get('Save').hidden = tracked;
+    get('Compare').hidden = tracked && !(motion && reference.sequence.before);
+    get('Compare').textContent = motion ? 'Show original' : 'Show target';
     get('Compare').setAttribute('aria-pressed', 'false');
     get('Prev').hidden = get('Next').hidden = !motion;
     get('Fit').textContent = motion ? 'Video view' : 'Fit';

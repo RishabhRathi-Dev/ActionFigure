@@ -163,6 +163,8 @@ try {
     assert.equal(await $('recordingExport').textContent(), 'Export motion GLB');
     assert.equal(await $('recordingScrub').getAttribute('max'), String(count - 1));
     assert.doesNotMatch(await $('recordingStatus').textContent(), /supported landings|mm peak error/);
+    assert.match(await $('recordingStatus').textContent(), /Physics corrected/);
+    assert.equal(await $('recordingCompare').textContent(), 'Show original');
     await page.waitForFunction(() => document.querySelector('#recordingScrub').valueAsNumber > 0);
     // Check the actual video decoder's playhead, including the second
     // take's offset into the source. The hidden editor cursor must stay put.
@@ -188,6 +190,10 @@ try {
     await aligned(sample + 1);
     await click('recordingPrev');
     await aligned(sample);
+    await click('recordingCompare');
+    await page.waitForFunction(() => !document.querySelector('#recordingGhost').hasAttribute('hidden'));
+    await aligned(sample);
+    await click('recordingCompare');
     if (!start) {
       await page.screenshot({ path: 'build/screens/jump-video-motion.png' });
       await click('recordingSource');
@@ -235,6 +241,15 @@ try {
     assert.equal(await page.locator('#captureMarks span').count(), 0);
     await rename('Recovery');
     await checkVideoMotion('Recovery', 2.5, 13, 5);
+    await page
+      .locator('label')
+      .filter({ has: $('captureCorrect') })
+      .click();
+    await click('captureMotion');
+    await $('recording').waitFor();
+    assert.ok(await $('recordingCompare').isHidden());
+    assert.doesNotMatch(await $('recordingStatus').textContent(), /Physics corrected/);
+    await click('recordingClose');
     await $('captureBlend').fill('50');
     assert.ok(!(await $('captureAutoTune').isChecked()));
     await run('captureTuneAll');
@@ -256,6 +271,7 @@ try {
     );
     await click('recordingClose');
     await $('captureTake').selectOption('0');
+    assert.ok(await $('captureCorrect').isChecked());
     assert.ok(await $('captureAutoTune').isChecked());
     assert.match(await $('captureTuningInfo').textContent(), /Settings kept/);
     assert.equal(await $('captureName').inputValue(), 'First strike');
@@ -286,6 +302,7 @@ try {
     assert.equal(JSON.parse(await readFile(await doc.path())).track.seconds, 2.5);
     await click('recordingClose');
     await $('captureTake').selectOption('1');
+    assert.ok(!(await $('captureCorrect').isChecked()));
     assert.equal(await $('captureBlend').inputValue(), '50');
     assert.ok(!(await $('captureAutoTune').isChecked()));
     await page
@@ -390,6 +407,34 @@ try {
       await browser.close();
       process.exit(0);
     }
+    // Use the visible wrist in the fixture to exercise aiming and undo.
+    await click('act');
+    await click('videoCapture');
+    await load({ name, mimeType: 'video/webm', buffer: await readFile(jump) });
+    await run('captureTrack');
+    assert.equal(await $('captureGrip').inputValue(), 'track');
+    assert.ok(await $('captureAim').isVisible());
+    // Capture retains the last take's switches when reopening the panel.
+    if (!(await $('captureCorrect').isChecked()))
+      await page
+        .locator('label')
+        .filter({ has: $('captureCorrect') })
+        .click();
+    await $('captureCanvas').click({ modifiers: ['Shift'], position: { x: 95, y: 60 } });
+    assert.ok(await $('captureUndoAim').isVisible(), await status());
+    await click('captureMotion');
+    await $('recording').waitFor();
+    assert.match(await $('recordingStatus').textContent(), /Physics corrected.*Weapon tracked/);
+    await click('recordingClose');
+    await click('captureUndoAim');
+    assert.ok(await $('captureUndoAim').isHidden());
+    await $('captureGrip').selectOption('track-reverse');
+    assert.ok(await $('captureAim').isVisible());
+    await $('captureGrip').selectOption('hand');
+    assert.ok(await $('captureAim').isHidden());
+    await click('captureClose');
+    await click('walk');
+    console.log('Tracked weapon playback, direction edit, undo and grip controls passed.');
     const clip = await record(null);
     await writeFile('build/video-markers.webm', clip.buffer);
     await click('videoCapture');

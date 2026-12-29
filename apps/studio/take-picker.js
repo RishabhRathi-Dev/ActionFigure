@@ -55,6 +55,7 @@ export function createTakePicker(get, video, read, activate, say) {
     current.settings = Object.fromEntries(settings.map((k) => [k, get(k).value]));
     current.relative = get('Relative').checked;
     current.depth = get('Depth').checked;
+    current.correct = get('Correct').checked;
     current.auto = get('AutoTune').checked;
     current.jumps = jumps;
     current.seeds = seeds;
@@ -66,6 +67,7 @@ export function createTakePicker(get, video, read, activate, say) {
       for (const k of settings) get(k).value = take.settings[k];
       get('Relative').checked = take.relative;
       get('Depth').checked = take.depth;
+      get('Correct').checked = take.correct;
       get('AutoTune').checked = take.auto;
     }
     get('In').value = take.start;

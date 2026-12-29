@@ -1,5 +1,6 @@
 #include <af/preview.hpp>
 #include <af/recording.hpp>
+#include <af/mocap.hpp>
 #include <af/anatomy.hpp>
 #include <af/motion.hpp>
 #include <af/experiments.hpp>
@@ -26,6 +27,12 @@ std::array<double, 6> boneInfo{};
 af::PhysicsClip clip;
 af::Recording recording;
 af::RecordingStream stream;
+af::MocapCorrector corrector;
+// 24 joint locations, an optional weapon axis, two planar anchors
+// (pad X/Z, heading X/Z, weight), and three output measurements.
+std::array<double,88> mocap{};
+bool correcting{};
+double mocapPropRadius{};
 std::array<double, 12 + 7 * af::max_points> recordedFrame{};
 af::MuscleRig stagedRig, activeRig;
 std::array<double, 20> route{};
@@ -55,6 +62,7 @@ std::array<double, 3> edit{};
 #define AF_EXPORT(name) extern "C" __attribute__((export_name(#name)))
 
 AF_EXPORT(beginEdit) void beginEdit() {
+    correcting = false;
     draft.reset();
     stagedRig = {};
     count = 0;
@@ -225,6 +233,39 @@ static const double* pack() {
 
 AF_EXPORT(recordStance) const double* recordStance(double load) {
     return ready && af::recordingStance(controls,load,frame) ? pack() : nullptr;
+}
+
+AF_EXPORT(beginMocap) double* beginMocap(double load, double friction) {
+    correcting = controls.species == af::Species::human && !controls.design &&
+        recordStance(load) && corrector.begin(frame,load,friction);
+    mocapPropRadius = correcting && controls.acting ? .5*frame.prop.length : 0.0;
+    return correcting ? mocap.data() : nullptr;
+}
+
+AF_EXPORT(stepMocap) bool stepMocap(double seconds, unsigned stride) {
+    if (!correcting || stride != (controls.acting ? 75u : 72u)) return false;
+    af::MocapSample sample{};
+    auto read = [](std::size_t k) { return af::Vec3{mocap[k],-mocap[k+2],mocap[k+1]}; };
+    for (std::size_t i=0; i<24; ++i) sample.points[i] = read(3*i);
+    if (controls.acting)
+        sample.points[24] = sample.points[20] + read(72)*mocapPropRadius;
+    for (std::size_t j=0; j<2; ++j) {
+        const auto k = 75+5*j;
+        sample.feet[j] = {{mocap[k],-mocap[k+1],0},{mocap[k+2],-mocap[k+3],0},mocap[k+4]};
+    }
+    af::MocapResult result{};
+    if (!corrector.advance(sample,seconds,result)) return false;
+    auto put = [](std::size_t k, af::Vec3 v) {
+        mocap[k] = v.x;
+        mocap[k+1] = v.z;
+        mocap[k+2] = -v.y;
+    };
+    for (std::size_t i=0; i<24; ++i) put(3*i,result.points[i]);
+    if (controls.acting) put(72,af::normalized(result.points[24]-result.points[20]));
+    mocap[85] = result.ticks;
+    mocap[86] = result.normalImpulse;
+    mocap[87] = result.maxCorrection;
+    return true;
 }
 
 AF_EXPORT(beginRecording) void beginRecording(double seconds) {

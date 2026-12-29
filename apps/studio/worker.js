@@ -6,7 +6,9 @@ self.onmessage = ({ data }) => {
     const core = new Core(data.bytes);
     if (Object.hasOwn(data, 'frames')) {
       const recording = videoMotion(core, data.take, data.frames, data.options);
-      self.postMessage({ recording }, [recording.track.positions.buffer, recording.times.buffer]);
+      const buffers = [recording.track.positions.buffer, recording.times.buffer];
+      if (recording.before) buffers.push(recording.before.buffer);
+      self.postMessage({ recording }, buffers);
       return;
     }
     if (Object.hasOwn(data, 'track')) {

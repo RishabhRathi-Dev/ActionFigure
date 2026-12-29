@@ -16,6 +16,130 @@ function median(values) {
   return 0.5 * (values[(n - 1) >> 1] + values[n >> 1]);
 }
 
+// Solve for offsets from the measured path. A stationary pair wants
+// identical world positions. Other pairs penalize a change in correction,
+// so releasing a foot cannot move the entire accumulated offset in a tick.
+// The normal matrix is tridiagonal with a positive identity term.
+function smoothPath(series, locked, rate, orientation = false) {
+  const n = locked.length,
+    upper = new Float64Array(n),
+    delta = new Float64Array(n);
+  const soft = (0.1 * rate) ** 2;
+  const adjacent = (i) => 1 + (locked[i - 1] ?? 0) + (locked[i + 1] ?? 0);
+  const weight = (i) =>
+    i === 0 || i === n
+      ? 0
+      : locked[i]
+        ? Math.max(soft, rate * rate * (orientation ? 0.4 : 3.5))
+        : soft * adjacent(i);
+  const rhs = (i) =>
+    i === 0 || i === n ? 0 : weight(i) * (locked[i] ? 1 : 0.25 * adjacent(i)) * (series[i] - series[i - 1]);
+  for (let i = 0; i < n; ++i) {
+    const left = weight(i),
+      right = weight(i + 1);
+    const pivot = 1 + left + right - (i ? left * upper[i - 1] : 0);
+    upper[i] = right / pivot;
+    delta[i] = (rhs(i + 1) - rhs(i) + (i ? left * delta[i - 1] : 0)) / pivot;
+  }
+  for (let i = n - 2; i >= 0; --i) delta[i] += upper[i] * delta[i + 1];
+  return delta;
+}
+
+// A cut must split the entire solve, including the soft offsets and
+// support fades on either side. A short shot can still carry a cut mark.
+export function planContacts(input) {
+  const { frames, start, end, rate } = input;
+  const anchors = new Float64Array(10 * (end - start));
+  if (!(rate >= 5 && rate <= 30)) return anchors;
+  let first = start;
+  for (let i = first + 1; i <= end; ++i) {
+    if (i !== end && !frames[i]?.cut) continue;
+    if (i - first >= 2) planShot(input, first, i, anchors.subarray(10 * (first - start), 10 * (i - start)));
+    first = i;
+  }
+  return anchors;
+}
+
+// Evidence lives on edges, so a two-sample pause constrains exactly
+// one interval. Never carry a lock across occlusion or actual flight.
+function planShot({ frames, aspect, positions, stride, rate }, start, end, anchors) {
+  const n = end - start;
+  const low = (i, j) => Math.min(positions[i * stride + 3 * j + 1], positions[i * stride + 3 * j + 4]);
+  for (const [pad, id, offset] of [
+    [6, 27, 0],
+    [15, 28, 5],
+  ]) {
+    const locked = new Uint8Array(n);
+    const at = (i) => i * stride + 3 * pad;
+    const hasHeading = (k) =>
+      Math.hypot(positions[k + 3] - positions[k], positions[k + 5] - positions[k + 2]) >= 1e-5;
+    const eligible = (i) => Math.min(low(i, 6), low(i, 15)) < 1e-5 && low(i, pad) < 0.02 && hasHeading(at(i));
+    let prev,
+      first,
+      begin = start,
+      path = 0;
+    function hold(until) {
+      const span = until - begin - 1;
+      if (span < 1) return;
+      const drift = distance(first, prev);
+      // Allow a slight sustained crawl of the detector on a planted foot.
+      // Reject directed travel above 5.5% of the image height per second.
+      if (drift > 0.004 && drift * rate > 0.055 * span && drift > 0.8 * path) return;
+      locked.fill(1, begin + 1 - start, until - start);
+    }
+    for (let i = start; i < end; ++i) {
+      const curr = eligible(i) ? observed(frames[i], id, aspect) : undefined;
+      const step = prev && curr ? distance(prev, curr) : Infinity;
+      if (step * rate > 0.135 || distance(first, curr) > 0.023) {
+        hold(i);
+        begin = i;
+        first = curr;
+        path = 0;
+      } else path += step;
+      prev = curr;
+    }
+    hold(end);
+    if (!locked.some(Boolean)) continue;
+    const x = new Float64Array(n),
+      z = new Float64Array(n),
+      heading = new Float64Array(n);
+    const strength = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const k = at(i + start);
+      x[i] = positions[k];
+      z[i] = positions[k + 2];
+      // Unwrap successive shortest arcs. Filtering the Cartesian toe
+      // components can pass through zero and flip a turning foot.
+      const dx = positions[k + 3] - x[i],
+        dz = positions[k + 5] - z[i];
+      heading[i] = i ? heading[i - 1] : 0;
+      if (hasHeading(k)) {
+        const change = Math.atan2(dz, dx) - heading[i];
+        heading[i] += Math.atan2(Math.sin(change), Math.cos(change));
+      }
+      if (locked[i]) strength[i] = strength[i - 1] = 1;
+    }
+    const fade = Math.exp(-1 / (rate * 0.075));
+    for (let i = 1; i < n; ++i) strength[i] = Math.max(strength[i], strength[i - 1] * fade);
+    for (let i = n - 2; i >= 0; --i) strength[i] = Math.max(strength[i], strength[i + 1] * fade);
+    const sx = smoothPath(x, locked, rate),
+      sz = smoothPath(z, locked, rate),
+      rotation = smoothPath(heading, locked, rate, true);
+    for (let i = 0; i < n; ++i) {
+      if (strength[i] < 0.03) continue;
+      const sample = i + start;
+      if (Math.min(low(sample, 6), low(sample, 15)) > 1e-5 || !hasHeading(at(sample))) continue;
+      const clearance = low(sample, pad);
+      const w = strength[i] * Math.max(0, Math.min(1, (0.115 - clearance) / 0.05));
+      if (!w) continue;
+      // Stay in the measured hemisphere so fading the anchor can
+      // never interpolate between opposite directions.
+      const angle = heading[i] + Math.max(-Math.PI / 2, Math.min(Math.PI / 2, rotation[i]));
+      anchors.set([x[i] + sx[i], z[i] + sz[i], Math.cos(angle), Math.sin(angle), w], i * 10 + offset);
+    }
+  }
+}
+
 // The hip stays where the capture put it. Intersect the two link spheres
 // at the new ankle, picking the closest knee on their circle. Back off if
 // the requested correction would overextend or flip a nearly straight leg.

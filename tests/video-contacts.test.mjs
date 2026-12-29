@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Vector3 } from 'three';
 import { packLandmarks } from '../apps/studio/retarget.js';
-import { stabilizeContacts } from '../apps/studio/video-contacts.js';
+import { planContacts, stabilizeContacts } from '../apps/studio/video-contacts.js';
 
 // Build two rigid legs with independent camera observations. Include an
 // optional prop axis after the 24 joints to expose any stride mistakes.
@@ -59,6 +59,60 @@ function unchanged(s, before, start, end) {
   const range = (p) => p.subarray(start * s.stride, end * s.stride);
   assert.deepEqual(range(s.positions), range(before));
 }
+
+test('a half turn through the angle wrap keeps a continuous unit toe heading', () => {
+  const angles = [90, 90, 90, 90, 150, 210, 270, 270, 270, 270];
+  const s = shot({ count: angles.length, drift: () => 0 });
+  for (const [i, degrees] of angles.entries()) {
+    const a = (degrees * Math.PI) / 180;
+    const toe = point(s, i, 6).add(new Vector3(0.15 * Math.cos(a), 0.01, 0.15 * Math.sin(a)));
+    toe.toArray(s.positions, i * s.stride + 21);
+  }
+  const anchors = planContacts(s);
+  for (let i = 0; i < s.end; i++) {
+    const k = i * 10;
+    assert.equal(anchors[k + 4], 1);
+    const x = anchors[k + 2],
+      z = anchors[k + 3];
+    assert.ok(Math.abs(Math.hypot(x, z) - 1) < 1e-10);
+    // The symmetric hold has a mean heading of 180 degrees.
+    assert.ok(x < -Math.cos((5 * Math.PI) / 180));
+    if (i) assert.ok(x * anchors[k - 8] + z * anchors[k - 7] > Math.cos((2 * Math.PI) / 180));
+  }
+});
+
+test('planning at explicit cuts is identical to solving each independent range', () => {
+  for (const prop of [false, true]) {
+    const s = shot({ prop, drift: (i) => (i < 13 ? 0 : 0.2) });
+    s.start = 4;
+    s.end = 28;
+    s.frames[13].cut = true;
+    s.frames[14].cut = true;
+    const planned = planContacts(s);
+    for (const [start, end] of [
+      [4, 13],
+      [13, 14],
+      [14, 28],
+    ]) {
+      const part = planContacts({ ...s, start, end });
+      assert.deepEqual(planned.subarray(10 * (start - s.start), 10 * (end - s.start)), part);
+      if (end - start === 1) assert.ok(part.every((v) => v === 0));
+      else assert.equal(part[4], 1);
+    }
+  }
+});
+
+test('a raised hidden foot cannot inherit a plant while the other foot supports the body', () => {
+  const s = shot();
+  const i = 8;
+  for (const joint of [5, 6, 7]) s.positions[i * s.stride + joint * 3 + 1] += 0.28;
+  s.frames[i].image[27].visibility = 0;
+  const anchors = planContacts(s);
+  assert.equal(anchors[(i - 1) * 10 + 4], 1);
+  assert.equal(anchors[i * 10 + 4], 0);
+  assert.equal(anchors[i * 10 + 9], 1);
+  assert.equal(anchors[(i + 1) * 10 + 4], 1);
+});
 
 test('stationary ankles settle without stretching either leg or changing foot orientation, root or prop', () => {
   for (const rate of [6, 12, 30]) {

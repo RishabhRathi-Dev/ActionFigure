@@ -70,10 +70,15 @@
       <button id="captureTrack" class="secondary" disabled>Track movement</button>
       <div id="captureSourcePanel" hidden>
         <strong>Video motion</strong>
-        <small>Follow the performer’s stance, steps and turns. Compare the take with the original before exporting.</small>
+        <small>Follow the performer’s stance, steps and turns. Check the corrected rig against the original before exporting.</small>
+        <label class="switch">Correct with physics<input type="checkbox" id="captureCorrect" checked><span></span></label>
         <label>Motion smoothing <output id="captureMotionSmoothValue"></output><input type="range" id="captureMotionSmooth" min="0" max="100" step="5" value="35"></label>
         <label class="switch">Estimate travel in depth<input type="checkbox" id="captureDepth" checked><span></span></label>
-        <label id="captureGripRow">Weapon direction<select id="captureGrip"><option value="hand">From hand</option><option value="adaptive">Two hands with release</option><option value="both">Along both hands</option><option value="forearm">Along forearm</option></select></label>
+        <label id="captureGripRow">Weapon direction<select id="captureGrip"><option value="track">Track from video</option><option value="track-reverse">Track · reverse grip</option><option value="hand">From hand</option><option value="adaptive">Two hands with release</option><option value="both">Along both hands</option><option value="forearm">Along forearm</option></select></label>
+        <div id="captureAim" hidden>
+          <small>Shift-click the blade tip in the video to correct its direction from the right wrist.</small>
+          <button id="captureUndoAim" hidden>Clear direction here</button>
+        </div>
         <button id="captureMotion" class="primary" disabled>Play video motion</button>
       </div>
       <div id="captureSimulationLabel" hidden><strong>In-place physics</strong><small>Uses a stationary stance. The controls below affect only the simulation and its targets.</small></div>

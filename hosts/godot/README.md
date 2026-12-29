@@ -4,6 +4,8 @@ In the extracted Windows package, open `Godot/LiveBody.exe`. In a source build, 
 
 ## Bring video into Godot
 
+For a travelling Human take, check **Correct with physics** in Studio and use **Show original** to compare each foot plant against the reconstructed pose. With a sword, check the tip through the swing. Shift-click the tip in the capture editor to correct a reversed direction. Replay and export each take. Godot plays the baked result with those corrections already applied.
+
 **Try the example first.** Choose **Project → Open baked GLB…** and select [Jump.glb](../../fixtures/video/Jump.glb). Press **Space** to pause. Step through takeoff and landing with **←** and **→**. Press **End** to inspect the raised hand in the last pose. Choose **Replay** to start again or **Esc** to return to the live rig.
 
 | Goal | In Studio | In Godot |

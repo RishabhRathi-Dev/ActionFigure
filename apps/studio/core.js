@@ -349,6 +349,49 @@ export class Core {
     return this.#unpack(this.#api.recordStance(load));
   }
 
+  correctMocap(positions, anchors, seconds) {
+    const stride = this.#active?.acting ? 75 : 72;
+    const count = positions?.length / stride;
+    if (
+      this.#active?.species !== 0 ||
+      this.#active.design ||
+      !(positions instanceof Float32Array) ||
+      !(anchors instanceof Float64Array) ||
+      !Number.isInteger(count) ||
+      count < 2 ||
+      count > maxRecordingSamples ||
+      anchors.length !== 10 * count ||
+      !(seconds >= 0.001 && seconds <= 1)
+    )
+      throw new Error('Invalid mocap correction data.');
+    const api = this.#api,
+      physics = this.#active.physics ?? defaults;
+    const address = api.beginMocap(physics.load, physics.friction);
+    if (!address) throw new Error('Cannot prepare the Human for physics correction.');
+    // Borrow one fixed reactor row. Only replace the input after the
+    // entire shot succeeds. Reacquire the view if WASM memory grows.
+    const solved = new Float32Array(positions.length);
+    let ticks = 0,
+      normalImpulse = 0,
+      maxCorrection = 0;
+    for (let i = 0; i < count; i++) {
+      let row = new Float64Array(api.memory.buffer, address, 88);
+      row.set(positions.subarray(i * stride, (i + 1) * stride));
+      row.set(anchors.subarray(i * 10, (i + 1) * 10), 75);
+      if (!api.stepMocap(seconds, stride))
+        throw new Error(
+          'Physics could not correct sample ' + (i + 1) + '. Review the pose or switch off correction.',
+        );
+      row = new Float64Array(api.memory.buffer, address, 88);
+      solved.set(row.subarray(0, stride), i * stride);
+      ticks += row[85];
+      normalImpulse += row[86];
+      maxCorrection = Math.max(maxCorrection, row[87]);
+    }
+    positions.set(solved);
+    return { ticks, normalImpulse, maxCorrection };
+  }
+
   solveRecording(data, track, onProgress) {
     const take = this.load(data);
     const fail = () => {

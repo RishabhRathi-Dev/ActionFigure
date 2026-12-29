@@ -50,6 +50,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
   const mode = () => get('Mode').value;
   const once = () => get('Output').value === 'once';
   const canMatchVideo = () => once() && mode() === 'body' && source?.species === 0 && !source.design;
+  const tracksWeapon = () => canMatchVideo() && source.acting && get('Grip').value.startsWith('track');
   const limit = () => (once() ? maxRecordingSeconds : 12);
   const seconds = () => Math.max(0.2, get('Out').valueAsNumber - get('In').valueAsNumber);
   const sampling = () => recordingSampling(seconds(), Number(get('Rate').value));
@@ -136,12 +137,15 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
       'RestoreTune',
       'MotionSmooth',
       'Depth',
+      'Correct',
+      'UndoAim',
       'Grip',
     ])
       get(key).disabled = busy;
     get('Tuning').hidden = !once();
     get('SourcePanel').hidden = get('SimulationLabel').hidden = !canMatchVideo();
     get('GripRow').hidden = !source?.acting;
+    get('Aim').hidden = !tracksWeapon();
     get('Motion').disabled = busy || !frames.length || !canMatchVideo();
     get('PreviewTake').textContent = canMatchVideo() ? 'Preview targets' : 'Preview poses';
     get('Solve').textContent = canMatchVideo() ? 'Test in place' : 'Test physics';
@@ -329,6 +333,16 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
       ctx.fill();
       ctx.stroke();
     }
+    if (tracksWeapon() && ps[16] && Number.isFinite(frame?.weaponAngle)) {
+      const angle = (frame.weaponAngle * Math.PI) / 180;
+      const grip = ps[16],
+        reach = canvas.height * 0.28;
+      ctx.strokeStyle = '#ffb278';
+      ctx.beginPath();
+      ctx.moveTo(grip.x, grip.y);
+      ctx.lineTo(grip.x + Math.cos(angle) * reach, grip.y - Math.sin(angle) * reach);
+      ctx.stroke();
+    }
   }
   function render() {
     if (!dialog.open || job || !source) return;
@@ -351,6 +365,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
         b.setAttribute('aria-pressed', String(Number(b.dataset.index) === index));
     }
     if (video.readyState >= 2) {
+      get('UndoAim').hidden = !Number.isFinite(frames[index]?.weaponAngle);
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
       overlay(frames[index]);
     }
@@ -622,6 +637,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
         end: Number(get('Out').value),
         count,
         recording: once(),
+        weapon: canMatchVideo() && source.acting,
         pair: marker() ? seeds : null,
         progress: (frame, i) => {
           overlay(frame);
@@ -998,6 +1014,16 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     const frame = frames[index];
     if (!frame) return;
     const ps = points(frame);
+    if (e.shiftKey && tracksWeapon()) {
+      const grip = ps[16];
+      if (!grip || Math.hypot(grip.x - x, grip.y - y) < 8)
+        return say('Choose a visible blade tip farther from the right wrist.', 'warn');
+      const edit = (frames[index] = picker.edit(frame));
+      edit.weaponAngle = (Math.atan2(grip.y - y, x - grip.x) * 180) / Math.PI;
+      render();
+      say('Weapon direction marked for this sample. Play video motion to check it.', 'ok');
+      return;
+    }
     let dist = 18;
     for (const [i, p] of ps.entries()) {
       if (!p) continue;
@@ -1045,6 +1071,17 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     drag = undefined;
   };
   get('MotionSmooth').oninput = sync;
+  get('Grip').onchange = () => {
+    sync();
+    render();
+  };
+  get('UndoAim').onclick = () => {
+    if (job || !frames[index] || !tracksWeapon()) return;
+    const frame = (frames[index] = picker.edit(frames[index]));
+    delete frame.weaponAngle;
+    render();
+    say('Restored automatic weapon tracking for this sample.');
+  };
   get('Motion').onclick = () => {
     if (job || !frames.length || !canMatchVideo()) return;
     run(async (signal) => {
@@ -1059,6 +1096,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
           smoothing: get('MotionSmooth').valueAsNumber / 100,
           grip: get('Grip').value,
           depth: get('Depth').checked,
+          physics: get('Correct').checked,
           jumps: manualJumps ? jumps : undefined,
         },
         signal,

@@ -3,7 +3,9 @@ import { MathUtils, Quaternion, Vector3 } from 'three';
 import { landmark } from './retarget.js';
 import { maxRecordingJumps, maxRecordingSamples, maxRecordingSeconds } from './recording-limits.js';
 import { shotCuts } from './video-cuts.js';
-import { stabilizeContacts } from './video-contacts.js';
+import { planContacts, stabilizeContacts } from './video-contacts.js';
+import { recoverOcclusion, fallbackLimb } from './video-occlusion.js';
+import { applyWeaponTrack, softenWeaponMarks } from './video-weapon.js';
 
 // Camera coordinates in Three: +X right, +Y up, +Z towards the camera.
 // These indices describe the stock human only. Never guess the topology
@@ -94,6 +96,17 @@ function forward(p, d, length, bones) {
     p[j].copy(p[bones[j].parent]).addScaledVector(d[shared[j] ?? j], sign(j) * length[j]);
 }
 
+// Pitch is bounded on the unit sphere. Simply normalizing a vector
+// after clipping its Y component can point a foreshortened toe straight
+// into the floor. The hip line supplies heading through end-on views.
+function orientFoot(axis, hips, pitch) {
+  const y = clamp(pitch, -0.35, 0.45);
+  if (Math.hypot(axis.x, axis.z) < 1e-4) axis.set(-hips.z, 0, hips.x);
+  axis.y = 0;
+  if (!unit(axis)) axis.set(0, 0, 1);
+  axis.multiplyScalar(Math.sqrt(1 - y * y)).setY(y);
+}
+
 function measure(frame, aspect, length, dir) {
   if (!frame?.image || !frame.world) return null;
   const { image, world, hip } = observations(frame, aspect);
@@ -124,14 +137,13 @@ function measure(frame, aspect, length, dir) {
       else if (joint === 23 || joint === 7 || joint === 16) {
         if (!unit(dir[joint].crossVectors(joint === 23 ? dir[8] : dir[3], dir[1]))) dir[joint].set(0, 0, 1);
       } else if (joint === 11 || joint === 20) dir[joint].copy(dir[joint - 1]);
-      else return null;
+      else if (!fallbackLimb(dir, joint, screen)) return null;
     } else dir[joint].copy(v);
   }
   for (const j of [6, 15]) {
     dir[j].set(0, -1, 0);
     // MediaPipe heel → toe has a downward pitch even on a flat sole.
-    dir[j + 1].y = clamp(dir[j + 1].y + 0.22, -0.35, 0.45);
-    dir[j + 1].normalize();
+    orientFoot(dir[j + 1], dir[3], dir[j + 1].y + 0.22);
   }
   dir[22].copy(dir[21]);
   return { hip, image, height };
@@ -327,7 +339,7 @@ export function videoMotion(
   core,
   source,
   frames,
-  { aspect, seconds, smoothing = 0.35, jumps, grip = 'hand', depth = true } = {},
+  { aspect, seconds, smoothing = 0.35, jumps, grip = 'track', depth = true, physics = true } = {},
 ) {
   if (
     !Array.isArray(frames) ||
@@ -344,7 +356,8 @@ export function videoMotion(
         jumps.length > maxRecordingJumps ||
         !jumps.every((mark) => Number.isFinite(mark?.apex) && Number.isFinite(mark.lift ?? 1)))) ||
     !(Number.isFinite(smoothing) && smoothing >= 0 && smoothing <= 1) ||
-    !['hand', 'adaptive', 'both', 'forearm'].includes(grip)
+    typeof physics !== 'boolean' ||
+    !['track', 'track-reverse', 'hand', 'adaptive', 'both', 'forearm'].includes(grip)
   )
     throw new Error('Invalid video motion settings.');
   if (source?.species !== 0 || source.design) throw new Error('Choose the stock Human rig for video motion.');
@@ -381,6 +394,11 @@ export function videoMotion(
     cropped = 0,
     hands = 0;
   const errors = [];
+  const before = physics ? new Float32Array(positions.length) : undefined;
+  const correction = { ticks: 0, normalImpulse: 0, maxCorrection: 0, plants: 0 };
+  let recovered = 0,
+    weaponFrames = 0;
+  const tracking = grip.startsWith('track');
   const sigma = rate * smoothing * 0.105;
   for (let shot = 1; shot < edges.length; shot++) {
     const start = edges[shot - 1],
@@ -438,6 +456,7 @@ export function videoMotion(
     }
     if (rate >= 20 && smoothing > 0) rejectSpikes(axisData, stride, start, end, valid);
     fill(axisData, stride, start, end, valid);
+    recovered += recoverOcclusion({ frames, axisData, stride, start, end, rate, valid, length });
     // Reuse the output buffer for smoothed axes until forward kinematics.
     for (let i = start; i < end; i++) {
       for (let j = 1; j < dir.length; j++) {
@@ -450,6 +469,7 @@ export function videoMotion(
     for (let i = start; i < end; i++) {
       for (let j = 1; j < dir.length; j++) dir[j].fromArray(positions, i * stride + 3 * j);
       dir[22].copy(dir[21]);
+      for (const j of [7, 16]) orientFoot(dir[j], dir[3], dir[j].y);
       forward(p, dir, length, bones);
       const scale = anchors[3 * i + 2];
       const origin = vec().set(
@@ -467,18 +487,41 @@ export function videoMotion(
           [15, 10],
           [16, 19],
         ]) {
-          if (visibility(frames[i], k) < 0.55) continue;
+          if (!image[k] || visibility(frames[i], k) < 0.55) continue;
           const a = image[k].clone().sub(hip);
           errors.push(Math.hypot(a.x - p[j].x * scale, a.y - p[j].y * scale) / torso);
         }
       }
       for (const [j, point] of p.entries()) point.add(origin).toArray(positions, i * stride + j * 3);
       if (rig.prop) {
-        weaponDirection(frames[i], dir, p, grip, rig.prop.length).toArray(positions, i * stride + 72);
+        weaponDirection(frames[i], dir, p, tracking ? 'adaptive' : grip, rig.prop.length).toArray(
+          positions,
+          i * stride + 72,
+        );
       }
     }
-    if (rig.prop && smoothing > 0 && (grip === 'hand' || grip === 'adaptive'))
-      softenTurns(positions, stride, start, end, rate, [[24, 16]]);
+    if (rig.prop && tracking)
+      weaponFrames += applyWeaponTrack({
+        frames,
+        positions,
+        stride,
+        start,
+        end,
+        rate,
+        aspect,
+        reverse: grip === 'track-reverse',
+      });
+    if (rig.prop && smoothing > 0 && (grip === 'hand' || grip === 'adaptive' || tracking)) {
+      let from = start;
+      // A manual correction must not be averaged away by the automatic filter.
+      for (let i = start; i < end; i++)
+        if (tracking && Number.isFinite(frames[i]?.weaponAngle)) {
+          softenTurns(positions, stride, from, i, rate, [[24, 16]]);
+          from = i + 1;
+        }
+      softenTurns(positions, stride, from, end, rate, [[24, 16]]);
+      if (tracking) softenWeaponMarks({ frames, positions, stride, start, end, rate });
+    }
     // Follow measured crouch and tuck. Recover the centre of the arc from
     // vertical pelvis displacement between the two surrounding supports.
     for (let index = start; index < end; index++) {
@@ -525,10 +568,38 @@ export function videoMotion(
       if (flight[i] > 0) {
         for (let j = 0; j < bones.length; j++) positions[i * stride + 3 * j + 1] += flight[i];
       }
-    stabilizeContacts({ frames, aspect, positions, stride, start, end, rate, length });
+    const contactInput = { frames, aspect, positions, stride, start, end, rate, length };
+    stabilizeContacts(contactInput);
+    if (physics) {
+      const slice = positions.subarray(start * stride, end * stride);
+      before.set(slice, start * stride);
+      const contacts = planContacts(contactInput);
+      for (let i = 4; i < contacts.length; i += 5) if (contacts[i] === 1) correction.plants++;
+      const result = core.correctMocap(slice, contacts, dt);
+      correction.ticks += result.ticks;
+      correction.normalImpulse += result.normalImpulse;
+      correction.maxCorrection = Math.max(correction.maxCorrection, result.maxCorrection);
+    }
   }
   if (!positions.every(Number.isFinite)) throw new Error('Invalid video poses. Check tracking and trim.');
   const quality = qualityReport(count, missed, cropped, hands, errors, edges.length - 1);
-  if (rig.prop) quality.message += ' · Weapon direction estimated';
-  return { sourceMotion: true, tracked: true, take, rig, count, times, track: { positions }, quality };
+  if (physics) quality.message += ' · Physics corrected';
+  if (rig.prop)
+    quality.message += tracking
+      ? ' · Weapon tracked ' + Math.round((100 * weaponFrames) / count) + '%, rest estimated'
+      : ' · Weapon direction estimated';
+  return {
+    sourceMotion: true,
+    tracked: true,
+    take,
+    rig,
+    count,
+    times,
+    track: { positions },
+    quality,
+    before,
+    correction: physics ? correction : undefined,
+    recovered,
+    weaponFrames,
+  };
 }

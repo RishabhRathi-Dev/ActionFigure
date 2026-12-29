@@ -3,6 +3,7 @@ import { maxRecordingSeconds, maxRecordingSamples } from './recording-limits.js'
 import { followPatch, markPatch } from './point-track.js';
 import { openDetector } from './pose-detector.js';
 import { videoCuts } from './video-cuts.js';
+import { weaponTracker } from './video-weapon.js';
 
 export function until(video, event, signal, action) {
   signal.throwIfAborted();
@@ -64,6 +65,7 @@ export async function trackVideo({
   progress,
   recording = false,
   detectCuts = recording,
+  weapon = false,
 }) {
   if (
     !Number.isFinite(start) ||
@@ -90,6 +92,7 @@ export async function trackVideo({
   const cuts = recording && detectCuts ? videoCuts() : null;
   let patches;
   const detector = pair ? null : await openDetector(signal);
+  const trackWeapon = weapon && recording && detector ? weaponTracker(ctx) : null;
   let previous = start;
   for (let i = 0; i < count; i++) {
     const t = recording
@@ -119,7 +122,9 @@ export async function trackVideo({
       : { pair: patches.map(({ x, y, confidence }) => ({ x, y, confidence })) };
     signal.throwIfAborted();
     if (recording && detector) {
-      frames.push({ image: packLandmarks(sample.image), world: packLandmarks(sample.world), time: t });
+      const frame = { image: packLandmarks(sample.image), world: packLandmarks(sample.world), time: t };
+      if (trackWeapon) frame.weapon = trackWeapon(sample.image);
+      frames.push(frame);
     } else frames.push({ ...sample, time: t });
     context.drawImage(source, 0, 0);
     progress(frames.at(-1), i);
@@ -160,5 +165,7 @@ export function correctLandmark(frame, index, x, y, aspect) {
   p.y = y;
   setLandmark(frame.image, index, p);
   setLandmark(frame.world, index, v);
+  // Moving the grip invalidates lines measured at the old position.
+  if (index === 16 || index === 18 || index === 20) delete frame.weapon;
   return true;
 }

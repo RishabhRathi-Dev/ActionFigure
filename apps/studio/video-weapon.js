@@ -1,0 +1,420 @@
+import { landmark } from './retarget.js';
+import { MathUtils, Quaternion, Vector3 } from 'three';
+
+// Angles are in the camera plane, with +Y up.
+const directions = Array.from({ length: 180 }, (_, i) => [
+  Math.cos((i * Math.PI) / 90),
+  Math.sin((i * Math.PI) / 90),
+]);
+const { clamp } = MathUtils;
+function point(image, id, w, h) {
+  const p = landmark(image, id);
+  return p && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1 && (p.visibility ?? 1) > 0.28
+    ? { x: p.x * w, y: p.y * h }
+    : null;
+}
+
+function ray(pixels, w, h, x, y, c, s, step, gap) {
+  let light = 0,
+    dark = 0,
+    total = 0,
+    last = -1,
+    flat = 0;
+  const dx = c * step,
+    dy = -s * step;
+  const near = Math.max(1.5, gap * 0.6);
+  const farSide = Math.round(-s * gap) - Math.round(c * gap) * w;
+  const nearSide = Math.round(-s * near) - Math.round(c * near) * w;
+  const margin = Math.ceil(Math.max(near, gap)) + 1;
+  for (let j = 0; j < 27; j++) {
+    x += dx;
+    y += dy;
+    if (x < margin || y < margin || x >= w - margin || y >= h - margin) break;
+    const k = Math.floor(x) + Math.floor(y) * w;
+    const m = pixels[k];
+    let low = 0,
+      high = 0;
+    for (let q = 0; q < 2; q++) {
+      const offset = q === 0 ? farSide : nearSide,
+        a = pixels[k - offset] - m,
+        b = pixels[k + offset] - m;
+      low = Math.max(low, Math.min(a, b));
+      high = Math.max(high, Math.min(-a, -b));
+    }
+    const l = Math.min(1, Math.max(0, (low - 6) / 38)),
+      d = Math.min(1, Math.max(0, (high - 6) / 38));
+    const confidence = last < 0 ? 1 : clamp(1.25 - Math.abs(m - last) / 50, 0.2, 1);
+    dark += l * confidence;
+    light += d * confidence;
+    flat += confidence;
+    total++;
+    last = m;
+  }
+  return total < 10 ? 0 : (Math.max(light, dark) / (total + 9)) * Math.min(1, flat / total + 0.12);
+}
+
+// Return a small set of candidate image directions. Store only the line
+// evidence, never retain pixels or media references in the tracking bank.
+export function weaponEvidence(pixels, w, h, image) {
+  if (
+    !image ||
+    !pixels ||
+    !Number.isInteger(w) ||
+    !Number.isInteger(h) ||
+    w < 32 ||
+    h < 32 ||
+    pixels.length !== w * h
+  )
+    return;
+  const get = (i) => point(image, i, w, h);
+  const wrist = get(16),
+    finger = get(20),
+    little = get(18),
+    elbow = get(14);
+  if (!wrist) return;
+  const left = get(11),
+    right = get(12),
+    hipL = get(23),
+    hipR = get(24);
+  if (!left || !right || !hipL || !hipR) return;
+  const torso = clamp(
+    Math.hypot(left.x + right.x - hipL.x - hipR.x, left.y + right.y - hipL.y - hipR.y) * 0.5,
+    0.09 * h,
+    0.44 * h,
+  );
+  const palm = finger && little ? { x: (finger.x + little.x) / 2, y: (finger.y + little.y) / 2 } : wrist;
+  const cx = wrist.x + 0.65 * (palm.x - wrist.x),
+    cy = wrist.y + 0.65 * (palm.y - wrist.y);
+  const step = torso * 0.046;
+  const scores = [];
+  for (const [i, [c, s]] of directions.entries()) {
+    let score = 0;
+    const arm = elbow
+      ? ((elbow.x - cx) * c - (elbow.y - cy) * s) / Math.max(1, Math.hypot(elbow.x - cx, elbow.y - cy))
+      : 0;
+    for (let offset = -6; offset <= 6; offset++) {
+      const x = cx + torso * (0.2 * c + 0.02 * offset * s),
+        y = cy + torso * (-0.2 * s + 0.02 * offset * c);
+      score = Math.max(
+        score,
+        ray(pixels, w, h, x, y, c, s, step, 0.067 * torso) * (1 - 0.025 * Math.abs(offset)),
+      );
+    }
+    scores[i] = score * (arm > 0.965 ? 0.6 : 1);
+  }
+  const candidates = [];
+  for (let n = 0; n < 3; n++) {
+    let best = -1,
+      score = 0.17;
+    for (let i = 0; i < scores.length; i++) {
+      if (scores[i] > score) {
+        score = scores[i];
+        best = i;
+      }
+    }
+    if (best < 0) break;
+    candidates.push(best * 2, score);
+    for (let j = -6; j <= 6; j++) scores[(best + j + 180) % 180] = 0;
+  }
+  return candidates.length ? new Float32Array(candidates) : undefined;
+}
+
+export function weaponTracker(ctx) {
+  const { width: w, height: h } = ctx.canvas;
+  const pixels = new Uint8Array(w * h);
+  return (image) => {
+    if (!image) return;
+    const rgba = ctx.getImageData(0, 0, w, h).data;
+    for (let i = 0, k = 0; i < pixels.length; i++, k += 4)
+      pixels[i] = (rgba[k] + 2 * rgba[k + 1] + rgba[k + 2]) >> 2;
+    return weaponEvidence(pixels, w, h, image);
+  };
+}
+
+const radians = Math.PI / 180;
+const turn = (angle) => Math.atan2(Math.sin(angle), Math.cos(angle));
+function validLines(lines) {
+  return (
+    (Array.isArray(lines) || lines instanceof Float32Array) &&
+    lines.length > 0 &&
+    lines.length <= 6 &&
+    lines.length % 2 === 0 &&
+    lines.every(Number.isFinite)
+  );
+}
+function support(lines, angle) {
+  let best = 0;
+  if (validLines(lines))
+    for (let j = 0; j < lines.length; j += 2) {
+      const dot = Math.abs(Math.cos(lines[j] * radians - angle));
+      if (dot > 0.96) best = Math.max(best, (lines[j + 1] * (dot - 0.96)) / 0.04);
+    }
+  return best;
+}
+
+// Weak isolated contrasts are common on clothing and textured backgrounds.
+// Prefer lines that agree across consecutive samples. Opposing rays can
+// describe the two ends of one shaft and are distinct from a crossing line.
+function observation(frames, i, start, end, rate) {
+  const { weapon: lines, weaponAngle } = frames[i] ?? {};
+  if (Number.isFinite(weaponAngle)) return { i, angle: turn(weaponAngle * radians), manual: true };
+  if (!validLines(lines)) return;
+  let best = 0,
+    angle = 0;
+  for (let j = 0; j < lines.length; j += 2) {
+    const a = lines[j] * radians;
+    let score = lines[j + 1];
+    if (score < 0.21) continue;
+    if (rate >= 8) {
+      const before = i > start && !frames[i]?.cut ? support(frames[i - 1]?.weapon, a) : 0;
+      const after = i + 1 < end && !frames[i + 1]?.cut ? support(frames[i + 1]?.weapon, a) : 0;
+      score += 0.16 * (Math.min(0.4, before) + Math.min(0.4, after));
+    }
+    if (score > best) {
+      best = score;
+      angle = a;
+    }
+  }
+  if (best < 0.315) return;
+  let forward = 0,
+    back = 0,
+    other = 0;
+  for (let j = 0; j < lines.length; j += 2) {
+    const dot = Math.cos(lines[j] * radians - angle);
+    if (dot > 0.97) forward = Math.max(forward, lines[j + 1]);
+    else if (dot < -0.97) back = Math.max(back, lines[j + 1]);
+    else other = Math.max(other, lines[j + 1]);
+  }
+  if (best - other < 0.05) return;
+  return { i, angle, forward, back };
+}
+
+// A long handle can extend past either hand. Use the thumb side of
+// both palms to choose the forward end only if the wrists frequently
+// line up with the shaft. Favour visible hands over uncertain ones.
+function reversedGrip(frames, start, end, aspect) {
+  let weight = 0,
+    votes = 0,
+    observations = 0;
+  for (let i = start; i < end; i++) {
+    const { image, world, weapon } = frames[i] ?? {};
+    if (!world || !validLines(weapon) || weapon[1] < 0.25) continue;
+    const a = landmark(image, 15),
+      b = landmark(image, 16);
+    if (!a || !b) continue;
+    const x = (a.x - b.x) * aspect,
+      y = b.y - a.y,
+      angle = weapon[0] * radians;
+    const projection = x * Math.cos(angle) + y * Math.sin(angle);
+    if (Math.abs(projection) < 0.9 * Math.max(0.02, Math.hypot(x, y))) continue;
+    function joint(id) {
+      const p = landmark(world, id);
+      if (p && (p.visibility ?? 1) > 0 && Number.isFinite(p.x + p.y + p.z)) return new Vector3(p.x, p.y, p.z);
+    }
+    const left = joint(15),
+      right = joint(16);
+    if (!left || !right) continue;
+    const axis = left.clone().sub(right);
+    if (axis.length() < 0.1 || axis.length() > 0.75) continue;
+    axis.normalize();
+    function palm(id, wrist) {
+      const little = joint(id),
+        index = joint(id + 2),
+        thumb = joint(id + 4);
+      if (!little || !index || !thumb) return;
+      const fingers = index.lerp(little, 0.5).sub(wrist);
+      if (fingers.lengthSq() < 1e-6) return;
+      const across = thumb.sub(little).projectOnPlane(fingers.normalize());
+      if (across.lengthSq() > 1e-6) return across.normalize().dot(axis);
+    }
+    const l = palm(17, left),
+      r = palm(18, right);
+    if (l === undefined || r === undefined) continue;
+    observations++;
+    const w = clamp(Math.min(a.visibility ?? 1, b.visibility ?? 1), 0, 1);
+    weight += w;
+    if (Math.abs(l + r) > 0.1) votes += w * Math.sign(l + r);
+  }
+  return observations >= Math.max(6, (end - start) / 8) && weight >= 3 && votes < -0.25 * weight;
+}
+
+// Resolve which end is forward jointly over the shot. Switching ends
+// costs more than following a moving shaft even when one end is briefly
+// hidden. Discard history across long gaps. Manual marks fix the sign.
+function orient(rows, positions, stride, rate, reverseGrip, automatic) {
+  // If the hands regularly align with the detected shaft, the second
+  // hand resolves the sign better than either end's visible length.
+  let supported = 0;
+  for (const row of rows) {
+    const k = row.i * stride;
+    const x = positions[k + 33] - positions[k + 60],
+      y = positions[k + 34] - positions[k + 61],
+      z = positions[k + 35] - positions[k + 62];
+    const span = Math.hypot(x, y);
+    const alignment = (x * Math.cos(row.angle) + y * Math.sin(row.angle)) / Math.max(0.08, span);
+    row.support = Math.hypot(span, z) <= 0.85 && Math.abs(alignment) > 0.9 ? alignment : 0;
+    if (row.support) supported++;
+  }
+  const twoHands = supported >= 3 && supported > rows.length * 0.55;
+  let last;
+  for (const row of rows) {
+    const k = row.i * stride + 72;
+    const c = Math.cos(row.angle),
+      s = Math.sin(row.angle);
+    const prior = positions[k] * c + positions[k + 1] * s;
+    const evidence = row.manual
+      ? 0
+      : (reverseGrip ? -1 : 1) *
+          ((row.forward - row.back) * 3 + (twoHands || automatic ? (automatic ? -2 : 2) * row.support : 0)) +
+        0.5 * prior;
+    const continuity = last
+      ? Math.cos(row.angle - last.angle) * Math.min(1, (rate * 0.07) / (row.i - last.i))
+      : 0;
+    const a = last?.a ?? 0,
+      b = last?.b ?? 0;
+    row.a = evidence + Math.max(a + continuity, b - continuity);
+    row.b = row.manual ? -Infinity : -evidence + Math.max(a - continuity, b + continuity);
+    row.prevA = a + continuity < b - continuity;
+    row.prevB = a - continuity < b + continuity;
+    last = row;
+  }
+  let reverse = last.b > last.a;
+  for (let j = rows.length - 1; j >= 0; j--) {
+    const row = rows[j];
+    if (reverse) row.angle += Math.PI;
+    reverse = reverse ? row.prevB : row.prevA;
+  }
+}
+
+// Call once per shot after FK. The fitted palm provides depth and the
+// fallback through prolonged occlusion. A visible line constrains only
+// its projected direction, not its length or depth.
+export function applyWeaponTrack({
+  frames,
+  positions,
+  stride,
+  start,
+  end,
+  rate,
+  aspect = 1,
+  reverse = false,
+}) {
+  if (stride !== 75 || !(rate > 0) || end <= start) return 0;
+  let count = 0,
+    first = start;
+  for (let i = start + 1; i <= end; i++) {
+    if (i < end && !frames[i]?.cut) continue;
+    const automatic = reversedGrip(frames, first, i, aspect);
+    count += fitShot(frames, positions, stride, first, i, rate, reverse, automatic);
+    first = i;
+  }
+  return count;
+}
+function fitShot(frames, positions, stride, start, end, rate, reverse, automatic) {
+  if (reverse !== automatic)
+    for (let i = start; i < end; i++) {
+      const k = i * stride + 72;
+      for (let j = k; j < k + 3; j++) positions[j] = -positions[j];
+    }
+  let rows = [],
+    matched = 0;
+  function align(i, angle) {
+    const k = i * stride + 72;
+    const z = clamp(positions[k + 2], -0.88, 0.88);
+    const span = Math.sqrt(1 - z * z);
+    positions[k] = Math.cos(angle) * span;
+    positions[k + 1] = Math.sin(angle) * span;
+    positions[k + 2] = z;
+  }
+  function finish() {
+    if (!rows.length) return;
+    orient(rows, positions, stride, rate, reverse, automatic);
+    let previous;
+    for (const row of rows) {
+      if (previous) {
+        const d = turn(row.angle - previous.angle);
+        for (let i = previous.i + 1; i < row.i; i++)
+          align(i, previous.angle + (d * (i - previous.i)) / (row.i - previous.i));
+      }
+      align(row.i, row.angle);
+      previous = row;
+    }
+    matched += rows.length;
+    rows = [];
+  }
+  for (let i = start; i < end; i++) {
+    const row = observation(frames, i, start, end, rate);
+    if (!row) continue;
+    if (rows.length && i - rows.at(-1).i > Math.max(1, 0.19 * rate)) finish();
+    rows.push(row);
+  }
+  finish();
+  return matched;
+}
+
+// Preserve clicked directions exactly. Join each pin to the first
+// reachable automatic sample on either side, leaving the rest of the
+// original swing alone. Overlapping joins use the shortest arc between
+// pins, even when the chosen pins require a faster turn than the budget.
+export function softenWeaponMarks({ frames, positions, stride, start, end, rate }) {
+  const limit = 16 / rate;
+  if (stride !== 75 || !(limit > 0 && limit < Math.PI) || end - start < 2) return;
+  const first = new Vector3(),
+    last = new Vector3(),
+    value = new Vector3();
+  const rotation = new Quaternion(),
+    swing = new Quaternion();
+  const offset = (i) => i * stride + 72;
+  const read = (v, i) => v.fromArray(positions, offset(i)).normalize();
+  function join(a, b, free = false) {
+    const span = Math.abs(b - a);
+    if (!span || (span === 1 && !free)) return;
+    read(first, a);
+    read(last, b);
+    rotation.setFromUnitVectors(first, last);
+    const angle = first.angleTo(last);
+    const weight = free && angle > span * limit ? limit / angle : 1 / span;
+    const direction = Math.sign(b - a);
+    for (let j = 1; j <= (free ? span : span - 1); j++) {
+      swing.identity().slerp(rotation, j * weight);
+      value
+        .copy(first)
+        .applyQuaternion(swing)
+        .toArray(positions, offset(a + j * direction));
+    }
+  }
+  function reachable(a, b) {
+    read(first, a);
+    const direction = Math.sign(b - a);
+    for (let i = a + direction; i !== b; i += direction) {
+      if (first.angleTo(read(last, i)) <= limit * Math.abs(i - a)) return i;
+    }
+    return b;
+  }
+  function edge(pin, outside) {
+    const target = reachable(pin, outside);
+    if (target === outside) join(pin, outside - Math.sign(outside - pin), true);
+    else join(pin, target);
+  }
+  let prior,
+    from = start;
+  for (let i = start; i <= end; i++) {
+    if (i === end || frames[i]?.cut) {
+      if (prior !== undefined) edge(prior, i);
+      from = i;
+      prior = undefined;
+    }
+    if (i === end || !Number.isFinite(frames[i]?.weaponAngle)) continue;
+    if (prior === undefined) edge(i, from - 1);
+    else {
+      const a = reachable(prior, i),
+        b = reachable(i, prior);
+      if (a > b) join(prior, i);
+      else {
+        join(prior, a);
+        join(i, b);
+      }
+    }
+    prior = i;
+  }
+}
