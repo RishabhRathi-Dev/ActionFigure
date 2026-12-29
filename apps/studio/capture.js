@@ -9,7 +9,7 @@ import {
   recordingPose,
   recordingIndex,
 } from './recording.js';
-import { runRecording } from './recording-player.js';
+import { reconstructVideo, runRecording } from './recording-player.js';
 import { createTakePicker } from './take-picker.js';
 import { trackedRange } from './video-takes.js';
 import { tuneTake, tuningSummary } from './take-tuning.js';
@@ -49,6 +49,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const mode = () => get('Mode').value;
   const once = () => get('Output').value === 'once';
+  const canMatchVideo = () => once() && mode() === 'body' && source?.species === 0 && !source.design;
   const limit = () => (once() ? maxRecordingSeconds : 12);
   const seconds = () => Math.max(0.2, get('Out').valueAsNumber - get('In').valueAsNumber);
   const sampling = () => recordingSampling(seconds(), Number(get('Rate').value));
@@ -133,9 +134,17 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
       'Smooth',
       'AutoTune',
       'RestoreTune',
+      'MotionSmooth',
+      'Depth',
+      'Grip',
     ])
       get(key).disabled = busy;
     get('Tuning').hidden = !once();
+    get('SourcePanel').hidden = get('SimulationLabel').hidden = !canMatchVideo();
+    get('GripRow').hidden = !source?.acting;
+    get('Motion').disabled = busy || !frames.length || !canMatchVideo();
+    get('PreviewTake').textContent = canMatchVideo() ? 'Preview targets' : 'Preview poses';
+    get('Solve').textContent = canMatchVideo() ? 'Test in place' : 'Test physics';
     const info = picker.tuning();
     get('TuningInfo').textContent = get('AutoTune').checked
       ? (info?.text ??
@@ -193,7 +202,13 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
       !once() || !solved?.trackingPeak || !(solved.peaks[0] > trackingLimit || solved.peaks[1] > slipLimit);
     get('Peak').disabled = busy;
     get('Apply').disabled = busy || !candidate || (once() && !solved);
-    get('Apply').textContent = once() ? 'Play recording' : solved ? 'Apply & play' : 'Edit keys';
+    get('Apply').textContent = canMatchVideo()
+      ? 'Play simulation'
+      : once()
+        ? 'Play recording'
+        : solved
+          ? 'Apply & play'
+          : 'Edit keys';
     get('Solved').hidden = !solved;
     get('Before').textContent = once() ? 'Before planning' : 'Target';
     get('BoneRow').hidden = !marker();
@@ -218,7 +233,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
         get('Hint').textContent +=
           ' Maximum ' + maxRecordingJumps + ' jumps. Remove extra marks or shorten the range.';
     }
-    for (const id of ['Smooth', 'Blend']) {
+    for (const id of ['Smooth', 'Blend', 'MotionSmooth']) {
       get(id + 'Value').textContent = get(id).value + '%';
       get(id).style.setProperty('--value', get(id).value + '%');
     }
@@ -375,9 +390,11 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
             (retimed ? 'Retimed to the available speed range. ' : '') +
             (missedJumps
               ? 'Too many jump detections. Mark jumps manually or shorten the selected range.'
-              : once()
-                ? 'Preview poses now or test physics to plan contacts and jumps.'
-                : 'Check the purple pose. Test physics to compare the solved rig.'),
+              : canMatchVideo()
+                ? 'Play video motion to compare with the source. In-place physics uses fixed supports.'
+                : once()
+                  ? 'Preview poses now or test physics to plan contacts and jumps.'
+                  : 'Check the purple pose. Test physics to compare the solved rig.'),
           missedJumps ? 'warn' : '',
         );
       } catch (error) {
@@ -1026,6 +1043,30 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
       rebuild();
     }
     drag = undefined;
+  };
+  get('MotionSmooth').oninput = sync;
+  get('Motion').onclick = () => {
+    if (job || !frames.length || !canMatchVideo()) return;
+    run(async (signal) => {
+      say('Matching the rig to the video…');
+      const sequence = await reconstructVideo(
+        bytes,
+        source,
+        frames,
+        {
+          aspect: video.videoWidth / video.videoHeight,
+          seconds: seconds(),
+          smoothing: get('MotionSmooth').valueAsNumber / 100,
+          grip: get('Grip').value,
+          depth: get('Depth').checked,
+          jumps: manualJumps ? jumps : undefined,
+        },
+        signal,
+      );
+      if (signal.aborted) return;
+      say(sequence.quality.message, sequence.quality.warning ? 'warn' : 'ok');
+      showRecording({ name: picker.title() }, null, { sequence, video, start: get('In').valueAsNumber });
+    });
   };
   get('PreviewTake').onclick = () => {
     if (job || !candidate || !once()) return;

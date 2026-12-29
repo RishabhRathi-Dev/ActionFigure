@@ -35,12 +35,14 @@ export const captureStep = (i, count) => Math.round((i * steps) / count);
 
 // Keep only the detector landmarks used by tracking, manual corrections
 // and jump detection. The detector already emits single-precision values.
-export const landmarkIds = [7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28];
+export const landmarkIds = [
+  7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28, 0, 17, 18, 19, 20, 21, 22, 29, 30, 31, 32,
+];
 const offsets = new Map(landmarkIds.map((id, slot) => [id, 4 * slot]));
 export function landmark(points, id) {
   if (!(points instanceof Float32Array)) return points?.[id];
   const offset = offsets.get(id);
-  if (offset === undefined) return undefined;
+  if (offset === undefined || offset + 3 >= points.length) return undefined;
   return { x: points[offset], y: points[offset + 1], z: points[offset + 2], visibility: points[offset + 3] };
 }
 export function setLandmark(points, id, p) {

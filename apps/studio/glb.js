@@ -115,7 +115,7 @@ export function bakeTracked(sequence) {
       if (parent >= 0) v.sub(pose.joints[parent].p);
       return v;
     },
-    { times, tracked: true },
+    { times, tracked: true, sourceMotion: sequence.sourceMotion },
   );
 }
 
@@ -219,9 +219,11 @@ function encode(take, rig, count, trial, offset, recording = null) {
   // Serialize defaults before allocating the one final, aligned GLB.
   writeFrame(0, null);
   const label = recording
-    ? recording.tracked
-      ? 'Tracked poses'
-      : 'Capture · Physics'
+    ? recording.sourceMotion
+      ? 'Video motion'
+      : recording.tracked
+        ? 'Tracked poses'
+        : 'Capture · Physics'
     : trial
       ? movements[trial.movement] + ' · Physics'
       : take.acting

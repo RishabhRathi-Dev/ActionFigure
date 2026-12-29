@@ -417,6 +417,7 @@ export class Viewport {
     this.#figure.position.x = travel ? dx : 0;
     this.#grid.material.uniforms.shift.value = travel ? 0 : dx + walked;
     this.#shadow.position.x = this.#figure.position.x + (joints[0].p.x + joints[2].p.x) * 0.5;
+    this.#shadow.position.z = (joints[0].p.z + joints[2].p.z) * 0.5;
     joints.forEach((j, i) => this.#nodes[i].update(j, joints[j.parent], selected === i, joints[this.#look]));
     if (prop) {
       this.#item.position.copy(joints[prop.joint].p);

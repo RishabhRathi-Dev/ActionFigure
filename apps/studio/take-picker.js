@@ -6,7 +6,7 @@ import { canTrackTake, sampleTime, splitTake, trackedRange, trimTake } from './v
 export function createTakePicker(get, video, read, activate, say) {
   const list = get('Take'),
     name = get('Name');
-  const settings = ['Mode', 'Bone', 'Rate', 'Smooth', 'Blend', 'Lift'];
+  const settings = ['Mode', 'Bone', 'Rate', 'Smooth', 'Blend', 'Lift', 'MotionSmooth', 'Grip'];
   let takes = [],
     current,
     serial = 0,
@@ -54,6 +54,7 @@ export function createTakePicker(get, video, read, activate, say) {
     const { jumps, seeds } = read();
     current.settings = Object.fromEntries(settings.map((k) => [k, get(k).value]));
     current.relative = get('Relative').checked;
+    current.depth = get('Depth').checked;
     current.auto = get('AutoTune').checked;
     current.jumps = jumps;
     current.seeds = seeds;
@@ -64,6 +65,7 @@ export function createTakePicker(get, video, read, activate, say) {
     if (take.settings) {
       for (const k of settings) get(k).value = take.settings[k];
       get('Relative').checked = take.relative;
+      get('Depth').checked = take.depth;
       get('AutoTune').checked = take.auto;
     }
     get('In').value = take.start;

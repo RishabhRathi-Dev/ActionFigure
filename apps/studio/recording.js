@@ -4,7 +4,7 @@ import { isShotBoundary } from './video-cuts.js';
 
 // A stationary camera and two reliable feet are required. A high step,
 // crouch, isolated outlier or take cut during flight is not a complete jump.
-export function detectJumps(frames, seconds, nominalDuration) {
+export function detectJumps(frames, seconds, nominalDuration, { includeFlight = false } = {}) {
   if (
     !Array.isArray(frames) ||
     frames.length < 6 ||
@@ -17,7 +17,14 @@ export function detectJumps(frames, seconds, nominalDuration) {
   const dt = seconds / (frames.length - 1);
   const rows = frames.map((frame, i) => {
     const points = [11, 12, 23, 24, 27, 28].map((j) => landmark(frame?.image, j));
-    if (!points.every((p) => p && (p.visibility ?? 1) >= 0.55 && Number.isFinite(p.y))) return null;
+    // A tucked knee can briefly hide one ankle at the apex. Accept a
+    // marginal detection only with a clear opposite ankle, both in view.
+    if (!points.every((p) => p && Number.isFinite(p.y))) return null;
+    if (!points.slice(0, 4).every((p) => (p.visibility ?? 1) >= 0.55)) return null;
+    const feet = points.slice(4);
+    const inView = feet.every((p) => p.y >= 0 && p.y <= 1 && (p.x ?? 0) >= 0 && (p.x ?? 0) <= 1);
+    const minimum = inView && feet.some((p) => (p.visibility ?? 1) >= 0.75) ? 0.5 : 0.55;
+    if (!feet.every((p) => (p.visibility ?? 1) >= minimum)) return null;
     const x = ((points[2].x ?? 0) + (points[3].x ?? 0)) / 2;
     const hip = (points[2].y + points[3].y) / 2;
     const shoulder = (points[0].y + points[1].y) / 2;
@@ -87,7 +94,8 @@ export function detectJumps(frames, seconds, nominalDuration) {
     const lift = Math.round(100 * Math.min(1.5, Math.max(0.5, estimate))) / 100;
     const half = (nominalDuration * Math.sqrt(lift)) / 2;
     if (Math.min(apex, seconds - apex) < half * flightFraction + 1 / 60) continue;
-    candidates.push({ event: { apex, lift }, start: apex - half, end: apex + half, score });
+    const event = includeFlight ? { apex, lift, clearanceSeconds: time } : { apex, lift };
+    candidates.push({ event, start: apex - half, end: apex + half, score });
   }
   // Weighted interval scheduling keeps the strongest compatible set.
   // Manual marks bypass detection and remain subject to solver validation.

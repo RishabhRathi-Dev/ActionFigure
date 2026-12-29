@@ -73,5 +73,16 @@ export function trackedPreview(core, { take: source, track }) {
 // Derive one frame at a time, even for day-long recordings.
 export function trackedPose({ rig, track, count }, index) {
   if (!Number.isInteger(index) || index < 0 || index >= count) throw new Error('Tracked frame out of range.');
+  if (track.positions) {
+    let cursor = index * (rig.joints.length + Number(!!rig.prop)) * 3;
+    const point = (v) => {
+      const p = v.clone().fromArray(track.positions, cursor);
+      cursor += 3;
+      return p;
+    };
+    const joints = rig.joints.map((j) => ({ ...j, p: point(j.p) }));
+    const prop = rig.prop && { ...rig.prop, axis: point(rig.prop.axis).normalize() };
+    return { ...rig, joints, prop };
+  }
   return rawPose({ base: rig, track }, index);
 }

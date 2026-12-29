@@ -153,6 +153,67 @@ try {
     const box = await $('captureCanvas').boundingBox();
     return [box.x + (x / 640) * box.width, box.y + (y / 360) * box.height];
   }
+  async function checkVideoMotion(name, start, count, sample) {
+    const cursor = await $('captureVideo').evaluate((v) => v.currentTime);
+    await click('captureMotion');
+    await $('recording').waitFor();
+    assert.equal(await $('recordingTitle').textContent(), name + ' · Video motion');
+    assert.ok(await $('recordingVideo').isVisible());
+    assert.ok(await $('recordingSave').isHidden());
+    assert.equal(await $('recordingExport').textContent(), 'Export motion GLB');
+    assert.equal(await $('recordingScrub').getAttribute('max'), String(count - 1));
+    assert.doesNotMatch(await $('recordingStatus').textContent(), /supported landings|mm peak error/);
+    await page.waitForFunction(() => document.querySelector('#recordingScrub').valueAsNumber > 0);
+    // Check the actual video decoder's playhead, including the second
+    // take's offset into the source. The hidden editor cursor must stay put.
+    async function aligned(i) {
+      await page.waitForFunction(
+        ({ i, time }) => {
+          const v = document.querySelector('#recordingVideo');
+          return (
+            v.paused &&
+            !v.seeking &&
+            v.readyState >= 2 &&
+            Math.abs(v.currentTime - time) < 0.002 &&
+            document.querySelector('#recordingScrub').valueAsNumber === i &&
+            document.querySelector('#recordingStats').textContent.includes('Sample ' + (i + 1) + ' /')
+          );
+        },
+        { i, time: start + i / 12 },
+      );
+    }
+    await $('recordingScrub').fill(String(sample));
+    await aligned(sample);
+    await click('recordingNext');
+    await aligned(sample + 1);
+    await click('recordingPrev');
+    await aligned(sample);
+    if (!start) {
+      await page.screenshot({ path: 'build/screens/jump-video-motion.png' });
+      await click('recordingSource');
+      assert.ok(await $('recordingVideo').isHidden());
+      await click('recordingSource');
+      await click('recordingFit');
+      await aligned(sample);
+      const [file] = await Promise.all([page.waitForEvent('download'), click('recordingExport')]);
+      assert.equal(file.suggestedFilename(), name + '-Motion.glb');
+      const bytes = await readFile(await file.path());
+      assert.equal((await validateBytes(new Uint8Array(bytes))).issues.numErrors, 0);
+      const jsonEnd = 20 + bytes.readUInt32LE(12);
+      const glb = JSON.parse(bytes.toString('utf8', 20, jsonEnd));
+      assert.match(glb.animations[0].name, /Video motion/);
+      assert.equal(glb.accessors[0].count, count);
+      assert.equal(glb.accessors[0].max[0], (count - 1) / 12);
+      // The fixture rises at 1.6 seconds. Verify the exported pelvis
+      // follows that action independently of the in-place simulation.
+      const pelvis = jsonEnd + 8 + glb.bufferViews[glb.accessors[1].bufferView].byteOffset;
+      const y = (i) => bytes.readFloatLE(pelvis + 12 * i + 4);
+      assert.ok(y(sample) > y(0) + 0.08, 'Missing jump in exported video motion');
+    }
+    await click('recordingClose');
+    await page.waitForFunction(() => !document.querySelector('#recordingVideo').hasAttribute('src'));
+    assert.equal(await $('captureVideo').evaluate((v) => v.currentTime), cursor);
+  }
   async function checkTakes() {
     async function seek(seconds) {
       await $('captureScrub').fill(String(seconds));
@@ -173,6 +234,7 @@ try {
     assert.equal(await $('captureIn').inputValue(), '2.5');
     assert.equal(await page.locator('#captureMarks span').count(), 0);
     await rename('Recovery');
+    await checkVideoMotion('Recovery', 2.5, 13, 5);
     await $('captureBlend').fill('50');
     assert.ok(!(await $('captureAutoTune').isChecked()));
     await run('captureTuneAll');
@@ -181,6 +243,7 @@ try {
     assert.equal(await $('captureBlend').inputValue(), '50');
     await click('capturePreviewTake');
     await $('recording').waitFor();
+    assert.ok(await $('recordingReference').isHidden());
     assert.match(await $('recordingTitle').textContent(), /Recovery · Tracked poses/);
     assert.ok(await $('recordingSave').isHidden());
     assert.ok(await $('recordingCompare').isHidden());
@@ -199,6 +262,8 @@ try {
     assert.equal(await $('captureBlend').inputValue(), '65');
     assert.equal(await $('captureOut').inputValue(), '2.5');
     assert.equal(await page.locator('#captureMarks span').count(), 1);
+    await checkVideoMotion('First strike', 0, 31, 19);
+    console.log('Video motion playback, split timing, stepping, comparison and jump GLB passed.');
     // An intentional timing conflict must leave unsolved playback available.
     await seek(1.85);
     await click('captureMark');
@@ -249,6 +314,10 @@ try {
     await click('videoCapture');
     assert.equal(await $('captureOutput').inputValue(), 'once');
     assert.equal(await $('captureMode').inputValue(), 'body');
+    assert.equal(await $('captureRate').inputValue(), '30');
+    assert.ok(await $('captureMotion').isDisabled());
+    // Keep the original 12 Hz tracking and sampling checks reproducible.
+    await $('captureRate').selectOption('12');
     // The extended fixture holds the opening pose for two minutes. Only
     // the last 3.5 seconds contain motion, beyond the old recording limit.
     const name = extended ? 'LongJump.webm' : 'Jump.webm';

@@ -1,0 +1,534 @@
+import { detectJumps } from './recording.js';
+import { MathUtils, Quaternion, Vector3 } from 'three';
+import { landmark } from './retarget.js';
+import { maxRecordingJumps, maxRecordingSamples, maxRecordingSeconds } from './recording-limits.js';
+import { shotCuts } from './video-cuts.js';
+import { stabilizeContacts } from './video-contacts.js';
+
+// Camera coordinates in Three: +X right, +Y up, +Z towards the camera.
+// These indices describe the stock human only. Never guess the topology
+// of an edited rig from its display names.
+const landmarks = [
+  [8, 11, 0.6],
+  [9, 13, 0.5],
+  [10, 15, 1],
+  [17, 12, 0.6],
+  [18, 14, 0.5],
+  [19, 16, 1],
+  [3, 23, 0.25],
+  [4, 25, 0.5],
+  [5, 27, 1],
+  [12, 24, 0.25],
+  [13, 26, 0.5],
+  [14, 28, 1],
+];
+const segments = [
+  [1, [23, 24], [11, 12]],
+  [3, [24], [23]],
+  [8, [12], [11]],
+  [4, [23], [25]],
+  [5, [25], [27]],
+  [13, [24], [26]],
+  [14, [26], [28]],
+  [9, [11], [13]],
+  [10, [13], [15]],
+  [18, [12], [14]],
+  [19, [14], [16]],
+  [21, [11, 12], [7, 8]],
+  [23, [7, 8], [0]],
+  [7, [29], [31]],
+  [16, [30], [32]],
+  [11, [15], [17, 19]],
+  [20, [16], [18, 20]],
+];
+const axes = [1, 3, 4, 5, 8, 9, 10, 13, 14, 18, 19];
+const shared = { 2: 1, 12: 3, 17: 8 };
+// A transverse observation spans both sides of the skeleton. The
+// measured chest-to-ear direction similarly spans both neck links.
+const otherHalf = { 1: 2, 3: 12, 8: 17, 21: 22 };
+const sign = (j) => (j === 12 || j === 17 ? -1 : 1);
+const unit = (v) => (v && v.lengthSq() > 1e-10 ? v.normalize() : null);
+const clamp = MathUtils.clamp;
+const vec = () => new Vector3();
+const mean = (a, b) => (a && b ? a.clone().lerp(b, 0.5) : null);
+const delta = (a, b) => (a && b ? b.clone().sub(a) : null);
+function read(points, key, aspect) {
+  const p = landmark(points, key);
+  if (
+    !p ||
+    p.visibility === 0 ||
+    ![p.x, p.y, p.z, p.visibility ?? 1].every(Number.isFinite) ||
+    Math.max(Math.abs(p.x), Math.abs(p.y), Math.abs(p.z)) > 10
+  )
+    return null;
+  return new Vector3(p.x * aspect, -p.y, -p.z);
+}
+function visibility(frame, key) {
+  const p = landmark(frame.image, key);
+  if (!p || !Number.isFinite(p.x + p.y + (p.visibility ?? 1))) return 0;
+  const inside = p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1;
+  return clamp(p.visibility ?? 1, 0, 1) * (inside ? 1 : 0.15);
+}
+function centre(points, ids) {
+  return ids.length === 1 ? points[ids[0]] : mean(points[ids[0]], points[ids[1]]);
+}
+const keys = [
+  0, 7, 8, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
+];
+
+function observations(frame, aspect) {
+  const image = [],
+    world = [];
+  for (const k of keys) {
+    image[k] = read(frame.image, k, aspect);
+    world[k] = read(frame.world, k, 1);
+  }
+  return { image, world, hip: mean(image[23], image[24]) };
+}
+
+// One measured spine direction and two rigid transverse axes. Sharing the
+// axes prevents the shoulders or hips folding together during a turn.
+function forward(p, d, length, bones) {
+  p[0].set(0, 0, 0);
+  for (let j = 1; j < bones.length; j++)
+    p[j].copy(p[bones[j].parent]).addScaledVector(d[shared[j] ?? j], sign(j) * length[j]);
+}
+
+function measure(frame, aspect, length, dir) {
+  if (!frame?.image || !frame.world) return null;
+  const { image, world, hip } = observations(frame, aspect);
+  if (!hip || !image[11] || !image[12]) return null;
+  const chest = mean(image[11], image[12]);
+  const height = chest.clone().sub(hip).setZ(0).length();
+  if (height < 0.025) return null;
+  const scale = height / (length[1] + length[2]);
+  for (const [joint, from, to] of segments) {
+    const v = unit(delta(centre(world, from), centre(world, to)));
+    const screen = delta(centre(image, from), centre(image, to));
+    if (v && screen) {
+      // Image coordinates retain the measured strike direction even
+      // when the depth estimator foreshortens the forearm.
+      const dist = (length[joint] + (length[otherHalf[joint]] ?? 0)) * scale;
+      const weight = 0.62;
+      const size = clamp(Math.hypot(screen.x, screen.y) / dist, 0.05, 1);
+      screen.z = 0;
+      if (unit(screen)) {
+        const projection = 0.55 * Math.hypot(v.x, v.y) + 0.45 * size;
+        v.x = MathUtils.lerp(v.x, screen.x * projection, weight);
+        v.y = MathUtils.lerp(v.y, screen.y * projection, weight);
+      }
+    }
+    if (!unit(v)) {
+      if (joint === 1 || joint === 3 || joint === 8) return null;
+      if (joint === 21) dir[joint].copy(dir[1]);
+      else if (joint === 23 || joint === 7 || joint === 16) {
+        if (!unit(dir[joint].crossVectors(joint === 23 ? dir[8] : dir[3], dir[1]))) dir[joint].set(0, 0, 1);
+      } else if (joint === 11 || joint === 20) dir[joint].copy(dir[joint - 1]);
+      else return null;
+    } else dir[joint].copy(v);
+  }
+  for (const j of [6, 15]) {
+    dir[j].set(0, -1, 0);
+    // MediaPipe heel → toe has a downward pitch even on a flat sole.
+    dir[j + 1].y = clamp(dir[j + 1].y + 0.22, -0.35, 0.45);
+    dir[j + 1].normalize();
+  }
+  dir[22].copy(dir[21]);
+  return { hip, image, height };
+}
+
+function targets(frame, image, hip) {
+  const points = [];
+  for (const [joint, k, weight] of landmarks) {
+    const confidence = visibility(frame, k);
+    if (!image[k] || confidence < 0.2) continue;
+    points.push({ joint, v: image[k].clone().sub(hip).setZ(0), weight: weight * confidence });
+  }
+  return points;
+}
+
+// Weighted weak-perspective fit with a penalty on moving away from the
+// inferred 3D directions. Projection onto unit vectors after every update
+// enforces bone lengths. Compute the gradients along the actual parent path.
+function fit(p, dir, length, bones, points, scale) {
+  const prior = dir.map((v) => v.clone()),
+    gradient = dir.map(vec);
+  const gain = new Float64Array(dir.length);
+  for (const t of points) {
+    t.v.divideScalar(scale);
+    t.path = [];
+    for (let j = t.joint; j > 0; j = bones[j].parent) {
+      const axis = shared[j] ?? j;
+      const prev = t.path.find((x) => x.axis === axis);
+      if (prev) prev.arm += length[j] * sign(j);
+      else t.path.push({ axis, arm: length[j] * sign(j) });
+    }
+    for (const { axis, arm } of t.path) gain[axis] += t.weight * arm * arm;
+  }
+  const error = vec();
+  for (let k = 0; k < 9; k++) {
+    forward(p, dir, length, bones);
+    for (const j of axes) gradient[j].set(0, 0, 0);
+    for (const { joint, v, weight, path } of points) {
+      error.subVectors(v, p[joint]).setZ(0);
+      for (const { axis, arm } of path) gradient[axis].addScaledVector(error, weight * arm);
+    }
+    for (const j of axes) {
+      const priorWeight = j === 1 ? 0.16 : 0.039;
+      gradient[j].addScaledVector(error.subVectors(prior[j], dir[j]), priorWeight);
+      dir[j].addScaledVector(gradient[j], 0.36 / (priorWeight + gain[j]));
+      if (!unit(dir[j])) dir[j].copy(prior[j]);
+    }
+  }
+}
+
+// Interpolate missing frames only inside this shot. Apply a centred filter
+// in seconds, never shift event timing with a causal lag.
+function fill(values, stride, start, end, valid) {
+  let last = -1;
+  for (let i = start; i <= end; i++) {
+    if (i !== end && !valid[i]) continue;
+    if (i === end && last < 0)
+      throw new Error('No usable full-body pose in this shot. Trim the range or track a clearer view.');
+    const a = last < 0 ? i : last,
+      b = i === end ? a : i;
+    for (let t = last < 0 ? start : last + 1; t < i; t++) {
+      const f = a === b ? 0 : (t - a) / (b - a);
+      for (let j = 0; j < stride; j++)
+        values[t * stride + j] = MathUtils.lerp(values[a * stride + j], values[b * stride + j], f);
+    }
+    last = i;
+  }
+}
+function average(series, stride, offset, i, start, end, sigma) {
+  if (sigma < 0.2) return series[i * stride + offset];
+  const radius = Math.ceil(2.5 * sigma);
+  let sum = 0,
+    w = 0;
+  for (let j = Math.max(start, i - radius); j <= Math.min(end - 1, i + radius); j++) {
+    const weight = Math.exp(-0.5 * ((j - i) / sigma) ** 2);
+    sum += series[j * stride + offset] * weight;
+    w += weight;
+  }
+  return sum / w;
+}
+
+function readAxis(data, stride, i, j, axis, start, end, sigma) {
+  const offset = 3 * j;
+  for (let k = 0; k < 3; k++) axis.setComponent(k, average(data, stride, offset + k, i, start, end, sigma));
+  // Exactly opposite directions can cancel at the middle of a gap.
+  if (!unit(axis) && !unit(axis.fromArray(data, i * stride + offset)))
+    axis.fromArray(data, (i > start ? i - 1 : i + 1) * stride + offset).normalize();
+}
+// Reject isolated direction reversals only when the two neighbouring
+// samples agree. A sustained reversal during a swing must remain intact.
+function rejectSpikes(data, stride, start, end, valid) {
+  const a = vec(),
+    b = vec(),
+    c = vec();
+  for (let i = start + 1; i + 1 < end; i++) {
+    if (!valid[i - 1] || !valid[i] || !valid[i + 1]) continue;
+    for (const [joint] of segments) {
+      const offset = i * stride + joint * 3;
+      a.fromArray(data, offset - stride);
+      b.fromArray(data, offset);
+      c.fromArray(data, offset + stride);
+      if (a.dot(c) > 0.9 && a.dot(b) < -0.25 && b.dot(c) < -0.25) a.add(c).normalize().toArray(data, offset);
+    }
+  }
+}
+
+// A video detector can carry the preceding subject across the first
+// frame of a hard cut, then lose the track before acquiring the new pose.
+function staleStart(frames, start, end, aspect) {
+  if (end - start < 5 || !frames[start]?.image || frames[start + 1]?.image) return false;
+  const a = observations(frames[start], aspect).hip;
+  const b = frames[start + 2]?.image && observations(frames[start + 2], aspect).hip;
+  const c = frames[start + 3]?.image && observations(frames[start + 3], aspect).hip;
+  if (!a || !b || !c) return false;
+  const d = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
+  return d(a, b) > Math.max(0.12, 6 * d(b, c));
+}
+
+// A depth sign change can send the wrist through the body in one
+// sample despite negligible screen motion. Spread large angular jumps
+// over neighbouring samples on the unit sphere. Alternating order
+// avoids a causal delay and never changes a segment's length.
+function softenTurns(data, stride, start, end, rate, channels) {
+  const a = vec(),
+    b = vec(),
+    q = new Quaternion(),
+    identity = new Quaternion();
+  for (const [j, speed] of channels) {
+    const limit = speed / rate;
+    if (limit >= Math.PI) continue;
+    const threshold = Math.cos(limit);
+    for (let pass = 0; pass < 4; pass++) {
+      let changed = false;
+      for (let k = 1; k < end - start; k++) {
+        const i = pass % 2 ? end - k : start + k;
+        const offset = i * stride + j * 3;
+        a.fromArray(data, offset - stride);
+        b.fromArray(data, offset);
+        const dot = a.dot(b);
+        if (dot >= threshold) continue;
+        const turn = Math.acos(clamp(dot, -1, 1));
+        q.setFromUnitVectors(a.normalize(), b.normalize()).slerp(identity, 0.5 + (0.5 * limit) / turn);
+        a.applyQuaternion(q).toArray(data, offset - stride);
+        b.applyQuaternion(q.invert()).toArray(data, offset);
+        changed = true;
+      }
+      if (!changed) break;
+    }
+  }
+}
+const turnLimits = segments.map(([j]) => [
+  j,
+  [1, 3, 8].includes(j) ? 10 : [4, 5, 13, 14].includes(j) ? 14 : 20,
+]);
+
+function weaponDirection(frame, dir, p, grip, reach) {
+  if (grip === 'forearm') return dir[19];
+  const between = delta(p[20], p[11]);
+  if (grip === 'both') return unit(between) ?? dir[19];
+  // A closed fist grips the handle across the palm, from the little
+  // finger towards the thumb. Remove the component along the fingers.
+  const aim = dir[19].clone();
+  if (frame?.world && Math.min(visibility(frame, 18), visibility(frame, 22)) >= 0.4) {
+    const across = delta(read(frame.world, 18, 1), read(frame.world, 22, 1));
+    if (across) {
+      across.addScaledVector(dir[20], -across.dot(dir[20]));
+      if (across.length() > 0.008) aim.copy(across).normalize();
+    }
+  }
+  if (grip === 'adaptive') {
+    const d = between.length();
+    const weight = MathUtils.smoothstep(d, 0.04, 0.12) * (1 - MathUtils.smoothstep(d, reach * 0.68, reach));
+    aim.lerp(between.normalize(), weight);
+  }
+  return unit(aim) ?? dir[19];
+}
+function qualityReport(count, missed, cropped, hands, errors, shots) {
+  const typical = errors.length ? errors.sort((a, b) => a - b)[Math.floor(errors.length / 2)] : Infinity;
+  const warning = missed > 0 || cropped > 0 || hands > 0 || typical > 0.2 || shots > 1;
+  const parts = ['Video motion · estimated depth'];
+  if (shots > 1) parts.push('Split at cuts before exporting');
+  if (Number.isFinite(typical))
+    parts.push('Median wrist offset ' + Math.round(typical * 100) + '% of torso length');
+  if (hands) parts.push('Hand uncertain ' + Math.ceil((100 * hands) / count) + '%');
+  if (cropped) parts.push('Feet uncertain ' + Math.ceil((100 * cropped) / count) + '%');
+  if (missed) parts.push(missed + ' missing poses filled');
+  return { message: parts.join(' · '), warning, missed, cropped, hands, typical };
+}
+
+// Human footage is a separate fixed-length kinematic reconstruction. A
+// stationary, foot-planned physics recording cannot represent this motion.
+export function videoMotion(
+  core,
+  source,
+  frames,
+  { aspect, seconds, smoothing = 0.35, jumps, grip = 'hand', depth = true } = {},
+) {
+  if (
+    !Array.isArray(frames) ||
+    frames.length < 2 ||
+    frames.length > maxRecordingSamples ||
+    !Number.isFinite(aspect) ||
+    aspect < 0.05 ||
+    aspect > 20 ||
+    !Number.isFinite(seconds) ||
+    seconds < 0.2 ||
+    seconds > maxRecordingSeconds ||
+    (jumps !== undefined &&
+      (!Array.isArray(jumps) ||
+        jumps.length > maxRecordingJumps ||
+        !jumps.every((mark) => Number.isFinite(mark?.apex) && Number.isFinite(mark.lift ?? 1)))) ||
+    !(Number.isFinite(smoothing) && smoothing >= 0 && smoothing <= 1) ||
+    !['hand', 'adaptive', 'both', 'forearm'].includes(grip)
+  )
+    throw new Error('Invalid video motion settings.');
+  if (source?.species !== 0 || source.design) throw new Error('Choose the stock Human rig for video motion.');
+  const take = core.load({ ...source, keys: [], travel: false, speed: 1 });
+  const rig = core.stance(take.physics?.load);
+  const bones = rig.joints;
+  if (bones.length !== 24 || bones[20].name !== 'Right hand' || bones[23].name !== 'Face')
+    throw new Error('Video motion requires the human skeleton.');
+  const nominalDuration = rig.duration;
+  rig.duration = seconds;
+  rig.travel = 0;
+  for (const joint of bones) joint.planted = false;
+  const count = frames.length,
+    dt = seconds / (count - 1),
+    rate = Math.min(30, 1 / dt);
+  const length = bones.map((b, i) => (i ? b.p.distanceTo(bones[b.parent].p) : 0));
+  const p = bones.map(vec),
+    dir = bones.map(vec);
+  const stride = (bones.length + Number(!!rig.prop)) * 3;
+  const positions = new Float32Array(count * stride),
+    axisData = new Float32Array(count * stride);
+  const valid = new Uint8Array(count),
+    centres = new Float64Array(3 * count);
+  const times = Float64Array.from({ length: count }, (_, i) => (i === count - 1 ? seconds : i * dt));
+  const anchors = new Float64Array(3 * count);
+  const edges = [0, ...shotCuts(frames), count];
+  const marks = jumps ?? detectJumps(frames, seconds, nominalDuration, { includeFlight: true });
+  const bySample = new Map();
+  for (const mark of marks) {
+    if (mark.apex > 0 && mark.apex < seconds) bySample.set(Math.round(mark.apex / dt), mark);
+  }
+  const flight = new Float32Array(count);
+  let missed = 0,
+    cropped = 0,
+    hands = 0;
+  const errors = [];
+  const sigma = rate * smoothing * 0.105;
+  for (let shot = 1; shot < edges.length; shot++) {
+    const start = edges[shot - 1],
+      end = edges[shot];
+    const scales = [];
+    const stale = staleStart(frames, start, end, aspect);
+    for (let i = start; i < end; i++) {
+      const frame = frames[i];
+      const seen = stale && i === start ? null : measure(frame, aspect, length, dir);
+      if (!seen) {
+        missed++;
+        continue;
+      }
+      const { hip, image, height } = seen;
+      const measurements = targets(frame, image, hip);
+      forward(p, dir, length, bones);
+      let num = 0,
+        den = 0;
+      for (const { joint, v, weight } of measurements) {
+        const a = p[joint];
+        num += weight * (v.x * a.x + v.y * a.y);
+        den += weight * (a.x * a.x + a.y * a.y);
+      }
+      const s = num / den;
+      if (!(Number.isFinite(s) && s > 0.04 && s < 6)) {
+        missed++;
+        continue;
+      }
+      valid[i] = 1;
+      centres[3 * i] = hip.x - aspect / 2;
+      centres[3 * i + 1] = hip.y + 0.5;
+      centres[3 * i + 2] = s;
+      scales.push(s);
+      if (Math.min(visibility(frame, 27), visibility(frame, 28)) < 0.55) cropped++;
+      if (Math.min(visibility(frame, 15), visibility(frame, 16)) < 0.55) hands++;
+      for (let j = 1; j < dir.length; j++) dir[j].toArray(axisData, i * stride + j * 3);
+    }
+    if (scales.length < Math.max(2, 0.45 * (end - start)))
+      throw new Error('Too many missing poses. Choose a shorter range with one visible person.');
+    fill(centres, 3, start, end, valid);
+    const reference = scales.sort((a, b) => a - b)[Math.floor(scales.length / 2)];
+    for (let i = start; i < end; i++) {
+      // A broad scale window prevents wrist turns or a single false
+      // shoulder from becoming a sudden camera movement.
+      const raw = average(centres, 3, 2, i, start, end, rate * 0.19);
+      const scale = depth ? clamp(raw, reference * 0.68, reference * 1.48) : reference;
+      anchors[3 * i] = average(centres, 3, 0, i, start, end, Math.max(sigma, rate * 0.04)) / scale;
+      anchors[3 * i + 1] = average(centres, 3, 1, i, start, end, Math.max(sigma, rate * 0.04)) / scale;
+      anchors[3 * i + 2] = scale;
+      if (!valid[i]) continue;
+      const { hip, image } = observations(frames[i], aspect);
+      for (let j = 1; j < dir.length; j++) dir[j].fromArray(axisData, i * stride + j * 3);
+      fit(p, dir, length, bones, targets(frames[i], image, hip), scale);
+      for (const j of axes) dir[j].toArray(axisData, i * stride + j * 3);
+    }
+    if (rate >= 20 && smoothing > 0) rejectSpikes(axisData, stride, start, end, valid);
+    fill(axisData, stride, start, end, valid);
+    // Reuse the output buffer for smoothed axes until forward kinematics.
+    for (let i = start; i < end; i++) {
+      for (let j = 1; j < dir.length; j++) {
+        if (shared[j]) continue;
+        readAxis(axisData, stride, i, j, dir[j], start, end, sigma);
+        dir[j].toArray(positions, i * stride + 3 * j);
+      }
+    }
+    if (smoothing > 0) softenTurns(positions, stride, start, end, rate, turnLimits);
+    for (let i = start; i < end; i++) {
+      for (let j = 1; j < dir.length; j++) dir[j].fromArray(positions, i * stride + 3 * j);
+      dir[22].copy(dir[21]);
+      forward(p, dir, length, bones);
+      const scale = anchors[3 * i + 2];
+      const origin = vec().set(
+        anchors[3 * i] - anchors[3 * start],
+        0,
+        1.1 * (1 / anchors[3 * start + 2] - 1 / scale),
+      );
+      // The estimated camera range is relative to the first frame. Keep
+      // both feet above the floor and allow visible clearance in flight.
+      origin.y = -Math.min(...[6, 7, 15, 16].map((j) => p[j].y));
+      if (valid[i]) {
+        const { hip, image } = observations(frames[i], aspect);
+        const torso = mean(image[11], image[12]).sub(hip).setZ(0).length();
+        for (const [k, j] of [
+          [15, 10],
+          [16, 19],
+        ]) {
+          if (visibility(frames[i], k) < 0.55) continue;
+          const a = image[k].clone().sub(hip);
+          errors.push(Math.hypot(a.x - p[j].x * scale, a.y - p[j].y * scale) / torso);
+        }
+      }
+      for (const [j, point] of p.entries()) point.add(origin).toArray(positions, i * stride + j * 3);
+      if (rig.prop) {
+        weaponDirection(frames[i], dir, p, grip, rig.prop.length).toArray(positions, i * stride + 72);
+      }
+    }
+    if (rig.prop && smoothing > 0 && (grip === 'hand' || grip === 'adaptive'))
+      softenTurns(positions, stride, start, end, rate, [[24, 16]]);
+    // Follow measured crouch and tuck. Recover the centre of the arc from
+    // vertical pelvis displacement between the two surrounding supports.
+    for (let index = start; index < end; index++) {
+      const mark = bySample.get(index);
+      if (!mark) continue;
+      const { apex, lift = 1 } = mark;
+      const range = Math.ceil(rate * Math.sqrt((2 * 1.2) / 9.81));
+      const a = Math.max(start, index - range),
+        b = Math.min(end - 1, index + range);
+      if (a >= index || b <= index) continue;
+      const middle = anchors[3 * index + 1];
+      const floor = MathUtils.lerp(
+        anchors[3 * a + 1],
+        anchors[3 * b + 1],
+        (apex - times[a]) / (times[b] - times[a]),
+      );
+      const available = Math.min(apex - times[a], times[b] - apex);
+      // A deep preparatory squat does not imply a longer flight. For
+      // detected events, bound the rise by the observed time above the
+      // detector's 0.14 torso clearance, allowing one sample of timing error.
+      const limit = jumps
+        ? 1.2
+        : 4.905 * ((mark.clearanceSeconds + dt) / 2) ** 2 + 0.14 * (length[1] + length[2]);
+      const height = Math.min(
+        limit,
+        4.905 * available ** 2,
+        clamp(middle - floor, 0.04, 0.8) * (jumps ? clamp(lift, 0.5, 1.5) : 1),
+      );
+      const half = Math.sqrt((2 * height) / 9.81);
+      const off = Math.max(a, Math.floor((apex - half) / dt));
+      const land = Math.min(b, Math.ceil((apex + half) / dt));
+      for (let i = off + 1; i < land; i++) {
+        const rise = height - 0.5 * 9.81 * (times[i] - apex) ** 2;
+        if (rise <= 0 || Math.abs(times[i] - apex) > half) continue;
+        const ground = MathUtils.lerp(
+          positions[off * stride + 1],
+          positions[land * stride + 1],
+          (i - off) / (land - off),
+        );
+        flight[i] = Math.max(flight[i], rise + ground - positions[i * stride + 1]);
+      }
+    }
+    for (let i = start; i < end; i++)
+      if (flight[i] > 0) {
+        for (let j = 0; j < bones.length; j++) positions[i * stride + 3 * j + 1] += flight[i];
+      }
+    stabilizeContacts({ frames, aspect, positions, stride, start, end, rate, length });
+  }
+  if (!positions.every(Number.isFinite)) throw new Error('Invalid video poses. Check tracking and trim.');
+  const quality = qualityReport(count, missed, cropped, hands, errors, edges.length - 1);
+  if (rig.prop) quality.message += ' · Weapon direction estimated';
+  return { sourceMotion: true, tracked: true, take, rig, count, times, track: { positions }, quality };
+}

@@ -1,6 +1,7 @@
 import { Vector3, MathUtils } from 'three';
 
 const modes = {
+  video: [0, 0, 1],
   orbit: [0.94, 0.3, 1],
   side: [0, 0.06, 1],
   front: [1, 0.09, 0],

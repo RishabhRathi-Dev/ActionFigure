@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cutDetector, shotCuts } from '../apps/studio/video-cuts.js';
+import { cutDetector, isShotBoundary, shotCuts } from '../apps/studio/video-cuts.js';
 
 // Reuse the same buffer for every observation, as a decoder may do.
 function track(colours, rate = 12) {
@@ -39,6 +39,54 @@ test('Ignore flashes, brief blackouts, gradual exposure changes and local moveme
   const arm = Array.from({ length: 20 }, (_, i) => (x) => (x >= i && x < i + 6 ? 250 : 20));
   assert.deepEqual(track([20, ...arm, 20, 20]), []);
   assert.deepEqual(track([20, 20, 20, 190]), [], 'No confirmation after the last sample');
+});
+
+test('An edit can preserve mean colour in every region and change the texture', () => {
+  const a = (x, y) => ((x + y) % 2 ? 100 : 140);
+  const b = (x, y) => 240 - a(x, y);
+  assert.deepEqual(track([a, a, b, b, b, b], 30), [2]);
+  assert.deepEqual(track([a, a, b, b, a, a, a], 30), []);
+  const pan = Array.from({ length: 14 }, (_, i) => (x, y) => a(x + i, y));
+  assert.deepEqual(track(pan, 30), []);
+});
+
+function torsoTrack(position) {
+  return Array.from({ length: 30 }, (_, i) => {
+    const image = [];
+    for (const j of [11, 12, 23, 24]) {
+      const shoulder = j < 20;
+      const [dx, dy] = position(i, shoulder);
+      image[j] = { x: 0.4 + dx, y: (shoulder ? 0.3 : 0.5) + dy };
+    }
+    return { time: i / 30, image };
+  });
+}
+
+test('Repeated takes can reset by a small step or a change of upper-body pose', () => {
+  const step = torsoTrack((i) => (i < 12 ? [0, 0] : [0.03, 0.02]));
+  assert.deepEqual(shotCuts(step), [12]);
+  assert.equal(step[12].cut, undefined);
+  const reset = torsoTrack((i, shoulder) => (i < 12 ? [0, 0] : [shoulder ? -0.07 : -0.025, -0.1]));
+  assert.deepEqual(shotCuts(reset), [12]);
+  reset[12].image[23].visibility = 0.2;
+  assert.deepEqual(shotCuts(reset), []);
+});
+
+test('Keep a continuous lunge, jump and turn within the same shot', () => {
+  const lunge = torsoTrack((i) => [Math.min(0.18, Math.max(0, i - 10) * 0.03), 0]);
+  const sprint = torsoTrack((i) => [Math.min(0.42, Math.max(0, i - 10) * 0.06), 0]);
+  const jump = torsoTrack((i) => (i >= 10 && i < 16 ? [0.025, -0.14] : [0, 0]));
+  const turn = torsoTrack((i, shoulder) => [i < 12 ? 0 : shoulder ? -0.05 : 0.04, 0]);
+  for (const frames of [lunge, sprint, jump, turn]) assert.deepEqual(shotCuts(frames), []);
+});
+
+test('Prefer the observed edit over an adjacent early or late tracker reset', () => {
+  for (const offset of [-1, 1]) {
+    const frames = torsoTrack((i) => [i < 12 ? 0 : 0.14, 0]);
+    frames[12 + offset].cut = true;
+    assert.deepEqual(shotCuts(frames), [12 + offset]);
+    assert.equal(isShotBoundary(frames, 12), false);
+  }
 });
 
 test('Take boundaries exclude crossing intervals and short fragments on either side', () => {

@@ -46,7 +46,7 @@
         <label>In (s)<input id="captureIn" type="number" min="0" value="0" step=".01" disabled></label>
         <label>Out (s)<input id="captureOut" type="number" min="0" value="1" step=".01" disabled></label>
         <label>Samples<select id="captureCount"><option>8</option><option>12</option><option selected>16</option><option>20</option><option>24</option></select></label>
-        <label hidden>Samples / second<select id="captureRate"><option>6</option><option selected>12</option><option>15</option><option>24</option><option>30</option></select></label>
+        <label hidden>Samples / second<select id="captureRate"><option>6</option><option>12</option><option>15</option><option>24</option><option selected>30</option></select></label>
       </div>
       <div id="captureRange" hidden><output id="capturePlan"></output><button type="button" id="captureFull">Use full video</button></div>
       <div id="captureEvents" hidden>
@@ -67,6 +67,16 @@
         <option value="side">Track bone · side view</option><option value="front">Track bone · front view</option>
       </select></label>
       <label id="captureBoneRow" hidden>Target bone<select id="captureBone"></select></label>
+      <button id="captureTrack" class="secondary" disabled>Track movement</button>
+      <div id="captureSourcePanel" hidden>
+        <strong>Video motion</strong>
+        <small>Follow the performer’s stance, steps and turns. Compare the take with the original before exporting.</small>
+        <label>Motion smoothing <output id="captureMotionSmoothValue"></output><input type="range" id="captureMotionSmooth" min="0" max="100" step="5" value="35"></label>
+        <label class="switch">Estimate travel in depth<input type="checkbox" id="captureDepth" checked><span></span></label>
+        <label id="captureGripRow">Weapon direction<select id="captureGrip"><option value="hand">From hand</option><option value="adaptive">Two hands with release</option><option value="both">Along both hands</option><option value="forearm">Along forearm</option></select></label>
+        <button id="captureMotion" class="primary" disabled>Play video motion</button>
+      </div>
+      <div id="captureSimulationLabel" hidden><strong>In-place physics</strong><small>Uses a stationary stance. The controls below affect only the simulation and its targets.</small></div>
       <label class="switch">Motion from first frame<input type="checkbox" id="captureRelative" checked><span></span></label>
       <label class="switch" title="Steer hips and shoulders with leg motion so the gait can place the feet. Turn off for direct bone keys.">Keep foot contacts<input type="checkbox" id="captureFeet" checked><span></span></label>
       <label>Video influence <output id="captureBlendValue"></output><input type="range" id="captureBlend" min="5" max="100" value="65" step="5"></label>
@@ -77,7 +87,6 @@
         <button id="captureRestoreTune" hidden>Restore settings</button>
       </div>
       <label class="switch" title="If tracking error or foot slip is high, try slower playback using the same captured keys.">Allow slower timing<input type="checkbox" id="captureFit" checked><span></span></label>
-      <button id="captureTrack" class="secondary" disabled>Track movement</button>
       <div id="capturePreview">
         <canvas width="500" height="276" id="captureRig" aria-label="Rig preview before and after simulation"></canvas>
         <div><span id="captureBefore">Target</span><span id="captureSolved">Physics</span></div>
@@ -102,20 +111,29 @@
     <button id="recordingHelp" data-i="help" title="Recording help (F1)" aria-label="Recording help" aria-haspopup="dialog" aria-controls="guide"></button>
     <button id="recordingClose" title="Close recording" data-i="close"></button>
   </h2>
-  <div class="recordingStage">
-    <canvas id="recordingCanvas" aria-label="Physics recording. Drag to orbit and scroll to zoom."></canvas>
-    <svg id="recordingGhost" hidden aria-hidden="true"><path/><path/><path/></svg>
-    <svg id="recordingAxes" width="66" height="66" viewBox="-33 -33 66 66" aria-hidden="true"></svg>
-    <output id="recordingStats"></output>
+  <div id="recordingPair">
+    <div class="recordingStage" id="recordingReference" hidden>
+      <video id="recordingVideo" aria-label="Source footage" muted playsinline preload="auto"></video>
+      <output id="recordingVideoTime"></output>
+    </div>
+    <div class="recordingStage">
+      <canvas id="recordingCanvas" aria-label="Physics recording. Drag to orbit and scroll to zoom."></canvas>
+      <svg id="recordingGhost" hidden aria-hidden="true"><path/><path/><path/></svg>
+      <svg id="recordingAxes" width="66" height="66" viewBox="-33 -33 66 66" aria-hidden="true"></svg>
+      <output id="recordingStats"></output>
+    </div>
   </div>
   <div class="captureActions">
     <button id="recordingPlay" class="primary">Play</button>
+    <button id="recordingPrev" title="Previous sample" aria-label="Previous sample" hidden>‹</button>
+    <button id="recordingNext" title="Next sample" aria-label="Next sample" hidden>›</button>
     <button id="recordingBack" title="Back ten seconds (J)">−10 s</button>
     <input id="recordingScrub" type="range" min="0" step="1" value="0" aria-label="Recording frame">
     <button id="recordingAhead" title="Forward ten seconds (L)">+10 s</button>
     <output id="recordingTime"></output>
     <select id="recordingJump" aria-label="Seek to a jump" hidden></select>
     <button id="recordingCompare" aria-pressed="false">Show target</button>
+    <button id="recordingSource" aria-pressed="false" aria-controls="recordingReference" hidden>Show video</button>
     <button id="recordingFit">Fit</button>
   </div>
   <div class="captureFooter">
