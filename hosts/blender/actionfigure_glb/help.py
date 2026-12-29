@@ -22,11 +22,11 @@ TOPICS = {
         ("Edit bones", "Import a baked ActionFigure .glb and work in Pose Mode. This route needs no "
          "external program."),
         ("Transfer a looping walk", "In Web Studio choose Video to rig → Walk cycle. Trim one stride, "
-         "then choose Track movement → Test physics → Apply & play. Save the .af.json project. "
+         "then choose Editable walk keys → Track movement → Test physics → Apply & play. Save the .af.json project. "
          "Open it here to bake an Action or in Godot for live kicks and comparison."),
         ("Transfer jumps and landings", "Choose Video to rig → Full video · play once in Studio. "
          "Track movement and check each jump. Use Mark apex here for missed jumps. "
-         "For full-body footage choose Play video motion → Export motion GLB. For a stationary test use Export GLB. Follow Import a GLB here."),
+         "For any rig and tracking method choose Play video motion → Export motion GLB. For a stationary test use Export GLB. Follow Import a GLB here."),
         ("Run the recording again", "Save video motion keeps a Studio .afvideo. Save in-place test keeps an .afmotion.json file for Studio or Windows Lab. "
          "Keep the original video to adjust tracking or jump marks."),
     )),

@@ -5,9 +5,11 @@ import { maxRecordingJumps, maxRecordingSamples, maxRecordingSeconds } from './r
 import { shotCuts } from './video-cuts.js';
 import { planTargetContacts, stabilizeContacts } from './video-contacts.js';
 import { fresh } from './core.js';
+import { markerMotion } from './video-marker.js';
+import { upperFrames } from './video-upper.js';
 import { transferPerformance } from './video-transfer.js';
 import { recoverOcclusion, fallbackLimb } from './video-occlusion.js';
-import { applyWeaponTrack, softenWeaponMarks } from './video-weapon.js';
+import { applyWeaponTrack, softenWeaponMarks, clearTrackedTip } from './video-weapon.js';
 
 // Camera coordinates in Three: +X right, +Y up, +Z towards the camera.
 // These indices describe the stock human only. Never guess the topology
@@ -346,9 +348,20 @@ export function videoMotion(core, source, frames, options = {}) {
     grip = 'rig',
     depth = true,
     physics = true,
+    mode = 'body',
+    joint,
+    markerHeight,
+    relative = false,
+    loop = false,
+    partialTravel = false,
     forelegs = 'steps',
   } = options;
+  const marker = mode === 'side' || mode === 'front';
   if (
+    !['body', 'upper', 'side', 'front'].includes(mode) ||
+    typeof relative !== 'boolean' ||
+    typeof loop !== 'boolean' ||
+    typeof partialTravel !== 'boolean' ||
     !Array.isArray(frames) ||
     frames.length < 2 ||
     frames.length > maxRecordingSamples ||
@@ -366,12 +379,15 @@ export function videoMotion(core, source, frames, options = {}) {
     typeof physics !== 'boolean' ||
     typeof depth !== 'boolean' ||
     !['steps', 'arms'].includes(forelegs) ||
-    !['rig', 'track', 'track-reverse', 'hand', 'adaptive', 'both', 'forearm'].includes(grip)
+    !(
+      marker ? ['rig', 'marker'] : ['rig', 'track', 'track-reverse', 'hand', 'adaptive', 'both', 'forearm']
+    ).includes(grip)
   )
     throw new Error('Invalid video motion settings.');
   const take = core.load({ ...source, keys: [], travel: false, speed: 1 });
   const rig = core.stance(take.physics?.load);
-  const direct = take.species === 0 && !take.design;
+  const direct = marker || (take.species === 0 && !take.design);
+  if (mode === 'upper') frames = upperFrames(frames, aspect);
   let performer = rig;
   if (!direct) {
     // The reference is independent of the destination's muscle attachments,
@@ -384,15 +400,31 @@ export function videoMotion(core, source, frames, options = {}) {
     }
   }
   const edges = [0, ...shotCuts(frames), frames.length];
-  const measured = performerMotion(performer, frames, {
-    aspect,
-    seconds,
-    smoothing,
-    jumps,
-    grip,
-    depth,
-    edges,
-  });
+  const measured = marker
+    ? markerMotion(rig, frames, {
+        mode,
+        joint,
+        markerHeight,
+        aspect,
+        seconds,
+        edges,
+        smoothing,
+        relative,
+        jumps,
+        grip,
+        partialTravel,
+      })
+    : performerMotion(performer, frames, {
+        upper: mode === 'upper',
+        partialTravel,
+        aspect,
+        seconds,
+        smoothing,
+        jumps,
+        grip,
+        depth,
+        edges,
+      });
   const count = frames.length,
     dt = seconds / (count - 1),
     rate = Math.min(30, 1 / dt);
@@ -408,8 +440,14 @@ export function videoMotion(core, source, frames, options = {}) {
         edges,
         grip,
         forelegs,
+        fixedBase: mode === 'upper' && !partialTravel,
         rate,
       });
+  // A nearly antiparallel link can change the inferred socket twist
+  // abruptly. Smooth only inferred rig grips, never a marked direction.
+  if (!direct && rig.prop && grip === 'rig' && smoothing > 0)
+    for (let shot = 1; shot < edges.length; shot++)
+      softenTurns(positions, stride, edges[shot - 1], edges[shot], rate, [[rig.joints.length, 16]]);
   rig.duration = seconds;
   rig.travel = 0;
   for (const joint of rig.joints) joint.planted = false;
@@ -422,8 +460,14 @@ export function videoMotion(core, source, frames, options = {}) {
       const start = edges[shot - 1],
         end = edges[shot];
       const input = { frames, aspect, positions, stride, start, end, rate, rig };
+      const adjusted =
+        rig.prop &&
+        (grip.startsWith('track') || grip === 'marker') &&
+        clearTrackedTip(input, mode === 'front');
       const contacts = planTargetContacts({
         ...input,
+        marker: marker && grip !== 'marker' ? joint : undefined,
+        markerHeight,
         landmarks: take.species >= 2 && forelegs === 'steps' ? [27, 28, 28, 27] : undefined,
       });
       for (let i = 4; i < contacts.length; i += 5) if (contacts[i] === 1) correction.plants++;
@@ -431,10 +475,24 @@ export function videoMotion(core, source, frames, options = {}) {
       correction.ticks += result.ticks;
       correction.normalImpulse += result.normalImpulse;
       correction.maxCorrection = Math.max(correction.maxCorrection, result.maxCorrection);
+      if (adjusted) {
+        // Include the depth adjustment in the prop-centre error report.
+        const offset = 3 * rig.prop.joint;
+        const half = rig.prop.length / 2;
+        const delta = (row, k) =>
+          positions[row + offset + k] -
+          before[row + offset + k] +
+          half * (positions[row + stride - 3 + k] - before[row + stride - 3 + k]);
+        for (let row = start * stride; row < end * stride; row += stride)
+          correction.maxCorrection = Math.max(
+            correction.maxCorrection,
+            Math.hypot(delta(row, 0), delta(row, 1), delta(row, 2)),
+          );
+      }
     }
     quality.message += ' · Physics corrected';
   }
-  if (rig.prop)
+  if (rig.prop && grip !== 'marker')
     quality.message += grip.startsWith('track')
       ? ' · Weapon tracked ' + Math.round((100 * weaponFrames) / count) + '%, rest estimated'
       : ' · Weapon tracking off';
@@ -443,6 +501,8 @@ export function videoMotion(core, source, frames, options = {}) {
   const roles = take.design?.bones.map((b) => template.bones[b.source]?.name ?? 'Custom');
   return {
     roles,
+    mode,
+    loop,
     sourceMotion: true,
     tracked: true,
     take,
@@ -458,7 +518,11 @@ export function videoMotion(core, source, frames, options = {}) {
   };
 }
 
-function performerMotion(rig, frames, { aspect, seconds, smoothing, jumps, grip, depth, edges }) {
+function performerMotion(
+  rig,
+  frames,
+  { aspect, seconds, smoothing, jumps, grip, depth, edges, upper, partialTravel },
+) {
   const bones = rig.joints;
   if (bones.length !== 24 || bones[20].name !== 'Right hand' || bones[23].name !== 'Face')
     throw new Error('Video motion requires the human skeleton.');
@@ -476,7 +540,8 @@ function performerMotion(rig, frames, { aspect, seconds, smoothing, jumps, grip,
     centres = new Float64Array(3 * count);
   const times = Float64Array.from({ length: count }, (_, i) => (i === count - 1 ? seconds : i * dt));
   const anchors = new Float64Array(3 * count);
-  const marks = jumps ?? detectJumps(frames, seconds, nominalDuration, { includeFlight: true });
+  const marks =
+    jumps ?? (upper ? [] : detectJumps(frames, seconds, nominalDuration, { includeFlight: true }));
   const bySample = new Map();
   for (const mark of marks) {
     if (mark.apex > 0 && mark.apex < seconds) bySample.set(Math.round(mark.apex / dt), mark);
@@ -556,8 +621,12 @@ function performerMotion(rig, frames, { aspect, seconds, smoothing, jumps, grip,
       }
     }
     if (smoothing > 0) softenTurns(positions, stride, start, end, rate, turnLimits);
+    const base = upper && !partialTravel ? positions.slice(start * stride, (start + 1) * stride) : null;
     for (let i = start; i < end; i++) {
       for (let j = 1; j < dir.length; j++) dir[j].fromArray(positions, i * stride + 3 * j);
+      // Cropped footage provides no foot paths. Hold the initial base
+      // unless the artist explicitly opts into estimated translation.
+      if (base) for (const j of [3, 4, 5, 6, 7, 13, 14, 15, 16]) dir[j].fromArray(base, 3 * j);
       dir[22].copy(dir[21]);
       for (const j of [7, 16]) orientFoot(dir[j], dir[3], dir[j].y);
       forward(p, dir, length, bones);
@@ -567,6 +636,7 @@ function performerMotion(rig, frames, { aspect, seconds, smoothing, jumps, grip,
         0,
         1.1 * (1 / anchors[3 * start + 2] - 1 / scale),
       );
+      if (upper && !partialTravel) origin.set(0, 0, 0);
       // The estimated camera range is relative to the first frame. Keep
       // both feet above the floor and allow visible clearance in flight.
       origin.y = -Math.min(...[6, 7, 15, 16].map((j) => p[j].y));
@@ -662,6 +732,10 @@ function performerMotion(rig, frames, { aspect, seconds, smoothing, jumps, grip,
     stabilizeContacts(contactInput);
   }
   if (!positions.every(Number.isFinite)) throw new Error('Invalid video poses. Check tracking and trim.');
-  const quality = qualityReport(count, missed, cropped, hands, errors, edges.length - 1);
+  const quality = qualityReport(count, missed, upper ? 0 : cropped, hands, errors, edges.length - 1);
+  if (upper)
+    quality.message += partialTravel
+      ? ' · Upper body · Legs estimated · Travel may slide'
+      : ' · Upper body · Legs estimated from opening stance';
   return { positions, quality, times, recovered, weaponFrames };
 }

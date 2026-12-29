@@ -81,7 +81,7 @@ function limb(pad, rest, names) {
 // A human step is measured relative to its hip. Preserve each animal's
 // actual ankle-to-pad offset, including a digitigrade or splayed stance.
 // Front paws can follow the opposite step or the corresponding arm.
-function placeLeg(leg, out, length, yaw, actor, flight, forelegs, spans) {
+function placeLeg(leg, out, length, yaw, actor, flight, forelegs, spans, anchor) {
   const { pad, fore, left } = leg;
   const arms = fore && forelegs === 'arms';
   const driver = arms ? (left ? 10 : 19) : left !== fore ? 5 : 14;
@@ -98,6 +98,10 @@ function placeLeg(leg, out, length, yaw, actor, flight, forelegs, spans) {
   const sole = leg.sole.clone().applyQuaternion(yaw);
   ankle.copy(hip).add(leg.offset.clone().applyQuaternion(yaw));
   ankle.addScaledVector(motion.setY(0), scale);
+  if (anchor && !arms) {
+    if (!anchor.point) anchor.point = ankle.clone();
+    ankle.copy(anchor.point);
+  }
   const available = Math.max(0, hip.y + sole.y - (arms ? 0.35 : 0.12) * (upper + lower));
   ankle.y = -sole.y + Math.min(scale * lift, available);
   const rise = ankle.y - hip.y;
@@ -124,6 +128,7 @@ export function transferPerformance({
   edges,
   grip,
   forelegs,
+  fixedBase = false,
   rate,
 }) {
   const rest = rig.joints,
@@ -141,6 +146,15 @@ export function transferPerformance({
       for (let i = j - 2; i <= j + 1; ++i) refitted.add(i);
     }
   if (!legs.length) throw new Error('The video target needs a support chain.');
+  // For upper-only footage, a quadruped shoulder cannot turn the
+  // forepaws through the ground. Keep the support chain's link vectors
+  // from the opening pose while allowing its other children to turn.
+  const fixedLinks = new Set();
+  if (fixedBase && forelegs === 'steps' && take.species >= 2)
+    for (const { pad, fore } of legs)
+      if (fore) for (let j = pad - 3; j > 0; j = rest[j].parent) fixedLinks.add(j);
+  const fixedRotations = new Map();
+  for (const j of fixedLinks) fixedRotations.set(j, quaternion());
   const hind = legs[0].pad;
   const span = (j) => human[j].p.distanceTo(human[j + 1].p) + human[j + 1].p.distanceTo(human[j + 2].p);
   const spans = { arm: span(8), leg: span(3) };
@@ -162,6 +176,7 @@ export function transferPerformance({
     target = quaternion(),
     identity = quaternion();
   for (let shot = 1; shot < edges.length; shot++) {
+    const anchors = fixedBase ? legs.map(() => ({})) : null;
     yaw.identity();
     chest.identity();
     for (let i = edges[shot - 1]; i < edges[shot]; ++i) {
@@ -173,8 +188,13 @@ export function transferPerformance({
         yaw.rotateTowards(target.setFromAxisAngle(up, Math.atan2(-across.x, -across.z)), turn);
       across.subVectors(actor[8], actor[17]).setY(0);
       target.copy(yaw);
+      // At exactly ±90° the two limits are antipodal. Keep a small
+      // margin so interpolation consistently takes the arc through zero.
       if (across.lengthSq() > 1e-6)
-        target.rotateTowards(twist.setFromAxisAngle(up, Math.atan2(-across.x, -across.z)), Math.PI / 2);
+        target.rotateTowards(
+          twist.setFromAxisAngle(up, Math.atan2(-across.x, -across.z)),
+          Math.PI / 2 - 1e-4,
+        );
       chest.rotateTowards(target, turn);
       // A vertical actor spine controls lean, not the resting slope of
       // the animal's spine. Limit the pitch on four-legged bodies.
@@ -212,9 +232,16 @@ export function transferPerformance({
             q.premultiply(target.setFromUnitVectors(aim, line).slerp(identity, 0.65));
           }
         }
-        out[j].copy(offsets[j]).applyQuaternion(q).add(out[parent]);
+        const held = fixedRotations.get(j);
+        if (held && i === edges[shot - 1]) held.copy(q);
+        out[j]
+          .copy(offsets[j])
+          .applyQuaternion(held ?? q)
+          .add(out[parent]);
       }
-      if (!direct) for (const leg of legs) placeLeg(leg, out, length, yaw, actor, flight, forelegs, spans);
+      if (!direct)
+        for (const [slot, leg] of legs.entries())
+          placeLeg(leg, out, length, yaw, actor, flight, forelegs, spans, anchors?.[slot]);
       let floor = Infinity;
       for (const { pad } of legs) floor = Math.min(floor, out[pad].y, out[pad + 1].y);
       const delta = flight - floor;
@@ -228,7 +255,7 @@ export function transferPerformance({
           // Long necks, tips of tails and free branches must clear the
           // floor even while their measured driver crouches. Compose
           // from the corrected parent to avoid stretching descendants.
-          line.copy(offsets[j]).applyQuaternion(rotations[j]);
+          line.copy(offsets[j]).applyQuaternion(fixedRotations.get(j) ?? rotations[j]);
           if (out[parent].y + line.y < 0) {
             const y = -out[parent].y;
             line.y = 0;

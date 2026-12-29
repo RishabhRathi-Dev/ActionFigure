@@ -329,6 +329,7 @@ try {
   }
   async function checkDestinations() {
     const core = new Core(await readFile('build/studio.wasm'));
+    const markerClip = await record(null);
     const clip = {
       name: 'Jump.webm',
       mimeType: 'video/webm',
@@ -403,6 +404,38 @@ try {
             assert.ok(glb.nodes[take.design.grip].children.includes(glb.nodes.length - 1));
           await save('recordingSave', 'build/rig.afvideo');
           await click('recordingClose');
+          for (const method of ['upper', 'side', 'front']) {
+            await $('captureMode').selectOption(method);
+            assert.equal(await $('captureWorkflow').inputValue(), 'video');
+            assert.ok(await $('captureCorrect').isChecked());
+            if (method === 'side') {
+              await load(markerClip);
+              await $('captureBone').selectOption({ index: 1 });
+              await page.waitForFunction(() => !document.querySelector('#captureVideo').seeking);
+              await page.mouse.click(...(await mark(215, 180)));
+              await page.mouse.click(...(await mark(415, 180)));
+              await run('captureTrack');
+            }
+            if (method === 'front' && acting) await $('captureMarkerTarget').selectOption('marker');
+            assert.ok(await $('captureMotion').isEnabled());
+            await click('captureMotion');
+            await $('recording')
+              .waitFor()
+              .catch(async () => {
+                throw new Error(await status());
+              });
+            const info = await $('recordingStatus').textContent();
+            assert.match(info, /Physics corrected/);
+            if (method === 'upper') assert.match(info, /Upper body/);
+            if (method === 'front' && acting) assert.match(info, /Grip and tip markers/);
+            const part = await save('recordingExport', 'build/method.glb');
+            assert.equal((await validateBytes(new Uint8Array(part))).issues.numErrors, 0);
+            assert.equal(
+              JSON.parse(part.toString('utf8', 20, 20 + part.readUInt32LE(12))).animations[0].name,
+              target + ' · Video motion',
+            );
+            await click('recordingClose');
+          }
           await click('captureClose');
           await $('file').setInputFiles('build/rig.afvideo');
           await $('recording').waitFor();
@@ -585,6 +618,13 @@ try {
     await page.mouse.click(...(await mark(215, 180)));
     await page.mouse.click(...(await mark(415, 180)));
     await run('captureTrack');
+    assert.equal(await $('captureWorkflow').inputValue(), 'video');
+    await click('captureMotion');
+    await $('recording').waitFor();
+    assert.equal(await $('recordingRepeat').textContent(), 'Loop');
+    assert.match(await $('recordingStatus').textContent(), /One marked bone.*Physics corrected/);
+    await click('recordingClose');
+    await $('captureWorkflow').selectOption('stationary');
     assert.equal(await page.locator('#captureSamples button').count(), 16);
     await page.locator('#captureSamples button').first().click();
     await page.waitForFunction(() => !document.querySelector('#captureVideo').seeking);
@@ -611,6 +651,7 @@ try {
     assert.equal(await $('keyCount').textContent(), '0');
     console.log('Video marker tracking, physics playback, GLB, project and undo passed.');
     await click('videoCapture');
+    await $('captureWorkflow').selectOption('stationary');
     const photo =
       process.argv[2] && process.argv[2] !== '--markers'
         ? 'data:image/jpeg;base64,' + (await readFile(process.argv[2])).toString('base64')
@@ -641,6 +682,7 @@ try {
     // An original animated figure raises both arms and lowers them again.
     // Exercise the real detector without a network dependency or personal footage.
     const demo = resolve(root, 'fixtures/video/ArmRaise.webm');
+    await $('captureWorkflow').selectOption('stationary');
     await load({ name: 'ArmRaise.webm', mimeType: 'video/webm', buffer: await readFile(demo) });
     await $('captureCount').selectOption({ label: '16' });
     await $('captureBlend').evaluate((el) => {
@@ -693,6 +735,7 @@ try {
       await click('videoCapture');
       await load(clip);
       await $('captureMode').selectOption('side');
+      await $('captureWorkflow').selectOption('stationary');
       await $('captureCount').selectOption({ label: '12' });
       await $('captureBone').selectOption({ label: 'Head' });
       await $('captureBlend').evaluate((el) => {

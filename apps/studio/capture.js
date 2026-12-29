@@ -49,9 +49,11 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const mode = () => get('Mode').value;
   const once = () => get('Output').value === 'once';
-  const canMatchVideo = () => once() && mode() === 'body' && !!source;
-  const following = () => canMatchVideo() && get('Workflow').value === 'video';
-  const tracksWeapon = () => following() && source.acting && get('Grip').value.startsWith('track');
+  const following = () => !!source && get('Workflow').value === 'video';
+  const timeline = () => once() || following();
+  const shaft = () => following() && marker() && source.acting && get('MarkerTarget').value === 'marker';
+  const tracksWeapon = () =>
+    following() && !marker() && source.acting && get('Grip').value.startsWith('track');
   const limit = () => (once() ? maxRecordingSeconds : 12);
   const seconds = () => Math.max(0.2, get('Out').valueAsNumber - get('In').valueAsNumber);
   const sampling = () => recordingSampling(seconds(), Number(get('Rate').value));
@@ -66,6 +68,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     sourceUrl,
     job,
     frames = [],
+    cycleFrames = [],
     seeds = [],
     candidate,
     solved,
@@ -129,6 +132,9 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
       'Lift',
       'Mode',
       'Workflow',
+      'MarkerTarget',
+      'PartialTravel',
+      'MarkerRelative',
       'Bone',
       'Relative',
       'Feet',
@@ -147,18 +153,31 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     ])
       get(key).disabled = busy;
     get('Tuning').hidden = !once();
-    get('WorkflowRow').hidden = !canMatchVideo();
+    get('Workflow').options[1].textContent = once() ? 'In-place physics test' : 'Editable walk keys';
+    get('MethodInfo').textContent = marker()
+      ? shaft()
+        ? 'Mark the grip, then the tip. The prop follows that direction on the rig’s socket.'
+        : 'Mark the parent and tip of one bone. Only the marked direction and movement in this camera plane are observed.'
+      : mode() === 'upper'
+        ? 'Follow the torso, head and arms. Legs are estimated. Mark jump peaks manually.'
+        : 'Reconstruct travel, turns and jumps on this rig. Compare the result with the video before saving.';
+    get('MarkerRow').hidden = !source?.acting || !marker();
+    get('MarkerRelative').parentElement.hidden = !marker() || shaft();
+    get('PartialTravel').parentElement.hidden = mode() === 'body';
+    get('TravelHint').hidden = mode() === 'body' || !get('PartialTravel').checked;
+    get('Depth').parentElement.hidden = marker() || (mode() === 'upper' && !get('PartialTravel').checked);
+    get('Forelegs').options[0].textContent = mode() === 'upper' ? 'Supported stance' : 'Opposite steps';
     get('SourcePanel').hidden = get('Motion').hidden = !following();
     get('TestPanel').hidden = get('Apply').hidden = get('Solve').hidden = following();
     get('SimulationLabel').hidden = !once();
     get('PropHint').hidden = !!source?.acting;
     get('TuneAll').hidden = following() || get('Take').options.length < 2;
-    get('GripRow').hidden = !source?.acting;
-    get('ForelegsRow').hidden = !(source?.species >= 2);
+    get('GripRow').hidden = marker() || !source?.acting;
+    get('ForelegsRow').hidden = marker() || !(source?.species >= 2);
     get('Aim').hidden = !tracksWeapon();
     get('Motion').disabled = busy || !frames.length || !following();
-    get('PreviewTake').textContent = canMatchVideo() ? 'Preview targets' : 'Preview poses';
-    get('Solve').textContent = canMatchVideo() ? 'Test in place' : 'Test physics';
+    get('PreviewTake').textContent = 'Preview targets';
+    get('Solve').textContent = once() ? 'Test in place' : 'Test physics';
     const info = picker.tuning();
     get('TuningInfo').textContent = get('AutoTune').checked
       ? (info?.text ??
@@ -168,8 +187,8 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     if (info?.start)
       get('RestoreTune').textContent =
         'Restore ' + info.start.blend + '% influence · ' + info.start.smooth + '% smoothing';
-    for (const key of ['Count', 'Fit', 'Feet']) get(key).parentElement.hidden = once();
-    get('Rate').parentElement.hidden = !once();
+    for (const key of ['Count', 'Fit', 'Feet']) get(key).parentElement.hidden = timeline();
+    get('Rate').parentElement.hidden = !timeline();
     get('Range').hidden = !once() || !ready;
     get('Takes').hidden = !once() || !ready;
     get('Takes').disabled = busy || !validRange();
@@ -194,14 +213,17 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
         plan.textContent = 'Choose 0.2 seconds to 24 hours within this video.';
       }
     }
-    get('Events').hidden = !once();
+    get('Events').hidden = !timeline();
     get('Mark').disabled = busy || !frames.length || jumps.length >= maxRecordingJumps;
     get('ClearJumps').hidden = !jumps.length;
     get('ClearJumps').disabled = busy;
     get('Previous').disabled = busy || !jumpPage;
     get('Next').disabled = busy || (jumpPage + 1) * pageSize >= jumps.length;
     get('Detect').disabled =
-      busy || !frames.length || marker() || (once() && validRange() && sampling().effectiveRate < 2 / 0.9);
+      busy ||
+      !frames.length ||
+      mode() !== 'body' ||
+      (timeline() && validRange() && sampling().effectiveRate < 2 / 0.9);
     get('Marks')
       .querySelectorAll('button')
       .forEach((b) => (b.disabled = busy));
@@ -216,16 +238,10 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
       !once() || !solved?.trackingPeak || !(solved.peaks[0] > trackingLimit || solved.peaks[1] > slipLimit);
     get('Peak').disabled = busy;
     get('Apply').disabled = busy || !candidate || (once() && !solved);
-    get('Apply').textContent = canMatchVideo()
-      ? 'Play in-place test'
-      : once()
-        ? 'Play recording'
-        : solved
-          ? 'Apply & play'
-          : 'Edit keys';
+    get('Apply').textContent = once() ? 'Play in-place test' : solved ? 'Apply & play' : 'Edit keys';
     get('Solved').hidden = !solved;
     get('Before').textContent = once() ? 'Before planning' : 'Target';
-    get('BoneRow').hidden = !marker();
+    get('BoneRow').hidden = !marker() || shaft();
     get('Time').textContent = video.currentTime.toFixed(2) + ' s';
     get('Hint').textContent = marker()
       ? frames.length
@@ -234,11 +250,17 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
           seeds.length +
           ' / 2 marked.'
       : 'Keep one person visible. Drag a detected joint to correct its position. Upper body leaves the gait in charge of the feet.';
+    if (shaft())
+      get('Hint').textContent = frames.length
+        ? 'Drag a dot to correct the marked grip or tip.'
+        : 'Mark the grip, then the tip at the start of the clip. ' + seeds.length + ' / 2 marked.';
+    if (mode() === 'upper')
+      get('Hint').textContent = 'Keep one person’s shoulders and hands in view. Drag dots to correct a pose.';
     if (!once() && ready && video.duration > limit())
       get('Hint').textContent +=
         ' Walk cycle uses up to 12 seconds. Choose Full video to track the entire recording.';
-    if (once()) {
-      if (!marker())
+    if (timeline()) {
+      if (mode() === 'body')
         get('Hint').textContent =
           'Track one person with both feet in view. Use a fixed camera. Drag dots to correct a pose.';
       get('Hint').textContent +=
@@ -285,6 +307,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     solved = candidate = undefined;
     index = 0;
     frames = [];
+    cycleFrames = [];
     jumps = [];
     manualJumps = false;
     jumpPage = 0;
@@ -361,7 +384,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     get('Scrub').style.setProperty('--value', (100 * t) / get('Scrub').max + '%');
     get('Time').textContent = t.toFixed(2) + ' s';
     if (frames.length) {
-      if (once()) {
+      if (timeline()) {
         const phase = (t - frames[0].time) / (frames.at(-1).time - frames[0].time);
         index = Math.round(Math.min(1, Math.max(0, phase)) * (frames.length - 1));
       } else {
@@ -370,7 +393,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
           0,
         );
       }
-      if (once()) showSamples();
+      if (timeline()) showSamples();
       for (const b of get('Samples').children)
         b.setAttribute('aria-pressed', String(Number(b.dataset.index) === index));
     }
@@ -398,10 +421,11 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     solved = candidate = undefined;
     core.load(source);
     if (frames.length && following()) {
-      const count = frames.reduce((sum, f) => sum + Number(!f.image), 0);
-      const message = get('Cuts').disabled
-        ? 'Play video motion to compare the rig with the source.'
-        : 'Multiple shots detected. Choose Split at cuts to save each performance separately.';
+      const count = frames.reduce((sum, f) => sum + Number(!f.image && !f.pair), 0);
+      const message =
+        !once() || get('Cuts').disabled
+          ? 'Play video motion to compare the rig with the source.'
+          : 'Multiple shots detected. Choose Split at cuts to save each performance separately.';
       say((count ? count + ' missed samples. ' : '') + message, count ? 'warn' : '');
     } else if (frames.length) {
       try {
@@ -422,7 +446,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
             (retimed ? 'Retimed to the available speed range. ' : '') +
             (missedJumps
               ? 'Too many jump detections. Mark jumps manually or shorten the selected range.'
-              : canMatchVideo()
+              : once()
                 ? 'This test uses fixed supports. Choose Video motion to follow the performer.'
                 : once()
                   ? 'Preview poses now or test physics to plan contacts and jumps.'
@@ -542,6 +566,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
   };
   get('Output').onchange = () => {
     if (sourceUrl && !once()) picker.save();
+    get('Workflow').value = 'video';
     if (sourceUrl && once()) {
       if (!picker.title()) picker.start();
       get('Relative').checked = true;
@@ -557,23 +582,55 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     say(
       once()
         ? 'Track a continuous performance. Use Split at cuts for separate takes.'
-        : 'Video poses become editable keys in one walk cycle.',
+        : 'Track one stride. Play video motion loops this section. Choose Editable walk keys to apply it to the editor.',
     );
   };
-  get('Count').onchange = get('Rate').onchange = get('Reset').onclick = reset;
+  get('Rate').onchange = get('Reset').onclick = reset;
+  // One uniformly sampled take serves both the continuous preview and
+  // editable keys. The loop end is measured but is not a duplicate key.
+  function selectCycleSamples() {
+    if (once() || !cycleFrames.length) return;
+    const count = Number(get('Count').value);
+    frames = following()
+      ? cycleFrames
+      : Array.from(
+          { length: count },
+          (_, i) => cycleFrames[Math.round((captureStep(i, count) * (cycleFrames.length - 1)) / 120)],
+        );
+    index = 0;
+    get('Samples').replaceChildren();
+    showSamples();
+  }
+  get('Count').onchange = () => {
+    selectCycleSamples();
+    rebuild();
+  };
+  get('PartialTravel').onchange = get('MarkerTarget').onchange = () => {
+    sync();
+    render();
+  };
   get('Workflow').onchange = () => {
+    selectCycleSamples();
     if (!frames.length)
       say(
         following()
-          ? 'Track one person to follow their movement.'
-          : 'In-place physics tests forces with fixed supports.',
+          ? marker()
+            ? 'Mark two points to follow their movement.'
+            : 'Track one person to follow their movement.'
+          : once()
+            ? 'In-place physics tests forces with fixed supports.'
+            : 'Track a stride to create editable keys.',
       );
     rebuild();
   };
   get('Mode').onchange = () => {
     front = mode() !== 'side';
     get('Relative').checked = once() || marker() || source.species !== 0;
-    reset();
+    if (frames.length && marker() === !!frames[0].pair) {
+      if (once()) picker.clearTuning();
+      if (!manualJumps) findJumps();
+      rebuild();
+    } else reset();
   };
   for (const key of ['Relative', 'Feet', 'Fit', 'Bone'])
     get(key).oninput = () => {
@@ -654,7 +711,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     await run(async (signal) => {
       say(marker() ? 'Tracking your marks…' : 'Starting the local pose detector…');
       const start = Number(get('In').value);
-      const count = once() ? sampling().count : Number(get('Count').value);
+      const count = once() ? sampling().count : Math.max(25, sampling().count);
       frames = await trackVideo({
         video,
         canvas,
@@ -662,7 +719,8 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
         start,
         end: Number(get('Out').value),
         count,
-        recording: once(),
+        recording: true,
+        detectCuts: once(),
         weapon: tracksWeapon() && get('Weapon').value,
         pair: marker() ? seeds : null,
         progress: (frame, i) => {
@@ -672,15 +730,21 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
       });
       if (signal.aborted) return;
       if (once()) picker.track(frames);
-      if (once() && !marker()) findJumps();
+      else {
+        cycleFrames = frames;
+        selectCycleSamples();
+      }
+      if (!marker()) findJumps();
       showSamples();
       video.currentTime = start;
       rebuild();
     });
   };
   function showSamples() {
-    const size = once() ? (frames.length > 9999 ? 12 : 20) : 24;
-    const first = once() ? Math.max(0, Math.min(index - Math.floor(size / 2) + 1, frames.length - size)) : 0;
+    const size = timeline() ? (frames.length > 9999 ? 12 : 20) : 24;
+    const first = timeline()
+      ? Math.max(0, Math.min(index - Math.floor(size / 2) + 1, frames.length - size))
+      : 0;
     if (Number(get('Samples').firstElementChild?.dataset.index) === first) return;
     get('Samples').replaceChildren(
       ...frames.slice(first, first + size).map((frame, offset) => {
@@ -756,11 +820,14 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
   };
   function findJumps() {
     manualJumps = false;
-    const detected = detectJumps(
-      frames,
-      get('Out').valueAsNumber - get('In').valueAsNumber,
-      core.stance(source.physics?.load).duration,
-    );
+    const detected =
+      mode() !== 'body'
+        ? []
+        : detectJumps(
+            once() ? frames : cycleFrames,
+            get('Out').valueAsNumber - get('In').valueAsNumber,
+            core.stance(source.physics?.load).duration,
+          );
     missedJumps = detected.length > maxRecordingJumps;
     if (!missedJumps) jumps = detected;
     jumpPage = 0;
@@ -1044,7 +1111,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
       const grip = ps[16];
       if (!grip || Math.hypot(grip.x - x, grip.y - y) < 8)
         return say('Choose a visible weapon tip farther from the right wrist.', 'warn');
-      const edit = (frames[index] = picker.edit(frame));
+      const edit = once() ? (frames[index] = picker.edit(frame)) : frame;
       edit.weaponAngle = (Math.atan2(grip.y - y, x - grip.x) * 180) / Math.PI;
       render();
       say('Weapon direction marked for this sample. Play video motion to check it.', 'ok');
@@ -1085,12 +1152,10 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
   };
   canvas.onlostpointercapture = () => {
     if (drag?.edited && !job && source) {
-      if (once()) {
-        picker.refresh(frames);
-        if (!manualJumps && !marker()) {
-          core.load(source);
-          findJumps();
-        }
+      if (once()) picker.refresh(frames);
+      if (timeline() && !manualJumps && !marker()) {
+        core.load(source);
+        findJumps();
       }
       rebuild();
     }
@@ -1103,7 +1168,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
   };
   get('UndoAim').onclick = () => {
     if (job || !frames[index] || !tracksWeapon()) return;
-    const frame = (frames[index] = picker.edit(frames[index]));
+    const frame = once() ? (frames[index] = picker.edit(frames[index])) : frames[index];
     delete frame.weaponAngle;
     render();
     say('Restored automatic weapon tracking for this sample.');
@@ -1130,7 +1195,13 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
           aspect: video.videoWidth / video.videoHeight,
           seconds: seconds(),
           smoothing: get('MotionSmooth').valueAsNumber / 100,
-          grip: get('Grip').value,
+          mode: mode(),
+          joint: Number(get('Bone').value),
+          markerHeight: canvas.height,
+          relative: get('MarkerRelative').checked,
+          partialTravel: get('PartialTravel').checked,
+          loop: !once(),
+          grip: marker() ? (shaft() ? 'marker' : 'rig') : get('Grip').value,
           forelegs: get('Forelegs').value,
           depth: get('Depth').checked,
           physics: get('Correct').checked,
@@ -1140,7 +1211,11 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
       );
       if (signal.aborted) return;
       say(sequence.quality.message, sequence.quality.warning ? 'warn' : 'ok');
-      showRecording({ name: picker.title() }, null, { sequence, video, start: get('In').valueAsNumber });
+      showRecording({ name: once() ? picker.title() : 'Walk cycle' }, null, {
+        sequence,
+        video,
+        start: get('In').valueAsNumber,
+      });
     });
   };
   get('PreviewTake').onclick = () => {
@@ -1179,6 +1254,10 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     get('Bone').selectedIndex = 1;
     get('Mode').value = once() ? 'body' : source.species === 0 ? 'upper' : 'side';
     get('Workflow').value = 'video';
+    get('Correct').checked = true;
+    get('MarkerRelative').checked = false;
+    get('PartialTravel').checked = false;
+    get('MarkerTarget').value = 'rig';
     get('Grip').value = 'rig';
     get('Weapon').value = 'standard';
     get('Forelegs').value = 'steps';

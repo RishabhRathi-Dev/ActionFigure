@@ -17,6 +17,7 @@ export function createTakePicker(get, video, read, activate, say) {
     'Grip',
     'Weapon',
     'Forelegs',
+    'MarkerTarget',
   ];
   let takes = [],
     current,
@@ -64,6 +65,8 @@ export function createTakePicker(get, video, read, activate, say) {
     if (!current) return;
     const { jumps, seeds } = read();
     current.settings = Object.fromEntries(settings.map((k) => [k, get(k).value]));
+    current.partialTravel = get('PartialTravel').checked;
+    current.markerRelative = get('MarkerRelative').checked;
     current.relative = get('Relative').checked;
     current.depth = get('Depth').checked;
     current.correct = get('Correct').checked;
@@ -76,6 +79,8 @@ export function createTakePicker(get, video, read, activate, say) {
     menu();
     if (take.settings) {
       for (const k of settings) get(k).value = take.settings[k];
+      get('PartialTravel').checked = take.partialTravel;
+      get('MarkerRelative').checked = take.markerRelative;
       get('Relative').checked = take.relative;
       get('Depth').checked = take.depth;
       get('Correct').checked = take.correct;

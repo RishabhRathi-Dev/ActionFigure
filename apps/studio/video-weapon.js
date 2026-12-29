@@ -423,3 +423,113 @@ export function softenWeaponMarks({ frames, positions, stride, start, end, rate 
     prior = i;
   }
 }
+
+// The image fixes the projected angle, but not the depth. A low socket
+// can put a long prop through the floor. Shorten its projection without
+// changing that angle, and spend the remaining length in camera depth.
+// Consider both sides of the camera plane near a collision. Dynamic
+// programming trades departure from the estimated axis against sudden
+// turns. Outside that short interval the only candidate is the input.
+export function clearTrackedTip({ positions, rig, stride, start, end, rate = 30 }, front) {
+  const { joint, length } = rig.prop;
+  const depth = front ? 0 : 2,
+    lateral = 2 - depth;
+  const axis = (i) => (i + 1) * stride - 3;
+  const height = (i) => positions[i * stride + 3 * joint + 1];
+  const n = end - start;
+  let count = 0;
+  const near = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    if (height(start + i) + length * positions[axis(start + i) + 1] >= 0) continue;
+    count++;
+    near.fill(1, Math.max(0, i - 3), Math.min(n, i + 4));
+  }
+  if (!count) return 0;
+
+  // Include the input, both exact floor tangencies, and 10-degree
+  // increments of out-of-plane tilt. Only predecessor indices persist.
+  const candidates = [0, 0, 0];
+  for (let j = 1; j <= 8; j++) {
+    const d = Math.sin((j * Math.PI) / 18);
+    candidates.push(d, -d);
+  }
+  const m = candidates.length;
+  const row = () => new Float64Array(m);
+  const priorCost = row(),
+    cost = row(),
+    priorDepth = row(),
+    priorRadius = row(),
+    radius = row();
+  const previous = new Uint8Array(n * m);
+  const threshold = Math.cos(Math.min(Math.PI, 16 / rate));
+  const minimumDepth = (i, dy) => {
+    const projection = dy < 0 ? MathUtils.clamp(height(i) / (-dy * length), 0, 1) : 1;
+    return Math.sqrt(Math.max(0, 1 - projection * projection));
+  };
+  let px = 0,
+    py = 0,
+    best = 0;
+  for (let t = 0; t < n; t++) {
+    const i = start + t,
+      base = axis(i);
+    const x = positions[base + lateral],
+      y = positions[base + 1],
+      z = positions[base + depth];
+    const norm = Math.hypot(x, y),
+      ux = norm ? x / norm : 1,
+      uy = norm ? y / norm : 0;
+    const minimum = minimumDepth(i, uy);
+    candidates[0] = z;
+    candidates[1] = minimum;
+    candidates[2] = -minimum;
+    const dot = ux * px + uy * py;
+    let low = Infinity;
+    for (let j = 0; j < m; j++) {
+      const d = candidates[j];
+      if (j === 0 ? height(i) + length * y < 0 : !near[t] || norm === 0 || Math.abs(d) < minimum) {
+        cost[j] = Infinity;
+        continue;
+      }
+      const r = Math.sqrt(Math.max(0, 1 - d * d));
+      radius[j] = r;
+      let score = t ? Infinity : 0;
+      if (t)
+        for (let k = 0; k < m; k++) {
+          if (priorCost[k] >= score) continue;
+          const cosine = dot * r * priorRadius[k] + d * priorDepth[k];
+          const excess = Math.max(0, threshold - cosine);
+          const next = priorCost[k] + 35 * excess * excess;
+          if (next < score) {
+            score = next;
+            previous[t * m + j] = k;
+          }
+        }
+      cost[j] = score + (z - d) ** 2 + (norm - r) ** 2;
+      if (cost[j] < low) {
+        low = cost[j];
+        best = j;
+      }
+    }
+    priorCost.set(cost);
+    priorDepth.set(candidates);
+    priorRadius.set(radius);
+    px = ux;
+    py = uy;
+  }
+  for (let t = n - 1; t >= 0; t--) {
+    const i = t + start,
+      base = axis(i);
+    const x = positions[base + lateral],
+      y = positions[base + 1];
+    const norm = Math.hypot(x, y);
+    if (best && norm > 0) {
+      const d = best <= 2 ? (best === 1 ? 1 : -1) * minimumDepth(i, y / norm) : candidates[best];
+      const ratio = Math.sqrt(Math.max(0, 1 - d * d)) / norm;
+      positions[base + lateral] = x * ratio;
+      positions[base + 1] = y * ratio;
+      positions[base + depth] = d;
+    }
+    best = previous[t * m + best];
+  }
+  return count;
+}

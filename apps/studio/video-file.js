@@ -43,6 +43,8 @@ export function saveVideoMotion(sequence, name) {
       count,
       seconds: rig.duration,
       corrected: !!before,
+      mode: sequence.mode ?? 'body',
+      loop: sequence.loop ?? false,
     }),
   );
   requireValid(header.length <= maxHeader);
@@ -100,7 +102,8 @@ export async function openVideoMotion(core, file) {
     new TextDecoder('utf-8', { fatal: true }).decode(await file.slice(8, 8 + length).arrayBuffer()),
   );
   requireValid(header?.version === 1 && typeof header.corrected === 'boolean');
-  const { count, seconds, corrected } = header;
+  const { count, seconds, corrected, mode = 'body', loop = false } = header;
+  requireValid(['body', 'upper', 'side', 'front'].includes(mode) && typeof loop === 'boolean');
   const take = core.load(header.take);
   requireValid(
     !take.keys.length && take.speed === 1 && !take.travel && Number.isFinite(seconds) && seconds >= 0.2,
@@ -129,6 +132,8 @@ export async function openVideoMotion(core, file) {
   return {
     name: recordingStem(take.species, header.name),
     sequence: {
+      mode,
+      loop,
       sourceMotion: true,
       tracked: true,
       take,

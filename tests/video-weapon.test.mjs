@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyWeaponTrack, softenWeaponMarks, weaponEvidence } from '../apps/studio/video-weapon.js';
+import {
+  clearTrackedTip,
+  applyWeaponTrack,
+  softenWeaponMarks,
+  weaponEvidence,
+} from '../apps/studio/video-weapon.js';
 
 function still(angle, { occluded = false, bright = false } = {}) {
   const w = 320,
@@ -207,4 +212,44 @@ test('A manual weapon heading cannot change the neighbouring take, even at a cli
   const { axis, arc } = pins([0, 0, 0, 0, 180, 0, 0], [4], 3);
   for (const i of [0, 1, 2]) assert.deepEqual(axis(i), new Float32Array([1, 0, 0]));
   for (const i of [4, 5, 6]) assert.ok(arc(i) <= 16 / 30 + 1e-6);
+});
+
+test('a low attachment retains the marked screen angle through vertical without a depth flip', () => {
+  for (const front of [false, true]) {
+    const rig = { prop: { joint: 0, length: 1.35 } };
+    const positions = new Float32Array(6 * 4);
+    const angles = [0, -1.36, -1.77, 0];
+    const depth = front ? 0 : 2;
+    for (const [i, a] of angles.entries()) {
+      const z = i === 2 ? -0.01 : 0.02,
+        visible = Math.sqrt(1 - z * z);
+      positions.set([0, 0.25, 0], 6 * i);
+      positions[6 * i + 3 + depth] = z;
+      positions[6 * i + 5 - depth] = visible * Math.cos(a);
+      positions[6 * i + 4] = visible * Math.sin(a);
+    }
+    assert.equal(clearTrackedTip({ positions, rig, stride: 6, start: 0, end: 4 }, front), 2);
+    for (const [i, a] of angles.entries()) {
+      const [x, y, z] = positions.slice(6 * i + 3, 6 * i + 6);
+      assert.ok(Math.abs(Math.atan2(y, front ? z : x) - a) < 1e-6);
+      assert.ok(Math.abs(Math.hypot(x, y, z) - 1) < 1e-6);
+      assert.ok(0.25 + 1.35 * y > -1e-6);
+      assert.ok((front ? x : z) > 0);
+    }
+  }
+});
+
+test('a short clearance fit respects the clip edges and a shaft along the camera axis', () => {
+  const rig = { prop: { joint: 0, length: 1 } };
+  const positions = Float32Array.from([
+    0, 0.2, 0, 0, -1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1e-12, 1, 0, 0.2, 0, 0, -1, 0,
+  ]);
+  const snapshot = positions.slice();
+  assert.equal(clearTrackedTip({ positions, rig, stride: 6, start: 1, end: 3, rate: 30 }, false), 1);
+  assert.equal(positions[10], 0);
+  assert.equal(positions[11], 1);
+  assert.ok(positions[16] >= 0);
+  assert.equal(Math.abs(positions[17]), 1);
+  assert.deepEqual(positions.slice(0, 6), snapshot.slice(0, 6));
+  assert.deepEqual(positions.slice(18), snapshot.slice(18));
 });

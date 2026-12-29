@@ -31,6 +31,22 @@ Vec3 aboveFloor(Vec3 start, Vec3 axis, double distance, bool prop) noexcept {
     return start + direction * span + Vec3{0,0,bottom};
 }
 
+// If a fast turn passes through vertical, radial floor projection can
+// reverse the horizontal direction instantly. On a recovery pass route
+// around the blocked arc on one side of the endpoint chord. Preserve
+// the component along the chord and solve the orthogonal component
+// from the rod length, including the full tip of an attached prop.
+Vec3 clearTurn(Vec3 a, Vec3 b, Vec3 axis, double height, double span) noexcept {
+    if (axis.z * span >= -height || dot(horizontal(a),horizontal(b)) >= 0) return axis;
+    auto side = normalized(cross(b-a,Vec3{0,0,1}));
+    if (length(side) < .5) return axis;
+    if (dot(side,a) < 0) side = -side;
+    const auto offset = dot(axis,side);
+    const auto z = -height/span;
+    const auto reach = std::sqrt(std::max(0.,offset*offset + axis.z*axis.z - z*z));
+    return horizontal(axis) + side*(reach-offset) + Vec3{0,0,z};
+}
+
 // Use the observed bend plane, including when the target passes through
 // the old knee ray. Never swap knee branches to force an unreachable step.
 void plant(const BodyModel& model, PointVectors& p, std::size_t pad, const FootAnchor& anchor) noexcept {
@@ -194,8 +210,12 @@ bool integrate(const BodyModel& model, Pads pads, const PointVectors& from, cons
         for (std::size_t i=1; i<model.count; ++i) {
             const auto& link = model.points[i];
             const auto parent = static_cast<std::size_t>(link.parent);
-            const auto dir = swing(from[i]-from[parent],to[i]-to[parent],t);
-            guide[i] = aboveFloor(guide[parent],dir,link.rest,isProp(model,i));
+            const auto a = from[i]-from[parent], b = to[i]-to[parent];
+            const auto prop = isProp(model,i);
+            auto dir = swing(a,b,t);
+            if (chord && k < result.ticks)
+                dir = clearTurn(a,b,dir,guide[parent].z,link.rest*(prop ? 2 : 1));
+            guide[i] = aboveFloor(guide[parent],dir,link.rest,prop);
         }
         if (attempt && k < result.ticks)
             for (auto pad : pads) clearSwing(model,from,to,pad,t,chord,guide);

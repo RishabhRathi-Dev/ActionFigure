@@ -73,6 +73,7 @@ export function createPlayer(el, bytes, download, pauseEditor) {
     sequence,
     track,
     stem,
+    titleStem,
     job,
     raf,
     sourceStart,
@@ -175,6 +176,10 @@ export function createPlayer(el, bytes, download, pauseEditor) {
     get('Play').textContent = playing ? 'Pause' : slider.value === slider.max ? 'Replay' : 'Play';
   };
   let last = -1;
+  function viewingAngle() {
+    if (!sequence.sourceMotion) return 'orbit';
+    return sequence.mode === 'front' ? 'videoFront' : 'video';
+  }
   function poseAt(i) {
     return sequence.tracked ? trackedPose(sequence, i) : recordingPose(sequence, i);
   }
@@ -192,7 +197,7 @@ export function createPlayer(el, bytes, download, pauseEditor) {
         slider.value = recordingIndex(sequence, Math.max(0, t), paired);
         if (t >= rig.duration || (paired && video.ended)) {
           slider.value = end;
-          play(false);
+          play(sequence.loop === true);
         }
       }
     }
@@ -258,7 +263,7 @@ export function createPlayer(el, bytes, download, pauseEditor) {
     job = null;
     detachSource();
     cancelAnimationFrame(raf);
-    sequence = track = stem = null;
+    sequence = track = stem = titleStem = null;
     playing = compare = false;
     last = -1;
     view?.dispose();
@@ -269,7 +274,7 @@ export function createPlayer(el, bytes, download, pauseEditor) {
     if (!dialog.open) release();
   };
   get('Close').onclick = () => dialog.close();
-  get('Fit').onclick = () => view.fit(sequence.sourceMotion ? 'video' : 'orbit');
+  get('Fit').onclick = () => view.fit(viewingAngle());
   get('Compare').onclick = () => {
     if (!sequence || (sequence.tracked && !sequence.before)) return;
     compare = !compare;
@@ -302,8 +307,7 @@ export function createPlayer(el, bytes, download, pauseEditor) {
     if (!sequence) return;
     if (sequence.sourceMotion) {
       try {
-        const title = stem.slice(0, -'-Motion'.length);
-        download(title + '.afvideo', saveVideoMotion(sequence, title));
+        download(titleStem + '.afvideo', saveVideoMotion(sequence, titleStem));
       } catch (error) {
         get('Status').textContent = error.message;
         get('Status').dataset.warning = true;
@@ -372,6 +376,7 @@ export function createPlayer(el, bytes, download, pauseEditor) {
     get('Status').textContent = tracked ? 'Preparing tracked poses…' : 'Solving motion…';
     get('Status').dataset.warning = false;
     get('Title').textContent = mode;
+    get('Repeat').textContent = motion && reference.sequence.loop ? 'Loop' : 'Play once';
     get('Stats').textContent = get('Time').textContent = '';
     get('Ghost').setAttribute('hidden', '');
     dialog.showModal();
@@ -388,7 +393,8 @@ export function createPlayer(el, bytes, download, pauseEditor) {
       sequence = result;
       track = tracked ? null : input;
       const { rig, count, take: loaded } = sequence;
-      stem = recordingStem(loaded.species, name, tracked && !motion) + (motion ? '-Motion' : '');
+      titleStem = recordingStem(loaded.species, name, tracked && !motion);
+      stem = titleStem + (motion ? '-Motion' : '');
       const jumps = tracked ? [] : track.jumps;
       const assessment = motion
         ? sequence.quality
@@ -445,7 +451,7 @@ export function createPlayer(el, bytes, download, pauseEditor) {
       const bounds = [...indices].map(poseAt);
       if (!tracked) for (const i of indices) bounds.push(recordingPose(sequence, i, true));
       view.bounds(bounds, false);
-      view.fit(motion ? 'video' : 'orbit');
+      view.fit(viewingAngle());
       slider.max = count - 1;
       slider.value = 0;
       buttons.forEach((k) => (get(k).disabled = get(k).hidden));

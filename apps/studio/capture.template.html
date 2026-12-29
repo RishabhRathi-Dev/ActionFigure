@@ -66,17 +66,21 @@
         <option value="upper">Human · upper body</option><option value="body">Human · full body</option>
         <option value="side">Track bone · side view</option><option value="front">Track bone · front view</option>
       </select></label>
-      <label id="captureWorkflowRow" hidden>Playback<select id="captureWorkflow">
-        <option value="video">Video motion · follow performer</option>
+      <label id="captureWorkflowRow">Playback<select id="captureWorkflow">
+        <option value="video">Video motion · follow footage</option>
         <option value="stationary">In-place physics test</option>
       </select></label>
       <label id="captureBoneRow" hidden>Target bone<select id="captureBone"></select></label>
       <button id="captureTrack" class="secondary" disabled>Track movement</button>
       <div id="captureSourcePanel" hidden>
         <strong>Video motion</strong>
-        <small>Reconstruct travel, turns and jumps on this rig. Compare the result with the video before saving.</small>
+        <small id="captureMethodInfo"></small>
+        <label id="captureMarkerRow" hidden>Use points for<select id="captureMarkerTarget"><option value="rig">Bone · parent to tip</option><option value="marker">Weapon · grip to tip</option></select></label>
+        <label class="switch">Rotate from first sample<input type="checkbox" id="captureMarkerRelative"><span></span></label>
         <label class="switch">Correct with physics<input type="checkbox" id="captureCorrect" checked><span></span></label>
         <label>Motion smoothing <output id="captureMotionSmoothValue"></output><input type="range" id="captureMotionSmooth" min="0" max="100" step="5" value="35"></label>
+        <label class="switch">Estimate base travel<input type="checkbox" id="capturePartialTravel"><span></span></label>
+        <small id="captureTravelHint" hidden>Estimated travel can slide the feet because the video does not provide full step timing.</small>
         <label class="switch">Estimate travel in depth<input type="checkbox" id="captureDepth" checked><span></span></label>
         <label id="captureForelegsRow" hidden>Front legs<select id="captureForelegs"><option value="steps">Opposite steps</option><option value="arms">Follow arms</option></select></label>
         <label id="captureGripRow" hidden>Prop direction<select id="captureGrip"><option value="rig">Rig grip · tracking off</option><option value="track">Track weapon from video</option><option value="track-reverse">Track weapon · reverse grip</option><option value="hand">From hand</option><option value="adaptive">Two hands with release</option><option value="both">Along both hands</option><option value="forearm">Along forearm</option></select></label>
@@ -122,7 +126,7 @@
 </dialog>
 
 <dialog id="recording" aria-labelledby="recordingTitle">
-  <h2><span id="recordingTitle">Recording</span><small>Play once</small>
+  <h2><span id="recordingTitle">Recording</span><small id="recordingRepeat">Play once</small>
     <button id="recordingHelp" data-i="help" title="Recording help (F1)" aria-label="Recording help" aria-haspopup="dialog" aria-controls="guide"></button>
     <button id="recordingClose" title="Close recording" data-i="close"></button>
   </h2>

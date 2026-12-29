@@ -124,6 +124,40 @@ void run(bool acting) {
     }
 }
 
+void lowTurn(bool loaded) {
+    const Controls controls{.species=Species::crocodile,.acting=loaded};
+    Pose stance;
+    MocapCorrector session;
+    check(recordingStance(controls,1,stance) && session.begin(controls.species,stance,1,.8),"low hinge");
+    const auto& body = session.model();
+    MocapSample base;
+    check(bodyTargets(body,stance,base.points),"jaw stance");
+    std::size_t jaw = 0;
+    while (jaw < stance.count && stance.joints[jaw].name != "Jaw") ++jaw;
+    check(jaw < stance.count,"jaw driver");
+    const auto hinge = base.points[static_cast<std::size_t>(body.points[jaw].parent)];
+    const auto rest = body.points[jaw].rest;
+    check(rest > hinge.z && hinge.z > 0,"jaw longer than clearance");
+    // Both endpoints are clear. The shortest spherical arc between
+    // them passes through vertical below the floor, where a radial
+    // projection alone would reverse the horizontal direction instantly.
+    const auto drop = .85 * hinge.z;
+    const auto span = std::sqrt(rest*rest - drop*drop);
+    for (const auto lateral : {Vec3{span,0,0}, Vec3{0,span,0}}) {
+        check(session.begin(controls.species,stance,1,.8),"reset low turn");
+        for (double sign : {-1.,1.,-1.}) {
+            auto pose = base;
+            pose.points[jaw] = hinge + lateral*sign - Vec3{0,0,drop};
+            if (loaded) pose.points[stance.count] = pose.points[jaw]+Vec3{0,0,body.points[stance.count].rest};
+            MocapResult result;
+            check(session.advance(pose,1./30.,result),"jaw sweep through vertical");
+            rigid(body,result);
+            check(length(result.points[jaw]-pose.points[jaw]) < .001,"jaw endpoint");
+            check(length(result.points[0]-base.points[0]) < .001,"stationary body");
+        }
+    }
+}
+
 // Remove optional drivers, rename all required roles and attach a new
 // grip. Bipeds lose both arms, changing the second leg's dense indices.
 RigPtr compact(Species species, double scale, bool fill) {
@@ -212,6 +246,8 @@ int main() {
     try {
         run(false);
         run(true);
+        lowTurn(false);
+        lowTurn(true);
         MocapCorrector session;
         for (const auto species : {Species::human, Species::dinosaur, Species::crocodile,
                                    Species::cheetah, Species::giraffe, Species::elephant}) {
