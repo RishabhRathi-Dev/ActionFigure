@@ -7,10 +7,10 @@ const directions = Array.from({ length: 180 }, (_, i) => [
   Math.sin((i * Math.PI) / 90),
 ]);
 const { clamp } = MathUtils;
-function point(image, id, w, h) {
+function point(image, id, w, h, threshold = 0.28) {
   const p = landmark(image, id);
-  return p && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1 && (p.visibility ?? 1) > 0.28
-    ? { x: p.x * w, y: p.y * h }
+  return p && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1 && (p.visibility ?? 1) > threshold
+    ? { x: p.x * w, y: p.y * h, visibility: p.visibility }
     : null;
 }
 
@@ -147,11 +147,12 @@ function validLines(lines) {
     lines.every(Number.isFinite)
   );
 }
-function support(lines, angle) {
+function support(lines, angle, directed = false) {
   let best = 0;
   if (validLines(lines))
     for (let j = 0; j < lines.length; j += 2) {
-      const dot = Math.abs(Math.cos(lines[j] * radians - angle));
+      const c = Math.cos(lines[j] * radians - angle);
+      const dot = directed ? c : Math.abs(c);
       if (dot > 0.96) best = Math.max(best, (lines[j + 1] * (dot - 0.96)) / 0.04);
     }
   return best;
@@ -160,7 +161,7 @@ function support(lines, angle) {
 // Weak isolated contrasts are common on clothing and textured backgrounds.
 // Prefer lines that agree across consecutive samples. Opposing rays can
 // describe the two ends of one shaft and are distinct from a crossing line.
-function observation(frames, i, start, end, rate) {
+function observation(frames, i, start, end, rate, single) {
   const { weapon: lines, weaponAngle } = frames[i] ?? {};
   if (Number.isFinite(weaponAngle)) return { i, angle: turn(weaponAngle * radians), manual: true };
   if (!validLines(lines)) return;
@@ -180,6 +181,29 @@ function observation(frames, i, start, end, rate) {
       angle = a;
     }
   }
+  // A one-handed blade can disappear in blur beside a visible tip.
+  // Recover only weak rays that repeat on the same end at a nearby sample.
+  // Neither a crossing axis nor a bright pommel can boost the score.
+  if (best < 0.315 && single && rate >= 8) {
+    const radius = clamp(Math.round(rate * 0.07), 1, 2);
+    for (let j = 0; j < lines.length; j += 2) {
+      if (lines[j + 1] < 0.2) continue;
+      const a = lines[j] * radians;
+      let peak = 0,
+        total = 0;
+      for (let n = Math.max(start, i - radius); n <= Math.min(end - 1, i + radius); n++) {
+        if (n === i) continue;
+        const match = support(frames[n]?.weapon, a, true);
+        peak = Math.max(peak, match);
+        total += Math.min(0.4, match);
+      }
+      const score = lines[j + 1] + 0.2 * total;
+      if (peak >= 0.28 && score > best) {
+        best = score;
+        angle = a;
+      }
+    }
+  }
   if (best < 0.315) return;
   let forward = 0,
     back = 0,
@@ -197,19 +221,23 @@ function observation(frames, i, start, end, rate) {
 // A long handle can extend past either hand. Use the thumb side of
 // both palms to choose the forward end only if the wrists frequently
 // line up with the shaft. Favour visible hands over uncertain ones.
-function reversedGrip(frames, start, end, aspect) {
+function shotGrip(frames, start, end, aspect) {
   let weight = 0,
     votes = 0,
-    observations = 0;
+    observations = 0,
+    aligned = 0,
+    seen = 0;
   for (let i = start; i < end; i++) {
     const { image, world, weapon } = frames[i] ?? {};
     if (!world || !validLines(weapon) || weapon[1] < 0.25) continue;
-    const a = landmark(image, 15),
-      b = landmark(image, 16);
+    const a = point(image, 15, aspect, 1, 0),
+      b = point(image, 16, aspect, 1, 0);
     if (!a || !b) continue;
-    const x = (a.x - b.x) * aspect,
+    const x = a.x - b.x,
       y = b.y - a.y,
       angle = weapon[0] * radians;
+    if (!Number.isFinite(x + y)) continue;
+    seen++;
     const projection = x * Math.cos(angle) + y * Math.sin(angle);
     if (Math.abs(projection) < 0.9 * Math.max(0.02, Math.hypot(x, y))) continue;
     function joint(id) {
@@ -221,6 +249,7 @@ function reversedGrip(frames, start, end, aspect) {
     if (!left || !right) continue;
     const axis = left.clone().sub(right);
     if (axis.length() < 0.1 || axis.length() > 0.75) continue;
+    aligned++;
     axis.normalize();
     function palm(id, wrist) {
       const little = joint(id),
@@ -240,13 +269,18 @@ function reversedGrip(frames, start, end, aspect) {
     weight += w;
     if (Math.abs(l + r) > 0.1) votes += w * Math.sign(l + r);
   }
-  return observations >= Math.max(6, (end - start) / 8) && weight >= 3 && votes < -0.25 * weight;
+  const automatic = observations >= Math.max(6, (end - start) / 8) && weight >= 3 && votes < -0.25 * weight;
+  // A free hand may cross the shaft for a few samples. Decide whether
+  // it is a useful guide over the whole shot, across gaps in detection.
+  const paired = automatic || (seen >= 5 && aligned > seen * 0.4);
+  return { automatic, paired, single: !paired && seen >= 5, aspect };
 }
 
 // Resolve which end is forward jointly over the shot. Switching ends
 // costs more than following a moving shaft even when one end is briefly
 // hidden. Discard history across long gaps. Manual marks fix the sign.
-function orient(rows, positions, stride, rate, reverseGrip, automatic) {
+function orient(rows, positions, stride, rate, reverseGrip, frames, grip) {
+  const { automatic, single, paired, aspect } = grip;
   // If the hands regularly align with the detected shaft, the second
   // hand resolves the sign better than either end's visible length.
   let supported = 0;
@@ -256,11 +290,29 @@ function orient(rows, positions, stride, rate, reverseGrip, automatic) {
       y = positions[k + 34] - positions[k + 61],
       z = positions[k + 35] - positions[k + 62];
     const span = Math.hypot(x, y);
-    const alignment = (x * Math.cos(row.angle) + y * Math.sin(row.angle)) / Math.max(0.08, span);
-    row.support = Math.hypot(span, z) <= 0.85 && Math.abs(alignment) > 0.9 ? alignment : 0;
+    const c = Math.cos(row.angle),
+      s = Math.sin(row.angle);
+    let alignment = (x * c + y * s) / Math.max(0.08, span);
+    const distance = Math.hypot(span, z);
+    // Perspective and the fitted arm lengths can skew a wide grip.
+    // If both wrists are visible and well separated, let the original
+    // screen-space alignment compete with the reconstructed one.
+    if (paired && distance > 0.3) {
+      const image = frames[row.i]?.image;
+      const left = point(image, 15, aspect, 1),
+        right = point(image, 16, aspect, 1);
+      if (left && right) {
+        const dx = left.x - right.x,
+          dy = right.y - left.y;
+        const projection = (dx * c + dy * s) / Math.max(0.05, Math.hypot(dx, dy));
+        if (Math.abs(projection) > Math.abs(alignment)) alignment = projection;
+      }
+    }
+    row.support =
+      (automatic || distance <= 0.85) && Math.abs(alignment) > (automatic ? 0.8 : 0.9) ? alignment : 0;
     if (row.support) supported++;
   }
-  const twoHands = supported >= 3 && supported > rows.length * 0.55;
+  const twoHands = !single && supported >= 3 && supported > rows.length * 0.55;
   let last;
   for (const row of rows) {
     const k = row.i * stride + 72;
@@ -271,7 +323,7 @@ function orient(rows, positions, stride, rate, reverseGrip, automatic) {
       ? 0
       : (reverseGrip ? -1 : 1) *
           ((row.forward - row.back) * 3 + (twoHands || automatic ? (automatic ? -2 : 2) * row.support : 0)) +
-        0.5 * prior;
+        (single ? 0.1 : 0.5) * prior;
     const continuity = last
       ? Math.cos(row.angle - last.angle) * Math.min(1, (rate * 0.07) / (row.i - last.i))
       : 0;
@@ -309,14 +361,14 @@ export function applyWeaponTrack({
     first = start;
   for (let i = start + 1; i <= end; i++) {
     if (i < end && !frames[i]?.cut) continue;
-    const automatic = reversedGrip(frames, first, i, aspect);
-    count += fitShot(frames, positions, stride, first, i, rate, reverse, automatic);
+    const grip = shotGrip(frames, first, i, aspect);
+    count += fitShot(frames, positions, stride, first, i, rate, reverse, grip);
     first = i;
   }
   return count;
 }
-function fitShot(frames, positions, stride, start, end, rate, reverse, automatic) {
-  if (reverse !== automatic)
+function fitShot(frames, positions, stride, start, end, rate, reverse, grip) {
+  if (reverse !== grip.automatic)
     for (let i = start; i < end; i++) {
       const k = i * stride + 72;
       for (let j = k; j < k + 3; j++) positions[j] = -positions[j];
@@ -333,7 +385,7 @@ function fitShot(frames, positions, stride, start, end, rate, reverse, automatic
   }
   function finish() {
     if (!rows.length) return;
-    orient(rows, positions, stride, rate, reverse, automatic);
+    orient(rows, positions, stride, rate, reverse, frames, grip);
     let previous;
     for (const row of rows) {
       if (previous) {
@@ -348,7 +400,7 @@ function fitShot(frames, positions, stride, start, end, rate, reverse, automatic
     rows = [];
   }
   for (let i = start; i < end; i++) {
-    const row = observation(frames, i, start, end, rate);
+    const row = observation(frames, i, start, end, rate, grip.single);
     if (!row) continue;
     if (rows.length && i - rows.at(-1).i > Math.max(1, 0.19 * rate)) finish();
     rows.push(row);
@@ -438,11 +490,14 @@ export function clearTrackedTip({ positions, rig, stride, start, end, rate = 30 
   const height = (i) => positions[i * stride + 3 * joint + 1];
   const n = end - start;
   let count = 0;
+  // Allow a quarter turn at the solver's angular budget, plus a sample
+  // to reconnect to the unchanged axis outside the clearance window.
+  const margin = Math.max(3, Math.ceil((rate * Math.PI) / 32) + 1);
   const near = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
     if (height(start + i) + length * positions[axis(start + i) + 1] >= 0) continue;
     count++;
-    near.fill(1, Math.max(0, i - 3), Math.min(n, i + 4));
+    near.fill(1, Math.max(0, i - margin), Math.min(n, i + margin + 1));
   }
   if (!count) return 0;
 

@@ -5,7 +5,12 @@ import { Vector3 } from 'three';
 import { Core, fresh } from '../apps/studio/core.js';
 import { landmark, packLandmarks, setLandmark } from '../apps/studio/retarget.js';
 import { videoMotion } from '../apps/studio/video-motion.js';
-import { fallbackLimb, recoverOcclusion } from '../apps/studio/video-occlusion.js';
+import {
+  fallbackLimb,
+  recoverOcclusion,
+  repairCrossings,
+  repairArmCrossings,
+} from '../apps/studio/video-occlusion.js';
 
 const down = new Vector3(0, -1, 0);
 const sweep = (angle) => new Vector3(Math.sin(angle), -Math.cos(angle), 0);
@@ -170,4 +175,123 @@ test('Degenerate measurements and opposite directions retain unit length through
   s.mark(5, 16, { visibility: NaN });
   s.run();
   for (let i = 0; i < 10; i++) assert.ok(Math.abs(s.get(i, 19).length() - 1) < 1e-6);
+});
+
+test('A lost arm follows a body turn across a long dropout without straightening the elbow', () => {
+  const s = clip(22);
+  const up = new Vector3(0, 1, 0);
+  const expected = (i, j) => sweep(j === 18 ? 0.45 : 1.6).applyAxisAngle(up, i * 0.18);
+  for (let i = 0; i < 22; i++) {
+    s.set(i, 8, new Vector3(1, 0, 0).applyAxisAngle(up, i * 0.18));
+    if (i >= 2 && i < 20) {
+      s.mark(i, 14, { visibility: 0 });
+      s.mark(i, 16, { visibility: 0 });
+    } else {
+      for (const j of [18, 19]) s.set(i, j, expected(i, j));
+    }
+  }
+  assert.equal(s.run(), 18);
+  for (let i = 0; i < 22; ++i)
+    for (const j of [18, 19]) assert.ok(s.get(i, j).distanceTo(expected(i, j)) < 1e-6);
+});
+
+test('Long complete losses stay on their own side of a cut, even with no usable yaw', () => {
+  const s = clip(35);
+  s.frames[17].cut = true;
+  s.set(0, 5, sweep(-1));
+  s.set(34, 5, sweep(1));
+  for (let i = 1; i < 34; ++i) s.mark(i, 27, { visibility: 0 });
+  s.run();
+  for (let i = 0; i < 35; ++i) assert.ok(s.get(i, 5).distanceTo(sweep(i < 17 ? -1 : 1)) < 1e-6);
+});
+
+function crossing(offsets, packed = true) {
+  return offsets.map((offset, index) => {
+    const points = Array.from({ length: 33 }, (_, j) => ({
+      x: j < 25 ? 0.5 : 0.5 + (j % 2 ? offset : -offset),
+      y: j === 11 ? 0.2 : j < 25 ? 0.5 : 0.9,
+      z: 0,
+      visibility: 0.99,
+    }));
+    const copy = () => (packed ? packLandmarks(points) : structuredClone(points));
+    return { time: index / 30, image: copy(), world: copy(), weaponAngle: 0.4 };
+  });
+}
+
+test('A bilateral identity swap bridges collapsed and exchanged legs without changing observations', () => {
+  for (const packed of [true, false]) {
+    const frames = crossing([0.22, 0.22, -0.01, -0.23, -0.21, 0.22, 0.22], packed);
+    const original = structuredClone(frames);
+    const repaired = repairCrossings(frames, [0, frames.length], 30, 1);
+    assert.deepEqual(frames, original);
+    for (let i = 0; i < frames.length; ++i) {
+      const frame = repaired[i];
+      if (i < 2 || i > 4) assert.equal(frame, frames[i]);
+      for (const key of ['image', 'world']) {
+        for (const id of [25, 27, 29, 31]) {
+          assert.ok(landmark(frame[key], id).x > 0.7);
+          assert.ok(landmark(frame[key], id + 1).x < 0.3);
+        }
+        assert.deepEqual(landmark(frame[key], 16), landmark(frames[i][key], 16));
+      }
+      assert.equal(frame.weaponAngle, 0.4);
+    }
+  }
+});
+
+test('Real crossings, slow captures, edits, narrow stances and cuts forbid automatic leg exchanges', () => {
+  const verify = (frames, rate = 30, edges = [0, frames.length]) =>
+    assert.equal(repairCrossings(frames, edges, rate, 1), frames);
+  const frames = crossing([0.22, 0.22, -0.22, 0.22, 0.22]);
+  verify(crossing([0.22, 0.22, 0.1, -0.02, -0.12, -0.22, -0.22]));
+  verify(crossing([0.22, 0.22, -0.22, -0.22, -0.22, -0.22, -0.22, -0.22, 0.22, 0.22]));
+  verify(crossing([0.04, 0.04, -0.04, 0.04, 0.04]));
+  verify(frames, 6);
+  verify(frames, 30, [0, 3, 5]);
+  frames[2].cut = true;
+  verify(frames);
+  delete frames[2].cut;
+  setLandmark(frames[2].image, 25, { ...landmark(frames[2].image, 25), visibility: 1 });
+  verify(frames);
+});
+
+test('Overlapping arms can recover a brief wrist and elbow swap without replacing manual corrections', () => {
+  for (const packed of [true, false]) {
+    const frames = crossing([0, 0, 0, 0, 0, 0], packed);
+    for (const [i, f] of frames.entries()) {
+      f.weapon = [10, 0.6];
+      for (const key of ['image', 'world'])
+        for (let j = 13; j <= 22; j++) {
+          const sign = (j % 2 ? 1 : -1) * (i < 2 ? 0 : i < 4 ? -1 : 1);
+          setLandmark(f[key], j, {
+            x: 0.5,
+            y: 0.5 + sign * (j < 15 ? 0.1 : 0.32),
+            z: j % 2 ? 0.3 : -0.3,
+            visibility: 0.95,
+          });
+        }
+    }
+    const original = structuredClone(frames);
+    const repaired = repairArmCrossings(frames, [0, 6], 30, 1);
+    assert.deepEqual(frames, original);
+    for (const j of [13, 14, 15, 16, 19, 20])
+      for (const key of ['image', 'world']) {
+        assert.deepEqual(landmark(repaired[2][key], j), landmark(frames[4][key], j));
+      }
+    assert.equal(repaired[3].weapon, undefined);
+    assert.equal(repaired[3].weaponAngle, 0.4);
+    assert.equal(repaired[4], frames[4]);
+    assert.equal(repairArmCrossings(frames, [0, 4, 6], 30, 1), frames);
+    assert.equal(repairArmCrossings(frames, [0, 6], 12, 1), frames);
+    for (const i of [1, 4]) {
+      const absent = structuredClone(frames);
+      for (const j of [15, 16]) setLandmark(absent[i].image, j, { x: 0, y: 0, z: 0, visibility: 0 });
+      assert.equal(repairArmCrossings(absent, [0, 6], 30, 1), absent);
+    }
+    const reach = structuredClone(frames);
+    setLandmark(reach[3].image, 13, landmark(frames[4].image, 13));
+    assert.equal(repairArmCrossings(reach, [0, 6], 30, 1), reach);
+    setLandmark(frames[2].image, 16, { ...landmark(frames[2].image, 16), visibility: 1 });
+    assert.equal(repairArmCrossings(frames, [0, 6], 30, 1), frames);
+  }
 });

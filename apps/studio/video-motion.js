@@ -8,7 +8,7 @@ import { fresh } from './core.js';
 import { markerMotion } from './video-marker.js';
 import { upperFrames } from './video-upper.js';
 import { transferPerformance } from './video-transfer.js';
-import { recoverOcclusion, fallbackLimb } from './video-occlusion.js';
+import { recoverOcclusion, fallbackLimb, repairCrossings, repairArmCrossings } from './video-occlusion.js';
 import { applyWeaponTrack, softenWeaponMarks, clearTrackedTip } from './video-weapon.js';
 
 // Camera coordinates in Three: +X right, +Y up, +Z towards the camera.
@@ -170,7 +170,17 @@ function fit(p, dir, length, bones, points, scale) {
   const prior = dir.map((v) => v.clone()),
     gradient = dir.map(vec);
   const gain = new Float64Array(dir.length);
+  const penalty = new Float64Array(dir.length).fill(0.039);
+  penalty[1] = 0.16;
   for (const t of points) {
+    // A clearly visible wrist is a stronger constraint on a strike than
+    // inferred forearm depth. Keep the 3D prior through poor observations.
+    if (t.joint === 10 || t.joint === 19)
+      penalty[t.joint - 1] = penalty[t.joint] = MathUtils.lerp(
+        0.039,
+        0.006,
+        MathUtils.smoothstep(t.weight, 0.45, 0.9),
+      );
     t.v.divideScalar(scale);
     t.path = [];
     for (let j = t.joint; j > 0; j = bones[j].parent) {
@@ -182,7 +192,7 @@ function fit(p, dir, length, bones, points, scale) {
     for (const { axis, arm } of t.path) gain[axis] += t.weight * arm * arm;
   }
   const error = vec();
-  for (let k = 0; k < 9; k++) {
+  for (let k = 0; k < 15; k++) {
     forward(p, dir, length, bones);
     for (const j of axes) gradient[j].set(0, 0, 0);
     for (const { joint, v, weight, path } of points) {
@@ -190,7 +200,7 @@ function fit(p, dir, length, bones, points, scale) {
       for (const { axis, arm } of path) gradient[axis].addScaledVector(error, weight * arm);
     }
     for (const j of axes) {
-      const priorWeight = j === 1 ? 0.16 : 0.039;
+      const priorWeight = penalty[j];
       gradient[j].addScaledVector(error.subVectors(prior[j], dir[j]), priorWeight);
       dir[j].addScaledVector(gradient[j], 0.36 / (priorWeight + gain[j]));
       if (!unit(dir[j])) dir[j].copy(prior[j]);
@@ -229,9 +239,12 @@ function average(series, stride, offset, i, start, end, sigma) {
   return sum / w;
 }
 
-function readAxis(data, stride, i, j, axis, start, end, sigma) {
+function readAxis(data, stride, i, j, axis, hips, start, end, sigma) {
   const offset = 3 * j;
   for (let k = 0; k < 3; k++) axis.setComponent(k, average(data, stride, offset + k, i, start, end, sigma));
+  // Opposing toe directions can cancel in XZ. Preserve the measured
+  // pitch before normalization, then smooth the heading around Y only.
+  if (j === 7 || j === 16) return orientFoot(axis, hips, axis.y);
   // Exactly opposite directions can cancel at the middle of a gap.
   if (!unit(axis) && !unit(axis.fromArray(data, i * stride + offset)))
     axis.fromArray(data, (i > start ? i - 1 : i + 1) * stride + offset).normalize();
@@ -275,17 +288,29 @@ function softenTurns(data, stride, start, end, rate, channels) {
     b = vec(),
     q = new Quaternion(),
     identity = new Quaternion();
-  for (const [j, speed] of channels) {
+  for (const [j, speed, toe] of channels) {
     const limit = speed / rate;
     if (limit >= Math.PI) continue;
     const threshold = Math.cos(limit);
-    for (let pass = 0; pass < 4; pass++) {
+    for (let pass = 0; pass < (toe ? 8 : 4); pass++) {
       let changed = false;
       for (let k = 1; k < end - start; k++) {
         const i = pass % 2 ? end - k : start + k;
         const offset = i * stride + j * 3;
         a.fromArray(data, offset - stride);
         b.fromArray(data, offset);
+        if (toe) {
+          // A 3D shortest arc between opposite toes can run through
+          // vertical. Projecting it back onto the sole flips the foot.
+          const yaw = Math.atan2(a.z * b.x - a.x * b.z, a.x * b.x + a.z * b.z);
+          if (Math.abs(yaw) <= limit) continue;
+          const half = 0.25 * (yaw - Math.sign(yaw) * limit);
+          q.set(0, Math.sin(half), 0, Math.cos(half));
+          a.applyQuaternion(q).toArray(data, offset - stride);
+          b.applyQuaternion(q.invert()).toArray(data, offset);
+          changed = true;
+          continue;
+        }
         const dot = a.dot(b);
         if (dot >= threshold) continue;
         const turn = Math.acos(clamp(dot, -1, 1));
@@ -300,7 +325,8 @@ function softenTurns(data, stride, start, end, rate, channels) {
 }
 const turnLimits = segments.map(([j]) => [
   j,
-  [1, 3, 8].includes(j) ? 10 : [4, 5, 13, 14].includes(j) ? 14 : 20,
+  [1, 3, 8].includes(j) ? 10 : [4, 5, 13, 14].includes(j) ? 14 : [7, 16].includes(j) ? 16 : 20,
+  j === 7 || j === 16,
 ]);
 
 function weaponDirection(frame, dir, p, grip, reach) {
@@ -400,6 +426,11 @@ export function videoMotion(core, source, frames, options = {}) {
     }
   }
   const edges = [0, ...shotCuts(frames), frames.length];
+  const count = frames.length,
+    dt = seconds / (count - 1),
+    rate = Math.min(30, 1 / dt);
+  if (!marker) frames = repairArmCrossings(frames, edges, rate, aspect);
+  if (mode === 'body') frames = repairCrossings(frames, edges, rate, aspect);
   const measured = marker
     ? markerMotion(rig, frames, {
         mode,
@@ -425,9 +456,6 @@ export function videoMotion(core, source, frames, options = {}) {
         depth,
         edges,
       });
-  const count = frames.length,
-    dt = seconds / (count - 1),
-    rate = Math.min(30, 1 / dt);
   const stride = (rig.joints.length + Number(!!rig.prop)) * 3;
   const positions = direct
     ? measured.positions
@@ -437,6 +465,8 @@ export function videoMotion(core, source, frames, options = {}) {
         performer,
         template: core.rigTemplate(take.species),
         measured: measured.positions,
+        frames: mode === 'body' ? frames : undefined,
+        aspect,
         edges,
         grip,
         forelegs,
@@ -616,7 +646,7 @@ function performerMotion(
     for (let i = start; i < end; i++) {
       for (let j = 1; j < dir.length; j++) {
         if (shared[j]) continue;
-        readAxis(axisData, stride, i, j, dir[j], start, end, sigma);
+        readAxis(axisData, stride, i, j, dir[j], dir[3], start, end, sigma);
         dir[j].toArray(positions, i * stride + 3 * j);
       }
     }
@@ -628,7 +658,6 @@ function performerMotion(
       // unless the artist explicitly opts into estimated translation.
       if (base) for (const j of [3, 4, 5, 6, 7, 13, 14, 15, 16]) dir[j].fromArray(base, 3 * j);
       dir[22].copy(dir[21]);
-      for (const j of [7, 16]) orientFoot(dir[j], dir[3], dir[j].y);
       forward(p, dir, length, bones);
       const scale = anchors[3 * i + 2];
       const origin = vec().set(

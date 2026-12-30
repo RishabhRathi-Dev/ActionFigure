@@ -145,6 +145,55 @@ test('Weak evidence cannot borrow confidence from the other side of a cut', () =
   assert.deepEqual(r, { matched: 1, angles: [90, 0] });
 });
 
+function gripSample(weapon, paired = false) {
+  const image = [],
+    world = [];
+  image[16] = { x: 0.5, y: 0.5 };
+  image[15] = paired ? { x: 0.7, y: 0.5 } : { x: 0.5, y: 0.8 };
+  world[16] = { x: 0, y: 0, z: 0 };
+  world[15] = { x: 0.4, y: 0, z: 0 };
+  return { image, world, weapon };
+}
+
+test('One-hand tracking can recover a faint ray past a blurred sample only on the same end and shot', () => {
+  const start = Array.from({ length: 5 }, () => gripSample([0, 0.55]));
+  const run = (angle, cut = false) => trajectory([...start, { cut }, gripSample([angle, 0.24])]);
+  assert.equal(run(0).matched, 6);
+  assert.equal(run(0).angles.at(-1), 0);
+  for (const result of [run(180), run(90), run(0, true)]) {
+    assert.equal(result.matched, 5);
+    assert.equal(result.angles.at(-1), 90);
+  }
+});
+
+test('A free hand crossing the blade after a gap cannot flip a one-handed grip', () => {
+  const frames = [
+    ...Array.from({ length: 8 }, () => gripSample([180, 0.6])),
+    ...Array.from({ length: 6 }, () => ({})),
+    ...Array.from({ length: 3 }, () => gripSample([180, 0.55, 0, 0.35], true)),
+  ];
+  const positions = new Float32Array(frames.length * 75);
+  for (let i = 0; i < frames.length; i++) {
+    positions.set(i < 14 ? [0, 0.4, 0] : [0.4, 0, 0], i * 75 + 33);
+    positions.set([0, 1, 0], i * 75 + 72);
+  }
+  const matched = applyWeaponTrack({ frames, positions, stride: 75, start: 0, end: frames.length, rate: 30 });
+  assert.equal(matched, 11);
+  assert.equal(positions.at(-3), -1);
+});
+
+test('A visible two-hand grip can correct a wide projected wrist offset in the fitted pose', () => {
+  const frames = Array.from({ length: 8 }, () => gripSample([180, 0.54, 0, 0.4], true));
+  const positions = new Float32Array(frames.length * 75);
+  for (let i = 0; i < frames.length; i++) {
+    positions.set([0.3, 0.25, 0], i * 75 + 33);
+    positions.set([0, 1, 0], i * 75 + 72);
+  }
+  const matched = applyWeaponTrack({ frames, positions, stride: 75, start: 0, end: frames.length, rate: 30 });
+  assert.equal(matched, frames.length);
+  for (let i = 0; i < frames.length; i++) assert.equal(positions[i * 75 + 72], 1);
+});
+
 test('A consistent two-hand thumb direction can identify a reversed grip and respects the override', () => {
   const image = [],
     world = [];
@@ -252,4 +301,42 @@ test('a short clearance fit respects the clip edges and a shaft along the camera
   assert.equal(Math.abs(positions[17]), 1);
   assert.deepEqual(positions.slice(0, 6), snapshot.slice(0, 6));
   assert.deepEqual(positions.slice(18), snapshot.slice(18));
+});
+
+test('A cropped second wrist cannot reverse a visible one-hand shaft', () => {
+  const image = [],
+    world = [];
+  image[15] = { x: -0.15, y: 0.5, z: 0, visibility: 1 };
+  image[16] = { x: 0.65, y: 0.5, z: 0, visibility: 1 };
+  world[15] = { x: -0.35, y: 0, z: 0, visibility: 1 };
+  world[16] = { x: 0.2, y: 0, z: 0, visibility: 1 };
+  const frames = Array.from({ length: 12 }, () => ({ image, world, weapon: [0, 0.4] }));
+  const positions = new Float32Array(frames.length * 75);
+  for (let i = 0; i < frames.length; i++) {
+    positions.set([0, 0.5, 0], i * 75 + 33);
+    positions.set([1, 0, 0], i * 75 + 72);
+  }
+  applyWeaponTrack({ frames, positions, stride: 75, start: 0, end: frames.length, rate: 30, aspect: 16 / 9 });
+  for (let i = 0; i < frames.length; i++) assert.equal(positions[i * 75 + 72], 1);
+});
+
+test('A low socket can clear the floor through a change of depth without reversing the shaft', () => {
+  const rig = { prop: { joint: 0, length: 1 } },
+    positions = new Float32Array(22 * 6);
+  for (let i = 0; i < 22; i++) {
+    const heading = 0.1 * (i - 10),
+      tilt = 1.2 * Math.tanh(0.3 * (i - 11));
+    positions.set(
+      [0, 0.3, 0, Math.sin(heading) * Math.cos(tilt), -Math.cos(heading) * Math.cos(tilt), Math.sin(tilt)],
+      i * 6,
+    );
+  }
+  clearTrackedTip({ rig, stride: 6, positions, start: 0, end: 22, rate: 30 });
+  for (let k = 3; k < positions.length; k += 6) {
+    const [x, y, z] = positions.subarray(k, k + 3);
+    assert.ok(y >= -0.300001);
+    assert.ok(Math.abs(Math.hypot(x, y, z) - 1) < 1e-6);
+    assert.ok(Math.abs(Math.atan2(x, -y) - 0.1 * ((k - 3) / 6 - 10)) < 1e-6);
+    if (k > 3) assert.ok(x * positions[k - 6] + y * positions[k - 5] + z * positions[k - 4] > Math.cos(0.75));
+  }
 });

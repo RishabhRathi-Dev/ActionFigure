@@ -1,5 +1,5 @@
 import { MathUtils, Quaternion, Vector3 } from 'three';
-import { landmark } from './retarget.js';
+import { landmark, setLandmark } from './retarget.js';
 
 // Each chain lists two stock Human links, their three detector landmarks,
 // and a terminal hand/toe link with its two orientation landmarks.
@@ -38,6 +38,146 @@ function confidence(frame, id) {
   const score = Math.min(p.visibility ?? 1, w.visibility ?? 1, 1);
   if (!(score > 0)) return 0;
   return score * (p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1 ? 1 : 0.18);
+}
+
+function ankles(frame) {
+  if (confidence(frame, 27) < visible || confidence(frame, 28) < visible) return;
+  return [landmark(frame.image, 27), landmark(frame.image, 28)];
+}
+
+function copyPoints(points) {
+  return points instanceof Float32Array ? points.slice() : points.map((p) => p && { ...p });
+}
+
+function exchangeArms(frame) {
+  const result = { ...frame };
+  // Automatic line evidence was sampled around the wrong wrist. Preserve
+  // explicit tip marks and let nearby rays bridge this short interval.
+  delete result.weapon;
+  delete result.weaponProfile;
+  for (const key of ['image', 'world']) {
+    const points = frame[key];
+    result[key] = copyPoints(points);
+    for (let id = 13; id <= 22; ++id) {
+      const side = id % 2 ? 1 : -1;
+      const p = landmark(points, id + side);
+      if (!p || !landmark(points, id)) continue;
+      // The detector can retain the depth ordering of the shoulders
+      // despite exchanging the visible elbow and hand coordinates.
+      const z = landmark(points, id).z;
+      setLandmark(result[key], id, { ...p, z });
+    }
+  }
+  return result;
+}
+
+// From a side view one hand may hide the other. Require an overlap,
+// an implausibly fast separation, then a simultaneous exchange of both
+// elbows and both wrists while the shoulders remain in place.
+export function repairArmCrossings(frames, edges, rate, aspect) {
+  if (!(rate >= 20 && rate <= 30)) return frames;
+  let result = frames;
+  const dist = (i, j, k, l) => {
+    const a = landmark(frames[i]?.image, j),
+      b = landmark(frames[k]?.image, l);
+    return a && b ? Math.hypot((a.x - b.x) * aspect, a.y - b.y) : Infinity;
+  };
+  for (let shot = 1; shot < edges.length; shot++) {
+    const start = edges[shot - 1],
+      end = edges[shot];
+    for (let i = start + 2; i < end; i++) {
+      const size = dist(i, 11, i, 23);
+      if (!(size > 0.025 && Number.isFinite(size)) || frames[i].cut) continue;
+      if (!(dist(i - 1, 15, i, 15) > 0.7 * size && dist(i - 1, 16, i, 16) > 0.7 * size)) continue;
+      if (![11, 12, 13, 14, 15, 16, 23].every((j) => confidence(frames[i], j) > 0.3)) continue;
+      if (![11, 12].every((j) => dist(i - 1, j, i, j) < 0.2 * size)) continue;
+      if (
+        ![13, 14, 15, 16].every(
+          (j) => dist(i - 1, j, i, j + (j % 2 ? 1 : -1)) < 0.3 * size && dist(i - 1, j, i, j) > 0.45 * size,
+        )
+      )
+        continue;
+      for (let a = i - 1; a > start && i - a <= 0.16 * rate; --a) {
+        if (frames[a]?.cut || ![11, 12, 13, 14, 15, 16].every((j) => confidence(frames[a], j) > 0.3)) break;
+        let edited = false;
+        for (let j = 13; j <= 22; ++j) if (landmark(frames[a].image, j)?.visibility === 1) edited = true;
+        if (edited) break;
+        if (![15, 16].every((j) => confidence(frames[a - 1], j) > 0.3)) break;
+        if (!(dist(a - 1, 15, a - 1, 16) < 0.35 * size)) continue;
+        if (!(Math.max(dist(a - 1, 15, a, 15), dist(a - 1, 16, a, 16)) > size)) break;
+        if (result === frames) result = frames.slice();
+        for (let k = a; k < i; ++k) result[k] = exchangeArms(frames[k]);
+        break;
+      }
+    }
+  }
+  return result;
+}
+
+function bridgeLegs(a, frame, b, t) {
+  const result = { ...frame };
+  for (const key of ['image', 'world']) {
+    const points = frame[key];
+    result[key] = copyPoints(points);
+    for (let id = 25; id <= 32; ++id) {
+      const p = landmark(a[key], id),
+        q = landmark(b[key], id),
+        current = landmark(points, id);
+      if (!current || !p || !q || !confidence(a, id) || !confidence(b, id)) continue;
+      setLandmark(result[key], id, {
+        x: MathUtils.lerp(p.x, q.x, t),
+        y: MathUtils.lerp(p.y, q.y, t),
+        z: MathUtils.lerp(p.z, q.z, t),
+        visibility: Math.min(p.visibility ?? 1, q.visibility ?? 1, current.visibility ?? 1),
+      });
+    }
+  }
+  return result;
+}
+
+// The detector can exchange the entire lower legs for a few samples
+// during a turn, even with high visibility. Require two widely separated,
+// stationary ankles to jump to each other's locations and immediately back.
+// Bridge the transition too, where both ankle estimates collapse together.
+export function repairCrossings(frames, edges, rate, aspect) {
+  if (!(rate >= 12 && rate <= 30)) return frames;
+  const distance = (p, q) => Math.hypot((p.x - q.x) * aspect, p.y - q.y);
+  const near = (a, b, span) => b && distance(a[0], b[0]) < 0.2 * span && distance(a[1], b[1]) < 0.2 * span;
+  const jumped = (a, b, span) => b && distance(a[0], b[0]) > 0.4 * span && distance(a[1], b[1]) > 0.4 * span;
+  let result = frames;
+  for (let shot = 1; shot < edges.length; ++shot) {
+    const end = edges[shot];
+    for (let i = edges[shot - 1] + 1; i + 3 < end; ++i) {
+      const a = ankles(frames[i]);
+      if (!a || frames[i].cut || frames[i + 1]?.cut) continue;
+      const span = distance(...a);
+      if (span < 0.04 || !jumped(a, ankles(frames[i + 1]), span)) continue;
+      if (!near(a, ankles(frames[i - 1]), span)) continue;
+      if (confidence(frames[i], 11) < visible || confidence(frames[i], 23) < visible) continue;
+      const torso = distance(landmark(frames[i].image, 11), landmark(frames[i].image, 23));
+      if (span < 0.8 * torso || torso < 0.025) continue;
+      let reversed = false;
+      for (let j = i + 1; j + 1 < end && j - i <= 0.2 * rate; ++j) {
+        const b = ankles(frames[j]);
+        if (!b || frames[j].cut) break;
+        if (near(a, b, span)) {
+          if (!reversed || !jumped(b, ankles(frames[j - 1]), span)) break;
+          if (frames[j + 1]?.cut || !near(b, ankles(frames[j + 1]), span)) break;
+          if (result === frames) result = frames.slice();
+          for (let k = i + 1; k < j; ++k)
+            result[k] = bridgeLegs(frames[i], frames[k], frames[j], (k - i) / (j - i));
+          i = j;
+          break;
+        }
+        // A dragged landmark carries exact unit visibility. Never overwrite it.
+        let edited = false;
+        for (let id = 25; id <= 32; ++id) if (landmark(frames[j].image, id)?.visibility === 1) edited = true;
+        if (edited) break;
+        reversed ||= near(a, [b[1], b[0]], span);
+      }
+    }
+  }
+  return result;
 }
 
 // Reflecting Z leaves the screen projection and link length unchanged.
@@ -116,6 +256,54 @@ function repair(channel, score, back, original, rate) {
   }
 }
 
+// During a long, complete dropout the local history can contain only
+// fallback directions. Bridge it in the performer's turning frame. A
+// vertical or collapsed transverse axis leaves yaw undefined, so use
+// camera space for that whole interval. Keep short, bounded fits intact.
+function bridgeDropouts(channel, score, rate, yaw) {
+  const up = new Vector3(0, 1, 0);
+  const a = new Vector3(),
+    b = new Vector3(),
+    pose = new Vector3();
+  const rotation = new Quaternion(),
+    identity = new Quaternion();
+  const count = score.length;
+  for (let first = 0; first < count; ) {
+    if (score[first] > 0.08) {
+      ++first;
+      continue;
+    }
+    let end = first + 1;
+    while (end < count && score[end] <= 0.08) ++end;
+    if (first === 0 && end === count) return;
+    if (first === 0 || end === count || end - first > 0.3 * rate) {
+      const left = first ? first - 1 : end;
+      const right = end < count ? end : left;
+      let local = true;
+      for (let i = Math.max(0, first - 1); i <= Math.min(count - 1, end); ++i) {
+        if (!Number.isFinite(yaw(i))) {
+          local = false;
+          break;
+        }
+      }
+      a.fromArray(channel, 3 * left);
+      b.fromArray(channel, 3 * right);
+      if (local) {
+        a.applyAxisAngle(up, yaw(left));
+        b.applyAxisAngle(up, yaw(right));
+      }
+      for (let i = first; i < end; ++i) {
+        const t = (i - first + 1) / (end - first + 1);
+        rotation.setFromUnitVectors(a, b).slerp(identity, 1 - t);
+        pose.copy(a).applyQuaternion(rotation);
+        if (local) pose.applyAxisAngle(up, -yaw(i));
+        pose.normalize().toArray(channel, 3 * i);
+      }
+    }
+    first = end;
+  }
+}
+
 // In a complete dropout the fitted elbow or knee was seeded, so it cannot
 // provide a trustworthy distance to the tip. The observed shoulder→wrist
 // or hip→ankle line still gives its direction. Rotate both links together,
@@ -186,7 +374,17 @@ function repairShot({ frames, axisData, stride, rate, valid, length }, start, en
         v.normalize().toArray(channels[j], 3 * i);
       }
     }
-    for (let j = 0; j < 3; ++j) repair(channels[j], scores[j], back, scratch, rate);
+    const across = root === 11 || root === 12 ? 8 : 3;
+    const yaw = (i) => {
+      const at = (start + i) * stride + 3 * across;
+      const x = axisData[at],
+        z = axisData[at + 2];
+      return Math.hypot(x, z) > 0.25 ? Math.atan2(z, x) : NaN;
+    };
+    for (let j = 0; j < 3; ++j) {
+      repair(channels[j], scores[j], back, scratch, rate);
+      bridgeDropouts(channels[j], scores[j], rate, yaw);
+    }
     for (let i = 0; i < n; ++i) {
       const at = (start + i) * stride;
       const frame = frames[start + i];

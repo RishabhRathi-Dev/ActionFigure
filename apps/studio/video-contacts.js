@@ -18,39 +18,129 @@ function markerPoint(frame, aspect, height) {
 }
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+// Camera drift around a stationary point and a low shuffle can both
+// pass the speed threshold. Check short windows so quiet holds at either
+// end cannot dilute the directed part of a real step.
+function directedTravel(start, end, rate, sample) {
+  const moving = new Uint8Array(end - start);
+  const span = Math.max(4, 2 * Math.ceil(0.11 * rate));
+  const minimum = (0.055 * span) / rate;
+  for (let i = start + span; i < end; ++i) {
+    const a = sample(i - span),
+      b = sample(i);
+    if (!a || !b) continue;
+    const drift = distance(a, b);
+    if (drift < minimum) continue;
+    let path = 0,
+      repeats = 0,
+      peak = 0,
+      prev = a;
+    for (let j = i - span + 1; j <= i; j++) {
+      const next = j === i ? b : sample(j);
+      if (!next) {
+        path = Infinity;
+        break;
+      }
+      const step = distance(prev, next);
+      // Tracking a 15 fps source at 30 Hz repeats every other frame.
+      // Check the average speed and limit the intervening steps too.
+      if (step < 1e-6) repeats++;
+      else if (step * rate < 0.025) {
+        path = Infinity;
+        break;
+      }
+      peak = Math.max(peak, step * rate);
+      path += step;
+      prev = next;
+    }
+    if (repeats > span / 2 || peak > 0.135 * (repeats ? 2 : 1) || path * rate > 0.135 * span) continue;
+    if (drift > 0.97 * path) moving.fill(1, i - span - start + 1, i - start + 1);
+  }
+  return moving;
+}
+
 function median(values) {
   values.sort((a, b) => a - b);
   const n = values.length;
   return 0.5 * (values[(n - 1) >> 1] + values[n >> 1]);
 }
 
-// Solve for offsets from the measured path. A stationary pair wants
-// identical world positions. Other pairs penalize a change in correction,
-// so releasing a foot cannot move the entire accumulated offset in a tick.
-// The normal matrix is tridiagonal with a positive identity term.
-function smoothPath(series, locked, rate, orientation = false) {
+// Solve for offsets from the measured path. The normal matrix is
+// tridiagonal with a strictly positive diagonal regularizer. Reuse the
+// work buffers for both axes and every reach refinement of this pad.
+function smoothPath(x, z, heading, locked, steps, pivoting, moving, rate, scale) {
   const n = locked.length,
     upper = new Float64Array(n),
-    delta = new Float64Array(n);
+    prior = new Float64Array(n).fill(1),
+    weights = new Float64Array(n + 1),
+    follow = new Float64Array(n),
+    sx = new Float64Array(n),
+    sz = new Float64Array(n),
+    rotation = new Float64Array(n);
   const soft = (0.1 * rate) ** 2;
-  const adjacent = (i) => 1 + (locked[i - 1] ?? 0) + (locked[i + 1] ?? 0);
-  const weight = (i) =>
-    i === 0 || i === n
-      ? 0
-      : locked[i]
-        ? Math.max(soft, rate * rate * (orientation ? 0.4 : 3.5))
-        : soft * adjacent(i);
-  const rhs = (i) =>
-    i === 0 || i === n ? 0 : weight(i) * (locked[i] ? 1 : 0.25 * adjacent(i)) * (series[i] - series[i - 1]);
-  for (let i = 0; i < n; ++i) {
-    const left = weight(i),
-      right = weight(i + 1);
-    const pivot = 1 + left + right - (i ? left * upper[i - 1] : 0);
-    upper[i] = right / pivot;
-    delta[i] = (rhs(i + 1) - rhs(i) + (i ? left * delta[i - 1] : 0)) / pivot;
+  function solve(series, delta) {
+    let previous = 0;
+    for (let i = 0; i < n; ++i) {
+      const left = weights[i],
+        right = weights[i + 1];
+      const pivot = prior[i] + left + right - (i ? left * upper[i - 1] : 0);
+      const next = right ? right * follow[i + 1] * (series[i + 1] - series[i]) : 0;
+      upper[i] = right / pivot;
+      delta[i] = (next - previous + (i ? left * delta[i - 1] : 0)) / pivot;
+      previous = next;
+    }
+    for (let i = n - 2; i >= 0; --i) delta[i] += upper[i] * delta[i + 1];
   }
-  for (let i = n - 2; i >= 0; --i) delta[i] += upper[i] * delta[i + 1];
-  return delta;
+  for (let i = 1; i < n; ++i) {
+    const adjacent = 1 + locked[i - 1] + (locked[i + 1] ?? 0);
+    weights[i] = locked[i] ? rate * rate * 0.4 : soft * adjacent;
+    follow[i] = locked[i] ? 1 : 0.25 * adjacent;
+    if (locked[i] && pivoting[i]) {
+      weights[i] = soft;
+      follow[i] = 0;
+    }
+  }
+  // A foot may pivot about a stationary pad. Filter heading independently.
+  solve(heading, rotation);
+  for (let i = 1; i < n; ++i) {
+    if (locked[i]) {
+      weights[i] = rate * rate * 3.5;
+      follow[i] = 1;
+    } else if (moving[i]) {
+      weights[i] = soft;
+      follow[i] = 0;
+    } else if (steps[i] * rate <= 0.135) {
+      // Directed crawl rejected as a plant. Dampen the correction during
+      // release without creating a new support or demanding zero speed.
+      weights[i] = soft * 8;
+      follow[i] = 0.75;
+    } else if (locked[i - 1] && locked[i + 1]) {
+      // An isolated detector twitch between holds should not release the
+      // entire accumulated depth correction in one sample. For a larger
+      // visible step, constrain only the offset so real travel survives.
+      weights[i] = soft * 32;
+      follow[i] = steps[i] < Math.min(0.018, 0.45 / rate) ? 1 : 0;
+    }
+  }
+  // A single unreachable average makes the native step limiter clamp
+  // only the outlying frames. Pull the whole solution toward those keys
+  // instead. This is a bounded soft penalty, native IK still owns reach.
+  const limit = 0.175 * scale; // just inside the solver's 0.18 m limit
+  for (let pass = 0; pass < 5; ++pass) {
+    solve(x, sx);
+    solve(z, sz);
+    let retry = false;
+    for (let i = 0; i < n; ++i) {
+      if (!locked[i] && !locked[i + 1]) continue;
+      const excess = Math.hypot(sx[i], sz[i]) / limit - 1;
+      if (excess > 0) {
+        prior[i] += 8 * excess;
+        retry = true;
+      }
+    }
+    if (!retry) break;
+  }
+  return { sx, sz, rotation };
 }
 
 // The detector is always fitted on this canonical Human skeleton first.
@@ -143,7 +233,8 @@ function planShot(input, supports, start, end, anchors) {
   for (const [slot, { pad, id, scale }] of supports.entries()) {
     // A marked ankle, pad or toe only provides evidence for its own leg.
     if (marker != null && Math.abs(marker - pad) > 1) continue;
-    const locked = new Uint8Array(n);
+    const locked = new Uint8Array(n),
+      steps = new Float64Array(n);
     const at = (i) => i * stride + 3 * pad;
     const hasHeading = (k) =>
       Math.hypot(positions[k + 3] - positions[k], positions[k + 5] - positions[k + 2]) >= 1e-5;
@@ -151,6 +242,7 @@ function planShot(input, supports, start, end, anchors) {
       if (!grounded[i - start] || low(i, pad) >= 0.02 * scale || !hasHeading(at(i))) return;
       return marker == null ? observed(frames[i], id, aspect) : markerPoint(frames[i], aspect, markerHeight);
     };
+    const moving = directedTravel(start, end, rate, visible);
     let prev,
       first,
       begin = start,
@@ -167,7 +259,8 @@ function planShot(input, supports, start, end, anchors) {
     for (let i = start; i < end; ++i) {
       const curr = visible(i);
       const step = prev && curr ? distance(prev, curr) : Infinity;
-      if (step * rate > 0.135 || distance(first, curr) > 0.023) {
+      steps[i - start] = step;
+      if (moving[i - start] || step * rate > 0.135 || distance(first, curr) > 0.023) {
         hold(i);
         begin = i;
         first = curr;
@@ -180,7 +273,9 @@ function planShot(input, supports, start, end, anchors) {
     const x = new Float64Array(n),
       z = new Float64Array(n),
       heading = new Float64Array(n);
-    const strength = new Float64Array(n);
+    const strength = new Float64Array(n),
+      pivoting = new Uint8Array(n);
+    const radius = Math.round(rate * 0.07);
     for (let i = 0; i < n; i++) {
       const k = at(i + start);
       x[i] = positions[k];
@@ -194,14 +289,21 @@ function planShot(input, supports, start, end, anchors) {
         const change = Math.atan2(dz, dx) - heading[i];
         heading[i] += Math.atan2(Math.sin(change), Math.cos(change));
       }
-      if (locked[i]) strength[i] = strength[i - 1] = 1;
+      if (!locked[i]) continue;
+      strength[i] = strength[i - 1] = 1;
+      // A stationary ankle can roll through a planted turn. Keep the
+      // measured angular velocity around a fast pivot confirmed by the
+      // visible toe. Otherwise it must catch up in a burst on release.
+      if (marker == null && id >= 27 && Math.abs(heading[i] - heading[i - 1]) * rate > 8) {
+        const a = observed(frames[start + i - 1], id + 4, aspect);
+        const b = observed(frames[start + i], id + 4, aspect);
+        if (a && b && distance(a, b) * rate > 0.24) pivoting.fill(1, Math.max(1, i - radius), i + radius + 1);
+      }
     }
     const fade = Math.exp(-1 / (rate * 0.075));
     for (let i = 1; i < n; ++i) strength[i] = Math.max(strength[i], strength[i - 1] * fade);
     for (let i = n - 2; i >= 0; --i) strength[i] = Math.max(strength[i], strength[i + 1] * fade);
-    const sx = smoothPath(x, locked, rate),
-      sz = smoothPath(z, locked, rate),
-      rotation = smoothPath(heading, locked, rate, true);
+    const { sx, sz, rotation } = smoothPath(x, z, heading, locked, steps, pivoting, moving, rate, scale);
     for (let i = 0; i < n; ++i) {
       if (strength[i] < 0.03) continue;
       const sample = i + start;
@@ -268,6 +370,9 @@ export function stabilizeContacts({ frames, aspect, positions, stride, start, en
     [14, 28],
   ]) {
     const index = (i) => i * stride + 3 * ankle;
+    const moving = directedTravel(start, end, rate, (i) =>
+      i > start && frames[i]?.cut ? undefined : observed(frames[i], id, aspect),
+    );
     let from = start,
       first,
       previous,
@@ -311,7 +416,7 @@ export function stabilizeContacts({ frames, aspect, positions, stride, start, en
       const current = floor <= 1e-4 ? observed(frames[i], id, aspect) : undefined;
       const step = previous && current ? distance(previous, current) : Infinity;
       // All image distances are in fractions of frame height.
-      if (step * rate > 0.13 || frames[i].cut || distance(first, current) > 0.025) {
+      if (moving[i - start] || step * rate > 0.13 || frames[i].cut || distance(first, current) > 0.025) {
         anchor(i);
         from = i;
         first = current;

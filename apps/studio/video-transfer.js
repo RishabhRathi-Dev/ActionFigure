@@ -1,4 +1,5 @@
 import { MathUtils, Quaternion, Vector3 } from 'three';
+import { planTargetContacts } from './video-contacts.js';
 
 // These are roles on the fixed performer, never indices into the output.
 const actorRoles = new Map([
@@ -117,6 +118,90 @@ function placeLeg(leg, out, length, yaw, actor, flight, forelegs, spans, anchor)
   out[pad + 1].copy(out[pad]).add(leg.toe.clone().applyQuaternion(yaw));
 }
 
+// A turning quadruped's shoulders sweep a far wider arc than the
+// performer's hips. Let an inferred forepaw absorb part of that sweep
+// while its opposite ankle is visibly planted. Preserve the source turn,
+// travel and vertical lift. Arm-driven paws have their own measured paths.
+function settleForepaws(input, legs, length) {
+  const { positions, stride, start, end, rate } = input;
+  const contacts = planTargetContacts({ ...input, landmarks: [27, 28, 28, 27] });
+  const radius = Math.round(rate * 0.07);
+  for (const [slot, { pad, fore }] of legs.entries()) {
+    if (!fore) continue;
+    const upper = length[pad - 2],
+      lower = length[pad - 1],
+      span = upper + lower;
+    const at = (i) => 5 * ((i - start) * legs.length + slot);
+    const change = vector();
+    // Reuse the temporary target's XZ fields for the bounded displacement.
+    // Compute every offset before modifying this paw's trajectory.
+    for (let i = start; i < end; i++) {
+      const k = at(i),
+        p = i * stride + pad * 3;
+      change
+        .set(contacts[k] - positions[p], 0, contacts[k + 1] - positions[p + 2])
+        .multiplyScalar(contacts[k + 4])
+        .clampLength(0, 0.25 * span);
+      contacts[k] = change.x;
+      contacts[k + 1] = change.z;
+    }
+    for (let i = start; i < end; i++) {
+      if (!contacts[at(i) + 4]) continue;
+      // A short symmetric taper avoids a lateral elbow pop on release.
+      change.set(0, 0, 0);
+      let sum = 0;
+      for (let j = Math.max(start, i - radius); j <= Math.min(end - 1, i + radius); j++) {
+        const w = radius + 1 - Math.abs(i - j);
+        change.x += contacts[at(j)] * w;
+        change.z += contacts[at(j) + 1] * w;
+        sum += w;
+      }
+      change.divideScalar(sum);
+      if (change.lengthSq() < 1e-12) continue;
+      const row = i * stride + pad * 3;
+      const hip = vector().fromArray(positions, row - 9);
+      const knee = vector().fromArray(positions, row - 6);
+      const ankle = vector().fromArray(positions, row - 3);
+      const axis = ankle.clone().sub(hip);
+      const pole = knee.clone().sub(hip).projectOnPlane(axis);
+      if (pole.lengthSq() < 1e-10 || Math.abs(axis.y) > span * 0.998) continue;
+      const limit = Math.sqrt(Math.max(0, (span * 0.998) ** 2 - axis.y ** 2));
+      const direction = axis.clone().normalize(),
+        swing = quaternion(),
+        goal = vector(),
+        bend = vector();
+      function fit(fraction) {
+        goal.copy(axis).addScaledVector(change, fraction);
+        goal.setY(0).clampLength(0, limit).setY(axis.y);
+        if (goal.length() < Math.abs(upper - lower) + 1e-5) return false;
+        swing.setFromUnitVectors(direction, goal.clone().normalize());
+        goal.add(hip);
+        reach(hip, bend, goal, upper, lower, pole.clone().applyQuaternion(swing));
+        return bend.distanceTo(knee) <= 0.25 * span && Math.abs(goal.y - ankle.y) <= 1e-6;
+      }
+      // Dropping the entire correction for one overextended sample
+      // snaps the planted paw back. Retain a feasible partial move.
+      if (!fit(1)) {
+        let low = 0,
+          high = 1;
+        for (let attempt = 0; attempt < 8; ++attempt) {
+          const mid = (low + high) / 2;
+          if (fit(mid)) low = mid;
+          else high = mid;
+        }
+        if (!low || !fit(low)) continue;
+      }
+      bend.toArray(positions, row - 6);
+      // The compiler reserves the four distal links, including on
+      // edited rigs. No optional branches can descend from these joints.
+      for (let p = row - 3; p <= row + 3; p += 3) {
+        positions[p] += goal.x - ankle.x;
+        positions[p + 2] += goal.z - ankle.z;
+      }
+    }
+  }
+}
+
 // Use the original template bindings. A designed rig can drop optional
 // drivers, rename the remaining ones or add arbitrary rigid branches.
 export function transferPerformance({
@@ -130,6 +215,8 @@ export function transferPerformance({
   forelegs,
   fixedBase = false,
   rate,
+  frames,
+  aspect,
 }) {
   const rest = rig.joints,
     human = performer.joints;
@@ -275,5 +362,11 @@ export function transferPerformance({
       }
     }
   }
+  if (frames && !fixedBase && take.species >= 2 && forelegs === 'steps')
+    for (let shot = 1; shot < edges.length; shot++) {
+      const start = edges[shot - 1],
+        end = edges[shot];
+      settleForepaws({ frames, aspect, rig, positions, stride, rate, start, end }, legs, length);
+    }
   return positions;
 }

@@ -237,6 +237,25 @@ test('planning at explicit cuts is identical to solving each independent range',
   }
 });
 
+test('a visible toe can turn around a planted pad without snapping on release', () => {
+  const s = shot({ count: 12, drift: () => 0 });
+  const angles = [0, 0, 0, 0, -30, -60, -90, -120, -150, -180, -210, -210];
+  for (const [i, degrees] of angles.entries()) {
+    const angle = (degrees * Math.PI) / 180;
+    const toe = point(s, i, 6).add(new Vector3(0.15 * Math.cos(angle), 0, 0.15 * Math.sin(angle)));
+    toe.toArray(s.positions, i * s.stride + 21);
+    const image = s.frames[i].image;
+    if (i >= 8) image[27].x += (i - 7) * 0.01;
+    image[31] = { ...image[27], x: image[27].x + 0.03 * Math.cos(angle) };
+  }
+  const anchors = planContacts(s);
+  assert.equal(anchors[74], 1);
+  assert.ok(anchors[84] < 1);
+  const yaw = (i) => Math.atan2(anchors[10 * i + 3], anchors[10 * i + 2]);
+  assert.ok(yaw(7) < -Math.PI / 2);
+  for (let i = 1; i <= 8; ++i) assert.ok(Math.cos(yaw(i) - yaw(i - 1)) > Math.cos(Math.PI / 4));
+});
+
 test('a raised hidden foot cannot inherit a plant while the other foot supports the body', () => {
   const s = shot();
   const i = 8;
@@ -247,6 +266,36 @@ test('a raised hidden foot cannot inherit a plant while the other foot supports 
   assert.equal(anchors[i * 10 + 4], 0);
   assert.equal(anchors[i * 10 + 9], 1);
   assert.equal(anchors[(i + 1) * 10 + 4], 1);
+});
+
+test('one noisy ankle interval between holds releases smoothly but a visible step keeps its travel', () => {
+  for (const prop of [false, true]) {
+    const s = shot({ prop, drift: (i) => (i < 15 ? 0 : 0.1) });
+    const before = s.positions.slice();
+    for (const frame of s.frames.slice(15)) {
+      frame.image[27].x += 0.006;
+      frame.image[28].x += 0.05;
+    }
+    const anchors = planContacts(s);
+    const travel = (slot) =>
+      Math.hypot(anchors[150 + slot] - anchors[140 + slot], anchors[151 + slot] - anchors[141 + slot]);
+    assert.ok(travel(0) < 0.004);
+    assert.ok(Math.abs(travel(5) - Math.hypot(0.1, 0.05)) < 1e-5);
+    assert.deepEqual(s.positions, before);
+  }
+});
+
+test('a long plant shares an excessive correction instead of clipping one key in isolation', () => {
+  const s = shot({ drift: (i) => (i === 14 ? 0.2 : 0) });
+  const anchors = planContacts(s);
+  const pad = point(s, 14, 6);
+  const residual = Math.hypot(anchors[140] - pad.x, anchors[141] - pad.z);
+  // The native limiter accepts 18 cm on this leg. The outlier should
+  // need under one additional centimetre, with no snap at either edge.
+  assert.ok(residual < 0.19);
+  for (const k of [130, 150])
+    assert.ok(Math.hypot(anchors[140] - anchors[k], anchors[141] - anchors[k + 1]) < 0.001);
+  assert.ok(anchors.every(Number.isFinite));
 });
 
 test('stationary ankles settle without stretching either leg or changing foot orientation, root or prop', () => {
@@ -332,4 +381,29 @@ test('a small reachable shift cannot bend an almost straight knee backwards', ()
   const newAxis = point(s, 15, 5).sub(hip);
   const newBend = point(s, 15, 4).sub(hip).projectOnPlane(newAxis);
   assert.ok(newBend.dot(bend) > 0);
+});
+
+test('Stationary holds on both sides of a low shuffle cannot erase the moving interval', () => {
+  for (const rate of [12, 24, 30])
+    for (const repeat of [1, 2])
+      for (const lift of [0, 0.01]) {
+        const phase = (i) => Math.min(1, Math.max(0, (Math.floor(i / repeat) * repeat - rate) / rate));
+        const s = shot({
+          count: 3 * rate + 1,
+          rate,
+          drift: (i) => 0.16 * phase(i),
+          lift: (i) => lift * Math.sin(phase(i) * Math.PI),
+        });
+        for (const [i, f] of s.frames.entries()) f.image[27].x += (0.08 * phase(i)) / s.aspect;
+        const before = s.positions.slice();
+        stabilizeContacts(s);
+        const anchors = planContacts(s);
+        for (let i = rate; i <= 2 * rate; i++) {
+          assert.ok(point(s, i, 6).distanceTo(point(s, i, 6, before)) < 1e-6);
+          if (anchors[i * 10 + 4] > 0) assert.ok(Math.abs(anchors[i * 10] - point(s, i, 6).x) < 0.002);
+        }
+        assert.equal(anchors[4], 1);
+        assert.equal(anchors[(s.end - 1) * 10 + 4], 1);
+        assert.ok(anchors[Math.round(1.5 * rate) * 10 + 4] < 0.1);
+      }
 });

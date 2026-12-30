@@ -413,3 +413,56 @@ test('Video file validation checks both pose banks, layout and timeline before p
   seq.before.fill(NaN, 0, 1);
   assert.throws(() => saveVideoMotion(seq));
 });
+
+test('End-on foot reversals keep a continuous heading, preserve pitch and respect cuts', () => {
+  const frames = clip((t, i) => {
+    const f = actor();
+    const direction = i < 30 ? 1 : -1;
+    for (const side of [0, 1]) {
+      const heel = 29 + side;
+      for (const [points, scale] of [
+        [f.world, 1],
+        [f.image, 0.37],
+      ]) {
+        points[heel] = { ...points[27 + side] };
+        points[heel + 2] = { ...points[heel], z: points[heel].z + direction * 0.16 * scale };
+      }
+    }
+    return f;
+  });
+  const toe = (motion, i) => vector(trackedPose(motion, i), 6, 7).normalize();
+  const motion = capture(frames, false, { physics: false });
+  assert.ok(toe(motion, 0).z < -0.9 && toe(motion, 60).z > 0.9);
+  for (let i = 1; i < motion.count; i++) {
+    assert.ok(toe(motion, i).angleTo(toe(motion, i - 1)) < 0.8, 'Toe turned too quickly at ' + i);
+    assert.ok(toe(motion, i).y >= -0.351 && toe(motion, i).y <= 0.451);
+  }
+  frames[30].cut = true;
+  const split = capture(frames, false, { physics: false });
+  assert.ok(toe(split, 29).z < -0.9 && toe(split, 30).z > 0.9);
+});
+
+test('A visible swing follows the image through a misleading forearm depth estimate', () => {
+  const frames = clip((t) => {
+    const frame = actor({ arm: 1.4 * Math.cos(Math.PI * t), x: 0.1 * t });
+    // The foreshortened 3D estimate tucks the wrist behind the elbow.
+    frame.world[16].z += 0.32;
+    frame.world[16].x = 0.5 * (frame.world[16].x + frame.world[14].x);
+    return frame;
+  });
+  for (const acting of [false, true]) {
+    const motion = capture(frames, acting);
+    let peak = 0;
+    const errors = frames
+      .map(({ image }, i) => {
+        const wrist = vector(trackedPose(motion, i), 0, 19);
+        const x = ((image[16].x - (image[23].x + image[24].x) / 2) * aspect) / 0.37;
+        const y = (image[23].y - image[16].y) / 0.37;
+        if (wrist.y < vector(trackedPose(motion, peak), 0, 19).y) peak = i;
+        return Math.hypot(wrist.x - x, wrist.y - y);
+      })
+      .sort((a, b) => a - b);
+    assert.ok(Math.abs(peak - 30) <= 1);
+    assert.ok(errors[30] < 0.04, 'Median projected error ' + errors[30] + ' peak ' + errors[60]);
+  }
+});
