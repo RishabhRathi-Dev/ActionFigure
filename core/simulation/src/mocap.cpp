@@ -64,7 +64,13 @@ void plant(const BodyModel& model, PointVectors& p, std::size_t pad, const FootA
     const auto sole = p[pad]-ankle;
     const auto floor = std::max(0.,-sole.z);
     const auto scale = std::max(.25,(upper+lower)/.927);
-    const auto step = mechanics::limited(horizontal(anchor.pad-p[pad])*std::min(1.,3*anchor.weight), .18*scale);
+    // Allow a confirmed contact to take up more of the displacement
+    // on turns. As the foot releases, taper both the position request
+    // and its safety budget. The knee and ankle have independent limits.
+    const auto confidence = std::min(1.,3*anchor.weight);
+    const auto limit = (.18+.12*confidence)*scale;
+    const auto kneeLimit = (.15+.05*confidence)*scale;
+    const auto step = mechanics::limited(horizontal(anchor.pad-p[pad])*confidence, limit);
     // Retain part of the measured bend. A completely straight leg makes
     // the knee hypersensitive to tiny variations in the hip height.
     Vec3 bend{}, goal{};
@@ -86,7 +92,7 @@ void plant(const BodyModel& model, PointVectors& p, std::size_t pad, const FootA
             point = {hip.x+planar.x,hip.y+planar.y,point.z};
             Vec3 candidate{};
             if (solveTwoLink(hip,point,pole,upper,lower,candidate) && candidate.z >= 0 &&
-                length(candidate-knee) <= .15*scale && length(point-ankle) <= .2*scale) {
+                length(candidate-knee) <= kneeLimit && length(point-ankle) <= limit+.02*scale) {
                 accepted = fraction;
                 goal = point;
                 bend = candidate;
@@ -98,6 +104,7 @@ void plant(const BodyModel& model, PointVectors& p, std::size_t pad, const FootA
     }
     if (accepted == 0) return;
     const auto toe = normalized(p[pad+1]-p[pad]);
+    const bool planted = std::min(p[pad].z,p[pad+1].z) <= 1e-6 && anchor.weight == 1.;
     const auto flat = normalized(horizontal(anchor.heading));
     const auto blend = anchor.weight*accepted;
     auto turn = normalized(toe*(1-blend)+flat*blend);
@@ -108,10 +115,45 @@ void plant(const BodyModel& model, PointVectors& p, std::size_t pad, const FootA
         const auto pitch = std::max(-.35,-p[pad].z/model.points[pad+1].rest);
         auto heading = normalized(horizontal(turn));
         if (length(heading) < .5) heading = flat;
-        const auto y = (1-blend)*toe.z + blend*pitch;
+        // A partial horizontal reach must not release a verified
+        // support when a rising heel transfers the load to the toe.
+        const auto y = planted && p[pad].z > 1e-6 ? pitch : (1-blend)*toe.z + blend*pitch;
         turn = heading*std::sqrt(std::max(0.,1-y*y)) + Vec3{0,0,y};
     }
     p[pad+1] = aboveFloor(p[pad],length(turn) > 0 ? turn : toe,model.points[pad+1].rest,false);
+}
+
+// At the edge of a plant, horizontal IK may raise the last supporting
+// heel. Only roll a previously grounded toe toward the floor, and only
+// when the entire body would otherwise float. Minimize the pitch change.
+void retainSupport(const BodyModel& model, Pads pads, const MocapSample& sample,
+                   PointVectors& p) noexcept {
+    constexpr double floorTolerance = 1e-6;
+    for (auto pad : pads)
+        if (std::min(p[pad].z,p[pad+1].z) <= floorTolerance) return;
+    auto best = std::cos(.13); // at most 7.5 degrees
+    std::size_t chosen = 0;
+    Vec3 tip{};
+    for (std::size_t i = 0; i < pads.size(); ++i) {
+        const auto pad = pads[i];
+        if (sample.feet[i].weight == 0 ||
+            std::min(sample.points[pad].z,sample.points[pad+1].z) > floorTolerance) continue;
+        const auto span = model.points[pad+1].rest;
+        const auto height = p[pad].z;
+        // Allow less than 0.07 degrees of extra pitch at the reach limit.
+        if (height > .351*span) continue;
+        const auto toe = p[pad+1]-p[pad];
+        const auto planar = normalized(horizontal(toe));
+        const auto reach = std::sqrt(span*span-height*height);
+        const auto direction = planar*reach - Vec3{0,0,height};
+        const auto similarity = dot(toe,direction)/(span*span);
+        if (similarity > best) {
+            best = similarity;
+            chosen = pad+1;
+            tip = p[pad]+direction;
+        }
+    }
+    if (chosen) p[chosen] = tip;
 }
 
 bool prepare(const BodyModel& model, Pads pads, const MocapSample& sample, PointVectors& target) noexcept {
@@ -135,6 +177,7 @@ bool prepare(const BodyModel& model, Pads pads, const MocapSample& sample, Point
             return false;
         plant(model,target,pads[leg],foot);
     }
+    retainSupport(model,pads,sample,target);
     return true;
 }
 

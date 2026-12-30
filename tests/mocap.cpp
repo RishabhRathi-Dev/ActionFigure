@@ -1,10 +1,12 @@
 #include <af/mocap.hpp>
 #include <af/motion.hpp>
 #include <af/recording.hpp>
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -56,6 +58,21 @@ void run(bool acting) {
         check(length(result.points[6]-base.feet[0].pad) < .002,"stationary left");
         check(length(result.points[15]-base.feet[1].pad) < .002,"stationary right");
     }
+    // A reachable shift on a planted turn used to exhaust the planar
+    // correction limit and drag both pads. Preserve the guiding pose.
+    auto turning = session;
+    for (unsigned n=1; n<=24; ++n) {
+        auto pose = base;
+        for (auto& p : pose.points) p.y += .23*std::sin(n*std::numbers::pi/24);
+        MocapResult turn;
+        check(turning.advance(pose,dt,turn),"wide stance shift");
+        rigid(model,turn);
+        check(length(turn.points[0]-pose.points[0]) < .002,"preserve body shift");
+        for (std::size_t i=0; i<2; ++i) {
+            const auto pad = 6+9*i;
+            check(length(turn.points[pad]-base.feet[i].pad) < .002,"reachable turn contact");
+        }
+    }
     auto twin = session;
     const auto previous = result;
     auto invalid = base;
@@ -87,6 +104,21 @@ void run(bool acting) {
         return step;
     };
     const auto start = stride(-1), end = stride(1);
+    // Near maximum reach, a fading anchor rolls the heel up. One toe
+    // must still carry support, without forcing both soles flat.
+    auto rolling = end;
+    for (std::size_t i=0; i<2; ++i) {
+        const auto j = 3+9*i;
+        for (std::size_t b=1; b<=4; ++b)
+            rolling.points[j+b] = end.points[j] + (end.points[3+b]-end.points[3]);
+        rolling.feet[i] = {rolling.points[j+3]+Vec3{.025,0,0},{1,0,0},.25};
+    }
+    check(session.begin(human.species,stance,1,.8) && session.advance(rolling,dt,result),"roll support");
+    rigid(model,result);
+    check(result.points[6].z > .001 && result.points[15].z > .001,"rolling heel lift");
+    check(std::min(result.points[7].z,result.points[16].z) < 1e-6,"last rolling support");
+    check(std::max(result.points[7].z,result.points[16].z) > .001,"other toe remains free");
+
     for (double interval : {1./30.,1./6.,.5}) {
         check(session.begin(human.species,stance,1,.8) && session.advance(start,interval,result),"sweep start");
         check(session.advance(end,interval,result),"sparse foot sweep");

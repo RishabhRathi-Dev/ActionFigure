@@ -7,7 +7,7 @@ import { planTargetContacts, stabilizeContacts } from './video-contacts.js';
 import { fresh } from './core.js';
 import { markerMotion } from './video-marker.js';
 import { upperFrames } from './video-upper.js';
-import { transferPerformance } from './video-transfer.js';
+import { recoverTurnSteps, transferPerformance } from './video-transfer.js';
 import { recoverOcclusion, fallbackLimb, repairCrossings, repairArmCrossings } from './video-occlusion.js';
 import { applyWeaponTrack, softenWeaponMarks, clearTrackedTip } from './video-weapon.js';
 
@@ -500,12 +500,27 @@ export function videoMotion(core, source, frames, options = {}) {
         markerHeight,
         landmarks: take.species >= 2 && forelegs === 'steps' ? [27, 28, 28, 27] : undefined,
       });
+      const inferred = mode === 'body' && take.species >= 2 && forelegs === 'steps';
+      if (inferred) recoverTurnSteps(input, contacts);
       for (let i = 4; i < contacts.length; i += 5) if (contacts[i] === 1) correction.plants++;
       const result = core.correctMocap(positions.subarray(start * stride, end * stride), contacts, dt);
       correction.ticks += result.ticks;
       correction.normalImpulse += result.normalImpulse;
       correction.maxCorrection = Math.max(correction.maxCorrection, result.maxCorrection);
-      if (adjusted) {
+      // The native metric starts after paw recovery. Also measure the
+      // final joints against the original saved before this correction.
+      if (inferred) {
+        for (let row = start * stride; row < end * stride; row += stride)
+          for (let j = row; j < row + rig.joints.length * 3; j += 3) {
+            const distance = Math.hypot(
+              positions[j] - before[j],
+              positions[j + 1] - before[j + 1],
+              positions[j + 2] - before[j + 2],
+            );
+            correction.maxCorrection = Math.max(correction.maxCorrection, distance);
+          }
+      }
+      if (adjusted || (inferred && rig.prop)) {
         // Include the depth adjustment in the prop-centre error report.
         const offset = 3 * rig.prop.joint;
         const half = rig.prop.length / 2;

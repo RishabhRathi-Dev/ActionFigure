@@ -4,7 +4,8 @@ import test from 'node:test';
 import { Vector3 } from 'three';
 import { Core, fresh } from '../apps/studio/core.js';
 import { newSkeleton } from '../apps/studio/designer.js';
-import { transferPerformance } from '../apps/studio/video-transfer.js';
+import { planTargetContacts } from '../apps/studio/video-contacts.js';
+import { recoverTurnSteps, transferPerformance } from '../apps/studio/video-transfer.js';
 
 const core = new Core(readFileSync('build/studio.wasm'));
 const up = new Vector3(0, 1, 0);
@@ -134,4 +135,106 @@ test('A loaded forepaw approaches its reach limit without a one-frame release', 
       const step = Math.hypot(settled[k] - settled[k - width], settled[k + 2] - settled[k + 2 - width]);
       assert.ok(step < 0.075, 'Sudden horizontal displacement ' + step);
     }
+});
+
+test('a tight turn can release one inferred front paw while hinds, prop and airborne motion stay intact', () => {
+  for (const species of [2, 3, 4, 5])
+    for (const custom of [false, true])
+      for (const acting of [false, true]) {
+        const sample = turningStance(species, custom, acting);
+        const { rig, frames, rate, aspect } = sample;
+        const stride = 3 * (rig.joints.length + Number(acting));
+        const start = 3,
+          end = frames.length - 3;
+        const positions = new Float32Array(stride * frames.length);
+        const pads = rig.joints.flatMap((b, j) => (b.foot ? [j] : []));
+        const pivot = rig.joints[pads[0] - 3].p.clone().lerp(rig.joints[pads[2] - 3].p, 0.5);
+        for (let i = 0; i < frames.length; i++) {
+          const angle = 0.14 * i;
+          for (const [j, bone] of rig.joints.entries()) {
+            const p = bone.p.clone().sub(pivot).applyAxisAngle(up, angle).add(pivot);
+            if (i >= 27 && i <= 33) p.y += 0.16;
+            p.toArray(positions, i * stride + 3 * j);
+          }
+          if (acting) rig.prop.axis.toArray(positions, (i + 1) * stride - 3);
+        }
+        const original = positions.slice();
+        const input = { positions, rig, frames, aspect, rate, stride, start, end };
+        const contacts = planTargetContacts({ ...input, landmarks: [27, 28, 28, 27] });
+        recoverTurnSteps(input, contacts);
+        const at = (a, i, j) => new Vector3().fromArray(a, i * stride + 3 * j);
+        let raised = 0;
+        for (let i = 0; i < frames.length; i++) {
+          const airborne = i >= 27 && i <= 33;
+          let lifted = 0;
+          for (const slot of [1, 3]) {
+            const j = pads[slot];
+            const lift = at(positions, i, j).y - at(original, i, j).y;
+            if (lift > 1e-6) {
+              lifted++;
+              assert.equal(contacts[((i - start) * 4 + slot) * 5 + 4], 0);
+            }
+          }
+          assert.ok(lifted <= 1);
+          raised += lifted;
+          for (const [j, bone] of rig.joints.entries()) {
+            const p = at(positions, i, j);
+            if (
+              i < start ||
+              i >= end ||
+              airborne ||
+              [1, 3].every((slot) => j < pads[slot] - 2 || j > pads[slot] + 1)
+            )
+              assert.deepEqual(p, at(original, i, j));
+            assert.ok(p.y >= -1e-6);
+            if (j)
+              assert.ok(
+                Math.abs(
+                  p.distanceTo(at(positions, i, bone.parent)) - bone.p.distanceTo(rig.joints[bone.parent].p),
+                ) < 2e-6,
+              );
+          }
+          if (acting)
+            assert.deepEqual(at(positions, i, rig.joints.length), at(original, i, rig.joints.length));
+        }
+        assert.ok(raised >= 3, 'missing turn step for ' + species);
+        for (const j of [0, 1]) {
+          const untouched = original.slice();
+          const still = { ...input, positions: untouched };
+          if (j === 1) for (let i = 1; i < frames.length; i++) untouched.copyWithin(i * stride, 0, stride);
+          const prev = untouched.slice();
+          recoverTurnSteps(
+            still,
+            j === 0
+              ? new Float64Array(contacts.length)
+              : planTargetContacts({ ...still, landmarks: [27, 28, 28, 27] }),
+          );
+          assert.deepEqual(untouched, prev);
+        }
+      }
+});
+
+test('a nearly released front contact cannot amplify a neighbouring correction', () => {
+  const { rig } = turningStance(2, false, false);
+  const stride = 3 * rig.joints.length,
+    end = 10;
+  const positions = new Float32Array(end * stride);
+  const contacts = new Float64Array(end * 20);
+  const pad = rig.joints[11].p;
+  for (let i = 0; i < end; ++i) {
+    for (const [j, bone] of rig.joints.entries()) bone.p.toArray(positions, i * stride + 3 * j);
+    const weight = i < 5 ? 1 : i === 5 ? 1e-8 : 0;
+    contacts.set([pad.x + (i < 5 ? 0.2 : 0), pad.z, 1, 0, weight], i * 20 + 5);
+  }
+  recoverTurnSteps({ rig, positions, stride, start: 0, end, rate: 30 }, contacts);
+  assert.ok(Math.abs(contacts[105] - pad.x) < 0.2);
+  assert.equal(contacts[109], 1e-8);
+  // Compare with a complete release, including residual contact friction.
+  const released = positions.slice();
+  const reference = contacts.slice();
+  reference[109] = 0;
+  core.correctMocap(released, reference, 1 / 30);
+  core.correctMocap(positions, contacts, 1 / 30);
+  const row = 5 * stride + 3 * 11;
+  assert.ok(Math.hypot(positions[row] - released[row], positions[row + 2] - released[row + 2]) < 1e-6);
 });

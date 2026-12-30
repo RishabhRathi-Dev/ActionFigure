@@ -141,7 +141,7 @@ function settleForepaws(input, legs, length) {
       change
         .set(contacts[k] - positions[p], 0, contacts[k + 1] - positions[p + 2])
         .multiplyScalar(contacts[k + 4])
-        .clampLength(0, 0.25 * span);
+        .clampLength(0, 0.4 * span);
       contacts[k] = change.x;
       contacts[k + 1] = change.z;
     }
@@ -159,47 +159,224 @@ function settleForepaws(input, legs, length) {
       change.divideScalar(sum);
       if (change.lengthSq() < 1e-12) continue;
       const row = i * stride + pad * 3;
-      const hip = vector().fromArray(positions, row - 9);
-      const knee = vector().fromArray(positions, row - 6);
-      const ankle = vector().fromArray(positions, row - 3);
-      const axis = ankle.clone().sub(hip);
-      const pole = knee.clone().sub(hip).projectOnPlane(axis);
-      if (pole.lengthSq() < 1e-10 || Math.abs(axis.y) > span * 0.998) continue;
-      const limit = Math.sqrt(Math.max(0, (span * 0.998) ** 2 - axis.y ** 2));
-      const direction = axis.clone().normalize(),
-        swing = quaternion(),
-        goal = vector(),
-        bend = vector();
-      function fit(fraction) {
-        goal.copy(axis).addScaledVector(change, fraction);
-        goal.setY(0).clampLength(0, limit).setY(axis.y);
-        if (goal.length() < Math.abs(upper - lower) + 1e-5) return false;
-        swing.setFromUnitVectors(direction, goal.clone().normalize());
-        goal.add(hip);
-        reach(hip, bend, goal, upper, lower, pole.clone().applyQuaternion(swing));
-        return bend.distanceTo(knee) <= 0.25 * span && Math.abs(goal.y - ankle.y) <= 1e-6;
-      }
-      // Dropping the entire correction for one overextended sample
-      // snaps the planted paw back. Retain a feasible partial move.
-      if (!fit(1)) {
-        let low = 0,
-          high = 1;
-        for (let attempt = 0; attempt < 8; ++attempt) {
-          const mid = (low + high) / 2;
-          if (fit(mid)) low = mid;
-          else high = mid;
-        }
-        if (!low || !fit(low)) continue;
-      }
-      bend.toArray(positions, row - 6);
-      // The compiler reserves the four distal links, including on
-      // edited rigs. No optional branches can descend from these joints.
-      for (let p = row - 3; p <= row + 3; p += 3) {
-        positions[p] += goal.x - ankle.x;
-        positions[p + 2] += goal.z - ankle.z;
-      }
+      movePaw(positions, row, upper, lower, change);
     }
   }
+}
+
+function movePaw(positions, row, upper, lower, change) {
+  const span = upper + lower;
+  const hip = vector().fromArray(positions, row - 9);
+  const knee = vector().fromArray(positions, row - 6);
+  const ankle = vector().fromArray(positions, row - 3);
+  const axis = ankle.clone().sub(hip);
+  const pole = knee.clone().sub(hip).projectOnPlane(axis);
+  if (pole.lengthSq() < 1e-10 || Math.abs(axis.y) > span * 0.998) return false;
+
+  const direction = axis.clone().normalize(),
+    swing = quaternion(),
+    goal = vector(),
+    bend = vector();
+  function fit(fraction) {
+    goal.copy(axis).addScaledVector(change, fraction);
+    const height = goal.y;
+    if (Math.abs(height) > span * 0.998) return false;
+    const limit = Math.sqrt(Math.max(0, (span * 0.998) ** 2 - height * height));
+    goal.setY(0).clampLength(0, limit).setY(height);
+    if (goal.length() < Math.abs(upper - lower) + 1e-5) return false;
+    swing.setFromUnitVectors(direction, goal.clone().normalize());
+    goal.add(hip);
+    reach(hip, bend, goal, upper, lower, pole.clone().applyQuaternion(swing));
+    return bend.distanceTo(knee) <= 0.3 * span && Math.abs(goal.y - ankle.y - fraction * change.y) <= 1e-6;
+  }
+  // Dropping the entire correction for one overextended sample
+  // snaps the planted paw back. Retain a feasible partial move.
+  let accepted = 1;
+  if (!fit(1)) {
+    let low = 0,
+      high = 1;
+    for (let attempt = 0; attempt < 8; ++attempt) {
+      const mid = (low + high) / 2;
+      if (fit(mid)) low = mid;
+      else high = mid;
+    }
+    if (!low || !fit(low)) return false;
+    accepted = low;
+  }
+  bend.toArray(positions, row - 6);
+  // The compiler reserves the four distal links, including on
+  // edited rigs. No optional branches can descend from these joints.
+  for (let p = row - 3; p <= row + 3; p += 3) {
+    positions[p] += goal.x - ankle.x;
+    positions[p + 1] += change.y * accepted;
+    positions[p + 2] += goal.z - ankle.z;
+  }
+  return true;
+}
+
+// The human driver has no second pair of feet. During a fast pivot the
+// shoulders of a long animal can sweep beyond the planted paw's reach.
+// Pick short, non-overlapping steps only for inferred forepaws. The hind
+// feet retain the actor's timing and at least one must remain on the floor.
+// Called once per shot, after storing the uncorrected motion for comparison.
+export function recoverTurnSteps({ positions, stride, start, end, rate, rig }, contacts) {
+  const radius = Math.round(rate * 0.1);
+  if (radius < 2 || end - start <= 2 * radius) return;
+  const bones = rig.joints;
+  const pads = bones.flatMap((b, j) => (b.foot ? [j] : []));
+  if (pads.length !== 4) return;
+  const offset = (i, j) => i * stride + 3 * j;
+  const index = (i, slot) => 5 * ((i - start) * pads.length + slot);
+  const pos = (i, j) => vector().fromArray(positions, offset(i, j));
+  const low = (i, pad) => {
+    const p = offset(i, pad);
+    return Math.min(positions[p + 1], positions[p + 4]);
+  };
+  const across = (i) =>
+    pos(i, pads[0] - 3)
+      .sub(pos(i, pads[2] - 3))
+      .setY(0);
+  const link = (j) => bones[j].p.distanceTo(bones[j - 1].p);
+  const legs = [1, 3].map((slot) => {
+    const pad = pads[slot],
+      upper = link(pad - 2),
+      lower = link(pad - 1);
+    return { slot, pad, upper, lower, span: upper + lower };
+  });
+  // Do not let a newly unreachable plant exchange one large lateral
+  // correction for the opposite one in a single frame. Filter the change
+  // to the pad, never the shoulder path or the underlying performance.
+  const dx = new Float64Array(end - start);
+  const dz = new Float64Array(end - start);
+  for (const { slot, pad, span } of legs) {
+    const scale = Math.max(0.25, span / 0.927);
+    for (let i = start; i < end; ++i) {
+      const c = index(i, slot),
+        p = offset(i, pad);
+      const x = contacts[c] - positions[p],
+        z = contacts[c + 1] - positions[p + 2];
+      const weight = Math.min(1, 3 * contacts[c + 4]);
+      const f = Math.min(weight, (0.25 * scale) / Math.max(1e-9, Math.hypot(x, z)));
+      dx[i - start] = x * f;
+      dz[i - start] = z * f;
+    }
+    for (let i = start; i < end; ++i) {
+      const c = index(i, slot),
+        p = offset(i, pad),
+        j = i - start;
+      const weight = Math.min(1, 3 * contacts[c + 4]);
+      if (!weight) continue;
+      let x = dx[j],
+        z = dz[j];
+      if (i > start && i + 1 < end) {
+        const speed = Math.hypot(dx[j + 1] - dx[j - 1], dz[j + 1] - dz[j - 1]) / scale;
+        const extension = pos(i, pad - 3).distanceTo(pos(i, pad - 1)) / span;
+        // Scale by the local weight before dividing back out below.
+        // A near-zero fade must never inherit a full adjacent impulse.
+        const blend =
+          weight *
+          clamp((speed - 0.04) * 3, 0, 0.5) *
+          (1 - 0.85 * MathUtils.smoothstep(extension, 0.7, 0.92));
+        x += blend * (0.5 * (dx[j + 1] + dx[j - 1]) - x);
+        z += blend * (0.5 * (dz[j + 1] + dz[j - 1]) - z);
+      }
+      contacts[c] = positions[p] + x / weight;
+      contacts[c + 1] = positions[p + 2] + z / weight;
+    }
+  }
+
+  function target(i, { slot, pad }) {
+    const c = index(i, slot);
+    const point = pos(i, pad).setY(0);
+    if (!contacts[c + 4]) return point;
+    const delta = new Vector3(contacts[c], 0, contacts[c + 1]).sub(point);
+    return point.addScaledVector(delta, Math.min(1, 3 * contacts[c + 4]));
+  }
+  function candidate(center, leg) {
+    const { slot, pad, span } = leg;
+    const a = center - radius,
+      b = center + radius;
+    let support = false;
+    for (let i = a; i <= b; ++i) {
+      if (low(i, pad) > 0.02 * span || Math.min(low(i, pads[0]), low(i, pads[2])) > 1e-5) return;
+      if (contacts[index(i, slot) + 4] === 1) support = true;
+    }
+    if (!support) return;
+    const sweep =
+      pos(a, pad - 3)
+        .sub(pos(b, pad - 3))
+        .setY(0)
+        .length() / span;
+    if (sweep < 0.4) return;
+    const from = target(a, leg),
+      to = target(b, leg);
+    const travel = from.distanceTo(to) / span;
+    if (travel < 0.38) return;
+    return { a, b, leg, travel };
+  }
+  function step({ a, b, leg, travel }) {
+    const { slot, pad, upper, lower, span } = leg;
+    const height = Math.min(0.11, travel * 0.16) * span;
+    const path = Array.from({ length: b - a + 1 }, (_, j) => target(a + j, leg));
+    for (let i = a + 1; i < b; ++i) {
+      const j = i - a;
+      const t = j / (b - a);
+      const desired = path[j]
+        .clone()
+        .lerp(path[j - 1].clone().lerp(path[j + 1], 0.5), 0.2)
+        .lerp(path[0].clone().lerp(path.at(-1), t), 0.1);
+      const shift = desired
+        .sub(path[j])
+        .clampLength(0, 0.04 * span)
+        .add(path[j])
+        .sub(pos(i, pad));
+      // A deeply folded elbow has very little angular margin left.
+      const extension = pos(i, pad - 3).distanceTo(pos(i, pad - 1)) / span;
+      shift.multiplyScalar(
+        1 - MathUtils.smoothstep(travel, 1, 2) * (1 - MathUtils.smoothstep(extension, 0.5, 0.72)),
+      );
+      shift.y = height * Math.sin(Math.PI * t) ** 2;
+      if (!movePaw(positions, offset(i, pad), upper, lower, shift)) continue;
+      // Carry the fitted toe heading through release while preserving its pitch.
+      const c = index(i, slot);
+      if (!contacts[c + 4]) continue;
+      const point = pos(i, pad);
+      const toe = pos(i, pad + 1).sub(point);
+      const heading = vector().set(contacts[c + 2], 0, contacts[c + 3]);
+      const radius = Math.hypot(toe.x, toe.z);
+      const aim = toe
+        .clone()
+        .normalize()
+        .lerp(heading, contacts[c + 4])
+        .setY(0);
+      if (aim.lengthSq() > 1e-10)
+        aim
+          .setLength(radius)
+          .setY(toe.y)
+          .add(point)
+          .toArray(positions, offset(i, pad + 1));
+      contacts[c + 4] = 0;
+    }
+  }
+
+  // Prefer the largest pending relocation within a half-step window.
+  let pending;
+  for (let i = start + radius; i < end - radius; ++i) {
+    if (pending && i >= pending.b) {
+      step(pending);
+      i = pending.b + radius - 1;
+      pending = undefined;
+      continue;
+    }
+    const left = across(i - radius),
+      right = across(i + radius);
+    if (Math.min(left.lengthSq(), right.lengthSq()) < 1e-10 || left.angleTo(right) < 0.14) continue;
+    for (const leg of legs) {
+      const next = candidate(i, leg);
+      if (next && (!pending || next.travel > pending.travel)) pending = next;
+    }
+  }
+  if (pending) step(pending);
 }
 
 // Use the original template bindings. A designed rig can drop optional

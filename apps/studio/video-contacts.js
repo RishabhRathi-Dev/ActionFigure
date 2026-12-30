@@ -125,7 +125,9 @@ function smoothPath(x, z, heading, locked, steps, pivoting, moving, rate, scale)
   // A single unreachable average makes the native step limiter clamp
   // only the outlying frames. Pull the whole solution toward those keys
   // instead. This is a bounded soft penalty, native IK still owns reach.
-  const limit = 0.175 * scale; // just inside the solver's 0.18 m limit
+  // Keep the shared target inside the release budget. Strong contacts
+  // can use the native solver's extra reach on isolated outliers.
+  const limit = 0.175 * scale;
   for (let pass = 0; pass < 5; ++pass) {
     solve(x, sx);
     solve(z, sz);
