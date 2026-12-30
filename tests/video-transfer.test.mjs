@@ -5,6 +5,7 @@ import { Vector3 } from 'three';
 import { Core, fresh } from '../apps/studio/core.js';
 import { newSkeleton } from '../apps/studio/designer.js';
 import { planTargetContacts } from '../apps/studio/video-contacts.js';
+import { refinePawSupports } from '../apps/studio/video-paw-support.js';
 import { recoverTurnSteps, transferPerformance } from '../apps/studio/video-transfer.js';
 
 const core = new Core(readFileSync('build/studio.wasm'));
@@ -160,8 +161,9 @@ test('a tight turn can release one inferred front paw while hinds, prop and airb
         }
         const original = positions.slice();
         const input = { positions, rig, frames, aspect, rate, stride, start, end };
-        const contacts = planTargetContacts({ ...input, landmarks: [27, 28, 28, 27] });
-        recoverTurnSteps(input, contacts);
+        const plantEdges = new Uint8Array(4 * (end - start));
+        const contacts = planTargetContacts({ ...input, plantEdges, landmarks: [27, 28, 28, 27] });
+        const stepping = recoverTurnSteps(input, contacts);
         const at = (a, i, j) => new Vector3().fromArray(a, i * stride + 3 * j);
         let raised = 0;
         for (let i = 0; i < frames.length; i++) {
@@ -198,6 +200,36 @@ test('a tight turn can release one inferred front paw while hinds, prop and airb
             assert.deepEqual(at(positions, i, rig.joints.length), at(original, i, rig.joints.length));
         }
         assert.ok(raised >= 3, 'missing turn step for ' + species);
+        const shot = positions.subarray(start * stride, end * stride);
+        const guide = core.guideMocap(shot, contacts);
+        refinePawSupports(core, rig, rate, shot, contacts, plantEdges, stepping);
+        const fitted = core.guideMocap(shot, contacts);
+        const drift = [0, 0];
+        const link = (a, i, j) => at(a, i, j).sub(at(a, i, j - 1));
+        for (let i = 0; i < end - start; i++) {
+          const airborne = i + start >= 27 && i + start <= 33;
+          for (let j = 0; j < stride / 3; j++) {
+            if (airborne || [1, 3].every((slot) => j < pads[slot] - 2 || j > pads[slot] + 1))
+              assert.deepEqual(at(fitted, i, j), at(guide, i, j));
+          }
+          for (const slot of [1, 3]) {
+            const pad = pads[slot];
+            for (const j of [pad - 2, pad - 1]) {
+              assert.ok(link(fitted, i, j).angleTo(link(guide, i, j)) < 0.24001);
+            }
+            assert.ok(Math.abs(at(fitted, i, pad).y - at(guide, i, pad).y) < 2e-6);
+            if (!i || !plantEdges[i * 4 + slot] || stepping[i] === slot || stepping[i - 1] === slot) continue;
+            for (const [which, path] of [guide, fitted].entries())
+              drift[which] += at(path, i, pad)
+                .sub(at(path, i - 1, pad))
+                .setY(0)
+                .length();
+          }
+        }
+        assert.ok(drift[1] < drift[0], 'expected less grounded drift for ' + species + ' ' + drift);
+        const stats = core.correctMocap(shot, contacts, 1 / rate);
+        assert.ok(stats.ticks > 0 && stats.normalImpulse > 0);
+
         for (const j of [0, 1]) {
           const untouched = original.slice();
           const still = { ...input, positions: untouched };
@@ -237,4 +269,61 @@ test('a nearly released front contact cannot amplify a neighbouring correction',
   core.correctMocap(positions, contacts, 1 / 30);
   const row = 5 * stride + 3 * 11;
   assert.ok(Math.hypot(positions[row] - released[row], positions[row + 2] - released[row + 2]) < 1e-6);
+});
+
+test('short turns retain the step between two observed holds, including at a low sample rate', () => {
+  for (const rate of [6, 12, 30]) {
+    const { frames, rig, aspect } = turningStance(2, true, false);
+    const stride = 3 * rig.joints.length;
+    const start = 2,
+      end = 8,
+      n = end - start;
+    const positions = new Float32Array(stride * frames.length);
+    const pads = rig.joints.flatMap((b, j) => (b.foot ? [j] : []));
+    for (let i = 0; i < frames.length; i++) {
+      const step = i >= 5 ? 0.12 : 0;
+      for (const [j, b] of rig.joints.entries()) {
+        const p = b.p.clone().applyAxisAngle(up, 0.09 * i);
+        p.x += step;
+        p.toArray(positions, i * stride + 3 * j);
+      }
+      frames[i].image[28].x += step;
+    }
+    const plantEdges = new Uint8Array(4 * n);
+    const input = {
+      positions,
+      frames,
+      rig,
+      stride,
+      aspect,
+      rate,
+      start,
+      end,
+      plantEdges,
+      landmarks: [27, 28, 28, 27],
+    };
+    assert.throws(() => planTargetContacts({ ...input, plantEdges: new Uint8Array(n) }), /edge buffer/);
+    const contacts = planTargetContacts(input);
+    assert.deepEqual(
+      Array.from({ length: n }, (_, j) => plantEdges[4 * j + 1]),
+      [0, 1, 1, 0, 1, 1],
+    );
+    const stepping = recoverTurnSteps(input, contacts);
+    assert.ok(!stepping.some(Boolean));
+    const shot = positions.subarray(start * stride, end * stride);
+    const original = core.guideMocap(shot, contacts);
+    refinePawSupports(core, rig, rate, shot, contacts, plantEdges, stepping);
+    const fitted = core.guideMocap(shot, contacts);
+    const move = (p, j) => {
+      const a = j * stride + 3 * pads[1];
+      return new Vector3()
+        .fromArray(p, a)
+        .sub(new Vector3().fromArray(p, a - stride))
+        .setY(0);
+    };
+    const step = move(original, 3);
+    assert.ok(move(fitted, 3).dot(step) > 0.8 * step.lengthSq());
+    const hold = (p) => [1, 2, 4, 5].reduce((sum, j) => sum + move(p, j).length(), 0);
+    assert.ok(hold(fitted) < hold(original));
+  }
 });

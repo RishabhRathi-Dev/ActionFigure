@@ -185,6 +185,12 @@ export function planTargetContacts(input) {
     throw new Error('Invalid target contact data.');
   const pads = [];
   for (const [i, bone] of bones.entries()) if (bone?.foot) pads.push(i);
+  const { plantEdges } = input;
+  if (plantEdges != null) {
+    if (!(plantEdges instanceof Uint8Array) || plantEdges.length !== (end - start) * pads.length)
+      throw new Error('Invalid contact edge buffer.');
+    plantEdges.fill(0);
+  }
   const landmarks = input.landmarks ?? (pads.length === 2 ? [27, 28] : [27, 15, 28, 16]);
   if ((pads.length !== 2 && pads.length !== 4) || landmarks.length !== pads.length)
     throw new Error('Invalid target support mapping.');
@@ -272,6 +278,11 @@ function planShot(input, supports, start, end, anchors) {
     }
     hold(end);
     if (!locked.some(Boolean)) continue;
+    // Adjacent fully weighted samples may belong to distinct holds
+    // separated by a real shuffle. Save the actual observed intervals.
+    if (input.plantEdges)
+      for (let i = 1; i < n; i++)
+        if (locked[i]) input.plantEdges[(start - input.start + i) * supports.length + slot] = 1;
     const x = new Float64Array(n),
       z = new Float64Array(n),
       heading = new Float64Array(n);

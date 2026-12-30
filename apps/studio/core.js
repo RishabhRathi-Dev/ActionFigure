@@ -350,12 +350,22 @@ export class Core {
   }
 
   correctMocap(positions, anchors, seconds) {
+    const { solved, ticks, normalImpulse, maxCorrection } = this.#mocap(positions, anchors, seconds, false);
+    positions.set(solved);
+    return { ticks, normalImpulse, maxCorrection };
+  }
+
+  guideMocap(positions, anchors) {
+    return this.#mocap(positions, anchors, 0, true).solved;
+  }
+
+  #mocap(positions, anchors, seconds, guideOnly) {
     if (
       !this.#active ||
       !(positions instanceof Float32Array) ||
       !(anchors instanceof Float64Array) ||
       !Number.isFinite(seconds) ||
-      seconds < 0.001 ||
+      (!guideOnly && seconds < 0.001) ||
       seconds > 1
     )
       throw new Error('Invalid mocap correction data.');
@@ -383,7 +393,8 @@ export class Core {
       let row = new Float64Array(api.memory.buffer, address, stats + 3);
       row.set(positions.subarray(i * stride, (i + 1) * stride));
       row.set(anchors.subarray(i * contacts, (i + 1) * contacts), stride);
-      if (!api.stepMocap(seconds, stride, contacts))
+      const ok = guideOnly ? api.guideMocap(stride, contacts) : api.stepMocap(seconds, stride, contacts);
+      if (!ok)
         throw new Error(
           'Physics could not correct sample ' + (i + 1) + '. Review the pose or switch off correction.',
         );
@@ -393,8 +404,7 @@ export class Core {
       normalImpulse += row[stats + 1];
       maxCorrection = Math.max(maxCorrection, row[stats + 2]);
     }
-    positions.set(solved);
-    return { ticks, normalImpulse, maxCorrection };
+    return { solved, ticks, normalImpulse, maxCorrection };
   }
 
   solveRecording(data, track, onProgress) {

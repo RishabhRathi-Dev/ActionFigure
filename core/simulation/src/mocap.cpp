@@ -344,6 +344,13 @@ bool MocapCorrector::begin(Species species, const Pose& stance, double load, dou
     return true;
 }
 
+bool MocapCorrector::guide(const MocapSample& sample, PointVectors& out) const noexcept {
+    PointVectors next{};
+    if (!model_.count || !prepare(model_,{pads_.data(),footCount_},sample,next)) return false;
+    out = next;
+    return true;
+}
+
 bool MocapCorrector::advance(const MocapSample& sample, double seconds, MocapResult& out) noexcept {
     PointVectors next{};
     const Pads pads{pads_.data(),footCount_};

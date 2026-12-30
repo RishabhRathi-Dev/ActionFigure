@@ -233,11 +233,15 @@ void exercise(MocapCorrector& session, Species species, bool loaded, RigPtr desi
         rest.feet.at(foot++) = {{pad.x,pad.y,0},{1,0,0},1};
     }
     MocapResult result;
+    PointVectors guide{};
     for (int n=0; n<=12; ++n) {
         auto moving = rest;
         const auto shift = body.size*.01*std::sin(n*.35);
         for (auto& p : moving.points) p.x += shift;
+        check(session.guide(moving,guide),"evaluate reachable pose");
         check(session.advance(moving,dt,result),"guided motion");
+        if (n==0) for (std::size_t i=0; i<body.count; ++i)
+            check(length(guide[i]-result.points[i]) == 0,"preview must not start integration");
         rigid(body,result);
         check(n ? result.normalImpulse > 0 : result.ticks == 0,"support load or fresh session");
         check(length(moving.points[0]-result.points[0]) < .0001,"follow the guide");
@@ -249,6 +253,10 @@ void exercise(MocapCorrector& session, Species species, bool loaded, RigPtr desi
     }
     auto invalid = rest;
     invalid.feet[foot-1].heading = {};
+    const auto saved = guide;
+    check(!session.guide(invalid,guide),"reject invalid guide");
+    for (std::size_t i=0; i<body.count; ++i)
+        check(length(guide[i]-saved[i]) == 0,"failed guide must be atomic");
     check(!session.advance(invalid,dt,result),"validate final foot");
     if (loaded) {
         auto low = rest;

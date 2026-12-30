@@ -33,6 +33,9 @@ public:
     [[nodiscard]] bool begin(Species, const Pose& stance, double load, double friction) noexcept;
     [[nodiscard]] const BodyModel& model() const noexcept { return model_; }
     [[nodiscard]] std::size_t footCount() const noexcept { return footCount_; }
+    // Evaluate contact reach without consuming time, advancing the shot
+    // or altering residual velocity. Failure leaves the output untouched.
+    [[nodiscard]] bool guide(const MocapSample&, PointVectors& out) const noexcept;
     // The first frame initializes the state. Failure leaves both the state
     // and the caller's output untouched, including after a failed substep.
     [[nodiscard]] bool advance(const MocapSample&, double seconds, MocapResult&) noexcept;

@@ -34,9 +34,9 @@ const quaternion = () => new Quaternion();
 
 // Keep the target's joint lengths and hinge side. A shortening horizontal
 // stride is preferable to a hyperextended link or a knee branch change.
-function reach(hip, knee, ankle, upper, lower, pole) {
+function reach(hip, knee, ankle, upper, lower, pole, maxSpan = (upper + lower) * 0.998) {
   const axis = ankle.clone().sub(hip);
-  const span = clamp(axis.length(), Math.abs(upper - lower) + 1e-5, (upper + lower) * 0.998);
+  const span = clamp(axis.length(), Math.abs(upper - lower) + 1e-5, maxSpan);
   if (axis.lengthSq() < 1e-10) axis.set(0, -1, 0);
   axis.normalize();
   ankle.copy(hip).addScaledVector(axis, span);
@@ -164,30 +164,39 @@ function settleForepaws(input, legs, length) {
   }
 }
 
-function movePaw(positions, row, upper, lower, change) {
+export function movePaw(positions, row, upper, lower, change, maxAngle) {
   const span = upper + lower;
   const hip = vector().fromArray(positions, row - 9);
   const knee = vector().fromArray(positions, row - 6);
   const ankle = vector().fromArray(positions, row - 3);
   const axis = ankle.clone().sub(hip);
   const pole = knee.clone().sub(hip).projectOnPlane(axis);
-  if (pole.lengthSq() < 1e-10 || Math.abs(axis.y) > span * 0.998) return false;
+  const maxSpan =
+    maxAngle === undefined ? span * 0.998 : Math.min(span, Math.max(span * 0.998, axis.length()));
+  if (pole.lengthSq() < 1e-10 || Math.abs(axis.y) > maxSpan) return false;
 
   const direction = axis.clone().normalize(),
     swing = quaternion(),
     goal = vector(),
     bend = vector();
+  const chord = maxAngle === undefined ? Infinity : 2 * Math.sin(0.5 * maxAngle);
+  const lowerAxis = ankle.clone().sub(knee),
+    candidate = vector();
   function fit(fraction) {
     goal.copy(axis).addScaledVector(change, fraction);
     const height = goal.y;
-    if (Math.abs(height) > span * 0.998) return false;
-    const limit = Math.sqrt(Math.max(0, (span * 0.998) ** 2 - height * height));
+    if (Math.abs(height) > maxSpan) return false;
+    const limit = Math.sqrt(Math.max(0, maxSpan ** 2 - height * height));
     goal.setY(0).clampLength(0, limit).setY(height);
     if (goal.length() < Math.abs(upper - lower) + 1e-5) return false;
     swing.setFromUnitVectors(direction, goal.clone().normalize());
     goal.add(hip);
-    reach(hip, bend, goal, upper, lower, pole.clone().applyQuaternion(swing));
-    return bend.distanceTo(knee) <= 0.3 * span && Math.abs(goal.y - ankle.y - fraction * change.y) <= 1e-6;
+    reach(hip, bend, goal, upper, lower, pole.clone().applyQuaternion(swing), maxSpan);
+    return (
+      bend.distanceTo(knee) <= Math.min(0.3 * span, chord * upper) &&
+      (maxAngle === undefined || candidate.subVectors(goal, bend).distanceTo(lowerAxis) <= chord * lower) &&
+      Math.abs(goal.y - ankle.y - fraction * change.y) <= 1e-6
+    );
   }
   // Dropping the entire correction for one overextended sample
   // snaps the planted paw back. Retain a feasible partial move.
@@ -221,7 +230,10 @@ function movePaw(positions, row, upper, lower, change) {
 // Called once per shot, after storing the uncorrected motion for comparison.
 export function recoverTurnSteps({ positions, stride, start, end, rate, rig }, contacts) {
   const radius = Math.round(rate * 0.1);
-  if (radius < 2 || end - start <= 2 * radius) return;
+  // Short or sparsely sampled holds still benefit from contact fitting.
+  // Only synthesize a lift when there are enough keys to describe it.
+  const stepping = new Uint8Array(end - start);
+  if (radius < 2 || end - start <= 2 * radius) return stepping;
   const bones = rig.joints;
   const pads = bones.flatMap((b, j) => (b.foot ? [j] : []));
   if (pads.length !== 4) return;
@@ -337,6 +349,7 @@ export function recoverTurnSteps({ positions, stride, start, end, rate, rig }, c
       );
       shift.y = height * Math.sin(Math.PI * t) ** 2;
       if (!movePaw(positions, offset(i, pad), upper, lower, shift)) continue;
+      stepping[i - start] = slot;
       // Carry the fitted toe heading through release while preserving its pitch.
       const c = index(i, slot);
       if (!contacts[c + 4]) continue;
@@ -377,6 +390,7 @@ export function recoverTurnSteps({ positions, stride, start, end, rate, rig }, c
     }
   }
   if (pending) step(pending);
+  return stepping;
 }
 
 // Use the original template bindings. A designed rig can drop optional

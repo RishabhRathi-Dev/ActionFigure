@@ -159,9 +159,13 @@ test('A bad late contact never replaces the first corrected samples or poisons a
   const positions = raw.track.positions.slice();
   const anchors = new Float64Array(raw.count * 10);
   anchors[anchors.length - 1] = NaN;
+  assert.throws(() => core.guideMocap(positions, anchors), /sample 61/);
   assert.throws(() => core.correctMocap(positions, anchors, 1 / rate), /sample 61/);
   assert.deepEqual(positions, raw.track.positions);
   anchors.fill(0);
+  const guide = core.guideMocap(positions, anchors);
+  assert.ok(guide.every(Number.isFinite));
+  assert.deepEqual(positions, raw.track.positions);
   assert.throws(() => core.correctMocap(positions, anchors, Infinity), /Invalid/);
   assert.throws(() => core.correctMocap(positions, anchors.subarray(1), 1 / rate), /Invalid/);
   assert.ok(core.correctMocap(positions, anchors, 1 / rate).ticks > 0);

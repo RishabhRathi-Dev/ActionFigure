@@ -8,6 +8,7 @@ import { fresh } from './core.js';
 import { markerMotion } from './video-marker.js';
 import { upperFrames } from './video-upper.js';
 import { recoverTurnSteps, transferPerformance } from './video-transfer.js';
+import { refinePawSupports } from './video-paw-support.js';
 import { recoverOcclusion, fallbackLimb, repairCrossings, repairArmCrossings } from './video-occlusion.js';
 import { applyWeaponTrack, softenWeaponMarks, clearTrackedTip } from './video-weapon.js';
 
@@ -494,16 +495,20 @@ export function videoMotion(core, source, frames, options = {}) {
         rig.prop &&
         (grip.startsWith('track') || grip === 'marker') &&
         clearTrackedTip(input, mode === 'front');
+      const inferred = mode === 'body' && take.species >= 2 && forelegs === 'steps';
+      const plantEdges = inferred ? new Uint8Array(4 * (end - start)) : undefined;
       const contacts = planTargetContacts({
         ...input,
+        plantEdges,
         marker: marker && grip !== 'marker' ? joint : undefined,
         markerHeight,
         landmarks: take.species >= 2 && forelegs === 'steps' ? [27, 28, 28, 27] : undefined,
       });
-      const inferred = mode === 'body' && take.species >= 2 && forelegs === 'steps';
-      if (inferred) recoverTurnSteps(input, contacts);
+      const stepping = inferred && recoverTurnSteps(input, contacts);
       for (let i = 4; i < contacts.length; i += 5) if (contacts[i] === 1) correction.plants++;
-      const result = core.correctMocap(positions.subarray(start * stride, end * stride), contacts, dt);
+      const shotPositions = positions.subarray(start * stride, end * stride);
+      if (stepping) refinePawSupports(core, rig, rate, shotPositions, contacts, plantEdges, stepping);
+      const result = core.correctMocap(shotPositions, contacts, dt);
       correction.ticks += result.ticks;
       correction.normalImpulse += result.normalImpulse;
       correction.maxCorrection = Math.max(correction.maxCorrection, result.maxCorrection);

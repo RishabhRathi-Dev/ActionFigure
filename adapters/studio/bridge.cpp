@@ -244,7 +244,7 @@ AF_EXPORT(beginMocap) double* beginMocap(double load, double friction) {
     return mocap.data();
 }
 
-AF_EXPORT(stepMocap) bool stepMocap(double seconds, unsigned stride, unsigned anchors) {
+static bool solveMocap(double seconds, unsigned stride, unsigned anchors, bool guideOnly) {
     const auto& model = corrector.model();
     if (!correcting || stride != 3*model.count || anchors != 5*corrector.footCount()) return false;
     const bool loaded = model.prop != af::Prop::none;
@@ -262,7 +262,9 @@ AF_EXPORT(stepMocap) bool stepMocap(double seconds, unsigned stride, unsigned an
         sample.feet[j] = {{mocap[k],-mocap[k+1],0},{mocap[k+2],-mocap[k+3],0},mocap[k+4]};
     }
     af::MocapResult result{};
-    if (!corrector.advance(sample,seconds,result)) return false;
+    if (guideOnly) {
+        if (!corrector.guide(sample,result.points)) return false;
+    } else if (!corrector.advance(sample,seconds,result)) return false;
     auto put = [](std::size_t k, af::Vec3 v) {
         mocap[k] = v.x;
         mocap[k+1] = v.z;
@@ -277,6 +279,14 @@ AF_EXPORT(stepMocap) bool stepMocap(double seconds, unsigned stride, unsigned an
     mocap[stride+anchors+1] = result.normalImpulse;
     mocap[stride+anchors+2] = result.maxCorrection;
     return true;
+}
+
+AF_EXPORT(stepMocap) bool stepMocap(double seconds, unsigned stride, unsigned anchors) {
+    return solveMocap(seconds,stride,anchors,false);
+}
+
+AF_EXPORT(guideMocap) bool guideMocap(unsigned stride, unsigned anchors) {
+    return solveMocap(0,stride,anchors,true);
 }
 
 AF_EXPORT(beginRecording) void beginRecording(double seconds) {
