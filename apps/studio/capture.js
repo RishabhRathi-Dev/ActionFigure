@@ -159,8 +159,8 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
         ? 'Mark the grip, then the tip. The prop follows that direction on the rig’s socket.'
         : 'Mark the parent and tip of one bone. Only the marked direction and movement in this camera plane are observed.'
       : mode() === 'upper'
-        ? 'Follow the torso, head and arms. Legs are estimated. Mark jump peaks manually.'
-        : 'Reconstruct travel, turns and jumps on this rig. Compare the result with the video before saving.';
+        ? 'Follow a person’s torso, head and arms. Legs are estimated. Mark jump peaks manually.'
+        : 'Track one person’s steps, turns and jumps and transfer them to the selected rig.';
     get('MarkerRow').hidden = !source?.acting || !marker();
     get('MarkerRelative').parentElement.hidden = !marker() || shaft();
     get('PartialTravel').parentElement.hidden = mode() === 'body';
@@ -1249,7 +1249,13 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     core = new Core(bytes);
     core.load(source);
     const rig = core.sample(0);
-    get('Target').textContent = source.design?.name ?? rigs[source.species][0];
+    const target = source.design?.name ?? rigs[source.species][0];
+    get('Target').textContent = target;
+    // Keep the method visible even when a long custom name is truncated.
+    for (const option of get('Mode').options) {
+      if (option.value === 'body') option.textContent = 'Full body → ' + target;
+      if (option.value === 'upper') option.textContent = 'Upper body → ' + target;
+    }
     get('Bone').replaceChildren(...rig.joints.slice(1).map((j, i) => new Option(j.name, i + 1)));
     get('Bone').selectedIndex = 1;
     get('Mode').value = once() ? 'body' : source.species === 0 ? 'upper' : 'side';

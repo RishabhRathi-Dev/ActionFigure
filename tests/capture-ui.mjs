@@ -369,6 +369,12 @@ try {
           await click('videoCapture');
           assert.equal(await $('captureTarget').textContent(), target);
           assert.equal(await $('captureMode').inputValue(), 'body');
+          assert.deepEqual(await $('captureMode').locator('option').allTextContents(), [
+            'Upper body → ' + target,
+            'Full body → ' + target,
+            'Track bone · side view',
+            'Track bone · front view',
+          ]);
           assert.equal(await $('captureForelegsRow').isVisible(), species >= 2);
           assert.equal(await $('captureGripRow').isVisible(), acting);
           assert.equal(await $('captureGrip').inputValue(), 'rig');
