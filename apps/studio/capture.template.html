@@ -82,6 +82,10 @@
         <label class="switch">Estimate base travel<input type="checkbox" id="capturePartialTravel"><span></span></label>
         <small id="captureTravelHint" hidden>Estimated travel can slide the feet because the video does not provide full step timing.</small>
         <label class="switch">Estimate travel in depth<input type="checkbox" id="captureDepth" checked><span></span></label>
+        <div id="captureProfileWalkRow" hidden>
+          <label class="switch">Recover side-view walk<input type="checkbox" id="captureProfileWalk" aria-describedby="captureProfileWalkHint" checked><span></span></label>
+          <small id="captureProfileWalkHint">Use alternating steps to estimate arm swing when an arm is hidden. “Track bone” follows only the marked bone.</small>
+        </div>
         <label id="captureForelegsRow" hidden>Front legs<select id="captureForelegs"><option value="steps">Opposite steps</option><option value="arms">Follow arms</option></select></label>
         <label id="captureGripRow" hidden>Prop direction<select id="captureGrip"><option value="rig">Rig grip · tracking off</option><option value="track">Track weapon from video</option><option value="track-reverse">Track weapon · reverse grip</option><option value="hand">From hand</option><option value="adaptive">Two hands with release</option><option value="both">Along both hands</option><option value="forearm">Along forearm</option></select></label>
         <div id="captureAim" hidden>

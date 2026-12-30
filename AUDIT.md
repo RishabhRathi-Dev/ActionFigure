@@ -41,6 +41,20 @@ Separately hide 9, 15 or 21 consecutive samples centred at each reference. Remov
 - A further 3,240 cases cover Upper body and both marker views. The marker tests use projected arm points from the same takes. They check transfer and export with known observations.
 - Run `npm run build` and `npm test` for the automated suite. Focused regressions live in `tests/video-transfer.test.mjs` and `tests/video-weapon.test.mjs`. They include visible steps, contact gaps, crossovers, sparse turns, reverse grip and exact half-turns. The private video, annotations and exported clips are excluded from the repository.
 
+## Side-view walking
+
+A private 11.88 s tracking shot produced 358 full-body samples. The far elbow and wrist never reached 0.55 visibility. With recovery off, the far wrist stayed nearly still at the start. Studio reported an estimated left arm on all 358 samples with recovery on. In the stock human export with physics enabled, the following checks gave the same result with and without the rig prop.
+
+| Measurement | Recovery off | Recovery on |
+| --- | ---: | ---: |
+| Left wrist horizontal range relative to the shoulder | 324 mm | 550 mm |
+| Right wrist horizontal range relative to the shoulder | 608 mm | 608 mm |
+| Correlation of left and right wrist offsets | −0.695 | −0.952 |
+| Samples with left foot raised | 169 | 133 |
+| Samples with right foot raised | 106 | 124 |
+
+Ranges use the 5th to 95th percentile. A raised foot has both pad and toe above 2.5% of leg length. These measurements check alternating motion and clearance. They cannot establish the actual pose of an occluded limb or real travel under a moving camera. Rebuilding 1,320 exports from the separate 30-take action recording produced identical bytes to the previous version.
+
 ## Original reproductions and verified changes
 
 | Case | Previous result | Verified result |

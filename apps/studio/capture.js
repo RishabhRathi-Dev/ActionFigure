@@ -145,6 +145,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
       'RestoreTune',
       'MotionSmooth',
       'Depth',
+      'ProfileWalk',
       'Correct',
       'UndoAim',
       'Grip',
@@ -157,7 +158,9 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     get('MethodInfo').textContent = marker()
       ? shaft()
         ? 'Mark the grip, then the tip. The prop follows that direction on the rig’s socket.'
-        : 'Mark the parent and tip of one bone. Only the marked direction and movement in this camera plane are observed.'
+        : mode() === 'side'
+          ? 'Mark the parent and tip of one bone. For a side-view walk, choose Full body.'
+          : 'Mark the parent and tip of one bone. Only the marked direction and movement in this camera plane are observed.'
       : mode() === 'upper'
         ? 'Follow a person’s torso, head and arms. Legs are estimated. Mark jump peaks manually.'
         : 'Track one person’s steps, turns and jumps and transfer them to the selected rig.';
@@ -166,6 +169,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     get('PartialTravel').parentElement.hidden = mode() === 'body';
     get('TravelHint').hidden = mode() === 'body' || !get('PartialTravel').checked;
     get('Depth').parentElement.hidden = marker() || (mode() === 'upper' && !get('PartialTravel').checked);
+    get('ProfileWalkRow').hidden = mode() !== 'body';
     get('Forelegs').options[0].textContent = mode() === 'upper' ? 'Supported stance' : 'Opposite steps';
     get('SourcePanel').hidden = get('Motion').hidden = !following();
     get('TestPanel').hidden = get('Apply').hidden = get('Solve').hidden = following();
@@ -1204,6 +1208,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
           grip: marker() ? (shaft() ? 'marker' : 'rig') : get('Grip').value,
           forelegs: get('Forelegs').value,
           depth: get('Depth').checked,
+          profileWalk: mode() === 'body' && get('ProfileWalk').checked,
           physics: get('Correct').checked,
           jumps: manualJumps ? jumps : undefined,
         },
@@ -1261,6 +1266,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     get('Mode').value = once() ? 'body' : source.species === 0 ? 'upper' : 'side';
     get('Workflow').value = 'video';
     get('Correct').checked = true;
+    get('ProfileWalk').checked = true;
     get('MarkerRelative').checked = false;
     get('PartialTravel').checked = false;
     get('MarkerTarget').value = 'rig';

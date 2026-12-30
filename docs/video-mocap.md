@@ -10,6 +10,16 @@ Use [Studio](https://rishabhrathi-dev.github.io/ActionFigure/) or open `ActionFi
 4. Select a take and choose **Play video motion**. Pause and use **‹** and **›** to move by one sample. Start with the hips, then check the feet and finally the hands. Orbit to inspect depth. **Video view** returns to the camera angle.
 5. Choose **Show original** to overlay the reconstructed pose from before contact correction. Compare that overlay with the source video too. An incorrect wrist dot can affect both the overlay and the corrected pose.
 
+## Recover a walk filmed from the side
+
+Use **Full body** with **Video motion · follow footage**. Keep both feet, the hips and the nearer arm in view for several alternating steps. Try 30 samples per second. For **Walk cycle**, trim from one foot plant to the next plant of that same foot. **Track bone · side view** follows one marked bone. **Upper body** estimates the legs and cannot measure step timing.
+
+**Recover side-view walk** starts on. When the steps and visible arm show a regular walking rhythm, Studio estimates the hidden swing using the visible arm half a stride earlier or later. It reduces excess depth in the legs to keep one foot from appearing to float. The playback message identifies the estimated arm. **Hand uncertain** still describes the original tracking evidence. A hidden gesture, a held object or an injury may make a symmetric swing inappropriate.
+
+Close playback, switch recovery off for that take and play again to compare. **Show original** compares the pose before physics with the corrected pose. Both include the selected recovery setting. To change an old recording, process the source video again.
+
+If the camera follows the walker, the hips can stay near the same spot in the frame. The recovered walk can look nearly in place and slide against a stationary grid. Use a fixed camera for travel distance. If the picture zooms, try turning off **Estimate travel in depth**.
+
 ## Check a tight turn
 
 Pause on the last frame before a foot plant. Follow one foot against the grid until the next lift. A heel may move while the toe pivots in place. Look for the whole foot drifting during the hold.

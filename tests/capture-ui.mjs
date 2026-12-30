@@ -154,6 +154,32 @@ try {
     const box = await $('captureCanvas').boundingBox();
     return [box.x + (x / 640) * box.width, box.y + (y / 360) * box.height];
   }
+  async function checkProfileWalk() {
+    const control = page.getByRole('checkbox', { name: 'Recover side-view walk' });
+    assert.ok(await control.isChecked());
+    assert.equal(await control.getAttribute('aria-describedby'), 'captureProfileWalkHint');
+    assert.match(await $('captureProfileWalkHint').textContent(), /alternating steps.*arm swing/);
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    try {
+      const row = $('captureProfileWalkRow');
+      await row.locator('label').click();
+      assert.ok(!(await control.isChecked()));
+      const box = await row.boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= 390, 'Side-view controls must fit a phone screen');
+      await control.press('Space');
+      assert.ok(await control.isChecked());
+    } finally {
+      await page.setViewportSize(viewport);
+    }
+    for (const method of ['upper', 'side', 'front']) {
+      await $('captureMode').selectOption(method);
+      assert.ok(await $('captureProfileWalkRow').isHidden());
+      if (method === 'side') assert.match(await $('captureMethodInfo').textContent(), /one bone.*Full body/);
+    }
+    await $('captureMode').selectOption('body');
+    assert.ok(await control.isChecked());
+  }
   async function checkVideoMotion(name, start, count, sample) {
     const cursor = await $('captureVideo').evaluate((v) => v.currentTime);
     await click('captureMotion');
@@ -246,6 +272,9 @@ try {
     assert.equal(await $('captureIn').inputValue(), '2.5');
     assert.equal(await page.locator('#captureMarks span').count(), 0);
     await rename('Recovery');
+    assert.ok(await $('captureProfileWalk').isChecked());
+    await $('captureProfileWalkRow').locator('label').click();
+    assert.ok(!(await $('captureProfileWalk').isChecked()));
     await checkVideoMotion('Recovery', 2.5, 13, 5);
     await page
       .locator('label')
@@ -278,6 +307,7 @@ try {
     );
     await click('recordingClose');
     await $('captureTake').selectOption('0');
+    assert.ok(await $('captureProfileWalk').isChecked());
     assert.ok(await $('captureCorrect').isChecked());
     assert.ok(await $('captureAutoTune').isChecked());
     assert.match(await $('captureTuningInfo').textContent(), /Settings kept/);
@@ -311,6 +341,7 @@ try {
     assert.equal(JSON.parse(await readFile(await doc.path())).track.seconds, 2.5);
     await click('recordingClose');
     await $('captureTake').selectOption('1');
+    assert.ok(!(await $('captureProfileWalk').isChecked()));
     assert.ok(!(await $('captureCorrect').isChecked()));
     assert.equal(await $('captureBlend').inputValue(), '50');
     assert.ok(!(await $('captureAutoTune').isChecked()));
@@ -369,6 +400,8 @@ try {
           await click('videoCapture');
           assert.equal(await $('captureTarget').textContent(), target);
           assert.equal(await $('captureMode').inputValue(), 'body');
+          assert.ok(await $('captureProfileWalk').isVisible());
+          assert.ok(await $('captureProfileWalk').isChecked());
           assert.deepEqual(await $('captureMode').locator('option').allTextContents(), [
             'Upper body → ' + target,
             'Full body → ' + target,
@@ -413,6 +446,7 @@ try {
           for (const method of ['upper', 'side', 'front']) {
             await $('captureMode').selectOption(method);
             assert.equal(await $('captureWorkflow').inputValue(), 'video');
+            assert.ok(await $('captureProfileWalkRow').isHidden());
             assert.ok(await $('captureCorrect').isChecked());
             if (method === 'side') {
               await load(markerClip);
@@ -472,6 +506,7 @@ try {
     assert.equal(await $('captureMode').inputValue(), 'body');
     assert.equal(await $('captureRate').inputValue(), '30');
     assert.ok(await $('captureMotion').isDisabled());
+    await checkProfileWalk();
     // Keep the original 12 Hz tracking and sampling checks reproducible.
     await $('captureRate').selectOption('12');
     // The extended fixture holds the opening pose for two minutes. Only
@@ -495,6 +530,7 @@ try {
     assert.ok(await $('captureApply').isHidden());
     await $('captureWorkflow').selectOption('stationary');
     assert.ok(await $('captureMotion').isHidden());
+    assert.ok(await $('captureProfileWalkRow').isHidden());
     await run('captureSolve');
     assert.match(await status(), /1 \/ 1 supported landings/);
     await page.screenshot({ path: 'build/screens/jump-capture.png' });

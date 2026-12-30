@@ -6,6 +6,7 @@ import { shotCuts } from './video-cuts.js';
 import { planTargetContacts, stabilizeContacts } from './video-contacts.js';
 import { fresh } from './core.js';
 import { markerMotion } from './video-marker.js';
+import { recoverProfileWalk } from './video-profile.js';
 import { upperFrames } from './video-upper.js';
 import { recoverTurnSteps, transferPerformance } from './video-transfer.js';
 import { refinePawSupports } from './video-paw-support.js';
@@ -381,6 +382,7 @@ export function videoMotion(core, source, frames, options = {}) {
     relative = false,
     loop = false,
     partialTravel = false,
+    profileWalk = true,
     forelegs = 'steps',
   } = options;
   const marker = mode === 'side' || mode === 'front';
@@ -389,6 +391,7 @@ export function videoMotion(core, source, frames, options = {}) {
     typeof relative !== 'boolean' ||
     typeof loop !== 'boolean' ||
     typeof partialTravel !== 'boolean' ||
+    typeof profileWalk !== 'boolean' ||
     !Array.isArray(frames) ||
     frames.length < 2 ||
     frames.length > maxRecordingSamples ||
@@ -448,6 +451,8 @@ export function videoMotion(core, source, frames, options = {}) {
       })
     : performerMotion(performer, frames, {
         upper: mode === 'upper',
+        profileWalk: mode === 'body' && profileWalk,
+        loop,
         partialTravel,
         aspect,
         seconds,
@@ -572,7 +577,7 @@ export function videoMotion(core, source, frames, options = {}) {
 function performerMotion(
   rig,
   frames,
-  { aspect, seconds, smoothing, jumps, grip, depth, edges, upper, partialTravel },
+  { aspect, seconds, smoothing, jumps, grip, depth, edges, upper, partialTravel, profileWalk, loop },
 ) {
   const bones = rig.joints;
   if (bones.length !== 24 || bones[20].name !== 'Right hand' || bones[23].name !== 'Face')
@@ -602,6 +607,7 @@ function performerMotion(
     cropped = 0,
     hands = 0;
   const errors = [];
+  const assisted = { count: 0, left: 0, right: 0 };
   let recovered = 0,
     weaponFrames = 0;
   const tracking = grip.startsWith('track');
@@ -663,6 +669,24 @@ function performerMotion(
     if (rate >= 20 && smoothing > 0) rejectSpikes(axisData, stride, start, end, valid);
     fill(axisData, stride, start, end, valid);
     recovered += recoverOcclusion({ frames, axisData, stride, start, end, rate, valid, length });
+    if (profileWalk)
+      recoverProfileWalk(
+        {
+          frames,
+          axisData,
+          stride,
+          start,
+          end,
+          rate,
+          valid,
+          aspect,
+          jumps: bySample,
+          sigma,
+          loop,
+          grip: rig.prop ? grip : 'rig',
+        },
+        assisted,
+      );
     // Reuse the output buffer for smoothed axes until forward kinematics.
     for (let i = start; i < end; i++) {
       for (let j = 1; j < dir.length; j++) {
@@ -783,6 +807,11 @@ function performerMotion(
   }
   if (!positions.every(Number.isFinite)) throw new Error('Invalid video poses. Check tracking and trim.');
   const quality = qualityReport(count, missed, upper ? 0 : cropped, hands, errors, edges.length - 1);
+  if (assisted.count) {
+    quality.message += ' · Side-view walk';
+    if (assisted.left) quality.message += ' · Left arm estimated on ' + assisted.left + ' samples';
+    if (assisted.right) quality.message += ' · Right arm estimated on ' + assisted.right + ' samples';
+  }
   if (upper)
     quality.message += partialTravel
       ? ' · Upper body · Legs estimated · Travel may slide'
