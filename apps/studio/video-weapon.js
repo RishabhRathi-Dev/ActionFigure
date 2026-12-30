@@ -444,6 +444,19 @@ function orient(rows, positions, stride, rate, reverseGrip, frames, grip) {
     }
     row.support =
       (automatic || distance <= 0.85) && Math.abs(alignment) > (automatic ? 0.8 : 0.9) ? alignment : 0;
+    // During an overhead crossing the fitted wrists can briefly overlap.
+    // In a reversed two-hand grip, let a clear ray break that tie only
+    // when the visible wrists and the holding forearm confirm the end.
+    if (automatic && !row.manual && !row.support && row.forward >= 0.4 && row.forward - row.back > 0.2) {
+      const arm = forearm(frames[row.i], aspect);
+      const other = point(frames[row.i]?.image, 15, aspect, 1, 0.4);
+      if (arm && other && Math.cos(arm.angle - row.angle) > 0.85) {
+        const dx = other.x - arm.wrist.x,
+          dy = arm.wrist.y - other.y;
+        const projection = (dx * c + dy * s) / Math.max(Math.hypot(dx, dy), 0.03);
+        if (projection < -0.7) row.support = projection;
+      }
+    }
     if (row.support) supported++;
     else if (paired && !automatic && !row.manual && row.forward < 0.55)
       row.support = recentGrip(frames, row, rows[0].i, aspect, rate, c, s);
@@ -451,16 +464,35 @@ function orient(rows, positions, stride, rate, reverseGrip, frames, grip) {
   const twoHands = !single && supported >= 3 && supported > rows.length * 0.55;
   if (automatic) releaseGripBias(rows, frames, aspect, rate);
   let last;
-  for (const row of rows) {
+  for (const [index, row] of rows.entries()) {
     const k = row.i * stride + 72;
     const c = Math.cos(row.angle),
       s = Math.sin(row.angle);
     const prior = positions[k] * c + positions[k + 1] * s;
-    const evidence = row.manual
+    let evidence = row.manual
       ? 0
       : (reverseGrip ? -1 : 1) *
           ((row.forward - row.back) * 3 + (twoHands || automatic ? (automatic ? -2 : 2) * row.support : 0)) +
         (single ? 0.1 : 0.5) * prior;
+    // A foreshortened handle can give one stronger ray on the wrong
+    // end. Discount an isolated reversal bracketed by agreeing rays
+    // when at least one has independent support from the reversed grip.
+    const next = rows[index + 1];
+    if (
+      automatic &&
+      last &&
+      next &&
+      !row.manual &&
+      !last.manual &&
+      !next.manual &&
+      !row.support &&
+      next.i - last.i <= 0.1 * rate &&
+      Math.cos(next.angle - last.angle) > 0.85 &&
+      Math.max(Math.cos(last.angle - row.angle), Math.cos(next.angle - row.angle)) < -0.75 &&
+      (last.support < -0.7 || next.support < -0.7) &&
+      row.forward < Math.max(last.forward, next.forward)
+    )
+      evidence *= 0.5;
     const continuity = last
       ? Math.cos(row.angle - last.angle) * Math.min(1, (rate * 0.07) / (row.i - last.i))
       : 0;
@@ -552,6 +584,97 @@ function visibleBridge(frames, a, b, rate, reverse, aspect) {
   return true;
 }
 
+// A covered shaft can point the wrong way despite a credible arm path.
+// Re-centre only between compatible sightings with a quiet wrist on
+// both sides. Leave fast swings and out-and-back thrusts alone.
+function recoverSwing(frames, positions, stride, start, end, rate, aspect, a, b) {
+  const span = b.i - a.i;
+  if (
+    a.manual ||
+    b.manual ||
+    span > 0.85 * rate ||
+    Math.max(a.forward, b.forward) < 0.4 ||
+    Math.cos(a.angle - b.angle) < 0.65
+  )
+    return;
+  let missing = 0;
+  for (let i = a.i + 1; i < b.i; i++) if (!validLines(frames[i]?.weapon)) missing++;
+  if (missing < Math.max(3, 0.45 * (span - 1))) return;
+
+  const joint = (i, id) => point(frames[i]?.image, id, aspect, 1, 0.2);
+  const distance = (p, q) => (p && q ? Math.hypot(p.x - q.x, p.y - q.y) : Infinity);
+  const trunk = (i) => distance(joint(i, 12), joint(i, 24));
+  const scale = (trunk(a.i) + trunk(b.i)) / 2;
+  const from = joint(a.i, 16),
+    to = joint(b.i, 16);
+  if (!Number.isFinite(scale) || scale < 0.05 || distance(from, to) > scale) return;
+  function wristTravel(i, dir) {
+    let path = 0;
+    for (let j = 1; j <= Math.round(0.1 * rate); j++) {
+      const k = i + j * dir;
+      if (k < start || k >= end) break;
+      path += distance(joint(k - dir, 16), joint(k, 16));
+    }
+    return path;
+  }
+  if (wristTravel(a.i, -1) + wristTravel(b.i, 1) > 0.8 * scale) return;
+
+  const prior = (i) => Math.atan2(positions[i * stride + 73], positions[i * stride + 72]);
+  const entry = prior(a.i + 1);
+  let last = entry,
+    travel = 0;
+  for (let i = a.i + 1; i < b.i; i++) {
+    const wrist = point(frames[i]?.image, 16, aspect, 1, 0.4);
+    if (wrist) {
+      const t = (i - a.i) / span;
+      const dx = wrist.x - from.x - t * (to.x - from.x),
+        dy = wrist.y - from.y - t * (to.y - from.y);
+      if (Math.hypot(dx, dy) > 0.6 * scale) return;
+    }
+    const heading = prior(i);
+    travel += Math.abs(turn(heading - last));
+    if (travel > 1.2) return;
+    last = heading;
+  }
+  // Retain the central half of the swing up to a constant rotation.
+  // Taper its residual at each end without changing camera depth.
+  const delta = turn(b.angle - a.angle),
+    mid = entry + turn(last - entry) / 2;
+  // Leave a plausible fallback alone instead of chasing small differences.
+  if (Math.cos(a.angle + delta / 2 - mid) > 0.8) return;
+  for (let i = a.i + 1; i < b.i; i++) {
+    const k = i * stride + 72,
+      t = (i - a.i) / span;
+    const residual = turn(prior(i) - mid) - delta * (t - 0.5);
+    const heading = a.angle + delta * t + residual * Math.min(1, 4 * t, 4 * (1 - t));
+    const radius = Math.hypot(positions[k], positions[k + 1]);
+    positions[k] = radius * Math.cos(heading);
+    positions[k + 1] = radius * Math.sin(heading);
+  }
+}
+
+// At a half turn the shorter arc can be on the wrong side. When two
+// visible hands consistently cross on the other side, follow their sweep.
+function swingArc(frames, grip, reverse, a, b) {
+  let d = turn(b.angle - a.angle);
+  if (a.manual || b.manual) return d;
+  // At exactly 180 degrees, rounding can otherwise pick opposite arcs
+  // when the user reverses both endpoints.
+  if (Math.PI - Math.abs(d) < 1e-10) d = Math.PI;
+  if (!grip.paired || grip.automatic || Math.cos(d) > -0.95 || b.i - a.i < 3) return d;
+  let vote = 0;
+  for (let i = a.i + 1; i < b.i; i++) {
+    const l = point(frames[i]?.image, 15, grip.aspect, 1, 0.4),
+      r = point(frames[i]?.image, 16, grip.aspect, 1, 0.4);
+    if (!l || !r) continue;
+    const x = l.x - r.x,
+      y = r.y - l.y;
+    if (Math.hypot(x, y) < 0.01) continue;
+    vote += Math.sin(Math.atan2(y, x) - a.angle) * (reverse ? -1 : 1) * Math.sign(d);
+  }
+  return vote < -1 ? d - 2 * Math.PI * Math.sign(d) : d;
+}
+
 function fitShot(frames, positions, stride, start, end, rate, reverse, grip) {
   if (grip.single) {
     for (let i = start; i < end; i++) {
@@ -579,7 +702,14 @@ function fitShot(frames, positions, stride, start, end, rate, reverse, grip) {
     positions[k + 1] = Math.sin(angle) * span;
     positions[k + 2] = z;
   }
-  let edge;
+  let edge,
+    fastExit = false;
+  // A rapid reversal immediately beside a gap may continue through it.
+  const turning = (anchor) =>
+    rows.some(
+      (row) =>
+        Math.abs(row.i - anchor.i) <= Math.max(1, 0.1 * rate) && Math.cos(row.angle - anchor.angle) < -0.5,
+    );
   function finish() {
     if (!rows.length) return;
     orient(rows, positions, stride, rate, reverse, frames, grip);
@@ -589,9 +719,11 @@ function fitShot(frames, positions, stride, start, end, rate, reverse, grip) {
         (grip.single && visibleBridge(frames, edge, rows[0], rate, reverse, grip.aspect)))
         ? edge
         : undefined;
+    if (edge && !previous && !fastExit && !turning(rows[0]))
+      recoverSwing(frames, positions, stride, start, end, rate, grip.aspect, edge, rows[0]);
     for (const row of rows) {
       if (previous) {
-        const d = turn(row.angle - previous.angle);
+        const d = swingArc(frames, grip, reverse, previous, row);
         for (let i = previous.i + 1; i < row.i; i++)
           align(i, previous.angle + (d * (i - previous.i)) / (row.i - previous.i));
       }
@@ -599,6 +731,7 @@ function fitShot(frames, positions, stride, start, end, rate, reverse, grip) {
       previous = row;
     }
     edge = previous;
+    fastExit = turning(edge);
     matched += rows.length;
     rows = [];
   }

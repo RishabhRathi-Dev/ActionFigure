@@ -18,7 +18,8 @@ RIGS = ("human", "dinosaur", "crocodile", "cheetah", "giraffe", "elephant")
 def contents(godot):
     for name in ("ActionFigure.html", "index.html", "apps/studio/index.html", "README.md", "AUDIT.md", "PROGRESS.md"):
         yield ROOT / name, name
-    yield ROOT / "docs/github-pages.md", "docs/github-pages.md"
+    for guide in ("docs/github-pages.md", "docs/video-mocap.md"):
+        yield ROOT / guide, guide
     for extension in (".webm", ".af.json", ".glb"):
         sample = "fixtures/video/ArmRaise" + extension
         yield ROOT / sample, sample

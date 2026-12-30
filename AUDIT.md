@@ -8,6 +8,39 @@ Open `Custom/human-prop.af.json` from the Windows archive. In Studio, choose **M
 
 Slip measures horizontal speed of the fastest loaded pad at that step. It excludes toes. It does not measure accumulated sliding distance. In **Video to rig**, the pose correction is the largest distance between the raw and simulated joint positions across playback samples. The solver error compares against the internally planned target after balance and contact adjustments.
 
+## Video motion checks
+
+The [video motion guide](docs/video-mocap.md) explains how to reproduce a turn or grip check in Studio. The measurements below compare the turn and occlusion changes with revision 85ba2c5. They use 30 takes from one private performance at 30 Hz. Results describe these takes and camera angles. They do not establish accuracy on other footage.
+
+### Foot travel through turns
+
+Each group used all 30 takes on six stock and six edited skeletons. The edits included renamed and pruned branches, a change of scale and a new prop socket. The 720 paired comparisons cover unarmed and automatically aimed props. The measured quantity is mean horizontal speed of a low foot during a turn, in mm/s. It differs from the maximum loaded slip reported by the physics monitor.
+
+| Stock rig | Unarmed, previous → current | Tracked prop, previous → current |
+| --- | ---: | ---: |
+| Human | 69 → 55 | 69 → 55 |
+| Dinosaur | 97 → 72 | 97 → 73 |
+| Crocodile | 489 → 417 | 489 → 417 |
+| Cheetah | 177 → 132 | 178 → 133 |
+| Giraffe | 281 → 227 | 285 → 229 |
+| Elephant | 518 → 407 | 527 → 412 |
+
+Use adjacent samples where hip heading changes by more than three degrees and the source ankle stays in frame with confidence at least 0.65 and apparent speed below 0.1 image heights per second. In the uncorrected pose the pad or toe must be below 2% of the leg span at both samples. Require the same low point test at 1% after correction in both versions. The front paw test uses the opposite ankle. This includes real toe pivots and excludes recovery steps. Mean speed for this selection fell about 20% across the four combinations of rig group and prop. Individual contacts still slide. Including the raised steps reduces the apparent benefit, especially on the crocodile.
+
+The source reconstruction stayed unchanged. The largest change in root position was below 0.020 mm. Joint positions outside the fitted legs changed by less than 0.25 mm on these 720 replays. The close-elbow check limits some approaches during a pivot. It cannot guarantee collision-free limbs.
+
+### Weapon direction
+
+For two scans, compare the human prop axis against the same 320 sampled screen directions. An error over 90 degrees counts as the wrong end. Exclude manually guided exports. The two scans went from 24 and 23 wrong ends to 22 each. Mean errors fell from 19.81° to 19.10° and from 19.90° to 19.42°. On the first scan 18 stock crocodile projections were too short to score. Of the remaining 302, 21 exceeded 90 degrees. A screen angle cannot verify depth.
+
+Separately hide 9, 15 or 21 consecutive samples centred at each reference. Remove either shaft evidence alone or both arms and shaft. The 3,840 masked comparisons went from 1,105 to 1,064 wrong ends with no new threshold crossings. Only three of those 41 improvements came from the 21-sample gaps. Long occlusions, a second weapon and a handle pointing into the camera remain difficult. Use the original video to review motion between measured frames.
+
+### Export and regression coverage
+
+- The 1,320 automatic and unarmed full-body cases include rig grip, video tracking and the quadruped Follow arms alternative. A separate 360 use direction marks. The saved Studio tracks reopened and produced identical GLB bytes. Godot checked all 1,680 clips. Blender parsed all clips and imported 192 into scenes.
+- A further 3,240 cases cover Upper body and both marker views. The marker tests use projected arm points from the same takes. They check transfer and export with known observations.
+- Run `npm run build` and `npm test` for the automated suite. Focused regressions live in `tests/video-transfer.test.mjs` and `tests/video-weapon.test.mjs`. They include visible steps, contact gaps, crossovers, sparse turns, reverse grip and exact half-turns. The private video, annotations and exported clips are excluded from the repository.
+
 ## Original reproductions and verified changes
 
 | Case | Previous result | Verified result |

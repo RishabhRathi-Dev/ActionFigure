@@ -194,7 +194,7 @@ test('A visible two-hand grip can correct a wide projected wrist offset in the f
   for (let i = 0; i < frames.length; i++) assert.equal(positions[i * 75 + 72], 1);
 });
 
-test('A consistent two-hand thumb direction can identify a reversed grip and respects the override', () => {
+function reversedHands() {
   const image = [],
     world = [];
   for (const offset of [0, 1]) {
@@ -205,6 +205,46 @@ test('A consistent two-hand thumb direction can identify a reversed grip and res
     world[19 + offset] = { x: x - 0.02, y: 0.07, z: 0, visibility: 1 };
     world[21 + offset] = { x: x - 0.04, y: 0.06, z: 0, visibility: 1 };
   }
+  return { image, world };
+}
+
+test('A visible grip and forearm agree on the end while fitted hands overlap', () => {
+  for (const reverse of [true, false])
+    for (const visible of [true, false]) {
+      const frames = Array.from({ length: 11 }, () => ({ ...reversedHands(), weapon: [0, 0.65] }));
+      // In a reverse grip the left wrist is behind the tip. The arm and
+      // strong directed ray together can overcome the neighbouring poses.
+      const middle = frames[5];
+      middle.weapon = [180, 0.48, 0, 0.19];
+      middle.image[14] = { x: 0.56, y: 0.5, visibility: Number(visible) };
+      const positions = new Float32Array(75 * frames.length);
+      for (let j = 0; j < frames.length; j++) positions.set([1, 0, 0], j * 75 + 72);
+      applyWeaponTrack({ frames, positions, stride: 75, start: 0, end: frames.length, rate: 30, reverse });
+      for (let i = 0; i < frames.length; i++)
+        assert.equal(positions[i * 75 + 72], (reverse ? -1 : 1) * (i === 5 && visible ? -1 : 1));
+    }
+});
+
+test('An isolated pommel ray has less weight between two confirmed sightings', () => {
+  for (const reverse of [false, true]) {
+    const frames = Array.from({ length: 11 }, () => ({ ...reversedHands(), weapon: [180, 0.65] }));
+    frames[5].weapon = [0, 0.6];
+    // The image and fitted hands overlap only at the middle sample.
+    frames[5].image[15] = frames[5].image[16];
+    const run = () =>
+      shaftSequence(frames, {
+        reverse,
+        prior: [-1, 0, 0],
+        wrists: (i) => (i === 5 ? [0, 0, 0] : [0.4, 0, 0]),
+      });
+    assert.equal(run().x(5), reverse ? 1 : -1);
+    frames[5].weaponAngle = 0;
+    assert.equal(run().x(5), 1);
+  }
+});
+
+test('A consistent two-hand thumb direction can identify a reversed grip and respects the override', () => {
+  const { image, world } = reversedHands();
   const frames = Array.from({ length: 10 }, () => ({ image, world, weapon: [0, 0.62, 180, 0.45] }));
   for (const reverse of [false, true]) {
     const positions = new Float32Array(frames.length * 75);
@@ -451,10 +491,10 @@ test('A long gap preserves a perpendicular one-handed guard without line evidenc
   assert.ok(angles.every((a) => a === 90));
 });
 
-function shaftSequence(frames, { reverse = false, prior = [0, 1, 0], wrists } = {}) {
+function shaftSequence(frames, { rate = 30, reverse = false, prior = [0, 1, 0], wrists } = {}) {
   const positions = new Float32Array(frames.length * 75);
   frames.forEach((_, i) => {
-    positions.set(prior, 75 * i + 72);
+    positions.set(typeof prior === 'function' ? prior(i) : prior, 75 * i + 72);
     if (wrists) positions.set(wrists(i), 75 * i + 33);
   });
   const matched = applyWeaponTrack({
@@ -463,7 +503,7 @@ function shaftSequence(frames, { reverse = false, prior = [0, 1, 0], wrists } = 
     stride: 75,
     start: 0,
     end: frames.length,
-    rate: 30,
+    rate,
     reverse,
   });
   return { matched, x: (i) => positions[75 * i + 72], y: (i) => positions[75 * i + 73] };
@@ -552,4 +592,109 @@ test('A briefly hidden wrist can connect matching strikes without overriding mar
   assert.equal(shaftSequence(frames).y(8), 1);
   frames[8].weaponAngle = 180;
   assert.equal(shaftSequence(frames).x(8), -1);
+});
+
+function coveredSwing(length) {
+  return Array.from({ length: 12 + length }, (_, i) => {
+    const lost = i >= 6 && i < 6 + length;
+    const frame = gripSample(lost ? undefined : [0, 0.6]);
+    frame.image[12] = { x: 0.3, y: 0.4 };
+    frame.image[24] = { x: 0.3, y: 0.75 };
+    if (lost) frame.image[16].visibility = 0;
+    return frame;
+  });
+}
+
+test('Matching sightings re-centre a covered swing without flattening it or counting hidden frames', () => {
+  for (const gap of [9, 15, 21]) {
+    const frames = coveredSwing(gap);
+    const mid = 6 + Math.floor(gap / 2);
+    const prior = (i) => {
+      const angle = Math.PI + (i === mid ? 0.3 : 0);
+      return [0.8 * Math.cos(angle), 0.8 * Math.sin(angle), 0.6];
+    };
+    for (const reverse of [false, true]) {
+      const s = shaftSequence(frames, { prior, reverse });
+      const sign = reverse ? -1 : 1;
+      assert.equal(s.matched, 12);
+      assert.ok(Math.abs(s.x(mid - 1) - 0.8 * sign) < 1e-6);
+      assert.ok(Math.abs(s.x(mid) - 0.8 * sign * Math.cos(0.3)) < 1e-6);
+      assert.ok(Math.abs(s.y(mid) - 0.8 * sign * Math.sin(0.3)) < 1e-6);
+    }
+  }
+});
+
+test('A hidden strike, moving wrist, distant sighting, pin or cut rules out re-centring', () => {
+  const frames = coveredSwing(15);
+  const strike = shaftSequence(frames, { prior: (i) => (i === 13 ? [-1, 0, 0] : [0, 1, 0]) });
+  assert.equal(strike.x(13), -1);
+  assert.equal(shaftSequence(coveredSwing(28)).y(13), 1);
+  for (const edit of [
+    (f) => {
+      f[4].image[16].x = 0.2;
+    },
+    (f) => {
+      f[5].image[16].visibility = 0;
+    },
+    (f) => {
+      f[13].image[16] = { x: 0.95, y: 0.5 };
+    },
+    (f) => {
+      for (let i = 0; i < 4; i++) f[i].weapon = [165, 0.9];
+    },
+    (f) => {
+      f[5].weaponAngle = 0;
+    },
+    (f) => {
+      f[13].cut = true;
+    },
+  ]) {
+    const sample = coveredSwing(15);
+    edit(sample);
+    assert.equal(shaftSequence(sample).y(13), 1);
+  }
+});
+
+test('A fast turn beside a dropout is still visible at sparse capture rates', () => {
+  for (const rate of [5, 6]) {
+    const frames = coveredSwing(3);
+    assert.ok(shaftSequence(frames, { rate }).x(7) > 0.99);
+    for (const i of [4, 10]) {
+      const shot = coveredSwing(3);
+      shot[i].weapon = [166, 0.9];
+      assert.equal(shaftSequence(shot, { rate }).y(7), 1);
+    }
+  }
+});
+
+test('A two-handed half-turn follows the visible wrists across the angle seam', () => {
+  const angle = (i) => (Math.max(0, Math.min(1, (i - 7) / 5)) * 182 * Math.PI) / 180;
+  const wrists = (i) => [0.4 * Math.cos(angle(i)), 0.4 * Math.sin(angle(i)), 0];
+  const frames = Array.from({ length: 20 }, (_, i) => {
+    const frame = gripSample(i < 8 ? [0, 0.65] : i >= 12 ? [182, 0.65] : undefined, true);
+    const [x, y] = wrists(i);
+    frame.image[15] = { x: 0.5 + x / 2, y: 0.5 - y / 2 };
+    return frame;
+  });
+  for (const reverse of [false, true]) {
+    const s = shaftSequence(frames, { wrists, reverse });
+    assert.ok(s.y(9) * (reverse ? -1 : 1) > 0.9);
+  }
+  frames[7].weaponAngle = 0;
+  assert.ok(shaftSequence(frames, { wrists }).y(9) < -0.9);
+  delete frames[7].weaponAngle;
+  for (let i = 8; i < 12; i++) frames[i].image[15].visibility = 0;
+  assert.ok(shaftSequence(frames, { wrists }).y(9) < -0.9);
+});
+
+test('Reverse negates the entire half-turn when neither hand is visible', () => {
+  for (const angle of [6, 64, 170, 290]) {
+    const frames = Array.from({ length: 13 }, (_, i) => ({
+      weapon: i <= 4 ? [angle, 0.9] : i >= 8 ? [(angle + 180) % 360, 0.9] : undefined,
+    }));
+    const normal = shaftSequence(frames),
+      flipped = shaftSequence(frames, { reverse: true });
+    for (let i = 0; i < frames.length; i++)
+      assert.ok(Math.hypot(normal.x(i) + flipped.x(i), normal.y(i) + flipped.y(i)) < 1e-6);
+  }
 });

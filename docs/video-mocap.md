@@ -1,0 +1,44 @@
+# Turn a video into separate animations
+
+Use [Studio](https://rishabhrathi-dev.github.io/ActionFigure/) or open `ActionFigure.html` from the Windows package. Video processing runs locally. Keep the original footage so you can retrack a take later.
+
+## Make a first pass
+
+1. Pick a stock rig or open your custom skeleton. For an unarmed take, leave the prop off. To include a prop, enable it in **Motion** and check its attachment before opening capture.
+2. Open **Video to rig**, choose **Full video · play once** and load the clip. For one person visible head to toe, select **Full body**. The name after the arrow identifies the target skeleton. A dinosaur or quadruped still follows the human performance.
+3. Use **Video motion · follow footage**, leave **Correct with physics** on and choose **Track movement**. Prefer 30 samples per second for fast turns. Choose **Split at cuts** for edited footage. Check each boundary, especially if the camera changes during a move.
+4. Select a take and choose **Play video motion**. Pause and use **‹** and **›** to move by one sample. Start with the hips, then check the feet and finally the hands. Orbit to inspect depth. **Video view** returns to the camera angle.
+5. Choose **Show original** to overlay the reconstructed pose from before contact correction. Compare that overlay with the source video too. An incorrect wrist dot can affect both the overlay and the corrected pose.
+
+## Check a tight turn
+
+Pause on the last frame before a foot plant. Follow one foot against the grid until the next lift. A heel may move while the toe pivots in place. Look for the whole foot drifting during the hold.
+
+| What you see | What to try |
+| --- | --- |
+| Both versions slide at the same instant | Close playback and inspect the ankle dots on either side of that instant. Correct misplaced dots and jump marks. Check the take boundary. Try disabling **Estimate travel in depth** if the camera zooms. |
+| Only the corrected pose looks wrong | Compare the same samples with **Correct with physics** off. Keep the version that preserves the step. A long stride or a sharp pivot may exceed the target leg's reach. |
+| A quadruped needs to walk while the performer swings a weapon | Choose **Opposite steps**. Each front paw follows the opposite hind step and may lift to recover during a tight pivot. |
+| The performer reaches forward or swipes | Choose **Follow arms**. The front paws follow hand motion. Check the hind feet against the floor. |
+| The feet are out of frame | Use **Upper body**. Check the inferred stance. Leave **Estimate base travel** off if it makes the feet drift. |
+
+The full-body correction shares small horizontal adjustments across adjacent holds. It checks leg reach and how fast both joints bend. The fitter can give up some grip to preserve a measured step or avoid crowding the other elbow. Flight, missing detections and visible swings do not provide measured plants. A single camera cannot establish exact floor forces, depth or balance.
+
+## Correct one weapon swing
+
+**Prop direction** starts at **Rig grip · tracking off**. For automatic aiming choose **Track weapon from video** and set **Weapon size** to the length you see. Size changes the search distance. The rig keeps its own prop geometry and socket.
+
+- **One short reversal** — In the capture editor, pause where the tip is visible and Shift-click it in the video. The direction runs from the performer's right wrist to your mark. Replay a few samples on both sides. **Clear direction here** removes that mark.
+- **A long overlap** — Check the last clear view before the overlap and the first clear view after it. Mark the visible tip on either side if needed. Add another mark where a real reversal is visible. Avoid marking the other weapon or a sleeve.
+- **The whole take points backwards** — Try **Track weapon · reverse grip**. Check both ends of the swing before saving. Explicit tip marks keep their direction.
+- **The hand changes grip** — Try **Two hands with release**, **Along both hands**, **Along forearm** or **From hand**. For a visible prop on a different subject use a **Track bone** view with **Weapon · grip to tip** and mark the two points in that order.
+
+For some covered swings, the tracker uses compatible sightings up to 0.85 seconds apart to correct the direction while keeping variation in the inferred swing. It looks for relatively quiet wrists and avoids extending this estimate through a cut, a hand-marked endpoint or evidence of a fast reversal. Two weapons, a shaft aimed at the camera or long periods with no clear view can still give the wrong end. The weapon percentage counts observed or marked directions. It does not measure accuracy.
+
+## Save each take
+
+- **Save video motion** writes an `.afvideo` snapshot for Studio. Use **Open** to replay or export it. Corrected snapshots include the original overlay. An existing snapshot preserves the earlier result. To use a newer tracker, load the original video and track it again.
+- **Export motion GLB** bakes the displayed performance, including travel, for [Godot](../hosts/godot/README.md) or [Blender](../hosts/blender/README.md). Save a separate file for each take and version. Check timing, contacts and the grip in the destination.
+- **In-place physics test** uses fixed supports to inspect loads and landings. It omits travel and simplifies movement. Choose **Video motion · follow footage** when you want the captured performance.
+
+See the [main guide](../README.md) for custom skeletons and the [audit](../AUDIT.md) for the scope and limitations of the measurements.
