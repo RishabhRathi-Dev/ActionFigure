@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cutDetector, isShotBoundary, shotCuts } from '../apps/studio/video-cuts.js';
+import { cutDetector, isShotBoundary, possibleSubjectChange, shotCuts } from '../apps/studio/video-cuts.js';
 
 // Reuse the same buffer for every observation, as a decoder may do.
 function track(colours, rate = 12) {
@@ -96,4 +96,24 @@ test('Take boundaries exclude crossing intervals and short fragments on either s
   assert.deepEqual(shotCuts(frames, 0.4), [5]);
   assert.deepEqual(shotCuts([0, 0.2, 0.4, 0.7].map((time, i) => ({ time, cut: i === 2 }))), [2]);
   assert.deepEqual(shotCuts([]), []);
+});
+
+test('a sustained torso relocation after lost poses warns and separates performers', () => {
+  const frames = torsoTrack((i) => (i < 12 ? [0, 0] : [0, 0.45]));
+  frames[12].image = frames[13].image = undefined;
+  assert.ok(possibleSubjectChange(frames, 12));
+  assert.deepEqual(shotCuts(frames), [12]);
+  frames[14].cut = true;
+  assert.equal(possibleSubjectChange(frames, 12), false);
+  assert.deepEqual(shotCuts(frames), [14]);
+  const end = torsoTrack((i) => (i < 23 ? [0, 0] : [0, 0.45]));
+  for (let i = 23; i < 28; i++) end[i].image = undefined;
+  assert.ok(possibleSubjectChange(end, 23));
+  assert.deepEqual(shotCuts(end), []);
+  const jump = torsoTrack((i) => (i < 12 ? [0, 0] : [0, 0.12]));
+  jump[12].image = undefined;
+  assert.deepEqual(shotCuts(jump), []);
+  const spike = torsoTrack((i) => (i === 13 ? [0, 0.45] : [0, 0]));
+  spike[12].image = undefined;
+  assert.deepEqual(shotCuts(spike), []);
 });

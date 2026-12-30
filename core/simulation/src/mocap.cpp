@@ -49,7 +49,8 @@ Vec3 clearTurn(Vec3 a, Vec3 b, Vec3 axis, double height, double span) noexcept {
 
 // Use the observed bend plane, including when the target passes through
 // the old knee ray. Never swap knee branches to force an unreachable step.
-void plant(const BodyModel& model, PointVectors& p, std::size_t pad, const FootAnchor& anchor) noexcept {
+void plant(const BodyModel& model, PointVectors& p, std::size_t pad, const FootAnchor& anchor,
+           bool keepHeel = false) noexcept {
     const auto hip = p[pad-3], knee = p[pad-2], ankle = p[pad-1];
     const auto upper = model.points[pad-2].rest, lower = model.points[pad-1].rest;
     const auto axis = normalized(ankle-hip);
@@ -85,6 +86,9 @@ void plant(const BodyModel& model, PointVectors& p, std::size_t pad, const FootA
         point = hip + mechanics::limited(point-hip,reach);
         point.z = std::clamp(point.z,floor, floor+.35*model.points[pad+1].rest+
                              (1.-anchor.weight*fraction)*std::max(0.,ankle.z-floor));
+        // For the last grounded heel, shorten the horizontal reach
+        // instead of gaining reach by lifting the entire foot.
+        if (keepHeel) point.z = floor;
         const auto dz = hip.z-point.z;
         if (std::abs(dz) <= reach) {
             const auto radius = std::sqrt(std::max(0.,reach*reach-dz*dz));
@@ -153,7 +157,28 @@ void retainSupport(const BodyModel& model, Pads pads, const MocapSample& sample,
             tip = p[pad]+direction;
         }
     }
-    if (chosen) p[chosen] = tip;
+    if (chosen) {
+        p[chosen] = tip;
+        return;
+    }
+
+    // A raised toe cannot always roll down within the pitch limit.
+    // Retry one original heel strike, choosing the smallest heel lift.
+    // Rebuild its four links from the observed axes so the retry uses
+    // the original knee branch and the same length and floor checks.
+    auto retry = pads.size();
+    for (std::size_t i = 0; i < pads.size(); ++i) {
+        const auto pad = pads[i];
+        if (sample.feet[i].weight > 0 && std::abs(sample.points[pad].z) <= floorTolerance &&
+            (retry == pads.size() || p[pad].z < p[pads[retry]].z)) retry = i;
+    }
+    if (retry == pads.size()) return;
+    const auto pad = pads[retry];
+    for (auto j = pad-2; j <= pad+1; ++j) {
+        const auto axis = normalized(sample.points[j]-sample.points[j-1]);
+        p[j] = aboveFloor(p[j-1],axis,model.points[j].rest,false);
+    }
+    plant(model,p,pad,sample.feet[retry],true);
 }
 
 bool prepare(const BodyModel& model, Pads pads, const MocapSample& sample, PointVectors& target) noexcept {

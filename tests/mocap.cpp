@@ -119,6 +119,24 @@ void run(bool acting) {
     check(std::min(result.points[7].z,result.points[16].z) < 1e-6,"last rolling support");
     check(std::max(result.points[7].z,result.points[16].z) > .001,"other toe remains free");
 
+    // A heel strike with the toe still pointing up cannot transfer to
+    // toe support without a sudden pitch change. The opposite leg swings.
+    auto strike = end;
+    strike.points[7] = strike.points[6] +
+        normalized(Vec3{1,0,.36}) * model.points[7].rest;
+    strike.feet[0] = {strike.points[6]+Vec3{.11,0,0},{1,0,0},.64};
+    for (std::size_t j=13; j<=16; ++j) {
+        const auto d = strike.points[j]-strike.points[12];
+        strike.points[j] = strike.points[12]+Vec3{-d.z,d.y,d.x};
+    }
+    check(session.begin(human.species,stance,1,.8) && session.advance(strike,dt,result),"heel strike");
+    rigid(model,result);
+    check(result.points[6].z < 1e-6 && result.points[7].z > .001,"retain heel without toe snap");
+    check(length(result.points[15]-strike.points[15]) < .002,"free swinging leg");
+    for (auto& point : strike.points) point.z += .15;
+    check(session.begin(human.species,stance,1,.8) && session.advance(strike,dt,result),"airborne strike");
+    check(result.points[6].z > .02,"partial anchor does not invent support");
+
     for (double interval : {1./30.,1./6.,.5}) {
         check(session.begin(human.species,stance,1,.8) && session.advance(start,interval,result),"sweep start");
         check(session.advance(end,interval,result),"sparse foot sweep");

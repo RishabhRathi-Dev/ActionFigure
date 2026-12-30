@@ -11,6 +11,7 @@ import {
 } from './recording.js';
 import { reconstructVideo, runRecording } from './recording-player.js';
 import { createTakePicker } from './take-picker.js';
+import { possibleSubjectChange } from './video-cuts.js';
 import { trackedRange } from './video-takes.js';
 import { tuneTake, tuningSummary } from './take-tuning.js';
 import { until, trackVideo, scanWeapon, correctLandmark, recordingSampling } from './video-track.js';
@@ -430,7 +431,9 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
         !once() || get('Cuts').disabled
           ? 'Play video motion to compare the rig with the source.'
           : 'Multiple shots detected. Choose Split at cuts to save each performance separately.';
-      say((count ? count + ' missed samples. ' : '') + message, count ? 'warn' : '');
+      const change = count && frames.find((f, i) => !f?.image && possibleSubjectChange(frames, i));
+      const hint = change ? 'Tracking jumped at ' + change.time.toFixed(2) + ' s. Check the performer. ' : '';
+      say(hint + (count ? count + ' missed samples. ' : '') + message, count ? 'warn' : '');
     } else if (frames.length) {
       try {
         candidate = (once() ? recordMotion : retarget)(core, source, frames, {

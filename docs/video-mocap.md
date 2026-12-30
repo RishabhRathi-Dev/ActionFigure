@@ -10,6 +10,10 @@ Use [Studio](https://rishabhrathi-dev.github.io/ActionFigure/) or open `ActionFi
 4. Select a take and choose **Play video motion**. Pause and use **‹** and **›** to move by one sample. Start with the hips, then check the feet and finally the hands. Orbit to inspect depth. **Video view** returns to the camera angle.
 5. Choose **Show original** to overlay the reconstructed pose from before contact correction. Compare that overlay with the source video too. An incorrect wrist dot can affect both the overlay and the corrected pose.
 
+### Check the performer after a tracking gap
+
+Studio follows one person. If it flags a sudden tracking jump, pause at the indicated time. Check that the shoulder and hip dots return to the same person. A bystander, a camera move or an edit can cause this warning. Use **Split at cuts** if a boundary is available, or trim to the section with a clear view. Crop the source to one performer before tracking if people overlap. Missing frames can be estimated but the original action during a switch is unknown.
+
 ## Recover a walk filmed from the side
 
 Use **Full body** with **Video motion · follow footage**. Keep both feet, the hips and the nearer arm in view for several alternating steps. Try 30 samples per second. For **Walk cycle**, trim from one foot plant to the next plant of that same foot. **Track bone · side view** follows one marked bone. **Upper body** estimates the legs and cannot measure step timing.

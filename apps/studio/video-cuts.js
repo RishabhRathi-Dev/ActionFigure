@@ -72,8 +72,45 @@ function torso(frame) {
 
 const distance = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
 
+// A single-person tracker may reacquire a bystander after losing its
+// target. Flag a sustained move of both torso centres across a short
+// dropout. A change of shot or a fast camera move can look similar.
+export function possibleSubjectChange(frames, i) {
+  if (i < 2 || frames[i]?.image || !frames[i - 1]?.image || frames[i - 1].cut) return false;
+  let next = i;
+  while (next < frames.length && !frames[next]?.image) {
+    if (frames[next]?.cut || next - i >= 5) return false;
+    next++;
+  }
+  if (
+    !frames[next + 1] ||
+    frames[next].cut ||
+    frames[next + 1].cut ||
+    !(frames[next].time - frames[i - 1].time <= 0.21)
+  )
+    return false;
+  const before = torso(frames[i - 1]),
+    after = torso(frames[next]);
+  if (!before || !after) return false;
+  const threshold = Math.max(0.18, 2 * Math.max(distance(...before), distance(...after)));
+  if (before.some((p, j) => distance(p, after[j]) < threshold)) return false;
+  const prior = torso(frames[i - 2]),
+    later = torso(frames[next + 1]);
+  return (
+    !!prior &&
+    !!later &&
+    before.every(
+      (p, j) => distance(prior[j], p) < threshold * 0.25 && distance(later[j], after[j]) < threshold * 0.25,
+    )
+  );
+}
+
 export function isShotBoundary(frames, i) {
   if (frames[i]?.cut) return true;
+  // Longer gaps warrant review too, but splitting at their start
+  // can leave too few valid poses in a short final take.
+  if (!frames[i]?.image && (frames[i + 1]?.image || frames[i + 2]?.image) && possibleSubjectChange(frames, i))
+    return true;
   // A pose tracker may reacquire the subject one sample early or late.
   // Prefer the precise optical edit when both signals are available.
   if (frames[i - 1]?.cut || frames[i + 1]?.cut) return false;

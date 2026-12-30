@@ -2,7 +2,7 @@ import { detectJumps } from './recording.js';
 import { MathUtils, Quaternion, Vector3 } from 'three';
 import { landmark } from './retarget.js';
 import { maxRecordingJumps, maxRecordingSamples, maxRecordingSeconds } from './recording-limits.js';
-import { shotCuts } from './video-cuts.js';
+import { possibleSubjectChange, shotCuts } from './video-cuts.js';
 import { planTargetContacts, stabilizeContacts } from './video-contacts.js';
 import { fresh } from './core.js';
 import { markerMotion } from './video-marker.js';
@@ -807,6 +807,10 @@ function performerMotion(
   }
   if (!positions.every(Number.isFinite)) throw new Error('Invalid video poses. Check tracking and trim.');
   const quality = qualityReport(count, missed, upper ? 0 : cropped, hands, errors, edges.length - 1);
+  if (missed) {
+    const change = frames.findIndex((frame, i) => !frame?.image && possibleSubjectChange(frames, i));
+    if (change >= 0) quality.message += ' · Check performer at ' + times[change].toFixed(2) + ' s';
+  }
   if (assisted.count) {
     quality.message += ' · Side-view walk';
     if (assisted.left) quality.message += ' · Left arm estimated on ' + assisted.left + ' samples';
