@@ -276,7 +276,7 @@ function shotGrip(frames, start, end, aspect) {
   return { automatic, paired, single: !paired && seen >= 5, aspect };
 }
 
-function forearmHeading(frame, aspect) {
+function forearm(frame, aspect) {
   const wrist = point(frame?.image, 16, aspect, 1, 0.4),
     elbow = point(frame?.image, 14, aspect, 1, 0.4);
   if (!wrist || !elbow) return;
@@ -284,7 +284,42 @@ function forearmHeading(frame, aspect) {
     y = elbow.y - wrist.y;
   // Coordinates are normalized by image height. An arm pointed at the
   // camera has an unstable heading even when both detections are strong.
-  if (Math.hypot(x, y) > 0.035) return Math.atan2(y, x);
+  const span = Math.hypot(x, y);
+  if (span <= 0.035) return;
+  const shoulder = point(frame.image, 12, aspect, 1, 0.4);
+  let extension;
+  if (shoulder) {
+    const dx = elbow.x - shoulder.x,
+      dy = shoulder.y - elbow.y;
+    const upper = Math.hypot(dx, dy);
+    if (upper > 0.025) extension = (x * dx + y * dy) / (span * upper);
+  }
+  return { angle: Math.atan2(y, x), span, extension, wrist, shoulder };
+}
+
+// A sleeve or bare forearm can form a strong line back from the wrist.
+// Reject only a weak ray tightly overlapping an extended arm. A bent
+// elbow, uncertain joint or strong shaft stays eligible for tracking.
+function sleeveRay(frame, aspect, angle, score) {
+  if (score >= 0.35) return false;
+  const arm = forearm(frame, aspect);
+  return arm && arm.span >= 0.055 && arm.extension > 0.9 && Math.cos(angle - arm.angle) < -0.97;
+}
+
+// When the forearm is almost parallel to the camera plane and the arm
+// reaches well away from the body, a fallback pointing back up the arm
+// is often the free hand. Require the 2D and depth estimates to agree.
+function clearReach(frame, arm, aspect) {
+  if (!(arm.extension > 0.7)) return false;
+  const hip = point(frame.image, 24, aspect, 1, 0.4);
+  if (!hip) return false;
+  const { wrist, shoulder } = arm;
+  const torso = Math.hypot(hip.x - shoulder.x, hip.y - shoulder.y);
+  if (torso < 0.05 || Math.hypot(wrist.x - shoulder.x, wrist.y - shoulder.y) <= 0.8 * torso) return false;
+  const w = landmark(frame.world, 16),
+    e = landmark(frame.world, 14);
+  if (!w || !e || (w.visibility ?? 1) <= 0 || (e.visibility ?? 1) <= 0) return false;
+  return Math.abs(w.z - e.z) < 0.25 * Math.hypot(w.x - e.x, w.y - e.y, w.z - e.z);
 }
 
 // In a one-handed shot the free hand can point in the opposite direction
@@ -292,8 +327,9 @@ function forearmHeading(frame, aspect) {
 // forward ray. Keep the fitted direction if neighbouring rays prefer it.
 // This is a prior only. It never counts as a detected line or a manual pin.
 function singleHandPrior(frames, i, start, end, rate, aspect, prior) {
-  const arm = forearmHeading(frames[i], aspect);
-  if (arm === undefined) return;
+  const limb = forearm(frames[i], aspect);
+  if (!limb) return;
+  const arm = limb.angle;
   const lines = frames[i]?.weapon;
   let heading = arm,
     best = 0;
@@ -314,12 +350,14 @@ function singleHandPrior(frames, i, start, end, rate, aspect, prior) {
     const nearby = frames[j]?.weapon;
     if (!validLines(nearby) || nearby[1] < 0.25) continue;
     const direction = nearby[0] * radians;
+    if (sleeveRay(frames[j], aspect, direction, nearby[1])) continue;
     preference += (Math.cos(direction - heading) - Math.cos(direction - prior)) / (1 + Math.abs(j - i));
   }
   // A guard held across the arm is plausible. In a complete dropout,
   // only replace a prior pointing back along the holding arm.
   if (preference === 0 && !validLines(lines) && Math.cos(arm - prior) >= -0.3) return;
-  if (preference >= 0) return heading;
+  if (preference >= 0 || (Math.cos(prior - arm) < -0.7 && clearReach(frames[i], limb, aspect)))
+    return heading;
 }
 
 // An inferred reversed two-hand grip may change when the performer swaps
@@ -329,7 +367,7 @@ function singleHandPrior(frames, i, start, end, rate, aspect, prior) {
 function releaseGripBias(rows, frames, aspect, rate) {
   let run = 0;
   for (const [j, row] of rows.entries()) {
-    const arm = forearmHeading(frames[row.i], aspect);
+    const arm = forearm(frames[row.i], aspect)?.angle;
     if (row.manual || arm === undefined || !point(frames[row.i]?.image, 15, aspect, 1, 0.4)) {
       run = 0;
       continue;
@@ -348,6 +386,28 @@ function releaseGripBias(rows, frames, aspect, rate) {
       }
     } else run = 0;
   }
+}
+
+// In an established two-hand grip the fitted hands can briefly converge
+// or separate implausibly. Carry the observed hand order up to the crossing,
+// but only while the current wrists still agree with the recent direction.
+function recentGrip(frames, row, start, aspect, rate, c, s) {
+  const radius = Math.min(3, Math.round(0.07 * rate));
+  let votes = 0,
+    current = 0;
+  for (let j = Math.max(start, row.i - radius); j <= row.i; j++) {
+    const image = frames[j]?.image;
+    const left = point(image, 15, aspect, 1, 0.15),
+      right = point(image, 16, aspect, 1, 0.15);
+    if (!left || !right) continue;
+    const dx = left.x - right.x,
+      dy = right.y - left.y,
+      distance = Math.hypot(dx, dy);
+    const projection = (dx * c + dy * s) / Math.max(0.01, distance);
+    if (j === row.i) current = projection;
+    if (distance > 0.04 && Math.abs(projection) > 0.9) votes += Math.sign(projection);
+  }
+  return Math.abs(votes) >= 2 && Math.sign(votes) * current > 0.7 ? current : 0;
 }
 
 // Resolve which end is forward jointly over the shot. Switching ends
@@ -385,6 +445,8 @@ function orient(rows, positions, stride, rate, reverseGrip, frames, grip) {
     row.support =
       (automatic || distance <= 0.85) && Math.abs(alignment) > (automatic ? 0.8 : 0.9) ? alignment : 0;
     if (row.support) supported++;
+    else if (paired && !automatic && !row.manual && row.forward < 0.55)
+      row.support = recentGrip(frames, row, rows[0].i, aspect, rate, c, s);
   }
   const twoHands = !single && supported >= 3 && supported > rows.length * 0.55;
   if (automatic) releaseGripBias(rows, frames, aspect, rate);
@@ -442,6 +504,54 @@ export function applyWeaponTrack({
   }
   return count;
 }
+
+// When the grip itself disappears, observations immediately before and
+// after a short dropout are safer than the fitted off-hand. Require at
+// least one strong sighting, compatible headings, and no manual endpoint.
+// A visible hand or an extended gap leaves the existing fallback intact.
+function hiddenGrip(frames, a, b, rate) {
+  const span = b.i - a.i;
+  if (
+    span > 0.25 * rate ||
+    a.manual ||
+    b.manual ||
+    Math.max(a.forward, b.forward) < 0.4 ||
+    Math.cos(a.angle - b.angle) < 0.7
+  )
+    return false;
+  let lost = 0;
+  for (let i = a.i + 1; i < b.i; i++) {
+    if (!validLines(frames[i]?.weapon) && !point(frames[i]?.image, 16, 1, 1, 0.25)) lost++;
+  }
+  return lost >= Math.max(2, (span - 1) / 2);
+}
+
+// Join slightly longer occlusions only when the same end of a one-handed
+// shaft remains faintly visible throughout. Confirm every intermediate
+// direction against the raw image, accounting for an explicit grip flip.
+function visibleBridge(frames, a, b, rate, reverse, aspect) {
+  const span = b.i - a.i;
+  if (span > 0.3 * rate || a.manual || b.manual || Math.cos(a.angle - b.angle) < 0.9) return false;
+  const delta = turn(b.angle - a.angle);
+  for (let i = a.i + 1; i < b.i; i++) {
+    const lines = frames[i]?.weapon;
+    if (!validLines(lines)) return false;
+    const angle = a.angle + (delta * (i - a.i)) / span;
+    let supported = false;
+    for (let j = 0; j < lines.length; j += 2) {
+      const dot = Math.cos(lines[j] * radians - angle);
+      if (
+        lines[j + 1] >= 0.17 &&
+        (reverse ? -dot : dot) > 0.8 &&
+        !sleeveRay(frames[i], aspect, lines[j] * radians, lines[j + 1])
+      )
+        supported = true;
+    }
+    if (!supported) return false;
+  }
+  return true;
+}
+
 function fitShot(frames, positions, stride, start, end, rate, reverse, grip) {
   if (grip.single) {
     for (let i = start; i < end; i++) {
@@ -469,10 +579,16 @@ function fitShot(frames, positions, stride, start, end, rate, reverse, grip) {
     positions[k + 1] = Math.sin(angle) * span;
     positions[k + 2] = z;
   }
+  let edge;
   function finish() {
     if (!rows.length) return;
     orient(rows, positions, stride, rate, reverse, frames, grip);
-    let previous;
+    let previous =
+      edge &&
+      (((grip.single || grip.paired) && hiddenGrip(frames, edge, rows[0], rate)) ||
+        (grip.single && visibleBridge(frames, edge, rows[0], rate, reverse, grip.aspect)))
+        ? edge
+        : undefined;
     for (const row of rows) {
       if (previous) {
         const d = turn(row.angle - previous.angle);
@@ -482,12 +598,22 @@ function fitShot(frames, positions, stride, start, end, rate, reverse, grip) {
       align(row.i, row.angle);
       previous = row;
     }
+    edge = previous;
     matched += rows.length;
     rows = [];
   }
   for (let i = start; i < end; i++) {
     const row = observation(frames, i, start, end, rate, grip.single);
     if (!row) continue;
+    if (grip.single && !row.manual && sleeveRay(frames[i], grip.aspect, row.angle, row.forward)) {
+      // A sustained, directed trail can cross the forearm during a real
+      // backswing. Preserve it when the same end is independently visible.
+      let neighbours = 0;
+      const radius = Math.min(2, Math.round(0.07 * rate));
+      for (let j = Math.max(start, i - radius); j <= Math.min(end - 1, i + radius); j++)
+        if (j !== i && support(frames[j]?.weapon, row.angle, true) > 0.22) neighbours++;
+      if (neighbours < 2) continue;
+    }
     if (rows.length && i - rows.at(-1).i > Math.max(1, 0.19 * rate)) finish();
     rows.push(row);
   }

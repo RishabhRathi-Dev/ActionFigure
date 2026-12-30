@@ -216,6 +216,10 @@ test('a tight turn can release one inferred front paw while hinds, prop and airb
             const pad = pads[slot];
             for (const j of [pad - 2, pad - 1]) {
               assert.ok(link(fitted, i, j).angleTo(link(guide, i, j)) < 0.24001);
+              if (i) {
+                const turn = (pose) => link(pose, i, j).angleTo(link(pose, i - 1, j));
+                assert.ok(turn(fitted) <= Math.max(0.6, turn(guide)) + 2e-5);
+              }
             }
             assert.ok(Math.abs(at(fitted, i, pad).y - at(guide, i, pad).y) < 2e-6);
             if (!i || !plantEdges[i * 4 + slot] || stepping[i] === slot || stepping[i - 1] === slot) continue;

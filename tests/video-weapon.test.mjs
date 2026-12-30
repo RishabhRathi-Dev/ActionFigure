@@ -450,3 +450,106 @@ test('A long gap preserves a perpendicular one-handed guard without line evidenc
   assert.equal(matched, 5);
   assert.ok(angles.every((a) => a === 90));
 });
+
+function shaftSequence(frames, { reverse = false, prior = [0, 1, 0], wrists } = {}) {
+  const positions = new Float32Array(frames.length * 75);
+  frames.forEach((_, i) => {
+    positions.set(prior, 75 * i + 72);
+    if (wrists) positions.set(wrists(i), 75 * i + 33);
+  });
+  const matched = applyWeaponTrack({
+    frames,
+    positions,
+    stride: 75,
+    start: 0,
+    end: frames.length,
+    rate: 30,
+    reverse,
+  });
+  return { matched, x: (i) => positions[75 * i + 72], y: (i) => positions[75 * i + 73] };
+}
+
+test('An extended sleeve is not a blade, but a sustained backswing, strong tip and edits survive', () => {
+  const frames = Array.from({ length: 20 }, (_, i) => {
+    const f = gripSample(i < 6 ? [0, 0.61] : i === 12 ? [180, 0.32] : undefined);
+    f.image[14] = { x: 0.35, y: 0.5 };
+    f.image[12] = { x: 0.2, y: 0.5 };
+    return f;
+  });
+  const free = shaftSequence(frames);
+  assert.equal(free.matched, 6);
+  assert.equal(free.x(12), 1);
+  frames[12].weapon = [180, 0.6];
+  assert.equal(shaftSequence(frames).x(12), -1);
+  for (const i of [11, 12, 13]) frames[i].weapon = [180, 0.32];
+  assert.equal(shaftSequence(frames).x(12), -1);
+  frames[12].weaponAngle = 90;
+  assert.equal(shaftSequence(frames).y(12), 1);
+});
+
+test('A short gap between strikes follows only continuous directed evidence, respecting reverse, cuts and sleeves', () => {
+  for (const reverse of [true, false]) {
+    const frames = Array.from({ length: 16 }, (_, i) => gripSample([0, i < 5 || i > 10 ? 0.62 : 0.18]));
+    const result = shaftSequence(frames, { reverse });
+    assert.equal(result.matched, 10);
+    assert.equal(result.x(8), reverse ? -1 : 1);
+    frames[7].weapon = [180, 0.18];
+    assert.equal(Math.abs(shaftSequence(frames, { reverse }).x(8)), 0);
+    frames[7].weapon = [0, 0.18];
+    frames[8].cut = true;
+    assert.equal(Math.abs(shaftSequence(frames, { reverse }).x(8)), 0);
+    frames[8].cut = false;
+    for (const f of frames) {
+      f.image[14] = { x: 0.65, y: 0.5 };
+      f.image[12] = { x: 0.8, y: 0.5 };
+    }
+    assert.equal(shaftSequence(frames, { reverse, prior: [-1, 0, 0] }).x(8), reverse ? 1 : -1);
+  }
+});
+
+test('Projected wrist order supports a two-hand crossing but never borrows an off-screen wrist', () => {
+  const frames = Array.from({ length: 12 }, (_, i) => gripSample(i < 8 ? [0, 0.55] : [180, 0.4], true));
+  const wrists = (i) => (i < 8 ? [0.4, 0, 0] : [0, 0.22, 0]);
+  assert.equal(shaftSequence(frames, { wrists }).x(11), 1);
+  for (const f of frames.slice(8)) f.image[15].x = 1.1;
+  assert.equal(shaftSequence(frames, { wrists }).x(11), -1);
+});
+
+test('A side-on reach can reject the free-hand fallback only with valid arm depth', () => {
+  const frames = Array.from({ length: 12 }, (_, i) => {
+    const f = gripSample(i < 8 ? [180, 0.54] : undefined);
+    f.image[14] = { x: 0.35, y: 0.5 };
+    f.image[12] = { x: 0.2, y: 0.5 };
+    f.image[24] = { x: 0.2, y: 0.8 };
+    f.world[14] = { x: -0.2, y: 0, z: 0 };
+    return f;
+  });
+  const options = { prior: [-1, 0, 0] };
+  assert.equal(shaftSequence(frames, options).x(9), 1);
+  frames[9].world[14].visibility = 0;
+  assert.equal(shaftSequence(frames, options).x(9), -1);
+  frames[9].world[14] = { x: -0.02, y: 0, z: 0.2 };
+  assert.equal(shaftSequence(frames, options).x(9), -1);
+});
+
+test('A briefly hidden wrist can connect matching strikes without overriding marks or longer gaps', () => {
+  const make = (lost = 5, score = 0.62) =>
+    Array.from({ length: 12 + lost }, (_, i) => {
+      const hidden = i >= 6 && i < 6 + lost;
+      const f = gripSample(hidden ? undefined : [0, score]);
+      if (hidden) f.image[16].visibility = 0;
+      return f;
+    });
+  const frames = make();
+  for (const reverse of [true, false]) {
+    const result = shaftSequence(frames, { reverse });
+    assert.equal(result.matched, 12);
+    assert.equal(result.x(8), reverse ? -1 : 1);
+  }
+  assert.equal(shaftSequence(make(9)).y(8), 1);
+  assert.equal(shaftSequence(make(5, 0.32)).y(8), 1);
+  for (const f of frames.slice(11)) f.weapon = [130, 0.62];
+  assert.equal(shaftSequence(frames).y(8), 1);
+  frames[8].weaponAngle = 180;
+  assert.equal(shaftSequence(frames).x(8), -1);
+});
