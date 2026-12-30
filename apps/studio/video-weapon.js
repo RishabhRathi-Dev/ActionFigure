@@ -276,6 +276,80 @@ function shotGrip(frames, start, end, aspect) {
   return { automatic, paired, single: !paired && seen >= 5, aspect };
 }
 
+function forearmHeading(frame, aspect) {
+  const wrist = point(frame?.image, 16, aspect, 1, 0.4),
+    elbow = point(frame?.image, 14, aspect, 1, 0.4);
+  if (!wrist || !elbow) return;
+  const x = wrist.x - elbow.x,
+    y = elbow.y - wrist.y;
+  // Coordinates are normalized by image height. An arm pointed at the
+  // camera has an unstable heading even when both detections are strong.
+  if (Math.hypot(x, y) > 0.035) return Math.atan2(y, x);
+}
+
+// In a one-handed shot the free hand can point in the opposite direction
+// for an entire swing. Build a fallback from the holding arm and any weak
+// forward ray. Keep the fitted direction if neighbouring rays prefer it.
+// This is a prior only. It never counts as a detected line or a manual pin.
+function singleHandPrior(frames, i, start, end, rate, aspect, prior) {
+  const arm = forearmHeading(frames[i], aspect);
+  if (arm === undefined) return;
+  const lines = frames[i]?.weapon;
+  let heading = arm,
+    best = 0;
+  if (validLines(lines)) {
+    for (let j = 0; j < lines.length; j += 2) {
+      const direction = lines[j] * radians,
+        agreement = Math.cos(direction - arm),
+        score = lines[j + 1] + 0.06 * agreement;
+      if (agreement > 0.6 && score > best) {
+        heading = direction;
+        best = score;
+      }
+    }
+  }
+  const radius = Math.min(12, Math.ceil(rate * 0.15));
+  let preference = 0;
+  for (let j = Math.max(start, i - radius); j <= Math.min(end - 1, i + radius); j++) {
+    const nearby = frames[j]?.weapon;
+    if (!validLines(nearby) || nearby[1] < 0.25) continue;
+    const direction = nearby[0] * radians;
+    preference += (Math.cos(direction - heading) - Math.cos(direction - prior)) / (1 + Math.abs(j - i));
+  }
+  // A guard held across the arm is plausible. In a complete dropout,
+  // only replace a prior pointing back along the holding arm.
+  if (preference === 0 && !validLines(lines) && Math.cos(arm - prior) >= -0.3) return;
+  if (preference >= 0) return heading;
+}
+
+// An inferred reversed two-hand grip may change when the performer swaps
+// the lead hand. Only release the shot-wide assumption where the two wrists,
+// forearm and distinctly stronger end of the shaft agree for several samples.
+// The direction solver still decides the sign, including explicit reversal.
+function releaseGripBias(rows, frames, aspect, rate) {
+  let run = 0;
+  for (const [j, row] of rows.entries()) {
+    const arm = forearmHeading(frames[row.i], aspect);
+    if (row.manual || arm === undefined || !point(frames[row.i]?.image, 15, aspect, 1, 0.4)) {
+      run = 0;
+      continue;
+    }
+    if (j && row.i - rows[j - 1].i > Math.max(1, 0.08 * rate)) run = 0;
+    const alignment = Math.cos(arm - row.angle);
+    if (
+      row.support * alignment > 0.65 &&
+      Math.abs(alignment) > 0.92 &&
+      (row.forward - row.back) * alignment > 0.19
+    ) {
+      run++;
+      if (run >= 3) {
+        row.support = 0;
+        if (run === 3) rows[j - 1].support = rows[j - 2].support = 0;
+      }
+    } else run = 0;
+  }
+}
+
 // Resolve which end is forward jointly over the shot. Switching ends
 // costs more than following a moving shaft even when one end is briefly
 // hidden. Discard history across long gaps. Manual marks fix the sign.
@@ -313,6 +387,7 @@ function orient(rows, positions, stride, rate, reverseGrip, frames, grip) {
     if (row.support) supported++;
   }
   const twoHands = !single && supported >= 3 && supported > rows.length * 0.55;
+  if (automatic) releaseGripBias(rows, frames, aspect, rate);
   let last;
   for (const row of rows) {
     const k = row.i * stride + 72;
@@ -368,6 +443,17 @@ export function applyWeaponTrack({
   return count;
 }
 function fitShot(frames, positions, stride, start, end, rate, reverse, grip) {
+  if (grip.single) {
+    for (let i = start; i < end; i++) {
+      const k = i * stride + 72;
+      const prior = Math.atan2(positions[k + 1], positions[k]);
+      const angle = singleHandPrior(frames, i, start, end, rate, grip.aspect, prior);
+      if (angle === undefined) continue;
+      const span = Math.hypot(positions[k], positions[k + 1]);
+      positions[k] = span * Math.cos(angle);
+      positions[k + 1] = span * Math.sin(angle);
+    }
+  }
   if (reverse !== grip.automatic)
     for (let i = start; i < end; i++) {
       const k = i * stride + 72;
@@ -490,14 +576,14 @@ export function clearTrackedTip({ positions, rig, stride, start, end, rate = 30 
   const height = (i) => positions[i * stride + 3 * joint + 1];
   const n = end - start;
   let count = 0;
-  // Allow a quarter turn at the solver's angular budget, plus a sample
+  // Allow a half turn at the solver's angular budget, plus a sample
   // to reconnect to the unchanged axis outside the clearance window.
-  const margin = Math.max(3, Math.ceil((rate * Math.PI) / 32) + 1);
+  const margin = Math.max(3, Math.ceil((rate * Math.PI) / 16) + 1);
   const near = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
     if (height(start + i) + length * positions[axis(start + i) + 1] >= 0) continue;
     count++;
-    near.fill(1, Math.max(0, i - margin), Math.min(n, i + margin + 1));
+    near[i] = 1;
   }
   if (!count) return 0;
 
@@ -521,6 +607,31 @@ export function clearTrackedTip({ positions, rig, stride, start, end, rate = 30 
     const projection = dy < 0 ? MathUtils.clamp(height(i) / (-dy * length), 0, 1) : 1;
     return Math.sqrt(Math.max(0, 1 - projection * projection));
   };
+  // Downward projections can require nonzero depth even beyond the
+  // collision window. Do not force an abrupt depth sign change at its
+  // boundary. Keep both signs available until the shaft can rotate
+  // through the camera plane in one sample.
+  const crossing = Math.sin(Math.min(Math.PI / 2, 8 / rate));
+  const blocked = (t) => {
+    const i = start + t,
+      base = axis(i);
+    const y = positions[base + 1],
+      radius = Math.hypot(positions[base + lateral], y);
+    return radius > 0 && minimumDepth(i, y / radius) > crossing;
+  };
+  for (let t = 1; t < n; ++t) if (near[t - 1] && !near[t] && blocked(t)) near[t] = 1;
+  for (let t = n - 2; t >= 0; --t) if (near[t + 1] && !near[t] && blocked(t)) near[t] = 1;
+  // Taper the reconnection window after reaching clear space on
+  // either side. A single linear pass in each direction handles
+  // arbitrarily long runs without propagating the margin forever.
+  for (let t = 0, until = -1; t < n; ++t) {
+    if (near[t]) until = t + margin;
+    else if (t <= until) near[t] = 2;
+  }
+  for (let t = n - 1, until = n; t >= 0; --t) {
+    if (near[t] === 1) until = t - margin;
+    else if (t >= until) near[t] = 2;
+  }
   let px = 0,
     py = 0,
     best = 0;
@@ -553,7 +664,7 @@ export function clearTrackedTip({ positions, rig, stride, start, end, rate = 30 
           if (priorCost[k] >= score) continue;
           const cosine = dot * r * priorRadius[k] + d * priorDepth[k];
           const excess = Math.max(0, threshold - cosine);
-          const next = priorCost[k] + 35 * excess * excess;
+          const next = priorCost[k] + 140 * excess * excess;
           if (next < score) {
             score = next;
             previous[t * m + j] = k;

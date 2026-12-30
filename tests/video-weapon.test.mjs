@@ -340,3 +340,113 @@ test('A low socket can clear the floor through a change of depth without reversi
     if (k > 3) assert.ok(x * positions[k - 6] + y * positions[k - 5] + z * positions[k - 4] > Math.cos(0.75));
   }
 });
+
+test('a long low-socket turn keeps its projected motion and crosses depth without snapping', () => {
+  const rig = { prop: { joint: 0, length: 1 } };
+  const phase = (i) => Math.max(-15, Math.min(15, i - 24));
+  for (const height of [0.2, 0.3]) {
+    const positions = new Float32Array(49 * 6);
+    for (let i = 0; i < 49; i++) {
+      const heading = 0.1 * phase(i),
+        tilt = 1.3 * Math.tanh(0.35 * phase(i));
+      positions.set(
+        [
+          0,
+          height,
+          0,
+          Math.sin(heading) * Math.cos(tilt),
+          -Math.cos(heading) * Math.cos(tilt),
+          Math.sin(tilt),
+        ],
+        i * 6,
+      );
+    }
+    assert.ok(clearTrackedTip({ rig, stride: 6, positions, start: 0, end: 49, rate: 30 }) > 0);
+    assert.ok(positions[5] < 0 && positions.at(-1) > 0);
+    for (let i = 0; i < 49; i++) {
+      const p = 6 * i + 3,
+        [x, y, z] = positions.subarray(p, p + 3);
+      assert.ok(height + y > -1e-6);
+      assert.ok(Math.abs(Math.hypot(x, y, z) - 1) < 1e-6);
+      assert.ok(Math.abs(Math.atan2(x, -y) - 0.1 * phase(i)) < 1e-6);
+      if (i) assert.ok(x * positions[p - 6] + y * positions[p - 5] + z * positions[p - 4] > Math.cos(0.8));
+    }
+  }
+});
+
+test('A one-handed gap follows the holding arm, without counting estimates as visible rays', () => {
+  const frames = Array.from({ length: 15 }, (_, i) => {
+    const frame = gripSample(i < 5 ? [0, 0.62] : undefined);
+    frame.image[14] = { x: 0.3, y: 0.5 };
+    return frame;
+  });
+  frames[8].weapon = [20, 0.22, 170, 0.23];
+  frames[9].image[14].visibility = 0;
+  frames[10].image[16].x = 1.01;
+  frames[11].image[14].x = 0.49;
+  frames[12].weaponAngle = 90;
+  frames[13].cut = true;
+  for (const reverse of [false, true]) {
+    const positions = new Float32Array(frames.length * 75);
+    for (let i = 0; i < frames.length; i++) positions.set([-0.8, 0, 0.6], i * 75 + 72);
+    assert.equal(
+      applyWeaponTrack({ frames, positions, stride: 75, start: 0, end: frames.length, rate: 30, reverse }),
+      6,
+    );
+    const sign = reverse ? -1 : 1;
+    for (let i = 0; i < frames.length; i++) {
+      const [x, y, z] = positions.slice(75 * i + 72, 75 * i + 75);
+      const degrees = Math.round((Math.atan2(y * sign, x * sign) * 180) / Math.PI);
+      if (i === 12) assert.ok(y > 0.79);
+      else if (i === 8) assert.equal(degrees, 20);
+      else if (i >= 9) assert.equal(Math.abs(degrees), 180);
+      else assert.ok(Math.abs(degrees) === 0);
+      assert.ok(Math.abs(z - 0.6 * sign) < 1e-6);
+    }
+  }
+});
+
+test('Repeated aligned holding-arm and shaft evidence can release a reversed grip after a hand swap', () => {
+  const create = (visible, reverse = false, rate = 30, cropped = false) => {
+    const frames = Array.from({ length: 20 }, (_, i) => {
+      const frame = gripSample(i < 10 ? [180, 0.61] : i < 15 ? undefined : [0, 0.64], true);
+      if (cropped && i >= 15) frame.image[15].x = 1.3;
+      frame.image[14] = { x: 0.3, y: 0.5, visibility: i >= 15 && i < 15 + visible ? 1 : 0 };
+      for (const side of [0, 1]) {
+        const x = frame.world[15 + side].x;
+        frame.world[17 + side] = { x: x + 0.02, y: 0.07, z: 0 };
+        frame.world[19 + side] = { x: x - 0.02, y: 0.07, z: 0 };
+        frame.world[21 + side] = { x: x - 0.04, y: 0.06, z: 0 };
+      }
+      return frame;
+    });
+    const positions = new Float32Array(frames.length * 75);
+    for (let i = 0; i < frames.length; i++) {
+      positions.set([0.4, 0, 0], 75 * i + 33);
+      positions.set([1, 0, 0], 75 * i + 72);
+    }
+    assert.equal(
+      applyWeaponTrack({ frames, positions, stride: 75, start: 0, end: frames.length, rate, reverse }),
+      15,
+    );
+    assert.equal(positions[72], reverse ? 1 : -1);
+    return positions.at(-3);
+  };
+  assert.equal(create(2), -1);
+  assert.equal(create(5), 1);
+  assert.equal(create(5, false, 10), 1);
+  assert.equal(create(5, false, 30, true), -1);
+  assert.equal(create(5, true), -1);
+});
+
+test('A long gap preserves a perpendicular one-handed guard without line evidence', () => {
+  const frames = Array.from({ length: 20 }, (_, i) => {
+    // Separate the free hand horizontally from the upright shaft.
+    const frame = gripSample(i < 5 ? [90, 0.55] : undefined, true);
+    frame.image[14] = { x: 0.3, y: 0.5 };
+    return frame;
+  });
+  const { matched, angles } = trajectory(frames);
+  assert.equal(matched, 5);
+  assert.ok(angles.every((a) => a === 90));
+});
