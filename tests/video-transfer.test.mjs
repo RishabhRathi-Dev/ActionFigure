@@ -209,11 +209,10 @@ test('a tight turn can release one inferred front paw while hinds, prop and airb
         for (let i = 0; i < end - start; i++) {
           const airborne = i + start >= 27 && i + start <= 33;
           for (let j = 0; j < stride / 3; j++) {
-            if (airborne || [1, 3].every((slot) => j < pads[slot] - 2 || j > pads[slot] + 1))
+            if (airborne || pads.every((pad) => j < pad - 2 || j > pad + 1))
               assert.deepEqual(at(fitted, i, j), at(guide, i, j));
           }
-          for (const slot of [1, 3]) {
-            const pad = pads[slot];
+          for (const [slot, pad] of pads.entries()) {
             for (const j of [pad - 2, pad - 1]) {
               assert.ok(link(fitted, i, j).angleTo(link(guide, i, j)) < 0.24001);
               if (i) {
@@ -222,7 +221,14 @@ test('a tight turn can release one inferred front paw while hinds, prop and airb
               }
             }
             assert.ok(Math.abs(at(fitted, i, pad).y - at(guide, i, pad).y) < 2e-6);
-            if (!i || !plantEdges[i * 4 + slot] || stepping[i] === slot || stepping[i - 1] === slot) continue;
+            if (
+              slot % 2 === 0 ||
+              !i ||
+              !plantEdges[i * 4 + slot] ||
+              stepping[i] === slot ||
+              stepping[i - 1] === slot
+            )
+              continue;
             for (const [which, path] of [guide, fitted].entries())
               drift[which] += at(path, i, pad)
                 .sub(at(path, i - 1, pad))
@@ -330,4 +336,106 @@ test('short turns retain the step between two observed holds, including at a low
     const hold = (p) => [1, 2, 4, 5].reduce((sum, j) => sum + move(p, j).length(), 0);
     assert.ok(hold(fitted) < hold(original));
   }
+});
+
+test('measured feet share reach during pivots without moving unobserved legs, swings or arm-driven paws', () => {
+  for (const species of [0, 1, 2, 3, 4, 5])
+    for (const custom of [false, true])
+      for (const acting of [false, true]) {
+        const { rig, rate } = turningStance(species, custom, acting);
+        const pads = rig.joints.flatMap((b, j) => (b.foot ? [j] : []));
+        const stride = 3 * (rig.joints.length + Number(acting));
+        const count = 35;
+        const poses = new Float32Array(count * stride);
+        const edges = new Uint8Array(count * pads.length);
+        const contacts = new Float64Array(edges.length * 5);
+        const at = (data, i, j) => new Vector3().fromArray(data, i * stride + 3 * j);
+        const grounded = (i) => i < 12 || i > 19;
+        for (let i = 0; i < count; i++) {
+          const angle = 0.55 * Math.sin(i * 0.3);
+          for (const [j, b] of rig.joints.entries()) {
+            const p = b.p.clone().applyAxisAngle(up, angle);
+            p.x += 0.02 * Math.cos(i * 1.4);
+            if (!grounded(i)) p.y += 0.15;
+            p.toArray(poses, i * stride + 3 * j);
+          }
+          if (acting) rig.prop.axis.toArray(poses, (i + 1) * stride - 3);
+          for (const [slot, pad] of pads.entries()) {
+            const index = i * pads.length + slot;
+            if (!grounded(i) || i === 7) continue;
+            const p = at(poses, i, pad);
+            const d = at(poses, i, pad + 1)
+              .sub(p)
+              .setY(0)
+              .normalize();
+            contacts.set([p.x, p.z, d.x, d.z, 1], 5 * index);
+            edges[index] = Number(i !== 0 && grounded(i - 1) && i !== 8);
+          }
+        }
+        const old = core.guideMocap(poses, contacts);
+        const original = poses.slice();
+        // No inferred steps. The arm-driven front paws have their own path.
+        refinePawSupports(core, rig, rate, poses, contacts, edges, undefined);
+        const fitted = core.guideMocap(poses, contacts);
+        const measured = [pads[0], pads[pads.length / 2]];
+        const total = [0, 0];
+        for (let i = 0; i < count; i++) {
+          for (let j = 0; j < stride / 3; j++)
+            if (!grounded(i) || i === 7 || !measured.some((pad) => j >= pad - 2 && j <= pad + 1))
+              assert.deepEqual(at(poses, i, j), at(original, i, j));
+          for (const pad of measured) {
+            assert.ok(Math.abs(at(fitted, i, pad).y - at(old, i, pad).y) < 2e-6);
+            for (const j of [pad - 2, pad - 1]) {
+              const link = (data, t) => at(data, t, j).sub(at(data, t, j - 1));
+              assert.ok(link(old, i).angleTo(link(fitted, i)) < 0.12001);
+              if (i) {
+                const turn = (data) => link(data, i).angleTo(link(data, i - 1));
+                assert.ok(turn(fitted) <= Math.max(0.6, turn(old)) + 2e-5);
+              }
+            }
+            if (edges[i * pads.length + pads.indexOf(pad)])
+              for (const [index, data] of [old, fitted].entries())
+                total[index] += at(data, i, pad)
+                  .sub(at(data, i - 1, pad))
+                  .setY(0)
+                  .length();
+          }
+        }
+        assert.ok(total[1] < total[0], 'measured turn ' + species + ' ' + total);
+      }
+});
+
+test('a planted front paw gives up some grip before crowding the opposite elbow', () => {
+  const { rig, rate } = turningStance(5, false, false);
+  const [, left, , right] = rig.joints.flatMap((b, j) => (b.foot ? [j] : []));
+  const stride = 3 * rig.joints.length;
+  const poses = new Float32Array(3 * stride);
+  const contacts = new Float64Array(3 * 20);
+  const edges = new Uint8Array(3 * 4);
+  const at = (data, i, j) => new Vector3().fromArray(data, i * stride + 3 * j);
+  for (let i = 0; i < 3; i++) {
+    const yaw = 0.6 * i;
+    for (const [j, bone] of rig.joints.entries()) {
+      const p = bone.p.clone();
+      // Each wrist sits below its shoulder. Swivel both elbows inward
+      // around that axis without changing either segment length.
+      if (j === left - 2 || j === right - 2) {
+        const shoulder = rig.joints[j - 1].p;
+        p.sub(shoulder)
+          .applyAxisAngle(up, j === left - 2 ? 0.8 : -0.8)
+          .add(shoulder);
+      }
+      p.applyAxisAngle(up, yaw).toArray(poses, i * stride + 3 * j);
+    }
+    const paw = at(poses, i, right);
+    contacts.set([paw.x, paw.z, Math.cos(yaw), -Math.sin(yaw), 1], 20 * i + 15);
+    edges[4 * i + 3] = Number(i > 0);
+  }
+  const before = core.guideMocap(poses, contacts);
+  refinePawSupports(core, rig, rate, poses, contacts, edges, new Uint8Array(3));
+  const after = core.guideMocap(poses, contacts);
+  const gap = (p) => at(p, 0, left - 2).distanceTo(at(p, 0, right - 2));
+  const travel = (p) => at(p, 0, right).distanceTo(at(p, 1, right));
+  assert.ok(gap(after) > 0.65 * gap(before));
+  assert.ok(travel(after) < travel(before));
 });

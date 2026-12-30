@@ -496,7 +496,8 @@ export function videoMotion(core, source, frames, options = {}) {
         (grip.startsWith('track') || grip === 'marker') &&
         clearTrackedTip(input, mode === 'front');
       const inferred = mode === 'body' && take.species >= 2 && forelegs === 'steps';
-      const plantEdges = inferred ? new Uint8Array(4 * (end - start)) : undefined;
+      const plantEdges =
+        mode === 'body' ? new Uint8Array((take.species >= 2 ? 4 : 2) * (end - start)) : undefined;
       const contacts = planTargetContacts({
         ...input,
         plantEdges,
@@ -507,14 +508,14 @@ export function videoMotion(core, source, frames, options = {}) {
       const stepping = inferred && recoverTurnSteps(input, contacts);
       for (let i = 4; i < contacts.length; i += 5) if (contacts[i] === 1) correction.plants++;
       const shotPositions = positions.subarray(start * stride, end * stride);
-      if (stepping) refinePawSupports(core, rig, rate, shotPositions, contacts, plantEdges, stepping);
+      if (plantEdges) refinePawSupports(core, rig, rate, shotPositions, contacts, plantEdges, stepping);
       const result = core.correctMocap(shotPositions, contacts, dt);
       correction.ticks += result.ticks;
       correction.normalImpulse += result.normalImpulse;
       correction.maxCorrection = Math.max(correction.maxCorrection, result.maxCorrection);
-      // The native metric starts after paw recovery. Also measure the
+      // The native metric starts after turn fitting. Also measure the
       // final joints against the original saved before this correction.
-      if (inferred) {
+      if (plantEdges) {
         for (let row = start * stride; row < end * stride; row += stride)
           for (let j = row; j < row + rig.joints.length * 3; j += 3) {
             const distance = Math.hypot(
@@ -525,7 +526,7 @@ export function videoMotion(core, source, frames, options = {}) {
             correction.maxCorrection = Math.max(correction.maxCorrection, distance);
           }
       }
-      if (adjusted || (inferred && rig.prop)) {
+      if (adjusted || (plantEdges && rig.prop)) {
         // Include the depth adjustment in the prop-centre error report.
         const offset = 3 * rig.prop.joint;
         const half = rig.prop.length / 2;
