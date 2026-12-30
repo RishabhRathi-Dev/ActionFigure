@@ -24,6 +24,12 @@ Close playback, switch recovery off for that take and play again to compare. **S
 
 If the camera follows the walker, the hips can stay near the same spot in the frame. The recovered walk can look nearly in place and slide against a stationary grid. Use a fixed camera for travel distance. If the picture zooms, try turning off **Estimate travel in depth**.
 
+## Check left and right on a turn
+
+Keep a few clear poses on either side of a turn when trimming a take. At 18 samples per second or more, **Full body** can detect repeated, abrupt exchanges of shoulder and elbow labels. If playback says **Check estimated left/right labels**, compare both wrists and the direction of the head just before and after the turn. Try a wider trim when one view is unclear. A single smooth change of facing is expected.
+
+For a visible arm, Studio can rotate the elbow around the line from the shoulder to the wrist to match the video more closely. This happens on the destination rig before physics. It leaves a branch or prop attached directly to the elbow alone. A quadruped’s front legs use their own contact solve.
+
 ## Check a tight turn
 
 Pause on the last frame before a foot plant. Follow one foot against the grid until the next lift. A heel may move while the toe pivots in place. Look for the whole foot drifting during the hold.

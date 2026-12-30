@@ -55,6 +55,22 @@ A private 11.88 s tracking shot produced 358 full-body samples. The far elbow an
 
 Ranges use the 5th to 95th percentile. A raised foot has both pad and toe above 2.5% of leg length. These measurements check alternating motion and clearance. They cannot establish the actual pose of an occluded limb or real travel under a moving camera. Rebuilding 1,320 exports from the separate 30-take action recording produced identical bytes to the previous version.
 
+## More camera views and a fresh action scan
+
+The [Pose2Sim single-person sample](https://github.com/perfanalytics/pose2sim/tree/main/Pose2Sim/Demo_SinglePerson/videos) provides four views of the same kick. The [Sports2D demo](https://github.com/davidpagnon/Sports2D/tree/main/Sports2D/Demo) includes two people, a moving foreground walker and a partly obscured performer. Both ran in offline Studio at 30 samples per second. No side-walk assistance triggered on these clips.
+
+| Check | Earlier fit | Revised fit |
+| --- | ---: | ---: |
+| Camera 2 shoulder-to-wrist 95th percentile error | 44.90° | 28.04° |
+| Camera 2 hip-to-ankle 95th percentile error | 9.71° | 3.79° |
+| Camera 1 hip-to-ankle 95th percentile error | 2.13° | 2.38° |
+| Sports2D shoulder-to-wrist 95th percentile error | 37.69° | 26.60° |
+| Sports2D hip-to-ankle 95th percentile error | 15.07° | 10.27° |
+
+These are 2D directions from the visible raw landmark pairs to the exported pose. Each frame uses the lower combined error of the two possible side assignments, so exchanging the labels alone cannot improve this measurement. This checks projected motion, not anatomical handedness or 3D accuracy. In camera 2, 75 of 256 short trims retained matching side corrections and the remaining 181 abstained. Extremely fast spins at low sample rates can still mimic a label exchange.
+
+A new 30 Hz scan of the private action video gave 3,776 samples and the same 29 boundaries. All 30 previews played. The optional weapon tracker observed 2,488 shaft directions. Of 320 manually checked directions, 245 were within 20° and 22 differed by over 90°. Overlapping weapons, deep crouches with a hidden foot, camera motion and long occlusions remain reasons to inspect a take before export. A trial change that helped one reference while worsening a nearby pose was excluded.
+
 ## Original reproductions and verified changes
 
 | Case | Previous result | Verified result |

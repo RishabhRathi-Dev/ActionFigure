@@ -210,3 +210,10 @@ test('a single fast stride can be shorter than a second in loop mode', () => {
     assert.doesNotMatch(capture(frames).quality.message, /Side-view walk/);
   }
 });
+
+test('a slow looping stride keeps one timing estimate across the entire trim', () => {
+  const m = capture(walk({ period: 1.9, samples: 58 }), { loop: true });
+  assert.ok(
+    !m.quality.message.includes('arm estimated') || m.quality.message.includes('estimated on 58 samples'),
+  );
+});

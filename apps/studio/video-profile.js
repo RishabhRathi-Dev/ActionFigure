@@ -174,7 +174,9 @@ export function recoverProfileWalk(input, assisted) {
   function fit(first, last, facing) {
     const swing = oppositeSwing(input, first, last, facing);
     const step = Math.max(1, Math.round(rate * 0.5));
-    const radius = Math.ceil(rate * 1.6);
+    // Use the entire stride on a short loop so the fit cannot
+    // switch off halfway through a slow step.
+    const radius = loop && n <= 2 * rate + 1 ? n : Math.ceil(rate * 1.6);
     const estimate = (i) =>
       halfStride(signals, Math.max(first, i - radius), Math.min(last, i + radius), rate, loop);
     const side = facing > 0 ? 1 : 0;

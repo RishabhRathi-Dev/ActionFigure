@@ -6,6 +6,8 @@ import { possibleSubjectChange, shotCuts } from './video-cuts.js';
 import { planTargetContacts, stabilizeContacts } from './video-contacts.js';
 import { fresh } from './core.js';
 import { markerMotion } from './video-marker.js';
+import { elbowChains, refineElbows } from './video-elbows.js';
+import { repairBodyCrossings } from './video-sides.js';
 import { recoverProfileWalk } from './video-profile.js';
 import { upperFrames } from './video-upper.js';
 import { recoverTurnSteps, transferPerformance } from './video-transfer.js';
@@ -433,6 +435,10 @@ export function videoMotion(core, source, frames, options = {}) {
   const count = frames.length,
     dt = seconds / (count - 1),
     rate = Math.min(30, 1 / dt);
+  const original = frames;
+  if (mode === 'body')
+    frames = repairBodyCrossings(frames, edges, rate, aspect, !!rig.prop && grip.startsWith('track'));
+  const relabelled = frames !== original;
   if (!marker) frames = repairArmCrossings(frames, edges, rate, aspect);
   if (mode === 'body') frames = repairCrossings(frames, edges, rate, aspect);
   const measured = marker
@@ -463,13 +469,15 @@ export function videoMotion(core, source, frames, options = {}) {
         edges,
       });
   const stride = (rig.joints.length + Number(!!rig.prop)) * 3;
+  const template = (!direct || take.design) && core.rigTemplate(take.species);
+  const roles = take.design?.bones.map((b) => template.bones[b.source]?.name ?? 'Custom');
   const positions = direct
     ? measured.positions
     : transferPerformance({
         rig,
         take,
         performer,
-        template: core.rigTemplate(take.species),
+        template,
         measured: measured.positions,
         frames: mode === 'body' ? frames : undefined,
         aspect,
@@ -478,6 +486,19 @@ export function videoMotion(core, source, frames, options = {}) {
         forelegs,
         fixedBase: mode === 'upper' && !partialTravel,
         rate,
+      });
+  const chains = marker ? [] : elbowChains(rig, roles, grip);
+  if (chains.length)
+    for (let shot = 1; shot < edges.length; shot++)
+      refineElbows({
+        frames,
+        aspect,
+        positions,
+        stride,
+        start: edges[shot - 1],
+        end: edges[shot],
+        rate,
+        chains,
       });
   // A nearly antiparallel link can change the inferred socket twist
   // abruptly. Smooth only inferred rig grips, never a marked direction.
@@ -488,6 +509,10 @@ export function videoMotion(core, source, frames, options = {}) {
   rig.travel = 0;
   for (const joint of rig.joints) joint.planted = false;
   const { quality, times, recovered, weaponFrames } = measured;
+  if (relabelled) {
+    quality.message += ' · Check estimated left/right labels';
+    quality.warning = true;
+  }
   if (!direct) quality.message = quality.message.replace('Median wrist offset', 'Source wrist offset');
   const before = physics ? positions.slice() : undefined;
   const correction = { ticks: 0, normalImpulse: 0, maxCorrection: 0, plants: 0 };
@@ -553,8 +578,6 @@ export function videoMotion(core, source, frames, options = {}) {
       ? ' · Weapon tracked ' + Math.round((100 * weaponFrames) / count) + '%, rest estimated'
       : ' · Weapon tracking off';
   if (!positions.every(Number.isFinite)) throw new Error('Invalid video poses. Check tracking and trim.');
-  const template = take.design && core.rigTemplate(take.species);
-  const roles = take.design?.bones.map((b) => template.bones[b.source]?.name ?? 'Custom');
   return {
     roles,
     mode,
