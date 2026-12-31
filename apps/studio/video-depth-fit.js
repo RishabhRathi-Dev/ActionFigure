@@ -1,6 +1,7 @@
 import { landmark } from './retarget.js';
 import { holdRadius } from './video-contacts.js';
 import { massCenter } from './video-flight-fit.js';
+import { settleDepthBreaks } from './video-depth-continuity.js';
 
 // Apparent torso scale can vary as the performer folds over a planted
 // foot. Only cancel depth motion that returns within the same support.
@@ -207,20 +208,28 @@ export function fitDepth(input, support) {
   finish();
   // Rank the residuals after every pair has been applied.
   if (candidates) {
-    let peak = 0,
-      sample;
-    for (const [i, mask] of candidates.entries()) {
-      if (!mask) continue;
-      for (const [slot, j] of pads.entries()) {
-        if (!(mask & (1 << slot))) continue;
-        const residual = stepSize(at(i) + 3 * j);
-        if (residual > Math.max(peak, limits[slot])) {
-          peak = residual;
-          sample = start + i;
+    count += settleDepthBreaks(input, pads, candidates, ids, distance);
+    const rank = () => {
+      let peak = 0,
+        sample;
+      for (const [i, mask] of candidates.entries()) {
+        if (!mask) continue;
+        for (const [slot, j] of pads.entries()) {
+          if (!(mask & (1 << slot))) continue;
+          const foot = at(i) + 3 * j;
+          // A subsequent slow-motion solve can release an apparent plant.
+          if ([foot, foot - stride].some((k) => Math.min(p[k + 1], p[k + 4]) > 0.0005)) continue;
+          const residual = stepSize(foot);
+          if (residual > Math.max(peak, limits[slot])) {
+            peak = residual;
+            sample = start + i;
+          }
         }
       }
-    }
-    if (peak) input.onDepthSlip?.(sample, peak);
+      if (peak) input.onDepthSlip?.(sample, peak);
+    };
+    if (input.deferDepthReview) input.deferDepthReview(rank);
+    else rank();
   }
   return count;
 }

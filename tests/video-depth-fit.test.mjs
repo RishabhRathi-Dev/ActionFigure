@@ -180,4 +180,14 @@ test('the warning follows the largest surviving step, even if the original peak 
   fit.onDepthSlip = (i) => seen.push(i);
   assert.equal(fitDepth(fit, support), 1);
   assert.deepEqual(seen, [start + 37]);
+  seen.length = 0;
+  let rank;
+  fit.deferDepthReview = (fn) => {
+    rank = fn;
+  };
+  fitDepth(fit, support);
+  assert.deepEqual(seen, []);
+  for (let j = (start + 37) * stride + 1; j < (start + 38) * stride; j += 3) p[j] += 0.1;
+  rank();
+  assert.deepEqual(seen, []);
 });

@@ -23,6 +23,7 @@ import { upperFrames } from './video-upper.js';
 import { transferPerformance } from './video-transfer.js';
 import { fitSupport } from './video-support-fit.js';
 import { fitDepth } from './video-depth-fit.js';
+import { fitSlowFlight } from './video-slow-flight.js';
 import { fitFlight } from './video-flight-fit.js';
 import { settleSpin } from './video-momentum.js';
 import { correctVideoShot } from './video-correction.js';
@@ -566,6 +567,7 @@ export function videoMotion(core, source, frames, options = {}) {
     supportSamples: 0,
     depthPairs: 0,
     flights: 0,
+    slowFlights: 0,
     spins: 0,
   };
   if (physics) {
@@ -599,8 +601,12 @@ export function videoMotion(core, source, frames, options = {}) {
       // Work on one complete native solution at a time. The UI can
       // still overlay the untouched capture from the separate before bank.
       const friction = take.physics?.friction ?? 0.8;
+      let reviewDepth;
       const fit = {
         ...input,
+        deferDepthReview(rank) {
+          reviewDepth = rank;
+        },
         rate: 1 / dt,
         forelegs,
         loop,
@@ -620,6 +626,8 @@ export function videoMotion(core, source, frames, options = {}) {
       });
       correction.supportSamples += support.corrected;
       correction.flights += flight.corrected;
+      if (jumps === undefined) correction.slowFlights += fitSlowFlight(fit);
+      reviewDepth?.();
       correction.plants += plants;
       correction.ticks += result.ticks;
       correction.normalImpulse += result.normalImpulse;
@@ -655,6 +663,7 @@ export function videoMotion(core, source, frames, options = {}) {
     quality.message += ' · Physics corrected';
     if (correction.supportSamples || correction.depthPairs) quality.message += ' · Contacts refined';
     if (correction.flights || correction.spins) quality.message += ' · Flight balanced';
+    if (correction.slowFlights) quality.message += ' · Estimated slow-motion flight';
     if (review) {
       quality.warning = true;
       quality.message += ' · Check foot depth at ' + times[review.index].toFixed(2) + ' s';

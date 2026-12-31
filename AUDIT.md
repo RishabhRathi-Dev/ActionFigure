@@ -12,6 +12,13 @@ Slip measures horizontal speed of the fastest loaded pad at that step. It exclud
 
 The [video motion guide](docs/video-mocap.md) explains how to reproduce a turn or grip check in Studio. The measurements below compare the turn and occlusion changes with revision 85ba2c5. They use 30 takes from one private performance at 30 Hz. Results describe these takes and camera angles. They do not establish accuracy on other footage.
 
+### Two independent serve failures
+
+Compared with fd6f3d1 on 30 action takes and ten unrelated recordings, all six stock skeletons and six edited variants with and without props, 960 pairs and 177,384 poses. Only two tennis clips changed. All 1,680 private action exports passed replay checks.
+
+- In the second serve, measured across 3,260 continuously grounded foot and toe edges in the 24 affected windows, summed horizontal travel fell from 105.32 to 67.68 m. At sample 291 the unarmed Human toe step fell from 504 to 77 mm, Dinosaur 765 to 134, Crocodile 198 to 105, Cheetah 400 to 153, Giraffe 1,136 to 515 and Elephant 1,059 to 372. Worst remaining step in these windows was 652 mm on an edited Giraffe. No grounded step increased by more than 0.5 µm. The knee adjustment changed screen-plane position by up to 53 mm on stock Human and 148 mm overall. Other projected joints and grip axes stayed fixed. Total squared acceleration of root and mass centre fell by 33.7% and 12.2%. Individual intervals can still accelerate more.
+- In the first serve all 24 variants now leave the ground at samples 218–248 between supports 217 and 249. Visual review places departure a few samples later. Maximum sideways change was 7.6 mm. Estimated depth changed by up to 1.64 m on a large edited animal. The mass-centre fit reduced squared acceleration residual by 86.7%. Minimum interior pad and prop-tip clearance measured 13 and 27 mm respectively. This test uses automatic marks and default smoothing. With smoothing at zero the Human serve can still stay grounded. The slower effective gravity describes the recording clock.
+
 ### Foot travel through turns
 
 Each group used all 30 takes on six stock and six edited skeletons. The edits included renamed and pruned branches, a change of scale and a new prop socket. The 720 paired comparisons cover unarmed and automatically aimed props. The measured quantity is mean horizontal speed of a low foot during a turn, in mm/s. It differs from the maximum loaded slip reported by the physics monitor.
