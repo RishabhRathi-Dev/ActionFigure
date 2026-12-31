@@ -148,6 +148,16 @@ function compare({ sites, rays, supports }, source, seq, visible) {
     change: mean(change),
     angle: mean(angle),
   };
+  // Fixed exposure windows in the annotated flip. Use the very same
+  // whole-shot length and starting hip as the overall error, including
+  // the repeated image. Never align the tuck separately.
+  if (!supports) {
+    const window = (a, b) => mean(global.slice(a * sites.length, (b + 1) * sites.length));
+    result.air = window(18, 33);
+    result.tuck = window(25, 31);
+    const knee = ([hip, , , knee, ankle]) => heading(delta(hip, knee), delta(ankle, knee));
+    result.flexion = mean(source.slice(25, 32).map((row, j) => Math.abs(knee(row) - knee(seq[j + 25]))));
+  }
   if (supports) result.plant = mean(supports.map((hold) => plant(seq, hold)));
   return {
     result,

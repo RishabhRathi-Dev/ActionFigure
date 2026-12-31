@@ -140,3 +140,25 @@ test('invalid clocks, layouts, coordinates, scale and headings fail visibly', ()
     assert.throws(() => scoreDemonstration('flip', seq));
   }
 });
+
+test('the tuck keeps both repeated exposures and shares the initial hip and scale with flight', () => {
+  const { studio } = scoreDemonstration(
+    'flip',
+    actor('flip', (p, i) => {
+      if (i === 28 || i === 29) for (let j = 0; j < p.length; j += 2) p[j] += 35;
+    }),
+  );
+  assert.ok(studio.tuck > 0);
+  near(studio.tuck * 7, studio.air * 16);
+  near(studio.tuck * 7, studio.global * 58);
+  near(studio.flexion, 0);
+  const outside = scoreDemonstration(
+    'flip',
+    actor('flip', (p, i) => {
+      if (i === 24 || i === 32) p[4] += 10;
+    }),
+  ).studio;
+  assert.ok(outside.air > 0);
+  near(outside.tuck, 0);
+  near(outside.flexion, 0);
+});

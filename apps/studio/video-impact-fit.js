@@ -22,26 +22,104 @@ function guide({ positions, stride, frames }, { first, last }, scale) {
   return rows[rows.length >> 1];
 }
 
+const visible = (a) => a && a.x > 0 && a.x < 1 && a.y > 0 && a.y < 1 && (a.visibility ?? 1) > 0.5;
+
+// A toe still sliding on impact can indicate horizontal under-travel.
+// Require matching drift of the measured pelvis in late flight. For each
+// loaded point the allowable correction lies in a disk:
+// |slip - dw * shift|² <= |slip|². Intersect their depth intervals and
+// use the smallest possible depth change. The linear part in air leaves
+// gravity unchanged. The three supported intervals return to the take.
+function advance(input, arc, legs, scale, fraction, recovery) {
+  const { positions: p, stride, frames, aspect, rate, rig } = input;
+  const { first, last, height, direction } = arc;
+  if (!(Math.abs(direction) === 1 && aspect >= 0.05 && aspect <= 20)) return false;
+  const hip = (i) => {
+    const a = landmark(frames[i].image, 23),
+      b = landmark(frames[i].image, 24);
+    return [a, b].every(visible) ? 0.5 * (a.x + b.x) * scale * aspect : NaN;
+  };
+  const origin = hip(0) - p[0],
+    errors = [];
+  for (let i = Math.ceil((first + last) / 2); i < last; ++i)
+    errors.push(direction * (hip(i) - origin - p[i * stride]));
+  if (!errors.every(Number.isFinite)) return false;
+  errors.sort((a, b) => a - b);
+  const lower = errors[(errors.length - 1) >> 1];
+  if (!(lower > 0)) return false;
+  const median = (lower + errors[errors.length >> 1]) / 2;
+  const limit =
+    fraction * Math.min(median, 3 / rate, ...legs.map(({ upper, lower }) => 0.1 * (upper + lower)));
+  if (!(limit > 0.005)) return false;
+  const dx = direction * limit;
+  let low = -limit,
+    high = limit;
+  for (let i = 0; i < 3; ++i) {
+    const dw = recovery[i] - recovery[i + 1];
+    let contact = false;
+    for (const { pad } of legs)
+      for (const j of [pad, pad + 1]) {
+        const k = (last + i) * stride + 3 * j;
+        if (Math.max(p[k + 1], p[k + stride + 1]) > height + 0.005) continue;
+        contact = true;
+        const x = p[k + stride] - p[k],
+          z = p[k + stride + 2] - p[k + 2];
+        if (i === 0 && direction * x < limit * dw) return false;
+        const r = Math.sqrt(x * x + z * z - (x - dw * dx) ** 2);
+        low = Math.max(low, (z - r) / dw);
+        high = Math.min(high, (z + r) / dw);
+      }
+    if (!contact || !(low <= high)) return false;
+  }
+  const dz = Math.max(low, Math.min(0, high));
+  for (let i = first + 1; i < last + 3; ++i) {
+    const weight = i < last ? (i - first) / (last - first) : recovery[i - last];
+    const row = i * stride;
+    for (let k = row; k < row + 3 * rig.joints.length; k += 3) {
+      p[k] += dx * weight;
+      p[k + 2] += dz * weight;
+    }
+  }
+  return true;
+}
+
 // A supported toe may pivot while the heel rises. Keep the same yaw and
 // toe position and preserve the length of the pad-to-toe segment.
-function roll(frame, id, p, k, scale, rise) {
+function roll(frame, air, id, p, k, scale, rise) {
   const target = new Vector3(0, -rise, 0);
   if (rise <= 0 || !id || p[k + 1] - p[k + 4] < 0.005) return target;
   const a = landmark(frame.image, id),
     t = landmark(frame.image, id + 4);
-  if (![a, t].every((b) => b && b.y > 0 && b.y < 1 && b.x > 0 && b.x < 1 && (b.visibility ?? 1) > 0.5))
-    return target;
+  if (![a, t].every(visible)) return target;
   const u = p[k] - p[k + 3],
     v = p[k + 2] - p[k + 5],
     h = p[k + 1] - p[k + 4];
   const length = Math.hypot(u, v, h);
-  const lift = Math.min(rise, (t.y - a.y) * scale - (p[k - 2] - p[k + 4]), 0.65 * length - h);
+  // The contact can fall between exposures. Extend the pitch estimate
+  // by at most half a frame when both heel and ankle agree on the rise.
+  let liftEstimate = (t.y - a.y) * scale - (p[k - 2] - p[k + 4]);
+  if (air) {
+    const heel = landmark(frame.image, id + 2),
+      next = landmark(air.image, id),
+      rear = landmark(air.image, id + 2),
+      toe = landmark(air.image, id + 4);
+    if ([heel, next, rear, toe].every(visible)) {
+      // A visible heel measures the pad directly. Only trust it when
+      // consistent with the independently observed ankle and shoe size.
+      const fromHeel = (t.y - heel.y) * scale - h;
+      if (Math.abs(fromHeel - liftEstimate) <= 0.5 * length && heel.y >= a.y)
+        liftEstimate =
+          fromHeel +
+          0.5 * scale * Math.max(0, Math.min(toe.y - next.y - (t.y - a.y), toe.y - rear.y - (t.y - heel.y)));
+    }
+  }
+  const lift = Math.min(rise, liftEstimate, 0.65 * length - h);
   if (!(lift > 0 && u * u + v * v > 1e-8)) return target;
   const ratio = Math.sqrt(1 - (lift * (2 * h + lift)) / (u * u + v * v)) - 1;
   return target.set(u * ratio, lift - rise, v * ratio);
 }
 
-function candidate(input, legs, i, level, scale, rise) {
+function candidate(input, legs, i, level, scale, rise, air) {
   const { positions: p, stride, frames, rig } = input;
   const row = i * stride,
     q = p.slice(row, row + stride);
@@ -53,7 +131,7 @@ function candidate(input, legs, i, level, scale, rise) {
         if (gap + rise <= 0.005) return;
         continue;
       }
-      const t = roll(frames[i], id, q, k, scale, rise);
+      const t = roll(frames[i], air, id, q, k, scale, rise);
       if (
         !movePaw(q, k, upper, lower, t, 0.35) ||
         !(
@@ -115,7 +193,16 @@ function solveSide(input, arc, legs, scale, goal, sign, reference) {
   const { first, last, height } = arc,
     n = last - first;
   const at = (i) => (sign < 0 ? first - i : last + i);
-  const point = (i, y) => candidate(input, legs, at(i), sign < 0 ? 0 : height, scale, y);
+  const point = (i, y) =>
+    candidate(
+      input,
+      legs,
+      at(i),
+      sign < 0 ? 0 : height,
+      scale,
+      y,
+      i === 0 ? input.exposure?.[at(-1)] : undefined,
+    );
   const supported = (a, b, c) => {
     const up = a[1] + c[1] - 2 * b[1] + 9.81 / (rate * rate);
     const tangent = Math.hypot(a[0] + c[0] - 2 * b[0], a[2] + c[2] - 2 * b[2]);
@@ -129,11 +216,13 @@ function solveSide(input, arc, legs, scale, goal, sign, reference) {
   }));
   const before = knees(legs, original, [0, 0, 0], n);
   const held = rig.prop && tip(original, rig.prop, [0, 0, 0], n);
-  // At most 33 candidate heights per supported pose, regardless of
+  // Allow extra extension at touchdown. Bound the search regardless of
   // recording length. Check the outer constraints before the inner ones.
   const step = 0.004 * Math.min(1, ...legs.map(({ upper, lower }) => upper + lower));
   const options = [0, 1, 2].map((i) =>
-    Array.from({ length: 33 }, (_, k) => point(i, (k - 16) * step)).filter(Boolean),
+    Array.from({ length: input.exposure && i === 0 && sign > 0 ? 41 : 33 }, (_, k) =>
+      point(i, (k - 16) * step),
+    ).filter(Boolean),
   );
   let best = Infinity,
     solution;
@@ -235,10 +324,47 @@ export function fitImpacts(input, arc, scale) {
   const target = guide(input, arc, scale);
   if (!Number.isFinite(target)) return false;
   const goal = Math.max(-0.075, Math.min(0.075, target));
+  // Under a verified landing drift, let the measured residual use the
+  // full reachable endpoint search (24 steps, at most 96 mm).
+  const reach = Math.max(goal, Math.min(0.096, target));
   const reference = positions.slice();
-  const landing = solveSide(input, arc, legs, scale, goal, 1, reference);
-  const launch = solveSide(input, arc, legs, scale, goal, -1, reference);
+  // Constant velocity minimizes the sum of squared correction speeds.
+  // If friction or reach prevents it, also try braking at the first step.
+  for (const recovery of [
+    [1, 2 / 3, 1 / 3, 0],
+    [1, 0.5, 0.25, 0],
+  ])
+    for (const fraction of [1, 0.5, 0.25]) {
+      if (!advance(input, arc, legs, scale, fraction, recovery)) continue;
+      if (solve(input, arc, legs, scale, reach, reference, true)) return true;
+      positions.set(reference);
+    }
+  return solve(input, arc, legs, scale, goal, reference, false);
+}
+
+function solve(input, arc, legs, scale, goal, reference, shifted) {
+  const { positions, stride, rig } = input,
+    { first, last } = arc;
+  const trialInput = shifted ? { ...input, exposure: input.frames } : input;
+  const landing = solveSide(trialInput, arc, legs, scale, goal, 1, reference);
+  if (shifted && !landing) return false;
+  const launch = solveSide(trialInput, arc, legs, scale, goal, -1, reference);
   if (!launch && !landing) return false;
+  // Recheck the rounded poses, including any new point of support.
+  if (shifted)
+    for (let i = last; i < last + 3; i++) {
+      for (const { pad } of legs)
+        for (const j of [pad, pad + 1]) {
+          const k = i * stride + 3 * j;
+          const distance = (p) => Math.hypot(p[k] - p[k + stride], p[k + 2] - p[k + stride + 2]);
+          const loaded = (p) => Math.max(p[k + 1], p[k + stride + 1]) <= arc.height + 0.005;
+          if (
+            (loaded(positions) || loaded(reference)) &&
+            !(distance(positions) <= distance(reference) + 1e-6)
+          )
+            return false;
+        }
+    }
   // Solving the second end changes the slope at the first one too.
   // Recheck both with stored coordinates before accepting either edit.
   for (const base of [first, last]) {
@@ -258,6 +384,17 @@ export function fitImpacts(input, arc, scale) {
     if (rig.prop) {
       const prior = tip(old, rig.prop, zero, n);
       reject ||= tip(trial, rig.prop, zero, n).some((x, j) => x > prior[j] + 0.010001);
+    }
+    if (shifted) {
+      for (let j = 0; j <= 3; j++) {
+        const i = base + sign * j;
+        const a = massCenter(input, i - 1),
+          b = massCenter(input, i),
+          c = massCenter(input, i + 1);
+        const d = (k) => a[k] + c[k] - 2 * b[k];
+        const up = d(1) + 9.81 / input.rate ** 2;
+        reject ||= !(up >= 0 && up * input.rate <= 8 && Math.hypot(d(0), d(2)) <= input.friction * up + 1e-6);
+      }
     }
     if (reject) {
       positions.set(reference);

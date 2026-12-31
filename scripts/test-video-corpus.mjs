@@ -81,7 +81,7 @@ async function scan(source) {
     assert.match(await page.locator('#recordingStatus').textContent(), /Physics corrected/);
     const payload = await page.evaluate(() => window.captureInput);
     const { frames, options } = JSON.parse(payload, (key, value) =>
-      ['image', 'world', 'weapon', 'accent'].includes(key) && Array.isArray(value)
+      ['image', 'world', 'weapon', 'otherPalm', 'accent'].includes(key) && Array.isArray(value)
         ? new Float32Array(value)
         : value,
     );
@@ -199,7 +199,14 @@ async function run(index, source) {
       const { scoreDemonstration } = await import('./score-demonstration.mjs');
       const metrics = scoreDemonstration(tag, browserMotion);
       console.log(JSON.stringify({ tag, ...metrics }));
-      for (const m of ['pose', 'angle', 'global', 'travel', 'change', ...(tag === 'dance' ? ['plant'] : [])])
+      for (const m of [
+        'pose',
+        'angle',
+        'global',
+        'travel',
+        'change',
+        ...(tag === 'dance' ? ['plant'] : ['air', 'tuck', 'flexion']),
+      ])
         assert.ok(metrics.studio[m] <= metrics.cascadeur[m], tag + ' regression in ' + m);
     }
   }

@@ -201,6 +201,15 @@ export function settleFlightAngle(input, arc) {
   const angles = redistribute(local, initial, dots, before.mean, budget, lockedShare);
   const trial = source.slice();
   if (!angles || !rotate(local, trial, initial.centres, angles, budget, lockedShare)) return false;
+  return publishFlight(local, trial, initial);
+}
+
+// The first and last rows supply the grounded neighbours. Reuse the
+// same force and momentum checks for rigid and articulated edits.
+export function publishFlight(local, trial, initial) {
+  const { rate, stride, positions: source, friction = 0.8 } = local;
+  const n = initial.intervals.length;
+  const before = statistics(initial);
   // The planar formula is approximate when a tracked shaft stays fixed.
   // Remeasure all three momentum components including the prop mass.
   const candidate = { ...local, positions: trial };

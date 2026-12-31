@@ -21,6 +21,7 @@ import { cameraTravel } from './video-travel.js';
 import { recoverProfileWalk } from './video-profile.js';
 import { upperFrames } from './video-upper.js';
 import { transferPerformance } from './video-transfer.js';
+import { fitAirTuck } from './video-air-tuck.js';
 import { settleFlightAngle } from './video-air-spin.js';
 import { supportExchange } from './video-transfer-flight.js';
 import { fitExchange } from './video-exchange-fit.js';
@@ -503,7 +504,12 @@ export function videoMotion(core, source, frames, options = {}) {
         turn.height = landingRise(frames, aspect, rate, turn.first, turn.last);
       }
       const raw = resolveShotBank({ ...settings, physics: false }, frames);
-      const balanced = resolveShotBank(settings, local, turns, raw.track.positions);
+      const balanced = resolveShotBank(
+        { ...settings, observations: frames },
+        local,
+        turns,
+        raw.track.positions,
+      );
       if (balanced) return balanced;
       // A large rig can have insufficient time to clear the ground.
       // A failed fit must never publish a partially unrolled take.
@@ -756,7 +762,10 @@ function resolveShotBank(settings, frames, turns = [], originalBank) {
         correction.supportSamples += fitStanceHeight(fit);
       }
       if (!turns.length && jumps === undefined && camera !== 'follow' && !flight.corrected) {
-        correction.supportSamples += fitQuadSupport(fit, measured.stationary?.has(start) ? undefined : support);
+        correction.supportSamples += fitQuadSupport(
+          fit,
+          measured.stationary?.has(start) ? undefined : support,
+        );
       }
       while (turns[nextTurn]?.shot === shot) {
         const i = nextTurn++;
@@ -767,9 +776,11 @@ function resolveShotBank(settings, frames, turns = [], originalBank) {
         const high = next?.shot === shot ? Math.floor((turn.last + next.first) / 2) + 1 : end;
         const arc = fitInvertedFlight({ ...fit, start: low, end: high }, turn);
         if (!arc) return;
-        if (settleFlightAngle(fit, arc)) correction.spins++;
+        const measuredFit = { ...fit, frames: settings.observations };
+        const balanced = settleFlightAngle(fit, arc);
+        if (fitAirTuck(measuredFit, arc) || balanced) correction.spins++;
         if (turn.height && arc.first === turn.first && arc.last === turn.last)
-          landing = fitLandingLevel(fit, arc, turn.height);
+          landing = fitLandingLevel(measuredFit, arc, turn.height);
         if (arc.first !== turn.first || arc.last !== turn.last) correction.extended++;
         correction.inversions++;
       }

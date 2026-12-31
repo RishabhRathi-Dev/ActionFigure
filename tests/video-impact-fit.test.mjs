@@ -97,3 +97,31 @@ test('absent evidence, an edited frame or an attached load leaves the whole traj
     assert.deepEqual(s.positions, src);
   }
 });
+
+test('a delayed landing can catch up to the pelvis only along a sliding support', () => {
+  for (const sign of [1, -1])
+    for (const still of [true, false]) {
+      const s = jump(),
+        { positions: p, stride, frames } = s;
+      s.aspect = 1;
+      for (let i = 0; i < frames.length; i++) {
+        const drift = still ? 0 : Math.max(0, i - arc.last) * 0.014;
+        for (let j = i * stride; j < (i + 1) * stride; j += 3) p[j] = sign * (p[j] + drift);
+        for (const id of [23, 24]) {
+          frames[i].image[id].x = 0.5 + (p[i * stride] + (i > arc.first ? sign * 0.018 : 0)) / 2;
+        }
+      }
+      const before = p.slice();
+      assert.ok(fitImpacts(s, { ...arc, direction: sign }, 2));
+      const shift = sign * (p[arc.last * stride] - before[arc.last * stride]);
+      if (still) assert.ok(Math.abs(shift) < 1e-6);
+      else assert.ok(shift > 0.005);
+      for (let i = arc.last; i < arc.last + 3; i++)
+        for (const j of [4, 5, 9, 10]) {
+          const k = i * stride + 3 * j;
+          const d = (q) => Math.hypot(q[k] - q[k + stride], q[k + 2] - q[k + stride + 2]);
+          assert.ok(d(p) <= d(before) + 1e-6);
+        }
+      assert.deepEqual(p.subarray((arc.last + 3) * stride), before.subarray((arc.last + 3) * stride));
+    }
+});
