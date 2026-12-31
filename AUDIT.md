@@ -218,6 +218,39 @@ The two final clips had 28 discrepancies over 90° among 73 scored directions. T
 To repeat the playback checks, build Studio, install desktop Chrome and run `npm run test:video:corpus -- "path/to/clip.mp4" "another.webm"`. The command opens local files in offline Chrome. It checks finite values, body and prop clearance, link lengths, recording round-trips, GLB validation and identical rebakes. It reports the first and last included source samples. Visual scoring requires independent annotations. Keep new blind sources separate when comparing revisions. No videos, private landmarks or recordings are bundled with the public app.
 
 
+## Contact and flight correction after phase 145
+
+This comparison uses the previous release `a1b3ecc` as the control. Cascadeur describes [whole-body correction](https://cascadeur.com/help/category/200), [identifying support points](https://cascadeur.com/help/tools/physics_tools/autophysics/fulcrum_points) and [smoothing angular momentum while preserving endpoint poses](https://cascadeur.com/help/category/198). ActionFigure already solved floor contacts, limited foot reach and exposed an original-pose overlay. The additional fits below are independent implementations in the same video physics pass. There is no matched Cascadeur export in this test.
+
+- Contact intervals require image evidence and solved contact geometry. Follow the quieter end of each planted sole during a pivot. Try a bounded, tapered correction on a separate leg chain. Check link motion, pad and toe travel, and the frames outside each hold before copying back a result. Keep fixed sockets, branch attachments, edits, flight boundaries and observed shuffles.
+- For supported flights, measure the whole-body centre of mass using the native solver's particles, including a load at half prop length. Fit towards the gravity arc at 9.81 m/s² on the actual sample clock. Bound the change in launch and landing velocity and the estimated friction demand. A cubic distributes the two edge adjustments through the flight. Accept a translation only if it improves both the trajectory and the free-flight acceleration. Planar markers retain their chosen horizontal motion. Upper-body footage supplies no measured jump.
+- For full-body flight, estimate angular momentum about the translating centre of mass. Solve small rotations using interval inertia with both endpoints fixed. Limit changes using angular speed, body size and distance to the furthest point including the prop tip. Verify a reduction in angular momentum variance on the final stored coordinates. Keep a tracked prop's direction in world space. This models the prop as a point mass, without rotational inertia around its own centre.
+
+### Paired observations
+
+The 30 action takes and ten independent clips used the same landmark banks, six stock and six edited bodies, with and without tracked props. The 960 pairs cover 177,384 poses. Grounded means the point is within 0.5 mm of the floor. Each pad and toe counts separately. Measured travel includes intentional motion. A low moving foot can be a shuffle or pivot.
+
+| Check | Previous | Current |
+| --- | ---: | ---: |
+| Mean of 48 per-flight centre-of-mass RMS distances from the ballistic arc | 149.4 mm | 87.1 mm |
+| Mean free-flight acceleration residual | 39.22 m/s² | 20.89 m/s² |
+| RMS speed of the velocity change at launch | 1.556 m/s | 1.457 m/s |
+| RMS speed of the velocity change at landing | 2.591 m/s | 2.197 m/s |
+| Grounded pad and toe travel over 468,475 intervals | 8,145.93 m | 8,137.52 m |
+| Joint RMS distance from reconstructed poses before physics | 56.19 mm | 56.51 mm |
+
+All 48 jumps came from two filmed actions, takes 12 and 13. The variants differed by rig and load. All reduced angular momentum variation. No tracked direction or airborne sample classification changed. The greatest added grounded travel per interval was 0.394 mm. An earlier fit worsened 225 quiet intervals beyond 4 mm each. Another added eight launch friction violations. Both were rejected. The final sample-based impulse check found no new violations. It cannot establish the true force on a hidden foot.
+
+The change to difficult turns was small. On matched quad forepaw intervals for takes 6, 19 and 27, travel changed from 7.853 to 7.832 m, 7.412 to 7.388 m and 5.272 to 5.270 m. The 95th percentile did not improve. On the independent clips, a separate six-frame ankle, heel and toe visibility and stillness check gave 73,494 eligible intervals over eight clips. Travel changed from 387.555 to 385.093 m. Tennis C and baseball had no qualifying intervals. Image stillness can be misleading on a moving surface.
+
+The largest remaining jump RMS was 300 mm on the edited giraffe in take 13. Its landing is outside the image. The two-handed human grasp remains approximate. A large depth jump on the tennis B serve and a sliding forepaw in take 16 still need attention. Directional equipment errors in the independent controls remain relevant. A more ballistic trajectory alone cannot recover unobserved equipment or prove an animation matches the performer.
+
+### Repeat the release comparison
+
+Use two physics-corrected, single-shot `.afvideo` recordings with identical pre-physics poses, rig, duration and sample grid. Run `node scripts/compare-video-physics.mjs previous.afvideo current.afvideo` after building Studio. Matching directories also work. The release check compares grounded travel and flight paths against the same baseline frames. It fails on changed supported frames, more than 0.5 mm extra travel on an individual grounded edge, or an increased arc RMS above the rounding tolerance. Recordings do not contain the original images or cut list, so review against the video separately.
+
+The expanded action export check covered 1,680 recording pairs, including fixed grips, arm-led forelegs and reviewed prop marks. All 211,456 poses reopened and rebaked identically. GLB validation had zero errors or warnings. All 112 jump variants improved, with mean RMS 149.53 → 87.64 mm. The maximum increase over 456,981 grounded edges was 0.384 mm. No support frames changed. These counts overlap the smaller experiment above.
+
 ## Reproduce the checks
 
 With the dependencies described in README.md installed, build the native and Studio targets in a Windows x64 developer shell. Run each suite separately on a memory-constrained machine. The optional `AF_LOW_MEMORY=1` environment variable runs the browser checks at three quarters of the usual device pixel density while keeping viewport sizes and assertions unchanged.

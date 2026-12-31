@@ -234,6 +234,17 @@ AF_EXPORT(recordStance) const double* recordStance(double load) {
     return ready && af::recordingStance(controls,load,frame) ? pack() : nullptr;
 }
 
+// Keep the trajectory fit on the same point masses as the native
+// constraint solve. The final particle, if present, is the prop centre.
+AF_EXPORT(mocapMasses) const double* mocapMasses(double load) {
+    af::BodyModel model;
+    if (!recordStance(load) || !af::compileBody(controls.species,frame,load,model)) return nullptr;
+    static std::array<double, 1 + af::max_points> masses{};
+    masses[0] = static_cast<double>(model.count);
+    for (std::size_t i=0; i<model.count; ++i) masses[i+1] = model.points[i].mass;
+    return masses.data();
+}
+
 AF_EXPORT(beginMocap) double* beginMocap(double load, double friction) {
     correcting = recordStance(load) && corrector.begin(controls.species,frame,load,friction);
     if (!correcting) return nullptr;

@@ -352,6 +352,18 @@ export class Core {
     return this.#unpack(this.#api.recordStance(load));
   }
 
+  mocapMasses() {
+    const address = this.#active && this.#api.mocapMasses(this.#active.physics?.load ?? 1);
+    if (!address) throw new Error('Cannot read the active body masses.');
+    const { buffer } = this.#api.memory;
+    const [count] = new Float64Array(buffer, address, 1);
+    if (!Number.isInteger(count) || count < 1 || count > 81) throw new Error('Invalid body point count.');
+    // Do not retain a view into a reactor that can grow on the next call.
+    const masses = new Float64Array(buffer, address + 8, count).slice();
+    if (!masses.every((m) => Number.isFinite(m) && m > 0)) throw new Error('Invalid body mass.');
+    return masses;
+  }
+
   correctMocap(positions, anchors, seconds) {
     const { solved, ticks, normalImpulse, maxCorrection } = this.#mocap(positions, anchors, seconds, false);
     positions.set(solved);

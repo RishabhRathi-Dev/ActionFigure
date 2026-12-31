@@ -21,6 +21,9 @@ import { cameraTravel } from './video-travel.js';
 import { recoverProfileWalk } from './video-profile.js';
 import { upperFrames } from './video-upper.js';
 import { transferPerformance } from './video-transfer.js';
+import { fitSupport } from './video-support-fit.js';
+import { fitFlight } from './video-flight-fit.js';
+import { settleSpin } from './video-momentum.js';
 import { correctVideoShot } from './video-correction.js';
 import { recoverOcclusion, fallbackLimb, repairCrossings, repairArmCrossings } from './video-occlusion.js';
 import { applyWeaponTrack, softenWeaponMarks } from './video-weapon.js';
@@ -554,8 +557,17 @@ export function videoMotion(core, source, frames, options = {}) {
     }
   }
   const before = physics ? positions.slice() : undefined;
-  const correction = { ticks: 0, normalImpulse: 0, maxCorrection: 0, plants: 0 };
+  const correction = {
+    ticks: 0,
+    normalImpulse: 0,
+    maxCorrection: 0,
+    plants: 0,
+    supportSamples: 0,
+    flights: 0,
+    spins: 0,
+  };
   if (physics) {
+    const masses = core.mocapMasses();
     let fallbacks = 0;
     for (let shot = 1; shot < edges.length; ++shot) {
       const start = edges[shot - 1],
@@ -578,13 +590,26 @@ export function videoMotion(core, source, frames, options = {}) {
       };
       const { adjusted, plants, result, fallback, pivotFallback } = correctVideoShot(core, input, before, dt);
       if (fallback || pivotFallback) ++fallbacks;
+      // Work on one complete native solution at a time. The UI can
+      // still overlay the untouched capture from the separate before bank.
+      const friction = take.physics?.friction ?? 0.8;
+      const fit = { ...input, rate: 1 / dt, forelegs, loop, masses, friction, strength: 1 };
+      const support = fitSupport({ ...fit, strength: Math.min(1, friction / 0.8) });
+      const flight = fitFlight({
+        ...fit,
+        onFlight(first, last) {
+          if (mode === 'body' && settleSpin(fit, first, last)) correction.spins++;
+        },
+      });
+      correction.supportSamples += support.corrected;
+      correction.flights += flight.corrected;
       correction.plants += plants;
       correction.ticks += result.ticks;
       correction.normalImpulse += result.normalImpulse;
       correction.maxCorrection = Math.max(correction.maxCorrection, result.maxCorrection);
       // The native metric starts after turn fitting. Also measure the
       // final joints against the original saved before this correction.
-      if (mode === 'body') {
+      if (mode === 'body' || flight.corrected) {
         for (let row = start * stride; row < end * stride; row += stride)
           for (let j = row; j < row + rig.joints.length * 3; j += 3) {
             const distance = Math.hypot(
@@ -595,7 +620,7 @@ export function videoMotion(core, source, frames, options = {}) {
             correction.maxCorrection = Math.max(correction.maxCorrection, distance);
           }
       }
-      if (adjusted || (mode === 'body' && rig.prop)) {
+      if (adjusted || ((mode === 'body' || flight.corrected) && rig.prop)) {
         // Include the depth adjustment in the prop-centre error report.
         const offset = 3 * rig.prop.joint;
         const half = rig.prop.length / 2;
@@ -611,6 +636,8 @@ export function videoMotion(core, source, frames, options = {}) {
       }
     }
     quality.message += ' · Physics corrected';
+    if (correction.supportSamples) quality.message += ' · Contacts refined';
+    if (correction.flights || correction.spins) quality.message += ' · Flight balanced';
     if (fallbacks)
       quality.message += ' · Standard paw fit on ' + fallbacks + (fallbacks === 1 ? ' shot' : ' shots');
   }

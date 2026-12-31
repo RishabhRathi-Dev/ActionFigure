@@ -10,6 +10,16 @@ Use [Studio](https://rishabhrathi-dev.github.io/ActionFigure/) or open `ActionFi
 4. Select a take and choose **Play video motion**. Pause and use **‹** and **›** to move by one sample. Start with the hips, then check the feet and finally the hands. Orbit to inspect depth. **Video view** returns to the camera angle.
 5. Choose **Show original** to overlay the reconstructed pose from before contact correction. Compare that overlay with the source video too. An incorrect wrist dot can affect both the overlay and the corrected pose.
 
+### Check a turn or jump after physics correction
+
+**Correct with physics** includes the following checks automatically on new solves. Open the source video again to update older baked motion. Opening an existing `.afvideo` plays its saved poses.
+
+- **Contacts refined** means the solver found a measured hold and reduced sliding. In **Full body**, step through the plant, pivot and release. Watch the end of the foot touching the floor. A heel can lift while the toe holds. A reach limit, a sustained shuffle or an attached custom branch can rule out a safe adjustment.
+- **Flight balanced** means the solver adjusted the trajectory or rotation between two estimated supports. Watch the pelvis and shoulders at takeoff, the highest point and the first grounded frame. The solver considers the weight of the entire rig and any prop. It keeps the timing and, for tracked weapons, the measured direction. The hips can move relative to the centre of mass as the limbs fold.
+- Keep both supports in one shot. If the performer leaves the frame, check against the source before trusting a landing. A cut, a hand-edited pose in the air or weak evidence can prevent the adjustment. **Upper body** cannot establish flight from the legs. Use **Full body** when foot timing matters.
+
+**Show original** overlays the pose before the entire physics pass. Use the video alongside it to judge whether the action still reads the same. Saved motion and GLB exports include the corrections you see in playback.
+
 ### When the performer enters late or leaves early
 
 After **Track movement**, look for **Trim to performer** under **Video motion**. It starts on for full-length body and upper-body takes with at least two consecutive missing samples spanning a quarter second at an end. Check the time range shown. If a cut leaves less than 0.2 s of an adjacent shot, Studio can also leave that fragment out to avoid blending across the cut. The hint identifies these cases.

@@ -139,6 +139,24 @@ for (const acting of [false, true]) {
     checkBones(motion);
   });
 
+  test('Default physics balances a turning flight and leaves the source overlay intact ' + label, () => {
+    const frames = clip((t) =>
+      actor({
+        lift: Math.max(0, 0.31 - 4.905 * (t - 1) ** 2),
+        yaw: 0.25 * Math.sin(10 * t),
+        x: 0.25 * Math.sin(12 * t),
+      }),
+    );
+    const raw = capture(frames, acting, { physics: false });
+    const solved = capture(frames, acting);
+    assert.deepEqual(solved.before, raw.track.positions);
+    assert.deepEqual(solved.times, raw.times);
+    assert.equal(solved.correction.flights, 1);
+    assert.equal(solved.correction.spins, 1);
+    assert.match(solved.quality.message, /Flight balanced/);
+    checkBones(solved);
+  });
+
   test('Video motion recovers flight height, timing and landing ' + label, () => {
     const frames = clip((t) => actor({ lift: Math.max(0, 0.31 - 4.905 * (t - 1) ** 2) }));
     const motion = capture(frames, acting);

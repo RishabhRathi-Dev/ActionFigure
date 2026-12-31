@@ -245,3 +245,33 @@ test('Invalid settings and unobserved shots fail before emitting a motion', () =
   ])
     assert.throws(() => markerMotion(rig, [missing, missing], options), /distinct marker/);
 });
+
+test('a heavy marked branch in flight cannot drag a stationary root sideways', () => {
+  const frames = clip();
+  frames.forEach((f, i) => {
+    f.pair = pair(
+      0.2 + i / 30 + 1.5 * Math.sin((2 * Math.PI * i) / 30),
+      200 + 2 * i,
+      190 - Math.max(0, 45 - (i - 15) ** 2),
+    );
+  });
+  for (const mode of ['side', 'front']) {
+    const motion = videoMotion(core, { ...fresh(5), acting: true }, frames, {
+      ...options,
+      mode,
+      partialTravel: false,
+      grip: 'rig',
+      jumps: [{ apex: 0.5 }],
+    });
+    const { track, rig, count } = motion;
+    const root = pt(track.positions, rig, 0, 0);
+    let height = 0;
+    for (let i = 1; i < count; i++) {
+      const delta = pt(track.positions, rig, i, 0).sub(root);
+      close(Math.hypot(delta.x, delta.z), 0);
+      height = Math.max(height, delta.y);
+    }
+    assert.ok(height > 0.03);
+    checkRig(motion);
+  }
+});
