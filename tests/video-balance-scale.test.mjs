@@ -48,3 +48,34 @@ test('never override the range estimate on a pan, walking step, dropout, short t
     assert.equal(check(frames), false);
   }
 });
+
+test('a pivoting toe needs independent heel support when the other foot is raised', () => {
+  const frames = balance();
+  for (const f of frames) f.image[30] = { x: 0.41, y: 0.87, visibility: 1 };
+  frames[17].image[32].y -= 0.08;
+  assert.equal(check(frames), true);
+  frames[17].image[30].visibility = 0.1;
+  assert.equal(check(frames), false);
+  frames[17].image[30] = { x: 0.41, y: 0.77, visibility: 1 };
+  assert.equal(check(frames), false);
+});
+
+test('only a verified return to two-foot support tolerates foreshortened shoulders', () => {
+  function closing() {
+    const fs = balance();
+    fs[44].image[11].x = 0.45;
+    return fs;
+  }
+  assert.equal(check(closing()), true);
+  for (const change of [
+    (fs) => (fs[44].image[23].x = 0.42),
+    (fs) => (fs[44].image[31].x = 0.43),
+    (fs) => (fs[44].image[27].x = 0.43),
+    (fs) => delete fs[44].image[32],
+    (fs) => (fs[23].image[11].x = 0.45),
+  ]) {
+    const fs = closing();
+    change(fs);
+    assert.equal(check(fs), false);
+  }
+});

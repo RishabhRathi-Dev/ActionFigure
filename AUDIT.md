@@ -23,14 +23,16 @@ Each column is an average error relative to the visible performer. Distances are
 
 | Measure | Dance published | Dance Studio | Flip published | Flip Studio |
 | --- | ---: | ---: | ---: | ---: |
-| Hip-relative pose | 9.08% | 5.63% | 8.64% | 4.62% |
-| Overall position | 8.40% | 5.62% | 12.84% | 7.10% |
+| Hip-relative pose | 9.08% | 5.62% | 8.64% | 4.62% |
+| Overall position | 8.40% | 5.57% | 12.84% | 7.10% |
 | Hip travel | 2.97% | 2.83% | 11.39% | 6.89% |
 | Frame change | 4.23% | 2.30% | 3.73% | 2.90% |
-| Limb direction for dance, torso for flip | 13.58° | 7.33° | 10.33° | 4.36° |
-| Planted ankle spread | 2.34% | 1.22% | — | — |
+| Limb direction for dance, torso for flip | 13.58° | 7.29° | 10.33° | 4.36° |
+| Planted ankle spread | 2.34% | 1.19% | — | — |
 
 All eleven primary checks passed on these examples after development. They serve as regression cases. Accuracy on unseen footage needs separate evaluation. The dance hip difference is within manual labelling uncertainty. Using only projected torso length as the denominator reverses the small hip-travel advantage, 7.89% for Studio versus 7.75% for the published rig. Folded or overlapping limbs in the flip can be uncertain by 10–15 pixels. The actor lands on a raised mat while the green figure reaches a flat floor. The shot-wide average hides the shallower tuck at frame 412. A separate five-point check including the hip measured 13.7% overall position error during flight alone versus 10.1% for the green figure. No direct 3D joint tracks, ground reaction forces, raw solver settings or matched armed examples are available. The figures describe these particular published frames.
+
+We also tested a mirrored re-encode and an 80% resize of each crop. The mat estimate spans 156–180 mm with first touch at sample 34 in all three Human flips. Reflected dance hip travel error remains around 3.9%, worse than the published 2.97%. The 2D score can conceal 3D slides. A separate paired check on identical detected dance frames before and after adjusting the legs covered 72 sequences. Across 16,648 consecutive pad or toe positions within 0.5 mm of the floor, mean travel declined from 4.04 to 3.56 mm. No step grew by more than 0.05 mm. The largest forepaw movement on an edited Elephant remains 371 mm. On the reduced Human clip the late supporting toe's peak step fell from 59 to 20 mm, at the cost of about a pixel of ankle error later in the hold. The root, prop and contact times stayed unchanged in this leg adjustment.
 
 To reproduce in a source checkout, obtain both original public files linked above, use Python 3.11+ with Pillow, OpenCV and imageio-ffmpeg, and run the following after installing Studio's build dependencies. The crop tool verifies both original SHA-256 hashes before scoring. Keep the local media under build. The scorer uses the saved unarmed Human browser result. All 24 stock, edited and prop variants per clip must also pass the geometry and file checks. No public example video is redistributed.
 

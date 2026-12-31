@@ -249,3 +249,20 @@ test('two opposite turns keep their own subranges on either side of a cut', () =
   assert.equal(turns[1].angle.at(-1), -2 * Math.PI);
   assert.equal(inversion(frames, a.aspect, 0, frames.length, a.rate), undefined);
 });
+
+test('a hard landing that immediately rebounds keeps the first touch, unlike an ongoing descent', () => {
+  for (const direction of [1, -1]) {
+    const data = flip({ direction });
+    const { frames, last, scale } = data;
+    const shift = (i, amount) => {
+      for (const j of [27, 28, 31, 32])
+        mark(frames[i], j, { y: landmark(frames[i].image, j).y + scale * amount });
+    };
+    shift(last - 1, -0.53);
+    shift(last + 1, 0.25);
+    shift(last + 2, 0.08);
+    assert.equal(solve(data).last, last);
+    shift(last + 2, 0.17);
+    assert.equal(solve(data).last, last + 1);
+  }
+});

@@ -110,9 +110,20 @@ export function inversion(frames, aspect, start, end, rate) {
       if (p.angle * dir < -0.55 || (step > 0 && p.angle * dir < 4) || (step < 0 && p.angle * dir > 1.2))
         continue;
       const outward = path.slice(Math.min(k, k + 2 * step), Math.max(k, k + 2 * step) + 1);
+      // During a hard arrival the toe can roll down after first contact.
+      // Accept a sharp drop in speed only when the sole then rebounds
+      // toward this level. Keep smooth descents airborne.
+      const speed = p.floor - q.floor;
+      const follow = path[k + step].floor - p.floor;
+      const braking =
+        step > 0 &&
+        speed > 0.4 * p.length &&
+        follow > 0 &&
+        follow < 0.55 * speed &&
+        Math.abs(path[k + 2].floor - p.floor) < 0.5 * follow;
       if (
         outward.every((v) => Math.abs(v.floor - p.floor) < 0.45 * p.length) &&
-        path[k + step].floor - p.floor < 0.1 * p.length
+        (follow < 0.1 * p.length || braking)
       )
         return k;
     }

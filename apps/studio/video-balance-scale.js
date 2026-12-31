@@ -28,25 +28,51 @@ export function fixedStanceScale(frames, aspect, start, end, rate) {
       if (!(span > 0.15 && Math.abs(feet[2].y - feet[3].y) < 0.06 * span)) return false;
     }
     // A toe can pivot farther sideways than the planted ankle.
-    if ((p(11).x - p(12).x) * aspect < 0.12 * span) return false;
+    const width = (p(11).x - p(12).x) * aspect;
+    const frontal = width >= 0.12 * span;
+    // After the lift a shoulder may turn away. A stable pelvis and the
+    // grounded foot can still corroborate the range through recovery.
+    if (
+      !frontal &&
+      !(
+        best >= rate * 0.25 &&
+        width > 0 &&
+        (p(23).x - p(24).x) * aspect > 0.05 * span &&
+        feet.every(seen) &&
+        (feet[0].x - feet[1].x) * aspect > 0.2 * span &&
+        (feet[2].x - feet[3].x) * aspect > 0.2 * span
+      )
+    )
+      return false;
     let planted = false,
       raised;
     for (let j = 0; j < 2; j++) {
       const ankle = feet[j],
         toe = feet[j + 2],
         other = feet[1 - j];
+      // In a small image the toe may fold back over the ankle. Require
+      // independent evidence from a steady heel before trusting the pivot.
+      const heel = p(29 + j),
+        initial = landmark(frames[start].image, 29 + j);
+      const pivot =
+        seen(ankle) &&
+        seen(heel) &&
+        seen(initial) &&
+        dist(ankle, base[j]) < 0.05 * span &&
+        dist(heel, initial) < 0.05 * span;
       if (
         !seen(ankle) ||
         !seen(toe) ||
         dist(ankle, base[j]) > 0.105 * span ||
         dist(toe, base[j + 2]) > 0.18 * span ||
-        Math.abs(toe.y - base[j + 2].y) > 0.06 * span
+        (Math.abs(toe.y - base[j + 2].y) > 0.06 * span && !pivot)
       )
         continue;
       planted = true;
       if (seen(other) && ankle.y - other.y > 0.23 * span) raised = j;
     }
     if (!planted) return false;
+    if (raised !== undefined && !frontal) return false;
     run = raised === undefined ? 0 : raised === side ? run + 1 : 1;
     side = raised;
     best = Math.max(best, run);

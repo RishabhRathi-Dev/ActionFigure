@@ -21,6 +21,7 @@ import { cameraTravel } from './video-travel.js';
 import { recoverProfileWalk } from './video-profile.js';
 import { upperFrames } from './video-upper.js';
 import { transferPerformance } from './video-transfer.js';
+import { fitStance } from './video-stance-fit.js';
 import { fitSupport } from './video-support-fit.js';
 import { fitDepth } from './video-depth-fit.js';
 import { inversion, inversionWindows, unwind } from './video-inversion.js';
@@ -727,6 +728,14 @@ function resolveShotBank(settings, frames, turns = [], originalBank) {
       correction.supportSamples += support.corrected;
       correction.flights += flight.corrected;
       if (jumps === undefined) correction.slowFlights += fitSlowFlight(fit);
+      if (
+        !turns.length &&
+        jumps === undefined &&
+        camera !== 'follow' &&
+        !travel[shot] &&
+        measured.stationary?.has(start)
+      )
+        correction.supportSamples += fitStance(fit);
       while (turns[nextTurn]?.shot === shot) {
         const i = nextTurn++;
         const turn = turns[i];
@@ -840,6 +849,7 @@ function performerMotion(
   const valid = new Uint8Array(count),
     centres = new Float64Array(3 * count);
   const times = Float64Array.from({ length: count }, (_, i) => (i === count - 1 ? seconds : i * dt));
+  const stationary = new Set();
   const anchors = new Float64Array(3 * count);
   const marks =
     jumps ?? (upper ? [] : detectJumps(frames, seconds, nominalDuration, { includeFlight: true }));
@@ -901,6 +911,7 @@ function performerMotion(
     fill(centres, 3, start, end, valid);
     const fixed =
       depth && !upper && !loop && !bySample.size && fixedStanceScale(frames, aspect, start, end, rate);
+    if (fixed) stationary.add(start);
     const reference = scales.sort((a, b) => a - b)[Math.floor(scales.length / 2)];
     for (let i = start; i < end; i++) {
       // A broad scale window prevents wrist turns or a single false
@@ -1114,5 +1125,5 @@ function performerMotion(
     quality.message += partialTravel
       ? ' · Upper body · Legs estimated · Travel may slide'
       : ' · Upper body · Legs estimated from opening stance';
-  return { positions, quality, times, recovered, weaponFrames };
+  return { positions, quality, times, recovered, weaponFrames, stationary };
 }

@@ -5,6 +5,7 @@ import { Vector3 } from 'three';
 import { Core, fresh, rigs } from '../apps/studio/core.js';
 import { newSkeleton } from '../apps/studio/designer.js';
 import { packLandmarks } from '../apps/studio/retarget.js';
+import { fitStance } from '../apps/studio/video-stance-fit.js';
 import { fitSupport } from '../apps/studio/video-support-fit.js';
 
 const core = new Core(readFileSync('build/studio.wasm'));
@@ -243,4 +244,95 @@ test('strength blends the planted translation and keeps rigid lengths', () => {
         Math.abs(knee.distanceTo(ankle) - s.rig.joints[j - 2].p.distanceTo(s.rig.joints[j - 1].p)) < 1e-6,
       );
     }
+});
+
+function wobble(options) {
+  const s = shot({ noise: () => 0, ...options });
+  if (!options?.noise) {
+    const pad = s.pads[0],
+      link = (j) => s.rig.joints[j].p.distanceTo(s.rig.joints[j - 1].p);
+    const amplitude = 0.014 * (link(pad - 2) + link(pad - 1));
+    for (let i = 0; i < s.end; i++)
+      for (let j = 0; j < s.rig.joints.length; j++)
+        s.positions[i * s.stride + 3 * j] += amplitude * Math.sin(1.4 * i);
+  }
+  return { ...s, friction: 0.8, masses: core.mocapMasses() };
+}
+
+test('stationary roll correction preserves both contacts, branch lengths and attachments on all templates', () => {
+  for (const species of rigs.keys())
+    for (const custom of [false, true])
+      for (const acting of [false, true]) {
+        const s = wobble({ species, custom, acting }),
+          before = s.positions.slice();
+        s.start = 2;
+        s.end -= 2;
+        assert.ok(fitStance(s) > 0, 'missed ' + species + ' ' + custom + ' ' + acting);
+        for (let i = 0; i < 39; i++) {
+          if (i < s.start || i >= s.end) {
+            assert.deepEqual(frame(s, i), frame(s, i, before));
+            continue;
+          }
+          const at = (j) => point(s, i, j),
+            prev = (j) => point(s, i, j, before);
+          for (const [j, b] of s.rig.joints.entries()) {
+            if (!s.pads.some((p) => j >= p - 2 && j <= p + 1)) assert.deepEqual(at(j), prev(j));
+            if (b.parent >= 0)
+              assert.ok(Math.abs(at(j).distanceTo(at(b.parent)) - prev(j).distanceTo(prev(b.parent))) < 2e-6);
+          }
+          if (acting) assert.deepEqual(frame(s, i).slice(-3), frame(s, i, before).slice(-3));
+          for (const j of s.pads) {
+            assert.ok(
+              at(j + 1)
+                .sub(at(j))
+                .distanceTo(prev(j + 1).sub(prev(j))) < 1e-6,
+            );
+            for (const k of [j, j + 1]) {
+              assert.equal(at(k).y, prev(k).y);
+              if (i > s.start)
+                assert.ok(
+                  at(k).distanceTo(point(s, i - 1, k)) <=
+                    prev(k).distanceTo(point(s, i - 1, k, before)) + 1e-6,
+                );
+            }
+          }
+        }
+      }
+});
+
+test('stationary adjustment respects edits, takeoff, friction, retiming and invalid inputs', () => {
+  for (const change of [
+    (s) => (s.frames[17].poseEdited = true),
+    (s) => (s.frames[2].cut = true),
+    (s) => (s.friction = 0),
+    (s) => (s.loop = true),
+    (s) => (s.rate = 4),
+    (s) => s.end++,
+    (s) => (s.start = -1),
+    (s) => (s.masses[0] = NaN),
+    (s) => (s.mode = 'upper'),
+    (s) => {
+      for (const p of s.pads) for (const j of [p, p + 1]) s.positions[8 * s.stride + j * 3 + 1] += 0.04;
+    },
+  ]) {
+    const s = wobble();
+    change(s);
+    const before = s.positions.slice();
+    assert.equal(fitStance(s), 0);
+    assert.deepEqual(s.positions, before);
+  }
+});
+
+test('a fixed pivot remains still through sole rotation and reaching forelimbs remain free', () => {
+  const pivot = wobble({ noise: () => 0, pivot: 'toe' });
+  const j = pivot.pads[0] + 1;
+  fitStance(pivot);
+  assert.ok(steps(pivot, j) < 1e-5);
+  const s = wobble({ species: 4 });
+  s.forelegs = 'arms';
+  const before = s.positions.slice();
+  fitStance(s);
+  for (const pad of [s.pads[1], s.pads[3]])
+    for (let i = 0; i < s.end; i++)
+      for (let k = pad - 2; k <= pad + 1; k++) assert.deepEqual(point(s, i, k), point(s, i, k, before));
 });
