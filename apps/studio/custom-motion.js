@@ -181,7 +181,9 @@ export function beginClipAutoPose(core, clip, index, selected) {
     for (const key of keys)
       if (key.joint === 0) seconds = Math.min(seconds, Math.abs(times[key.step] - times[step]));
     const clock = liftSeconds && {
+      last: source.count - 1,
       contacts: [...bounds.values()],
+      position: (i) => evaluator.pose(i).joints[0].p,
       seconds: (i) => times[i] - times[step],
       nearest: nearby,
       root: (i) => ({

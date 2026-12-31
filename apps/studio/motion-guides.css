@@ -118,6 +118,11 @@ body:not([data-clip]) #clipReport,
   stroke-linejoin: round;
   stroke-linecap: round;
 }
+.jumpTrajectory {
+  stroke: var(--gold);
+  stroke-width: 2.25;
+  stroke-dasharray: 5 5;
+}
 .motionGuides .previousPose,
 .motionGuides .nextPose {
   stroke: var(--gold);

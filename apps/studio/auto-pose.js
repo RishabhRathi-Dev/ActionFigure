@@ -120,6 +120,7 @@ export function beginAutoPose(core, scratch, take, step, index, roles, selected)
         clock: {
           period: steps,
           contacts: times.map((n) => step + n),
+          position: (i) => scratch.sample(wrap(i) / steps).joints[0].p,
           seconds: (i) => (i - step) * dt,
           nearest: (t) => step + clamp(Math.round(t / dt), 1 - steps / 2, steps / 2 - 1),
           root: (i) => ({

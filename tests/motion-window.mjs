@@ -328,6 +328,41 @@ try {
   assert.ok(await control('dataPanel').isHidden());
   assert.equal(await step(), events[1]);
   await editTrial('physicsTab');
+  // Editing a solved jump's profile should open one separate clip, with
+  // each nudge undoable independently and the original trial untouched.
+  const peak = page.locator('#jumpArc [data-handle="apex"]');
+  const end = page.locator('#jumpArc [data-handle="landing"]');
+  const metres = async (handle) => Number(await handle.getAttribute('aria-valuenow'));
+  const height = await metres(peak);
+  const range = await metres(end);
+  await end.press('Shift+ArrowRight');
+  await control('clipExit').waitFor();
+  assert.ok(Math.abs((await metres(end)) - range - 0.05) < 0.002);
+  await peak.press('Shift+ArrowUp');
+  assert.ok(Math.abs((await metres(peak)) - height - 0.05) < 0.002);
+  const core = new Core(await readFile('build/studio.wasm'));
+  const { sequence } = await openVideoMotion(core, new Blob([await save()]));
+  assert.ok(sequence.editorKeys.some((k) => k.step === events[1] && k.flight === true));
+  const jump = compileClipKeys(sequence, sequence.editorKeys);
+  const [launch, top, touchdown] = events.map((i) => jump.pose(i, true).joints[0].p);
+  assert.ok(Math.abs(touchdown.x - launch.x - range - 0.05) < 0.002);
+  assert.ok(Math.abs(top.y - (launch.y + touchdown.y) / 2 - height - 0.05) < 0.002);
+  await click('undo');
+  assert.equal(await metres(peak), height);
+  assert.ok(Math.abs((await metres(end)) - range - 0.05) < 0.002);
+  await click('undo');
+  assert.equal(await control('keyCount').textContent(), '0');
+  assert.ok(await control('undo').isDisabled());
+  // Return to the saved revision before opening another trial copy.
+  await click('redo');
+  await click('redo');
+  assert.ok(Math.abs((await metres(peak)) - height - 0.05) < 0.002);
+  await click('clipExit');
+  await ready();
+  assert.ok(await pressed('physicsTab'));
+  assert.equal(await step(), events[1]);
+  assert.equal(await metres(end), range);
+  assert.equal(await metres(peak), height);
   await click('trialPeak');
   await click('dataTab');
   assert.ok(parseFloat(await control('reaction').textContent()) > 0);

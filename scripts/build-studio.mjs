@@ -107,6 +107,7 @@ const html = read('apps/studio/studio.template.html')
       'designer',
       'capture',
       'motion-guides',
+      'jump-arc',
       'animation-graph',
       'frame-controls',
       'timeline-zoom',

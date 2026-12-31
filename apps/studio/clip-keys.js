@@ -39,6 +39,12 @@ export function validateClipKeys(keys, jointCount, count, joints) {
         throw new Error('Invalid motion position key.');
       entry.offset = [...v];
     }
+    // A copied simulation already contains its original jump and tuck.
+    // Its apex correction can therefore be zero or even negative.
+    if (key.flight !== undefined) {
+      if (key.flight !== true || joint !== 0 || !entry.offset) throw new Error('Invalid jump apex.');
+      entry.flight = true;
+    }
     result.push(entry);
   }
   for (const { joint, offset } of result)

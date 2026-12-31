@@ -3,6 +3,7 @@ import { createBoneSelection, modifiesSelection } from './bone-selection.js';
 import { boneKeyState, editBoneKeys } from './bone-keys.js';
 import { createDesigner } from './designer.js';
 import { createMotionGuides } from './motion-guides.js';
+import { editJump, trialJumpKeys } from './jump-trajectory.js';
 import { autoController, beginAutoPose } from './auto-pose.js';
 import { createWorkspace } from './workspace.js';
 import { createCapture } from './capture.js';
@@ -320,7 +321,7 @@ function start() {
         review.protectedAt,
       );
       const name = source.take.design?.name ?? rigs[source.take.species][0];
-      clip.open(source, name + ' ' + (trial ? movements[trial.movement] : 'Walk'), step, false, {
+      return clip.open(source, name + ' ' + (trial ? movements[trial.movement] : 'Walk'), step, false, {
         ...gesture,
         selection: (posing ? selection : traces).indices,
         keepCamera: true,
@@ -331,6 +332,26 @@ function start() {
   }
   el('autoPhysics').onclick = () =>
     clip.active() ? clip.togglePhysics() : applyMotionEffect({ autoPhysics: true });
+  guides.bindArc((profile) => {
+    if (gesture || designer.open()) return;
+    playback(false);
+    const fromTrial = physics && !clip.active();
+    if (fromTrial && (!trial?.movement || !applyMotionEffect({}))) return;
+    const draft = state.take;
+    const ctx = clip.active() ? clip.keyContext() : { keys: draft.keys, joints: frames[0].joints };
+    if (fromTrial) ctx.keys = trialJumpKeys(ctx.joints, profile.jump);
+    let grouped = false;
+    return (height, range) => {
+      try {
+        const keys = editJump(ctx.keys, ctx.joints, profile, height, range);
+        const next = { ...draft, keys };
+        if (!ctx.commit) (scratch ??= new Core(bytes)).checkAutoPose(next);
+        if (ctx.commit ? ctx.commit(keys, grouped) : commit(next, grouped)) grouped = true;
+      } catch (error) {
+        notify(error.message);
+      }
+    };
+  });
   guides.secondary.bind((secondary, joint) =>
     clip.active() ? clip.secondary(secondary) : applyMotionEffect({ secondary, joint }),
   );

@@ -4,9 +4,10 @@ function layout(joints) {
   return joints.map(({ name, parent, foot }) => ({ name, parent, foot: !!foot }));
 }
 
-function cloneKey({ joint, step, degrees, offset }) {
+function cloneKey({ joint, step, degrees, offset, flight }) {
   const key = { joint, step, degrees: [...degrees] };
   if (offset) key.offset = [...offset];
+  if (flight) key.flight = true;
   return key;
 }
 

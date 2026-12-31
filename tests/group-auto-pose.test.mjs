@@ -4,10 +4,14 @@ import test from 'node:test';
 import { Vector3 } from 'three';
 import { beginAutoPose } from '../apps/studio/auto-pose.js';
 import { compileClipKeys } from '../apps/studio/clip-keys.js';
+import { contactSource, markClipContacts } from '../apps/studio/clip-contacts.js';
 import { Core, defaults, fresh, rigs, steps } from '../apps/studio/core.js';
 import { beginClipAutoPose, newMotion, trialMotion } from '../apps/studio/custom-motion.js';
 import { newSkeleton } from '../apps/studio/designer.js';
 import { jumpMoments } from '../apps/studio/jump-phases.js';
+import { editJump, trialJumpKeys } from '../apps/studio/jump-trajectory.js';
+import { flightSteps } from '../apps/studio/motion-path.js';
+import { openVideoMotion, saveVideoMotion } from '../apps/studio/video-file.js';
 import { createPoseBalance } from '../apps/studio/pose-balance.js';
 
 const bytes = readFileSync(new URL('../build/studio.wasm', import.meta.url));
@@ -74,7 +78,7 @@ function checkGuards(take, channels, times) {
 test('Pelvis and all-foot drags load, tuck and absorb on every loaded rig across the gait seam', () => {
   const core = new Core(bytes),
     scratch = new Core(bytes);
-  const delta = new Vector3(0.09, 0.35, -0.04);
+  const delta = new Vector3(0, 0.35, 0);
   for (const species of rigs.keys()) {
     const take = core.load({ ...fresh(species), acting: true, travel: true });
     const start = core.sample(phase);
@@ -102,20 +106,22 @@ test('Pelvis and all-foot drags load, tuck and absorb on every loaded rig across
       }
       // Walk out from the apex in both directions at half-step precision.
       for (const sign of [-1, 1]) {
+        const top = scratch.sample(phase).joints[0].p;
+        const end = scratch.sample((sign < 0 ? jump.takeoff : jump.landing) / steps).joints[0].p;
         let previous = Infinity;
         for (let n = 0; n <= steps; n++) {
           const t = ((6 + (sign * n) / 2 + steps) % steps) / steps;
           const before = core.sample(t),
             after = scratch.sample(t);
           const move = shift(before, after, 0);
-          if (n <= 2 * width) assert.ok(move.y <= previous + 1e-9);
-          previous = move.y;
-          if (n === width) {
-            // Halfway between takeoff and apex, constant acceleration has
-            // covered 75% of the height. Horizontal travel still eases.
-            assert.ok(Math.abs(move.y - 0.75 * height) < 1e-9);
-            assert.ok(Math.abs(move.x - 0.5 * delta.x) < 1e-9);
-            assert.ok(Math.abs(move.z - 0.5 * delta.z) < 1e-9);
+          if (n <= 2 * width) {
+            const u = n / (2 * width);
+            const expected = top.clone().lerp(end, u);
+            expected.y = top.y + (end.y - top.y) * u * u;
+            const actual = after.joints[0].p;
+            assert.ok(actual.distanceTo(expected) < 1e-9);
+            assert.ok(actual.y <= previous + 1e-9);
+            previous = actual.y;
           }
           const flying = n / 2 < width;
           if (flying) assert.ok(move.y > 0);
@@ -144,6 +150,130 @@ test('Pelvis and all-foot drags load, tuck and absorb on every loaded rig across
       assert.deepEqual(scratch.sample(0), scratch.sample(1));
     }
   }
+});
+
+test('Diagonal lifts carry both axes through the apex and stay planted through impact across the seam', () => {
+  const core = new Core(bytes),
+    scratch = new Core(bytes);
+  for (const species of rigs.keys()) {
+    const take = core.load({ ...fresh(species), acting: true });
+    const start = core.sample(phase);
+    const feet = start.joints.flatMap((j, i) => (j.foot ? [i] : []));
+    for (const group of [[0], feet]) {
+      const delta = new Vector3(0.19, 0.31, -0.08);
+      const edit = beginAutoPose(core, scratch, take, 6, group.at(-1), undefined, group)(delta);
+      scratch.load(edit.take);
+      checkGoals(start, scratch.sample(phase), edit, delta, group);
+      const [jump] = jumpMoments(edit.take.keys, start.joints, true);
+      const at = (i) => scratch.sample(((i + steps) % steps) / steps);
+      const a = jump.takeoff - steps,
+        b = jump.landing;
+      const from = at(a).joints[0].p,
+        to = at(b).joints[0].p;
+      assert.ok(to.x - from.x > 0.3);
+      for (let i = a; i <= b; ++i) {
+        const expected = from.clone().lerp(to, (i - a) / (b - a));
+        const p = at(i).joints[0].p;
+        assert.ok(Math.hypot(expected.x - p.x, expected.z - p.z) < 1e-8);
+      }
+      const landing = shift(core.sample(b / steps), at(b), 0);
+      for (let i = b; i <= jump.absorb; ++i) {
+        const before = core.sample(i / steps),
+          after = at(i);
+        for (const foot of feet) {
+          assert.ok(shift(before, after, foot).distanceTo(landing) < 1e-8);
+          assert.equal(after.joints[foot].planted, before.joints[foot].planted);
+        }
+      }
+      checkTranslation(core.sample(jump.recover / steps), at(jump.recover), new Vector3());
+    }
+  }
+});
+
+test('A signed landing and height edit preserves airtime, tuck and the next jump on a sampled rig', () => {
+  const core = new Core(bytes);
+  const source = newMotion(core, newSkeleton(core, 0, 'Arc', false), 6);
+  const { joints } = source.rig;
+  const feet = joints.flatMap((j, i) => (j.foot ? [i] : []));
+  const first = clipDrag(core, source, [], 72, feet)(new Vector3(0.2, 0.35, 0.055)).take;
+  const second = clipDrag(core, source, first.keys, 232, [0])(new Vector3(0, 0.32, 0)).take;
+  const before = compileClipKeys(source, second.keys);
+  const [jump, next] = jumpMoments(second.keys, joints, false);
+  assert.equal(next.apex, 232);
+  const point = (i) => before.pose(i, true).joints[0].p;
+  const start = point(jump.takeoff),
+    peak = point(jump.apex),
+    end = point(jump.landing);
+  assert.ok(Math.abs(end.x - start.x - 0.4) < 1e-7);
+  assert.ok(Math.abs(end.z - start.z - 0.11) < 1e-7);
+  const profile = {
+    jump,
+    start,
+    peak,
+    end,
+    last: source.count - 1,
+    fraction: 0.5,
+    height: peak.y - start.y,
+    range: end.x - start.x,
+  };
+  const keys = editJump(second.keys, joints, profile, 0.42, -0.48);
+  assert.deepEqual(jumpMoments(keys, joints, false), [jump, next]);
+  const after = compileClipKeys(source, keys);
+  after.validate();
+  const contacts = contactSource({ source, evaluator: after });
+  for (const i of [jump.takeoff, jump.apex, jump.landing, jump.absorb, next.takeoff, profile.last]) {
+    const pose = markClipContacts(contacts, i, after.pose(i, true));
+    for (const foot of feet) assert.equal(pose.joints[foot].planted, i !== jump.apex);
+  }
+  for (let i = jump.takeoff; i <= jump.landing; ++i) {
+    const u = (i - jump.takeoff) / (jump.landing - jump.takeoff);
+    const p = after.pose(i, true).joints[0].p;
+    assert.ok(Math.abs(p.x - start.x + 0.48 * u) < 1e-7);
+    assert.ok(Math.abs(p.y - start.y - 4 * 0.42 * u * (1 - u)) < 1e-7);
+    assert.ok(Math.abs(p.z - start.z - 0.11 * u) < 1e-7);
+  }
+  for (const i of [jump.apex, jump.landing, jump.absorb, jump.recover, next.apex, profile.last]) {
+    const delta = i === jump.apex ? new Vector3(-0.44, 0.42 - profile.height, 0) : new Vector3(-0.88, 0, 0);
+    checkTranslation(before.pose(i, true), after.pose(i, true), delta);
+  }
+});
+
+test('Both kinds of simulated jumps can be raised, lowered, saved and edited without changing the source', async () => {
+  const core = new Core(bytes);
+  for (const species of rigs.keys())
+    for (const movement of [1, 2]) {
+      const trial = core.simulate(fresh(species), { movement });
+      const jump = flightSteps(trial.frames);
+      const { takeoff: a, apex, landing: b } = jump;
+      const source = trialMotion(core, trial, apex);
+      const raw = compileClipKeys(source, []);
+      const point = (i) => raw.pose(i).joints[0].p;
+      const start = point(a),
+        peak = point(apex),
+        end = point(b);
+      const fraction = (apex - a) / (b - a);
+      const range = end.x - start.x,
+        height = peak.y - (start.y + end.y) / 2;
+      const profile = { jump, start, peak, end, fraction, range, height, last: source.count - 1 };
+      const keys = trialJumpKeys(source.rig.joints, jump);
+      for (const dy of [0, 0.06, -height / 2]) {
+        const editorKeys = editJump(keys, source.rig.joints, profile, height + dy, range + 0.12);
+        const file = saveVideoMotion({ ...source, editorKeys }, 'Jump');
+        const { sequence } = await openVideoMotion(core, file);
+        assert.deepEqual(sequence.track.positions, source.track.positions);
+        assert.deepEqual(jumpMoments(sequence.editorKeys, sequence.rig.joints, false), [jump]);
+        const edited = compileClipKeys(sequence, sequence.editorKeys);
+        edited.validate();
+        for (let i = a; i <= b; ++i) {
+          const v = (i - apex) / ((i < apex ? a : b) - apex);
+          const y = peak.y + dy + ((i < apex ? start : end).y - peak.y - dy) * v * v;
+          const x = start.x + (range + 0.12) * ((i - a) / (b - a));
+          const p = edited.pose(i, true).joints[0].p;
+          assert.ok(Math.hypot(p.x - x, p.y - y) < 1e-6);
+        }
+        checkTranslation(raw.pose(profile.last), edited.pose(profile.last, true), new Vector3(0.12, 0, 0));
+      }
+    }
 });
 
 test('Only adjacent synchronized vertical offset keys on every pad and pelvis follow a parabola', () => {
@@ -307,7 +437,7 @@ test('Horizontal corrections keep knee tuck and a full sole offset leaves headro
     for (const j of feet) assert.ok(y(higher, j) > 1.96 && y(higher, j) <= 2);
     assert.deepEqual(
       higher.filter((k) => k.step !== step),
-      first.filter((k) => k.step !== step),
+      moved.filter((k) => k.step !== step),
     );
   }
 });

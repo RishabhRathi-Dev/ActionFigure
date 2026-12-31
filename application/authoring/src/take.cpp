@@ -69,6 +69,41 @@ bool padsMatch(std::span<const Key> keys, const Pose& rig, const Key& a, const K
     return rigid || tucked;
 }
 
+// A translated landing still cancels the treadmill's travel while the pad
+// holds the same ground offset. A moving target does not supply that support.
+bool heldPad(std::span<const Key> keys, int joint, double phase, Vec3 shift) noexcept {
+    if (length(shift) <= 1e-6) return true;
+    if (std::abs(shift.z) > 1e-6) return false;
+    const auto pad = std::ranges::equal_range(keys, joint, {}, &Key::joint);
+    if (pad.size() == 1) return true;
+    const double time = phase * steps;
+    for (auto a = pad.begin(); a != pad.end(); ++a) {
+        const auto b = a + 1 == pad.end() ? pad.begin() : a + 1;
+        if (length(*a->offset - *b->offset) > 1e-9) continue;
+        const double t = time - a->step + (time < a->step - 1e-9 ? steps : 0);
+        if (t <= spacing(*a, *b) + 1e-9 || t >= steps - 1e-9) return true;
+    }
+    return false;
+}
+
+// Shift every point together after fitting the limbs. A very small jump or
+// low accessory may leave too little clearance to cancel all downward bob.
+void alignFlight(Pose& pose, Vec3 target) noexcept {
+    auto delta = target - pose.joints[0].position;
+    if (delta.z < 0) {
+        const auto clear = [&](double z) { delta.z = std::max(delta.z, -std::max(0., z)); };
+        for (std::size_t i = 0; i < pose.count; ++i) clear(pose.joints[i].position.z);
+        if (pose.prop.joint >= 0) {
+            const auto grip = static_cast<std::size_t>(pose.prop.joint);
+            clear(pose.joints[grip].position.z + pose.prop.length * pose.prop.axis.z);
+        }
+    }
+    for (std::size_t i = 0; i < pose.count; ++i) {
+        pose.joints[i].position = pose.joints[i].position + delta;
+        pose.joints[i].planted = false;
+    }
+}
+
 // A periodic shape-preserving cubic (PCHIP). Use the same velocity
 // on both sides of a passing pose, including the seam. An axis only comes
 // to rest at a reversal or hold. Angles are authored offsets, so keep
@@ -124,10 +159,13 @@ bool preserveFeet(const Pose& base, std::span<const Key> keys, const Take& take,
         const auto toe = keyed[i+1]
             ? rotation(take.angles(static_cast<int>(i + 1), phase)).apply(b[i+1].position - b[i].position)
             : b[i+1].position - b[i].position;
+        const bool planted = b[i].planted &&
+                             (!targets[i] || heldPad(keys, static_cast<int>(i), phase, shift));
         // Leave unrelated branches (such as a keyed head) bit-for-bit alone.
         if (targets[i] && (ankle.z < 0 || pad.z + toe.z < -1e-9)) return false;
         if (length(ankle - q[i-1].position) <= 1e-12 &&
             length(pad - q[i].position) <= 1e-12) {
+            q[i].planted = planted;
             if (keyed[i+1]) q[i+1].position = q[i].position + toe;
             continue;
         }
@@ -173,7 +211,7 @@ bool preserveFeet(const Pose& base, std::span<const Key> keys, const Take& take,
             q[i-1].position = ankle;
             q[i].position = pad;
             q[i+1].position = b[i+1].position + shift;
-            if (length(shift) > 1e-6) q[i].planted = false;
+            q[i].planted = planted;
         }
         if (keyed[i+1]) q[i+1].position = q[i].position + toe;
     }
@@ -230,14 +268,26 @@ bool Take::replace(Controls settings, std::span<const Key> keys) noexcept {
     vertical_.fill({});
     if (padTargets_) {
         const auto root = std::ranges::equal_range(sorted, 0, {}, &Key::joint);
+        const auto endpoint = [&](const Key& key, Vec3& point) {
+            auto request = settings;
+            request.phase = static_cast<double>(key.step) / steps;
+            Pose base;
+            if (!sample(request, base)) return false;
+            point = base.joints[0].position + *key.offset;
+            return true;
+        };
         for (auto a = root.begin(); a != root.end(); ++a) {
             const auto b = a + 1 == root.end() ? root.begin() : a + 1;
             bool tucked;
             if (!flightEdge(*a, *b) || !padsMatch(sorted, probe, *a, *b, tucked)) continue;
             const auto rise = b->offset->z - a->offset->z;
-            vertical_[static_cast<std::size_t>(a->step)] =
-                {tucked ? VerticalArc::tuck : VerticalArc::rigid, rise};
+            auto& arc = vertical_[static_cast<std::size_t>(a->step)];
+            arc = {tucked ? VerticalArc::tuck : VerticalArc::rigid, rise};
             if (!tucked) continue;
+
+            // Root and pad keys bound the path. An independent rotation
+            // still applies in FK while the whole pose follows the arc.
+            arc.trajectory = endpoint(*a, arc.from) && endpoint(*b, arc.to);
 
             // Carry the flight velocity through ground contact. Limit the
             // Hermite tangent to three times the secant so a shallow crouch
@@ -261,7 +311,7 @@ bool Take::replace(Controls settings, std::span<const Key> keys) noexcept {
 }
 
 template<bool Position>
-Vec3 Take::curve(int joint, double phase) const noexcept {
+Vec3 Take::curve(int joint, double phase, std::optional<Vec3>* trajectory) const noexcept {
     if (!(phase >= 0 && phase <= 1)) return {};
     const auto keys = std::span(keys_).first(count_);
     const auto value = [](const Key& key) {
@@ -291,7 +341,7 @@ Vec3 Take::curve(int joint, double phase) const noexcept {
         result = result + (width * t * (1 - t)) * ((1 - t) * start - t * end);
     }
     if constexpr (Position) {
-        const auto arc = vertical_[static_cast<std::size_t>(a->step)];
+        const auto& arc = vertical_[static_cast<std::size_t>(a->step)];
         if (arc.kind == VerticalArc::regular || !a->offset || !b->offset) return result;
         const double from = a->offset->z, change = b->offset->z - from;
         if (arc.kind == VerticalArc::rigid || arc.kind == VerticalArc::tuck) {
@@ -300,6 +350,16 @@ Vec3 Take::curve(int joint, double phase) const noexcept {
             const double rise = arc.kind == VerticalArc::rigid ? change : arc.amount;
             const double ballistic = rise > 0 ? t * (2 - t) : t * t;
             const double fold = t * t * t * (10 + t * (6 * t - 15));
+            if (arc.trajectory) {
+                // Equal horizontal root and pad offsets must stay equal
+                // despite different surrounding crouch and recovery keys.
+                result = *a->offset + t * (*b->offset - *a->offset);
+                if (trajectory) {
+                    auto point = arc.from + t * (arc.to - arc.from);
+                    point.z = arc.from.z + ballistic * (arc.to.z - arc.from.z);
+                    *trajectory = point;
+                }
+            }
             result.z = from + rise * ballistic + (change - rise) * fold;
         } else if (joint == 0) {
             const double contact = arc.kind == VerticalArc::push ? t : 1 - t;
@@ -328,7 +388,8 @@ bool Take::evaluate(double phase, Pose& out, FootPlacement feet) const noexcept 
         return true;
     }
     Pose result = base;
-    result.joints[0].position = base.joints[0].position + offset(0, phase);
+    std::optional<Vec3> trajectory;
+    result.joints[0].position = base.joints[0].position + curve<true>(0, phase, &trajectory);
     if (result.joints[0].position.z < 0) return false;
 
     std::array<Rotation, max_joints> orientation{};
@@ -355,6 +416,7 @@ bool Take::evaluate(double phase, Pose& out, FootPlacement feet) const noexcept 
     }
     if ((feet == FootPlacement::preserveGait || padTargets_) &&
         !preserveFeet(base, std::span(keys_).first(count_), *this, phase, result, feet)) return false;
+    if (trajectory) alignFlight(result, *trajectory);
     out = result;
     return true;
 }

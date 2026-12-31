@@ -8,7 +8,8 @@ const tolerance = 0.0005; // Match the video flight fitter's near-contact band.
 
 // Contact speed follows the visible physics result. Original height
 // still decides whether a foot could have been on the floor here.
-export function contactSource({ source, resolved }) {
+export function contactSource({ source, resolved, evaluator }) {
+  if (!resolved && evaluator?.flightSpans?.length) return { ...source, posed: evaluator.pose };
   return resolved ? { ...source, resolved } : source;
 }
 
@@ -29,6 +30,7 @@ function clipContacts(sequence, step, pose, released) {
   )
     return result;
   const dt = rig.duration / (count - 1);
+  const nearby = new Map();
 
   function site(index, scale) {
     const k = step * stride + index * 3;
@@ -46,7 +48,7 @@ function clipContacts(sequence, step, pose, released) {
         Math.abs(y - level) <= tolerance &&
         Math.abs(p.y - level) <= tolerance &&
         clipFloor(sequence, p) === level &&
-        Math.hypot(p.x - x, p.z - z) <= tolerance
+        (sequence.posed || Math.hypot(p.x - x, p.z - z) <= tolerance)
       )
     )
       return;
@@ -60,7 +62,16 @@ function clipContacts(sequence, step, pose, released) {
       // Bound both speed and distance on sparse captures. Never connect
       // opposite ends of a loop or borrow the other side of a landing.
       const limit = scale * Math.min(0.025, 0.18 * t) + 0.0002;
-      if (Math.hypot(bank[h] - x, bank[h + 2] - z) <= limit) return new Vector3(p.x, level, p.z);
+      if (Math.hypot(bank[h] - x, bank[h + 2] - z) > limit) continue;
+      // A travelling jump moves the entire stance. Measure the actual
+      // neighbouring sole in the edited frame of reference so that an
+      // offset hold counts as support, while a sliding foot stays free.
+      if (sequence.posed) {
+        if (!nearby.has(next)) nearby.set(next, sequence.posed(next));
+        const other = nearby.get(next).joints[index].p;
+        if (Math.abs(other.y - level) > 0.002 || Math.hypot(other.x - p.x, other.z - p.z) > limit) continue;
+      }
+      return new Vector3(p.x, level, p.z);
     }
   }
 

@@ -77,7 +77,16 @@ export function solveEditedClip(core, { source, keys, settings, mute }) {
       result.stats.slipBefore = plants.stats.slipBefore;
       result.stats.slipAfter = plants.stats.slipAfter;
       options.stance = plants.stance;
-      result.stats.flights = strength && gravity ? fitAutoFlights(source, result.positions, options) : 0;
+      // Authored jump arcs already specify the world trajectory. Refitting
+      // the centre of mass would move the pelvis as the legs tuck. Keep
+      // these pins local to the flight fit so follow-through still runs.
+      let flightPin = pin;
+      if (authored.flightSpans?.length) {
+        flightPin = pin.slice();
+        for (const [start, end] of authored.flightSpans) flightPin.fill(1, start, end + 1);
+      }
+      result.stats.flights =
+        strength && gravity ? fitAutoFlights(source, result.positions, { ...options, pin: flightPin }) : 0;
       Object.assign(result.stats, balanceMotion(source, result.positions, options));
       Object.assign(result.stats, resolveSelfCollisions(source, result.positions, options));
     }

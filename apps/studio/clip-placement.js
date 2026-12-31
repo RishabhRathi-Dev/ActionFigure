@@ -11,21 +11,22 @@ export function clipFloor({ landing }, p) {
 
 // Use the same actual sample clock and eased boundaries as FK. Zero-valued
 // keys keep a return to the original performance local to the edited range.
-function curve(keys, time, spans, windows, flights, slopes) {
+function curve(keys, { time, spans, windows, flights, travel }, slopes) {
   const points = keys.map((k) => ({
     step: k.step,
     t: time(k.step),
     placed: !!k.offset,
     p: new Vector3().fromArray(k.offset ?? [0, 0, 0]),
     rotationOnly: k.offset ? undefined : k.step,
-    active: k.offset && (k.degrees.some(Boolean) || k.offset.some(Boolean)),
+    active: k.offset && (k.degrees.some(Boolean) || k.offset.some(Boolean) || flights.get(k.step)?.sampled),
   }));
   const adjust = compileMomentum(points, windows);
   points.unshift({ t: points[0].t - 0.25, p: new Vector3() });
   points.push({ t: points.at(-1).t + 0.25, p: new Vector3() });
   for (let i = 1; i < points.length - 1; i++)
     if (points[i].active) spans.push([points[i - 1].t, points[i + 1].t]);
-  return (t) => {
+  return (step) => {
+    const t = time(step);
     if (t <= points[0].t || t >= points.at(-1).t) return;
     let lo = 0,
       hi = points.length - 1;
@@ -38,13 +39,15 @@ function curve(keys, time, spans, windows, flights, slopes) {
       b = points[hi];
     if (!a.active && (!b.active || t === a.t)) return;
     const u = MathUtils.smoothstep(t, a.t, b.t);
-    const offset = a.p.clone().lerp(b.p, u);
-    adjust?.(a, b, t, offset);
     const edge = flights.get(a.step);
     const width = b.t - a.t;
     const elapsed = (t - a.t) / width;
+    const offset = a.p.clone().lerp(b.p, edge?.world ? elapsed : u);
+    if (!edge?.world) adjust?.(a, b, t, offset);
+    let drop = 0;
     if (edge) {
       offset.y = flightHeight(edge, a.p.y, b.p.y, elapsed);
+      if (edge.world) drop = travel(offset, a.step, edge, step, elapsed);
     } else if (slopes && a.placed && b.placed) {
       const up = a.p.y < 0 && b.p.y > a.p.y && slopes.get(b.step) > 0;
       const down = b.p.y < 0 && a.p.y > b.p.y && slopes.get(a.step) < 0;
@@ -57,6 +60,8 @@ function curve(keys, time, spans, windows, flights, slopes) {
     }
     return {
       offset,
+      drop,
+      sampled: edge?.sampled,
       guard: a.rotationOnly ?? b.rotationOnly,
       fade: a.rotationOnly !== undefined ? u : 1 - u,
     };
@@ -87,24 +92,86 @@ export function compilePlacement(sequence, groups, rotations, time, windows) {
   const { rig, count, track } = sequence;
   const spans = [];
   const flights = flightSegments(groups, rig.joints);
-  const curves = groups.map((keys, joint) =>
-    keys.some((k) => k.offset)
-      ? curve(keys, time, spans, windows, flights, joint === 0 && contactSlopes(flights, time))
-      : null,
-  );
+  const stride = track.positions.length / count;
+  // Offsets ride on top of the recorded gait. Replace its pelvis sway and
+  // bob with a horizontal chord and a vertical parabola in world space.
+  // Apply the same correction to every pad so the bend and tuck survive.
+  // Defer downward travel until the actual IK and prop clearance is known.
+  function travel(offset, start, edge, step, u) {
+    if (step === start || step === edge.end) return 0;
+    const raw = track.positions;
+    const arc = edge.rising ? u * (2 - u) : u * u;
+    const delta = (axis, t) =>
+      MathUtils.lerp(raw[start * stride + axis], raw[edge.end * stride + axis], t) -
+      raw[step * stride + axis];
+    const dy = delta(1, arc);
+    offset.x += delta(0, u);
+    offset.y += edge.sampled ? dy : Math.max(0, dy);
+    offset.z += delta(2, u);
+    return edge.sampled ? 0 : Math.max(0, -dy);
+  }
+  const context = { time, spans, windows, flights, travel };
+  // On a lowered simulation the original legs can reach the ground
+  // early. Flex each knee enough to keep the pad and toe clear while
+  // leaving the pelvis on the new trajectory.
+  const sampled = [...flights.values()].some((edge) => edge.sampled);
+  const floor = (p) => clipFloor(sequence, p);
+  function placement(keys, joint) {
+    if (!keys.some((k) => k.offset)) return null;
+    const at = curve(keys, context, joint === 0 && contactSlopes(flights, time));
+    if (!sampled || !joint) return at;
+    return (step) => {
+      const key = at(step);
+      if (key?.offset.y < 0 && key.sampled) {
+        const v = key.offset;
+        for (const index of [joint, joint + 1]) {
+          const p = new Vector3().fromArray(track.positions, step * stride + 3 * index);
+          p.x += v.x;
+          p.z += v.z;
+          const gap = Math.max(0, p.y - floor(p));
+          v.y = Math.max(v.y, Math.min(0.005, gap / 2) - gap);
+        }
+      }
+      return key;
+    };
+  }
+  const curves = groups.map(placement);
   const hasFreeRoot = groups[0].some((k) => !k.offset);
   const released = new Set();
   const pads = [];
   for (const [i, j] of rig.joints.entries())
     if (j.foot && groups.slice(i - 2, i + 1).some((g) => g.some((k) => !k.offset))) released.add(i);
     else if (j.foot) pads.push(i);
-  const floor = (p) => clipFloor(sequence, p);
+  // A travelling jump can leave the pelvis and every pad translated by
+  // the same amount to the end of a long recording. On flat ground this
+  // rigid hold cannot change reach or clearance. Stop validation only
+  // after the last rotation has also returned to the source pose.
+  function holdStart() {
+    if (sequence.landing?.height || released.size) return Infinity;
+    const shift = groups[0].at(-1)?.offset;
+    if (!shift || shift[1] !== 0 || flights.has(groups[0].at(-2)?.step)) return Infinity;
+    let start = 0;
+    for (const joint of [0, ...pads]) {
+      const keys = groups[joint];
+      if (keys.length < 2 || keys.at(-1).step !== count - 1) return Infinity;
+      for (const key of keys.slice(-2))
+        if (!key.offset || key.offset.some((v, i) => v !== shift[i])) return Infinity;
+      start = Math.max(start, time(keys.at(-2).step));
+    }
+    for (const keys of groups) {
+      for (let i = keys.length - 1; i >= 0; --i) {
+        if (!keys[i].degrees.some(Boolean)) continue;
+        start = Math.max(start, keys[i + 1] ? time(keys[i + 1].step) : time(keys[i].step) + 0.25);
+        break;
+      }
+    }
+    return start;
+  }
   function pose(step, strict = false) {
     const frame = rotations.pose(step);
-    const t = time(step);
-    const root = curves[0]?.(t);
+    const root = curves[0]?.(step);
     const offsets = [root?.offset];
-    for (const pad of pads) offsets[pad] = curves[pad]?.(t)?.offset;
+    for (const pad of pads) offsets[pad] = curves[pad]?.(step)?.offset;
     if (!offsets.some(Boolean)) return frame;
     // A foot arc can extend beyond a closer pelvis key. In that overlap
     // only the pad is offset, so keep the incoming FK stance as its base.
@@ -129,6 +196,16 @@ export function compilePlacement(sequence, groups, rotations, time, windows) {
       if (strict) throw new PoseFitError();
       return trackedPose(sequence, step);
     }
+    if (root?.drop) {
+      let { drop } = root;
+      for (const { p } of frame.joints) drop = Math.min(drop, p.y - floor(p));
+      const { prop } = frame;
+      if (prop) {
+        const tip = frame.joints[prop.joint].p.clone().addScaledVector(prop.axis, prop.length);
+        drop = Math.min(drop, tip.y - floor(tip));
+      }
+      if (drop > 0) for (const { p } of frame.joints) p.y -= drop;
+    }
     if (strict) {
       // Guard turns can tilt a support. Measure clearance against the
       // recorded floor error, never against the already turned target.
@@ -142,19 +219,29 @@ export function compilePlacement(sequence, groups, rotations, time, windows) {
   }
   return {
     angles: rotations.angles,
-    offset: (i, step) => curves[i]?.(time(step))?.offset.toArray() ?? [0, 0, 0],
+    offset(i, step) {
+      const key = curves[i]?.(step);
+      if (!key) return [0, 0, 0];
+      // An edit must start at the visible, floor-limited world position.
+      if (key.drop) key.offset.y = pose(step).joints[i].p.y - track.positions[step * stride + 3 * i + 1];
+      return key.offset.toArray();
+    },
+    flightSpans: [...flights].filter(([, edge]) => edge.world).map(([start, edge]) => [start, edge.end]),
     validate() {
       // Visit the union of affected intervals once, including on irregular
       // solver clocks. Skip long untouched stretches by binary search.
+      const hold = holdStart();
       let i = 0;
       for (const [start, end] of spans.sort((a, b) => a[0] - b[0])) {
+        if (start > hold) break;
         let hi = count;
         while (i < hi) {
           const mid = (i + hi) >>> 1;
           if (time(mid) < start) i = mid + 1;
           else hi = mid;
         }
-        while (i < count && time(i) <= end) pose(i++, true);
+        const last = Math.min(hold, end);
+        while (i < count && time(i) <= last) pose(i++, true);
       }
     },
     pose,

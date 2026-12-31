@@ -14,8 +14,11 @@ export function flightSegments(groups, joints, cyclic = false) {
       b = root[(i + 1) % root.length];
     const from = a.offset?.[1],
       to = b.offset?.[1];
-    const rising = low(from) && to > 0.001;
-    if (!rising && !(low(to) && from > 0.001)) continue;
+    // A sampled jump already has a rise in its source. A tagged apex
+    // can bring it down as well as up, keeping the measured leg pose.
+    const sampled = !cyclic && !!a.flight !== !!b.flight && low(a.flight ? to : from);
+    const rising = sampled ? !!b.flight : low(from) && to > 0.001;
+    if (!sampled && !rising && !(low(to) && from > 0.001)) continue;
     let equal = true,
       tucked = true;
     for (const [n, track] of pads.entries()) {
@@ -29,7 +32,7 @@ export function flightSegments(groups, joints, cyclic = false) {
         end = last.offset?.[1];
       const contact = rising ? start : end,
         peak = rising ? end : start;
-      if (!low(contact) || !low(contact - (rising ? from : to)) || !(peak > 0.001)) {
+      if (!low(contact) || !low(contact - (rising ? from : to)) || (!sampled && !(peak > 0.001))) {
         equal = tucked = false;
         break;
       }
@@ -37,7 +40,15 @@ export function flightSegments(groups, joints, cyclic = false) {
       equal &&= low(extra);
       tucked &&= extra > 0.001;
     }
-    if (equal || tucked) flights.set(a.step, { end: b.step, delta: to - from, tucked });
+    if (equal || tucked)
+      flights.set(a.step, {
+        end: b.step,
+        delta: to - from,
+        tucked,
+        rising,
+        sampled,
+        world: tucked || sampled,
+      });
   }
   return flights;
 }
@@ -46,7 +57,7 @@ export function flightSegments(groups, joints, cyclic = false) {
 // relative speed and acceleration at takeoff, the apex and touchdown.
 export function flightHeight(edge, a, b, t) {
   const rise = b - a;
-  const arc = edge.delta > 0 ? t * (2 - t) : t * t;
+  const arc = edge.rising ? t * (2 - t) : t * t;
   if (!edge.tucked) return a + rise * arc;
   const tuck = t ** 3 * (10 + t * (6 * t - 15));
   return a + edge.delta * arc + (rise - edge.delta) * tuck;
@@ -76,9 +87,9 @@ export function jumpMoments(keys, joints, cyclic) {
   const jumps = [];
   for (const [i, key] of root.entries()) {
     const up = edges.get(key.step);
-    if (!up?.tucked || up.delta <= 0) continue;
+    if (!up?.world || !up.rising) continue;
     const down = edges.get(up.end);
-    if (!down?.tucked || down.delta >= 0) continue;
+    if (!down?.world || down.rising) continue;
     const jump = {};
     if (at(i - 1)?.offset?.[1] < 0) jump.crouch = at(i - 1).step;
     jump.takeoff = key.step;

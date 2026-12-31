@@ -1,0 +1,135 @@
+.jumpArc {
+  position: absolute;
+  right: 17px;
+  bottom: 84px;
+  width: 204px;
+  padding: 4px 5px 0;
+  border: 1px solid #ffffff20;
+  border-radius: 10px;
+  background: #181920ee;
+  box-shadow: 0 3px 10px #10121a29;
+  color: var(--gold);
+  pointer-events: none;
+  user-select: none;
+}
+.jumpMoments[hidden] + .jumpArc,
+#viewport:has(#secondaryPanel:not([hidden])) .jumpArc {
+  display: none;
+}
+.jumpMeasures {
+  display: flex;
+  justify-content: space-around;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.jumpMeasures > span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.jumpMeasures b {
+  font-size: 15px;
+  line-height: 1.25;
+}
+.jumpAxis {
+  color: var(--muted);
+}
+.jumpMeasures > span:last-child,
+.jumpArc [data-handle='landing'] {
+  color: var(--mint);
+}
+.jumpArc svg {
+  display: block;
+  touch-action: none;
+  width: 100%;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.jumpGrid {
+  stroke: #ffffff10;
+}
+.jumpGround {
+  stroke: #677180;
+}
+.jumpTime path {
+  stroke: var(--gold);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 4;
+  opacity: 0.75;
+}
+.jumpTime text {
+  fill: var(--muted);
+  font-size: 11px;
+}
+.jumpPlumb {
+  stroke: #ffffff50;
+  stroke-dasharray: 2 4;
+}
+.jumpCurve {
+  stroke: currentColor;
+  stroke-width: 2;
+}
+.jumpStart {
+  fill: var(--bright);
+}
+.jumpArc [data-handle] {
+  pointer-events: all;
+  cursor: ns-resize;
+  outline: none;
+}
+.jumpArc [data-handle='landing'] {
+  cursor: ew-resize;
+}
+.jumpKnob {
+  fill: currentColor;
+  stroke: #15171e;
+  stroke-width: 2;
+}
+.jumpArrows {
+  stroke: #101118;
+  stroke-width: 1.6;
+}
+.jumpArc [data-handle]:is(:hover, :focus-visible, .dragging) .jumpKnob {
+  stroke: white;
+}
+/* On wide stages place the profile beside the phase strip, leaving
+   the camera axes in the bottom corner. */
+@container (min-width: 910px) {
+  .jumpArc {
+    bottom: 18px;
+    right: 68px;
+  }
+}
+@container (max-width: 584px) {
+  .jumpAxis {
+    display: none;
+  }
+  .jumpArc {
+    right: 8px;
+    width: clamp(132px, 36%, 178px);
+    padding-inline: 2px;
+  }
+  .jumpMeasures {
+    font-size: 11px;
+  }
+  .jumpMeasures > span {
+    gap: 2px;
+  }
+  .jumpMeasures b {
+    font-size: 13px;
+  }
+  .jumpArc .jumpKnob {
+    r: 10px;
+  }
+}
+@container (max-width: 355px) {
+  .jumpArc {
+    right: 4px;
+    width: 122px;
+  }
+  .jumpMeasures {
+    font-size: 10px;
+  }
+}

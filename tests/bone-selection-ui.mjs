@@ -550,6 +550,59 @@ async function jumpButtons(original, edited, phases) {
   return { samples, heights };
 }
 
+async function adjustJump(track, samples, direction, label) {
+  const [, takeoff, apex, landing] = samples;
+  const panel = el('jumpArc');
+  const peak = panel.locator('[data-handle="apex"]');
+  const end = panel.locator('[data-handle="landing"]');
+  const curve = panel.locator('.jumpCurve');
+  const value = async (handle) => Number(await handle.getAttribute('aria-valuenow'));
+  const goToApex = () => el('flightSteps').getByRole('button', { name: 'Apex' }).click();
+  await goToApex();
+  assert.ok(await panel.isVisible(), label + ' jump profile');
+  const oldHeight = await value(peak);
+  const oldRange = await value(end);
+  const original = await curve.getAttribute('d');
+  assert.match(original, /Q/);
+
+  // A motion in the front camera must still be editable along the hidden
+  // forward axis. The landing handle owns the entire pointer drag.
+  const box = await end.boundingBox();
+  const x = box.x + box.width / 2,
+    y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + direction * 24, y, { steps: 6 });
+  await render();
+  const range = await value(end);
+  assert.ok((range - oldRange) * direction > 0.05, label + ' landing missed its drag');
+  assert.notEqual(await curve.getAttribute('d'), original);
+  await page.mouse.up();
+  await peak.press('Shift+ArrowUp');
+  await render();
+  const raised = await value(peak);
+  assert.ok(Math.abs(raised - oldHeight - 0.05) < 0.002, label + ' peak missed its keyboard edit');
+  assert.equal(await value(end), range);
+  await goToApex();
+  const saved = await track();
+  const root = (i) => saved[i][0].p;
+  const start = root(takeoff),
+    finish = root(landing);
+  assert.ok(Math.abs(finish.x - start.x - range) < 0.001, label + ' saved range');
+  assert.ok(Math.abs(root(apex).y - (start.y + finish.y) / 2 - raised) < 0.001, label + ' saved height');
+  for (let i = takeoff; i <= landing; i++) {
+    const t = (i - takeoff) / (landing - takeoff);
+    const expected = start.x + (finish.x - start.x) * t;
+    assert.ok(Math.abs(root(i).x - expected) < 0.0001, label + ' horizontal velocity changed at ' + i);
+  }
+  await key('Control+z');
+  assert.equal(await value(peak), oldHeight);
+  assert.equal(await value(end), range);
+  await key('Control+z');
+  assert.equal(await value(end), oldRange, label + ' range drag took multiple undos');
+  assert.equal(await curve.getAttribute('d'), original);
+}
+
 async function jumpGestures(clip) {
   const camera = await el('camera').inputValue();
   await el('camera').selectOption('front');
@@ -565,8 +618,12 @@ async function jumpGestures(clip) {
       const evaluator = compileClipKeys(source, source.editorKeys ?? []);
       return Array.from({ length: steps }, (_, i) => evaluator.pose(i, true).joints);
     }
-    core.load(JSON.parse(file.buffer));
-    return Array.from({ length: steps }, (_, i) => core.sample(i / steps).joints);
+    const take = core.load(JSON.parse(file.buffer));
+    return Array.from({ length: steps }, (_, i) => {
+      const pose = core.sample(i / steps);
+      if (take.travel) for (const joint of pose.joints) joint.p.x += (pose.travel * i) / steps;
+      return pose.joints;
+    });
   }
   const start = await track();
   const handles = [0, 6, 15, 11, 20];
@@ -591,9 +648,11 @@ async function jumpGestures(clip) {
     // Visit each phase in the live editor too. Compare the pelvis ring
     // before and after Undo at identical playhead positions.
     const { samples, heights } = await jumpButtons(start, edited, phases);
+    await adjustJump(track, samples, group.length === 1 ? 1 : -1, label);
     await key('Control+z');
     assert.equal(await el('keyCount').textContent(), '0', 'One undo must remove the entire jump');
     assert.ok(await el('flightSteps').isHidden(), 'Undo left stale jump shortcuts');
+    assert.ok(await el('jumpArc').isHidden(), 'Undo left a stale jump profile');
     const rise = [];
     for (const [n, i] of samples.entries()) rise.push((await scrubHeight(i)) - heights[n]);
     assert.ok(

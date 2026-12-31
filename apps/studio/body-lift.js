@@ -1,4 +1,5 @@
 import { defaults, PoseFitError } from './core.js';
+import { carryJump, withinReach } from './jump-trajectory.js';
 
 // The same jump can be pulled by its hips or its soles. Keep the picked
 // point exact. A foot lift is the sum of the pelvis rise and knee tuck.
@@ -92,11 +93,16 @@ export function beginBodyLift(take, step, index, solver, pads, handles, labels) 
   const free =
     pads.length && handles.every((i) => !i || feet.has(i)) && joints.every((j, i) => !j.foot || feet.has(i));
   const keyed = (i) => take.keys.find((k) => k.joint === i && k.step === step)?.offset?.[1];
-  const apex =
+  const sampled =
     free &&
-    keyed(0) > 0.001 &&
-    pads.every((i) => keyed(i) >= keyed(0) - 1e-6 && Math.abs(keyed(i) - keyed(pads[0])) <= 1e-6);
-  const oldTuck = apex ? keyed(pads[0]) - keyed(0) : 0;
+    take.keys.some((k) => !k.joint && k.step === step && k.flight) &&
+    pads.every((i) => keyed(i) !== undefined);
+  const apex =
+    sampled ||
+    (free &&
+      keyed(0) > 0.001 &&
+      pads.every((i) => keyed(i) >= keyed(0) - 1e-6 && Math.abs(keyed(i) - keyed(pads[0])) <= 1e-6));
+  const oldTuck = apex && !sampled ? keyed(pads[0]) - keyed(0) : 0;
   const span = Math.min(
     ...pads.map((i) => {
       const hip = joints[i - 3].p,
@@ -122,7 +128,7 @@ export function beginBodyLift(take, step, index, solver, pads, handles, labels) 
     // down past the floor, flexing the legs into a landing or anticipation.
     if (index !== 0) lift.y = Math.max(-clearance, lift.y);
     if (lift.lengthSq() < 1e-12) return { take };
-    const carry = index !== 0 || clearance > 0 || lift.y > 0;
+    const carry = sampled || index !== 0 || clearance > 0 || lift.y > 0;
     const indices = new Set(carry ? [0, ...pads] : [0]);
     const height = Math.min(2, (apex ? keyed(index) : clearance) + lift.y);
     const shape = jumpShape(height, index !== 0, span);
@@ -136,6 +142,15 @@ export function beginBodyLift(take, step, index, solver, pads, handles, labels) 
     const entry = solver.prepare(indices, feet, seconds, fresh);
     const { angles, offsets, keys } = entry;
     const jump = apex || (fresh && [...indices].every((i) => Math.abs(offsets[i].y) <= 1e-6));
+    // Read the original support positions before any trial pose replaces
+    // the scratch evaluator. Keep a pre-existing manual landing intact.
+    const { contacts, period, position } = entry.clock;
+    const landing = period ? contacts[1] % period : contacts[1];
+    const travel =
+      jump &&
+      Math.hypot(lift.x, lift.z) > 1e-8 &&
+      (apex || !take.keys.some((k) => k.step === landing && indices.has(k.joint)));
+    const anchors = travel && contacts.map(position);
     const phases = jump && !apex ? groundPhases(entry, step, indices, take, shape.rise, span, gravity) : [];
     const swing =
       solver.preserveUpper || solver.start.prop
@@ -163,14 +178,24 @@ export function beginBodyLift(take, step, index, solver, pads, handles, labels) 
     function fit(scale, flex, upper = []) {
       const move = lift.clone().multiplyScalar(scale);
       const high = (apex ? offsets[index].y : 0) + move.y;
-      const tuck = jump ? (apex && !move.y ? oldTuck : jumpShape(high, index !== 0, span).tuck) * flex : 0;
+      const tuck =
+        jump && !sampled ? (apex && !move.y ? oldTuck : jumpShape(high, index !== 0, span).tuck) * flex : 0;
       const bodyKeys = [...indices].map((joint) => {
         const offset = offsets[joint].clone().add(move);
-        if (jump) {
+        if (sampled) {
+          // The measured jump already contains its knee motion.
+          offset.y = keyed(joint) + move.y;
+        } else if (jump) {
           const rise = high - (index === 0 ? 0 : tuck);
           offset.y = joint === 0 ? rise : Math.max(0, rise + tuck);
         } else if (joint !== 0) offset.y = Math.max(offset.y, offsets[joint].y - clearance);
-        return { joint, step, degrees: angles[joint], offset: offset.toArray() };
+        return {
+          joint,
+          step,
+          degrees: angles[joint],
+          offset: offset.toArray(),
+          ...(sampled && !joint && { flight: true }),
+        };
       });
       if (flex)
         for (const { dip, drop, recovery } of phases) {
@@ -180,6 +205,10 @@ export function beginBodyLift(take, step, index, solver, pads, handles, labels) 
           if (recovery) bodyKeys.push(recovery);
         }
       const proposal = { ...take, plantFeet: true, keys: [...keys, ...bodyKeys, ...upper] };
+      if (anchors && (sampled || tuck > 0.001)) {
+        proposal.keys = carryJump(proposal.keys, joints, step, entry.clock, move, anchors);
+        if (proposal.keys.length > entry.capacity || !withinReach(proposal.keys)) return;
+      }
       try {
         const pose = solver.probe(proposal);
         solver.check(proposal, true);

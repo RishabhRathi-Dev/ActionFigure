@@ -93,10 +93,12 @@ export function beginDrag(camera, rect, pose, dx, joint, start, angles, reach = 
   }
   const inverse = chain.clone().invert();
   const base = rotation(original);
-  const plane = new Plane().setFromNormalAndCoplanarPoint(
-    camera.getWorldDirection(new Vector3()),
-    node.p.clone().add(offset),
-  );
+  const normal = camera.getWorldDirection(new Vector3());
+  // The front and side cameras look slightly down. A vertical pull on
+  // a jump handle should not add travel along the camera's depth axis.
+  const upright = reach === 'auto' && (!joint || node.foot) && Math.abs(normal.y) < 0.8;
+  if (upright) normal.setY(0).normalize();
+  const plane = new Plane().setFromNormalAndCoplanarPoint(normal, node.p.clone().add(offset));
   const ray = new Raycaster();
   const project = (x, y) => {
     ray.setFromCamera(
@@ -109,7 +111,9 @@ export function beginDrag(camera, rect, pose, dx, joint, start, angles, reach = 
   if (reach === 'auto')
     return (x, y) => {
       const p = project(x, y);
-      return p && origin ? p.sub(origin) : new Vector3();
+      const move = p && origin ? p.sub(origin) : new Vector3();
+      if (upright && Math.abs(x - start.x) < 1) move.set(0, move.y, 0);
+      return move;
     };
   if (reach) {
     const solve = beginReach(pose, joint, chain, angles);

@@ -206,10 +206,26 @@ void checkJumpGeometry() {
             keys.push_back({j, 34, {}, Vec3{}});
         }
         require(jump.replace(c, keys), "jump keys");
+        const auto original = [&](int step) {
+            Pose p;
+            require(neutral.evaluate(static_cast<double>(step) / steps, p), "gait control pose");
+            return p.joints[0].position;
+        };
+        const auto start = original(100), land = original(34);
+        const auto apex = original(4) + Vec3{.07, -.02, .13};
         for (int n = 0; n <= 2 * steps; ++n) {
             const double phase = n / (2. * steps);
             require(neutral.evaluate(phase, base) &&
                     jump.evaluate(phase, pose, FootPlacement::preserveGait), "jump IK");
+            if (n >= 200 || n <= 68) {
+                const double step = n * .5 - (n >= 200 ? steps : 0);
+                const auto edge = step < 4 ? start : land;
+                const double d = std::abs(step - 4) / (step < 4 ? 24 : 30);
+                auto expected = apex + d * (edge - apex);
+                expected.z = apex.z + d * d * (edge.z - apex.z);
+                require(length(pose.joints[0].position - expected) < 1e-10,
+                        "gait distorted wrapped world trajectory");
+            }
             for (std::size_t i = 1; i < pose.count; ++i) {
                 const auto parent = static_cast<std::size_t>(base.joints[i].parent);
                 const auto span = [&](const Pose& p) {
@@ -218,10 +234,73 @@ void checkJumpGeometry() {
                 require(std::abs(span(base) - span(pose)) < 1e-10, "jump stretched a link");
                 if (n != 224 || !base.joints[i].foot) continue;
                 const auto delta = pose.joints[i].position - base.joints[i].position;
-                require(length(delta - Vec3{.035, -.01, .75 * .13 + .5 * .03}) < 1e-10 &&
+                const auto pelvis = pose.joints[0].position - base.joints[0].position;
+                require(length(delta - pelvis - Vec3{0, 0, .5 * .03}) < 1e-10 &&
                         !pose.joints[i].planted, "lost wrapped takeoff or foot clearance");
             }
         }
+    }
+}
+
+void checkDisplacedLanding() {
+    using namespace af;
+    Take neutral, jump;
+    Pose base, pose;
+    require(neutral.replace({}, {}), "landing baseline");
+    const auto pelvis = [&](int step) {
+        require(neutral.evaluate(static_cast<double>(step) / steps, base), "landing waypoint");
+        return base.joints[0].position;
+    };
+    const auto a = pelvis(104), m = pelvis(2), b = pelvis(20);
+    const Vec3 drift{.4, -.16, 0};
+    auto middle = .5 * (a + b + drift) - m;
+    middle.z = .23;
+    std::vector<Key> keys;
+    for (const int j : {0, 6, 15}) {
+        keys.push_back({j, 104, {}, Vec3{}});
+        keys.push_back({j, 2, {}, middle + Vec3{0, 0, j ? .08 : 0}});
+        keys.push_back({j, 20, {}, drift});
+        keys.push_back({j, 44, {}, drift});
+        keys.push_back({j, 80, {}, Vec3{}});
+    }
+    keys.push_back({0, 26, {}, drift + Vec3{0, 0, -.03}});
+    keys.push_back({1, 110, {0, 4, 0}});
+    require(jump.replace({}, keys) && jump.angles(1, 110. / steps).y == 4, "mid-air rotation");
+    for (int n = 0; n <= 72; ++n) {
+        const double step = 104 + n * .5;
+        const double phase = std::fmod(step, steps) / steps;
+        require(jump.evaluate(phase, pose), "forward flight");
+        const auto p = pose.joints[0].position + Vec3{pose.travel * step / steps};
+        const auto start = a + Vec3{pose.travel * 104 / steps};
+        const auto end = b + drift + Vec3{pose.travel * 140 / steps};
+        const auto line = start + (end - start) * (n / 72.);
+        require(std::hypot(p.x - line.x, p.y - line.y) < 1e-11, "changed horizontal speed");
+    }
+    for (int step = 20; step <= 55; ++step) {
+        const double phase = static_cast<double>(step) / steps;
+        require(neutral.evaluate(phase, base) && jump.evaluate(phase, pose), "landing fit");
+        for (const std::size_t j : {6, 15}) {
+            require(pose.joints[j].planted == (step <= 44 && base.joints[j].planted),
+                    "incorrect translated support");
+            if (step <= 44)
+                require(length(pose.joints[j].position - base.joints[j].position - drift) < 1e-11,
+                        "translated landing slipped");
+        }
+    }
+
+    // On a long, shallow arc the underlying gait rises higher than the
+    // authored lift. Exact cancellation would push the toes through zero.
+    keys.clear();
+    for (const int j : {0, 6, 15}) {
+        keys.push_back({j, 80, {}, Vec3{}});
+        keys.push_back({j, 0, {}, Vec3{0, 0, j ? .009 : .005}});
+        keys.push_back({j, 40, {}, Vec3{}});
+    }
+    require(jump.replace({}, keys), "shallow flight");
+    for (int n = 0; n <= 160; ++n) {
+        require(jump.evaluate(std::fmod(80 + n * .5, steps) / steps, pose), "shallow arc fit");
+        for (std::size_t i = 0; i < pose.count; ++i)
+            require(pose.joints[i].position.z >= -1e-9, "arc pushed point through floor");
     }
 }
 
@@ -278,6 +357,7 @@ int main() try {
     checkOffsets();
     checkJumpCurves();
     checkJumpGeometry();
+    checkDisplacedLanding();
     checkStance();
     Take take;
     Pose base, pose;

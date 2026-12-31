@@ -5,6 +5,7 @@ import { contactSource, clipSupportHull } from './clip-contacts.js';
 import { autoController } from './auto-pose.js';
 import { flightSteps, jointPaths, massPath, pathHit } from './motion-path.js';
 import { jumpMoments } from './jump-phases.js';
+import { createJumpArc } from './jump-arc.js';
 import { secondaryControls } from './secondary-controls.js';
 import { createSelfContact } from './self-contact.js';
 import { createBoneToolbar } from './bone-toolbar.js';
@@ -123,6 +124,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   const beforeWeight = stroke(layer, 'weightBefore');
   const traces = svg('g');
   layer.append(traces);
+  const trajectory = stroke(layer, 'jumpTrajectory');
   const support = stroke(layer, 'weightSupport');
   const bearing = stroke(layer, 'weightShift');
   const limit = stroke(layer, 'reachLimit');
@@ -140,6 +142,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   moments.setAttribute('aria-label', 'Jump poses');
   moments.hidden = true;
   tools.after(moments);
+  const arc = createJumpArc(moments);
   const toolbar = createBoneToolbar(tools, idFor);
   toolbar.bindWheel(el('view'));
   toolbar.bindWheel(layer);
@@ -305,9 +308,56 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   }
 
   let jumps = [],
-    displayed;
+    displayed,
+    profile,
+    beginEdit;
+  arc.bind(() => profile && beginEdit(profile));
+  // Always measure the three anchors in world coordinates, independent
+  // of Follow, timeline zoom and the 181-frame viewport cache.
+  function profileFor(jump) {
+    const period = bank.length - 1;
+    const { apex } = jump;
+    const a = jump.takeoff - (!clipView && jump.takeoff > apex ? period : 0);
+    const b = jump.landing + (!clipView && jump.landing < apex ? period : 0);
+    const sample = (i) => {
+      if (clipView) return clipView.evaluator.pose(i).joints[0].p;
+      const row = bank[pose.stats ? i : (i + period) % period];
+      const p = row.joints[0].p.clone();
+      if (take.travel || pose.stats) p.x += row.travel * (i / period);
+      return p;
+    };
+    const start = sample(a),
+      peak = sample(apex),
+      end = sample(b);
+    const time = (i) => (clipView ? clipView.times[i] : i);
+    const points = [];
+    for (const [lo, hi] of [
+      [a, apex],
+      [apex, b],
+    ]) {
+      const n = Math.min(40, hi - lo);
+      for (let k = 0; k < n; ++k) points.push(sample(lo + Math.round(((hi - lo) * k) / n)));
+    }
+    points.push(end);
+    return {
+      jump,
+      start,
+      peak,
+      end,
+      points,
+      last: clipView ? clipView.times.length - 1 : pose.stats ? period : undefined,
+      fraction: (time(apex) - time(a)) / (time(b) - time(a)),
+      startY: start.y,
+      endY: end.y,
+      height: peak.y - (start.y + end.y) / 2,
+      range: end.x - start.x,
+    };
+  }
   function showMoments(current) {
-    const distance = (j) => Math.abs(current - j.apex);
+    const distance = (j) => {
+      const d = Math.abs(current - j.apex);
+      return clipView || pose.stats ? d : Math.min(d, bank.length - 1 - d);
+    };
     const nearest = jumps.reduce((best, j) => (!best || distance(j) < distance(best) ? j : best), null);
     if (nearest !== displayed) {
       displayed = nearest;
@@ -369,7 +419,14 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       });
       const local = keys.map((k) => ({ ...k, step: k.step - first }));
       refresh(core, samples, { ...source.take, keys: local }, joint, source.roles, null, keys);
-      clipView = { evaluator, follow, first, show: render, contacts: createSelfContact(source) };
+      clipView = {
+        evaluator,
+        follow,
+        first,
+        times: source.times,
+        show: render,
+        contacts: createSelfContact(source),
+      };
     }
     // Compare both mass paths in the same camera frame. Keep only the
     // visible neighborhood even when the capture contains hours of samples.
@@ -444,6 +501,9 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     tools.hidden = !enabled;
     showMoments(i + (clipView?.first ?? 0));
     moments.hidden = !enabled || !moments.childElementCount;
+    if (!beginEdit || moments.hidden || waiting) profile = null;
+    else if (profile?.jump !== displayed) profile = profileFor(displayed);
+    arc.show(profile);
     el('reach').disabled = waiting || !free;
     el('autoPose').disabled = waiting;
     el('autoPhysics').disabled = waiting;
@@ -469,7 +529,8 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     }
     layer.toggleAttribute(
       'hidden',
-      !enabled || (!secondary.active() && !paths.length && !showOnions() && handles.hasAttribute('hidden')),
+      !enabled ||
+        (!profile && !secondary.active() && !paths.length && !showOnions() && handles.hasAttribute('hidden')),
     );
   }
 
@@ -496,6 +557,24 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     };
     previous(neighbor(-12));
     next(neighbor(12));
+    let flight = '';
+    if (profile) {
+      const cycle = take.travel && !clipView ? Math.round(phase - profile.jump.apex / (bank.length - 1)) : 0;
+      const shift = clipView
+        ? -clipView.dx
+        : pose.stats
+          ? take.travel
+            ? 0
+            : -phase * pose.travel
+          : cycle * pose.travel;
+      let pen = 'M';
+      for (const p of profile.points) {
+        const here = project(p, shift);
+        if (here) flight += pen + coords(here);
+        pen = here ? 'L' : 'M';
+      }
+    }
+    trajectory(flight);
     // A five-cycle trial can have thousands of samples. Moving the
     // playhead alone never changes their projected paths.
     projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -596,6 +675,9 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     drag = info;
   }
   function clear() {
+    moments.hidden = true;
+    profile = null;
+    arc.show(null);
     toolbar.clear();
     selectedBones = [];
     secondary.close();
@@ -608,6 +690,9 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     layer.toggleAttribute('hidden', true);
   }
   return {
+    bindArc(handler) {
+      beginEdit = handler;
+    },
     refresh,
     show,
     showClip,

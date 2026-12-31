@@ -39,8 +39,13 @@ private:
     struct VerticalArc {
         enum Kind { regular, rigid, tuck, push, absorb } kind{};
         double amount{}; // Signed pelvis rise for tuck, or contact slope times span for push/absorb.
+        // Treadmill-space endpoints including the gait's own sway and bounce.
+        // The independent linear travel term commutes with interpolation.
+        bool trajectory{};
+        Vec3 from{}, to{};
     };
-    template<bool Position> Vec3 curve(int joint, double phase) const noexcept;
+    template<bool Position>
+    Vec3 curve(int joint, double phase, std::optional<Vec3>* trajectory = nullptr) const noexcept;
 
     Controls settings_{};
     std::array<Key, max_keys> keys_{};
