@@ -123,7 +123,7 @@ The moving-camera control check above isolates camera recovery. In a separate pa
 
 On the 360 tracked action transfers, peak elephant grip speed fell from 56.24 to 40.43 m/s and the giraffe from 40.74 to 32.37 m/s. The stock elephant's peak chest deviation was 26.6°, with 1.06° at the 95th percentile. The largest change at a long endpoint was 2.20 m. Grounded contact decisions were preserved, but 11 measured intervals rose above 1% of leg height. The 95th percentile of front-foot slip rose from 1.343 to 1.353 m/s on the elephant and from 0.661 to 0.712 m/s on the giraffe. Root differences were below 4.5 micrometres. This limits retargeting artifacts, with no guarantee of biomechanically realistic speed. Compare the same take with **Ease fast body turns** off. Regressions cover unwrapped full turns, shot-local headings, sparse footage and crossed shoulder labels in `tests/video-turn.test.mjs`.
 
-## Wrist, weapon and planted-foot review after phase 136
+## Wrist, weapon and planted-foot review after phase 137
 
 The 125.83 s action clip has 3,776 samples at 30 Hz. The same 29 boundaries yield 30 takes. Each take was solved on the human, dinosaur, crocodile, cheetah, giraffe and elephant plus an edited version of each. Both test banks below were used during development. Treat the measurements as regression results on this video. They do not predict accuracy on unseen recordings or establish parity with a commercial editor.
 
@@ -141,19 +141,23 @@ The two remaining disagreements are zero-based samples 3269 and 3400. In take 27
 
 ### Tight turns under physics correction
 
-For the matched contact comparison, each of 12 rigs was run with no prop and with video tracking. That gives 720 takes and 90,624 poses. The held-foot comparison retained 50,925 low quadruped support intervals. Summed pad travel across repeated test runs fell from 194.48 m to 162.05 m. Biped pad travel stayed at 8.93 m. A separate side-view walking check covered 24 runs. The four kick views and a sports clip were checked on the same 24 combinations for floor clearance, flight and link length.
+For the matched contact comparison, each of 12 rigs was run with no prop and with video tracking. That gives 720 takes and 90,624 poses. The held-foot comparison retained 50,925 low quadruped support intervals. Summed pad travel across repeated test runs fell from 194.48 m to 161.73 m. Biped pad travel stayed at 8.93 m. A separate side-view walking check covered 24 runs. The four kick views and a sports clip were checked on the same 24 combinations for floor clearance, flight and link length.
 
 The table uses only confirmed forepaw holds in turns above 3° per frame with a quiet, visible source ankle. Speeds are in m/s across stock and custom rigs with and without props. The human ankle guides a quadruped’s inferred step, so it cannot provide ground truth for the animal.
 
 | Rig | Matched intervals | Mean before | Mean after | 95th percentile before | 95th percentile after |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Crocodile | 948 | 1.176 | 1.091 | 3.981 | 4.010 |
+| Crocodile | 948 | 1.176 | 1.086 | 3.981 | 3.923 |
 | Cheetah | 1,348 | 0.221 | 0.160 | 0.849 | 0.543 |
 | Giraffe | 1,596 | 0.305 | 0.212 | 1.626 | 0.988 |
-| Elephant | 1,424 | 0.766 | 0.580 | 3.215 | 2.470 |
-| All | 5,316 | 0.562 | 0.454 | 2.588 | 2.257 |
+| Elephant | 1,424 | 0.766 | 0.579 | 3.215 | 2.470 |
+| All | 5,316 | 0.562 | 0.453 | 2.588 | 2.238 |
 
-Of those intervals, 2,021 improved by over 0.05 m/s and 233 worsened by over 0.05 m/s. The number above 1 m/s fell from 879 to 678. The peak fell from 9.33 to 7.62 m/s. Crocodile turns still show sliding. The extra constraint that restored its 95th percentile increased the mean of its ten fastest intervals and the pooled 95th percentile. The accepted fit keeps the shoulder trajectory and original contact timing. Some holds cannot stay stationary within the available leg reach. In a separate 176-case pivot stress test, four cases needed the original fit. They reproduced its result exactly after a clean retry. The action and side-walk comparisons needed no retries.
+Of those intervals, 2,034 improved by over 0.05 m/s and 226 worsened by over 0.05 m/s. The number above 1 m/s fell from 879 to 673. The peak fell from 9.33 to 7.59 m/s. The accepted fit keeps the shoulder trajectory and original contact timing. Some holds cannot stay stationary within the available leg reach. In a separate 176-case pivot stress test, three cases needed the original fit. The action and side-walk comparisons needed no retries.
+
+After ankle flexion, a small horizontal sweep rotates both lower links together. The extra rotation is limited to 0.1 rad and 1.8 rad/s. It preserves the ankle bend, heights and toe heading. An independent check on the 480 quadruped cases found no increase in travel from this sweep on 23,613 held pad intervals or 24,097 protected toe intervals, including toes within 0.5 mm of the floor at both samples. This check isolates the extra rotation before native contact forces. A separate 5,200-case check varied the sample rate, toe pitch and heading.
+
+Takes 6, 19 and 27 still show rapid sliding on long bodies with short forelegs. Moving just one lift earlier can leave too little support. In a stock crocodile trial the earlier lift added 16 samples with both forepaws in the air and increased travel on the original holds from 7.69 to 8.03 m. That change was rejected. Review these poses at quarter speed from the side as well as the source view. The next contact comparison should preserve the measured performance and evaluate front and rear foot timing together, including the original hold intervals.
 
 The private review package separates 1,320 unarmed, rig grip, tracked and alternate foreleg runs from 360 with direction marks. All 1,680 saved recordings reopened and regenerated identical GLB bytes, spanning 211,456 poses. Visual review sampled each take. It did not grade every pose on every rig. Private recordings, reference angles and local players stay out of the public build.
 

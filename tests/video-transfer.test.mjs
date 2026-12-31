@@ -477,20 +477,34 @@ test('a planted pad uses distal flexion during a turn without changing toe headi
         const link = (q, i, k) => at(q, i, k).sub(at(q, i, k - 1));
         let maxTilt = 0;
         const travel = [0, 0];
+        const toeTravel = [0, 0];
         for (let i = 0; i < n; ++i) {
           const tilt = link(guide, i, pad).angleTo(link(result, i, pad));
           maxTilt = Math.max(maxTilt, tilt);
           assert.ok(tilt <= 0.24001);
+          const shin = link(result, i, pad - 1);
+          assert.ok(shin.angleTo(link(guide, i, pad - 1)) <= 0.24001);
+          assert.ok(Math.abs(shin.length() - link(guide, i, pad - 1).length()) < 2e-6);
+          if (i) {
+            assert.ok(shin.angleTo(link(result, i - 1, pad - 1)) <= 0.60001);
+            assert.ok(link(result, i, pad).angleTo(link(result, i - 1, pad)) <= 0.24001);
+          }
           assert.ok(Math.abs(link(result, i, pad).length() - span) < 2e-6);
           assert.ok(link(result, i, pad + 1).distanceTo(link(guide, i, pad + 1)) < 2e-6);
           assert.ok(Math.abs(at(result, i, pad).y - at(guide, i, pad).y) < 2e-6);
           if (i)
-            for (const [k, q] of [guide, result].entries())
+            for (const [k, q] of [guide, result].entries()) {
               travel[k] += at(q, i, pad).distanceTo(at(q, i - 1, pad));
+              toeTravel[k] += at(q, i, pad + 1).distanceTo(at(q, i - 1, pad + 1));
+            }
         }
         assert.ok(maxTilt > 0.01, 'the distal link should contribute to the hold');
-        const fraction = species === 2 ? 0.64 : 0.105;
+        // Retain the turn even with short splayed forelegs. A fit using
+        // ankle flexion alone still travels over 61% on the crocodile.
+        const fraction = species === 2 ? 0.605 : 0.1;
         assert.ok(travel[1] < fraction * travel[0], 'residual paw slide ' + travel);
+        // A yaw that helps the pad can sweep the grounded toe farther.
+        assert.ok(toeTravel[1] < (species === 2 ? 0.66 : 0.227) * toeTravel[0], 'toe slide ' + toeTravel);
       }
 });
 

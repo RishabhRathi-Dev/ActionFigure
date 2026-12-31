@@ -230,9 +230,88 @@ function settleDistalLinks(fit, rest, changed, guide, at, edge, turns, rate, low
     pole = new Vector3(),
     tmp = new Vector3();
 
+  // A rigid sweep about the elbow preserves ankle flexion and all heights.
+  // Keep its angle separate from the 3D cone. A near-vertical link could
+  // otherwise spin freely inside that cone. Reuse a single offset per key.
+  const yaw = front ? new Float64Array(n) : undefined;
+  const flexPasses = 6;
+  const passes = flexPasses + (front ? 3 : 0);
+  function withinAngles(j, p, cap) {
+    if (shin.angleTo(bend) > maxTurn || foot.angleTo(axis(tmp, rest, p)) > cap) return false;
+    for (const t of [j - 1, j + 1]) {
+      if (t < 0 || t >= n) continue;
+      if (shin.angleTo(axis(tmp, fit, 15 * t + 6)) > 0.6 || foot.angleTo(axis(tmp, fit, 15 * t + 9)) > 0.24)
+        return false;
+    }
+    return true;
+  }
+
+  function sweep(j, p, cap, limit, ex, ez, error) {
+    const l = edge[j],
+      r = edge[j + 1];
+    axis(from, fit, p - 3);
+    axis(last, fit, p);
+    // Closest point on the horizontal arc about the elbow. The toe
+    // translates with the pad so its heading is still the measured one.
+    const u = fit[p] - fit[p - 6],
+      v = fit[p + 2] - fit[p - 4];
+
+    const dot = u * (u + ex) + v * (v + ez),
+      cross = v * ex - u * ez;
+    if (Math.hypot(dot, cross) < 1e-8 * span ** 2) return false;
+    let lo = -0.1 * turns[j],
+      hi = -lo;
+    for (const t of [j - 1, j + 1]) {
+      if (t < 0 || t >= n) continue;
+      lo = Math.max(lo, yaw[t] - 1.8 / rate);
+      hi = Math.min(hi, yaw[t] + 1.8 / rate);
+    }
+    const turn = MathUtils.clamp(yaw[j] + Math.atan2(cross, dot), lo, hi) - yaw[j];
+    function increasesSlide(q, held, dx, dz) {
+      function farther(a, b) {
+        const x = fit[a] - fit[b],
+          z = fit[a + 2] - fit[b + 2];
+        return (x + dx) ** 2 + (z + dz) ** 2 > x * x + z * z;
+      }
+      // A rotating toe can slide even when the pad improves. Also check
+      // that point whenever it carries the contact at both ends.
+      const grounded = (k) => fit[k + 4] <= 0.0005 || (held && fit[k + 4] <= fit[k + 1] + 1e-8);
+      const toe = grounded(p) && grounded(q);
+      return (held && farther(p, q)) || (toe && farther(p + 3, q + 3));
+    }
+    for (let attempt = 0; attempt < 5; ++attempt) {
+      const move = turn * 0.5 ** attempt;
+      if (Math.abs(move) <= 1e-5) break;
+      const c = Math.cos(move),
+        s = Math.sin(move);
+      const dx = (c - 1) * u + s * v,
+        dz = (c - 1) * v - s * u;
+      if (Math.hypot(fit[p] - rest[p] + dx, fit[p + 2] - rest[p + 2] + dz) > limit) continue;
+      // Never trade a better local fit for a larger slide on either hold.
+      if (
+        (ex - dx) ** 2 + (ez - dz) ** 2 >= error ||
+        (j > 0 && increasesSlide(p - 15, l, dx, dz)) ||
+        (j + 1 < n && increasesSlide(p + 15, r, dx, dz))
+      )
+        continue;
+      shin.set(c * from.x + s * from.z, from.y, c * from.z - s * from.x);
+      foot.set(c * last.x + s * last.z, last.y, c * last.z - s * last.x);
+      if (!withinAngles(j, p, cap)) continue;
+      fit[p - 3] += shin.x - from.x;
+      fit[p - 1] += shin.z - from.z;
+      fit[p] += dx;
+      fit[p + 2] += dz;
+      fit[p + 3] += dx;
+      fit[p + 5] += dz;
+      yaw[j] += move;
+      return true;
+    }
+    return false;
+  }
+
   // Alternate directions. Each accepted adjustment decreases the same
   // local sum of squared support velocities and changes in release offset.
-  for (let pass = 0; pass < 6; ++pass) {
+  for (let pass = 0; pass < passes; ++pass) {
     for (let i = 0; i < n; ++i) {
       const j = pass % 2 ? i : n - 1 - i;
       const l = edge[j],
@@ -248,15 +327,24 @@ function settleDistalLinks(fit, rest, changed, guide, at, edge, turns, rate, low
       }
       const x = residual(p),
         z = residual(p + 2);
-      const error = (rest[p] + x - fit[p]) ** 2 + (rest[p + 2] + z - fit[p + 2]) ** 2;
+      const ex = rest[p] + x - fit[p],
+        ez = rest[p + 2] + z - fit[p + 2];
+      const error = ex ** 2 + ez ** 2;
       if (error < 1e-8 * span ** 2) continue;
 
-      axis(from, rest, p - 3);
-      axis(last, rest, p);
       axis(bend, guide, at(j) - 3);
       const cap = 0.24 * turns[j];
       // A release is a real step. Limit the change at either endpoint.
       const limit = Math.min(cap * sole, (!l && j) || (!r && j + 1 < n) ? 0.045 * span : Infinity);
+      if (pass >= flexPasses) {
+        if (sweep(j, p, cap, limit, ex, ez, error)) {
+          applied = true;
+          changed[j] = 1;
+        }
+        continue;
+      }
+      axis(from, rest, p - 3);
+      axis(last, rest, p);
       const wanted = Math.hypot(x, z);
       const fraction = Math.min(1, limit / Math.max(wanted, 1e-10));
       for (let attempt = 0; attempt < 6; ++attempt) {
@@ -274,17 +362,7 @@ function settleDistalLinks(fit, rest, changed, guide, at, edge, turns, rate, low
         const radius = Math.sqrt(Math.max(0, lower ** 2 - h ** 2));
         shin.copy(goal).multiplyScalar(h).addScaledVector(pole.normalize(), radius);
         foot.copy(goal).multiplyScalar(distance).sub(shin);
-        if (rest[p - 5] + shin.y < 0 || shin.angleTo(bend) > maxTurn || foot.angleTo(last) > cap) continue;
-        let ok = true;
-        for (const t of [j - 1, j + 1]) {
-          if (t < 0 || t >= n) continue;
-          if (
-            shin.angleTo(axis(tmp, fit, 15 * t + 6)) > 0.6 ||
-            foot.angleTo(axis(tmp, fit, 15 * t + 9)) > 0.24
-          )
-            ok = false;
-        }
-        if (!ok) continue;
+        if (rest[p - 5] + shin.y < 0 || !withinAngles(j, p, cap)) continue;
         shin.add(tmp.fromArray(rest, p - 6)).toArray(fit, p - 3);
         // Translate the complete sole, preserving both contact heights,
         // toe pitch and the existing measured heading.
