@@ -1,0 +1,480 @@
+import { Matrix4, Vector3 } from 'three';
+import { plantedJoint } from './core.js';
+import { supportHull } from './pose-balance.js';
+import { contactSource, clipSupportHull } from './clip-contacts.js';
+import { autoController } from './auto-pose.js';
+import { flightSteps, jointPaths, massPath, pathHit } from './motion-path.js';
+
+const svg = (name) => document.createElementNS('http://www.w3.org/2000/svg', name);
+// Carry the selected overlays between capture, playback and Studio.
+export const preferences = new Map();
+const coords = (p) => p.x + ',' + p.y;
+const point = (p) => (p ? 'M' + coords(p) + 'h0' : '');
+const link = (a, b) => (a && b ? 'M' + coords(a) + 'L' + coords(b) : '');
+
+function stroke(parent, name) {
+  const path = svg('path');
+  path.setAttribute('class', name);
+  parent.append(path);
+  return (d) => path.setAttribute('d', d);
+}
+
+function trace(parent, data) {
+  const group = svg('g');
+  parent.append(group);
+  group.style.color = data.color;
+  const line = stroke(group, 'arcLine');
+  const dots = stroke(group, 'arcDots');
+  const diamonds = stroke(group, 'arcKeys');
+  const spacing = Math.max(10, (data.points.length - 1) / 12);
+  return {
+    ...data,
+    screen: [],
+    draw(project) {
+      this.screen = this.points.map((p) => project(p));
+      let d = '',
+        ticks = '',
+        keys = '';
+      this.screen.forEach((p, i, points) => {
+        if (!p) return;
+        d += (points[i - 1] ? 'L' : 'M') + coords(p);
+        if (i % spacing === 0) ticks += point(p);
+        if (this.steps?.has(i)) keys += 'M' + coords(p) + 'm0 -5 5 5 -5 5 -5 -5z';
+      });
+      line(d);
+      dots(ticks);
+      diamonds(keys);
+    },
+  };
+}
+
+function skeleton(frame, dx, project) {
+  const sites = frame.joints.map((joint) => project(joint.p, dx));
+  let path = '';
+  for (const [i, joint] of frame.joints.entries()) path += link(sites[joint.parent], sites[i]);
+  if (frame.prop) {
+    const { joint, axis, length } = frame.prop;
+    const tip = frame.joints[joint].p.clone().addScaledVector(axis, length);
+    path += link(sites[joint], project(tip, dx));
+  }
+  return path;
+}
+
+// A second projection makes depth editable without changing the shot.
+// Keep the same scale and origin throughout a gesture, including in Follow.
+function createPlan(el) {
+  const panel = el('placement');
+  if (!panel) return;
+  const pad = el('posePad');
+  let x, z, scale;
+  return (pose, index, mass, region, dx) => {
+    panel.hidden = index < 0;
+    if (panel.hidden) return;
+    const target = pose.joints[index].p;
+    const feet = pose.joints.flatMap((j, i) => (j.foot ? [[j.p, pose.joints[i + 1].p]] : []));
+    if (!pad.hasAttribute('data-drag')) {
+      const points = [pose.joints[0].p, target, ...feet.flat()];
+      const range = (axis) => {
+        const v = points.map((p) => p[axis]);
+        const low = Math.min(...v),
+          high = Math.max(...v);
+        return [(low + high) / 2, high - low];
+      };
+      const [cx, width] = range('x'),
+        [cz, height] = range('z');
+      x = cx;
+      z = cz;
+      scale = Math.min(174 / width, 84 / height, 160);
+      pad.dataset.scale = scale;
+    }
+    const project = (p, shift = 0) => ({ x: 120 + (p.x + shift - x) * scale, y: 63 + (p.z - z) * scale });
+    el('planBody').setAttribute('d', skeleton(pose, 0, project));
+    el('planFeet').setAttribute('d', feet.map(([a, b]) => link(project(a), project(b))).join(''));
+    const polygon = region.map((p) => coords(project(p, dx)));
+    el('planStance').setAttribute(
+      'd',
+      polygon.length ? 'M' + polygon.join('L') + (polygon.length === 1 ? 'h0' : 'Z') : '',
+    );
+    el('planWeight').setAttribute('d', mass ? point(project(mass)) : '');
+    const dot = project(target);
+    el('planTarget').setAttribute('cx', dot.x);
+    el('planTarget').setAttribute('cy', dot.y);
+    el('planDot').setAttribute('d', point(dot));
+  };
+}
+
+export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
+  const tools = el('motionTools');
+  const plan = createPlan(el);
+  tools.classList.add('motionTools');
+  const layer = svg('svg');
+  layer.id = idFor('motionGuides');
+  layer.classList.add('motionGuides');
+  layer.setAttribute('aria-hidden', 'true');
+  el('view').after(layer);
+  const previous = stroke(layer, 'previousPose');
+  const next = stroke(layer, 'nextPose');
+  const traces = svg('g');
+  layer.append(traces);
+  const support = stroke(layer, 'weightSupport');
+  const bearing = stroke(layer, 'weightShift');
+  const limit = stroke(layer, 'reachLimit');
+  const plumb = stroke(layer, 'weightLine');
+  const footprint = stroke(layer, 'weightFoot');
+  const centre = stroke(layer, 'weightCentre');
+  const centreDot = stroke(layer, 'weightDot');
+  const handles = svg('g');
+  layer.append(handles);
+  const moments = document.createElement('div');
+  moments.id = idFor('flightSteps');
+  moments.hidden = true;
+  tools.after(moments);
+
+  let bank, focus, take, roles, mass, paths, weight, pose, phase, step, enabled, drag, clipView;
+  function toggle(id, label, hint, icon, on) {
+    const button = document.createElement('button');
+    button.id = idFor(id);
+    button.dataset.tool = id;
+    button.title = hint;
+    button.setAttribute('aria-label', label);
+    button.setAttribute('aria-pressed', on);
+    button.innerHTML =
+      '<svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24"><path d="' +
+      icon +
+      '"/></svg><span>' +
+      label +
+      '</span>';
+    button.onclick = () => {
+      if (!bank) return;
+      button.setAttribute('aria-pressed', button.getAttribute('aria-pressed') !== 'true');
+      if (id === 'autoPose' || id === 'reach')
+        el(id === 'reach' ? 'autoPose' : 'reach').setAttribute('aria-pressed', 'false');
+      for (const tool of tools.children)
+        preferences.set(tool.dataset.tool, tool.getAttribute('aria-pressed'));
+      rebuild();
+      if (clipView) clipView.show();
+      else redraw();
+    };
+    tools.append(button);
+    // A pending simulation temporarily disables interaction. Rebuild
+    // the chosen handles before the first solved pose is displayed.
+    return () => button.getAttribute('aria-pressed') === 'true';
+  }
+  const autoPose = toggle(
+    'autoPose',
+    'Auto pose',
+    'Drag a hand, foot or paw to shift the whole body. Other supports follow the walk.',
+    'M15 4a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M3 7l9 2 8-4 M12 9l-2 6-5 6 M10 15l6 1 3 5',
+    true,
+  );
+  const showPaths = toggle(
+    'paths',
+    'Paths',
+    'Follow the feet or selected bone. Drag a trace to scrub.',
+    'M3 18C6 18 6 6 12 6S18 18 21 18 M3 17v2m18-2v2M10 4h4v4h-4z',
+    true,
+  );
+  const showWeight = toggle(
+    'weight',
+    'Weight',
+    'Show the centre of mass, its path and its projection on the floor.',
+    'M12 2v4m0 12v4M2 12h4m12 0h4M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0M13 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0',
+    false,
+  );
+  const showOnions = toggle(
+    'onions',
+    'Onion skin',
+    'See 12 steps earlier in amber and 12 steps later in mint.',
+    'M6 6H3v12h3 M10 4H7v16h3 M11 3h10v18H11z',
+    false,
+  );
+  const reach = toggle(
+    'reach',
+    'Reach',
+    'Drag a wrist or ankle ring to bend two bones together.',
+    'M5 18 10 6l9 5 M8 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M22 11a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+    false,
+  );
+  let targets = [],
+    free = false,
+    currentMass;
+  const projection = new Matrix4(),
+    projected = new Matrix4();
+  let projectedWidth = 0,
+    projectedHeight = 0;
+
+  function rebuild() {
+    projectedWidth = 0;
+    traces.replaceChildren();
+    paths = [];
+    weight = null;
+    targets = [];
+    handles.replaceChildren();
+    const { joints } = bank[0];
+    // The solve already includes any draft rotations. A new edit on the
+    // solved samples starts with independent, empty correction tracks.
+    const constraints = bank[0].stats ? { keys: [] } : take;
+    const role = (i) => roles?.[i] ?? joints[i]?.name;
+    free = false;
+    joints.forEach(({ parent }, i) => {
+      // Only the original rig chain qualifies. Renaming a branch to
+      // "wrist" in the designer must not turn it into an IK controller.
+      const root = joints[parent]?.parent;
+      const chain = [root, parent, i].map((j) => role(j)?.split(' ').at(-1)).join(' ');
+      const limb =
+        (chain === 'shoulder elbow wrist' || chain === 'hip knee ankle') &&
+        !plantedJoint(constraints, joints, i);
+      free ||= limb;
+      if (!(autoPose() ? autoController(joints, roles, i) : limb)) return;
+      if (joints[i].foot && constraints.keys.some((k) => !k.offset && k.joint >= i - 2 && k.joint <= i))
+        return;
+      const ring = svg('circle');
+      ring.setAttribute('class', autoPose() ? 'autoHandle' : 'reachHandle');
+      ring.setAttribute('r', autoPose() ? 9 : 10);
+      ring.dataset.joint = i;
+      handles.append(ring);
+      targets.push({ ring, i });
+    });
+    el('reach').title = free
+      ? 'Drag a wrist or ankle ring to bend two bones together.'
+      : 'No free limbs. Turn off Plant feet to pose a support.';
+    if (showPaths()) {
+      const wrist =
+        autoPose() &&
+        autoController(joints, roles, focus) &&
+        !joints[focus].foot &&
+        roles?.[focus] !== 'Custom'
+          ? joints[focus].parent
+          : -1;
+      const keys = new Set(
+        bank[0].stats
+          ? []
+          : take.keys.filter((key) => key.joint === focus || key.joint === wrist).map((key) => key.step),
+      );
+      paths = jointPaths(bank, take.travel, focus, roles).map((path) =>
+        trace(traces, { ...path, steps: keys }),
+      );
+    }
+    if (mass && showWeight()) {
+      weight = trace(traces, { label: 'Centre of mass', color: 'var(--weight)', points: mass.points });
+      paths.push(weight);
+    }
+  }
+
+  function refresh(core, frames, active, selected, labels, trial) {
+    clipView = null;
+    for (const [tool, state] of preferences) el(tool).setAttribute('aria-pressed', state);
+    if (bank !== frames) {
+      mass = massPath(core, frames, active.travel);
+      el('weight').disabled = !mass;
+      moments.replaceChildren();
+      const flight = trial?.movement && flightSteps(frames);
+      if (flight) {
+        for (const [name, i] of Object.entries(flight)) {
+          const button = document.createElement('button');
+          button.textContent = name[0].toUpperCase() + name.slice(1);
+          button.title = 'Go to ' + name + ' · step ' + i;
+          button.dataset.step = i;
+          button.onclick = () => seek(i);
+          moments.append(button);
+        }
+      }
+    }
+    bank = frames;
+    focus = selected;
+    take = active;
+    roles = labels;
+    rebuild();
+    return mass?.points;
+  }
+
+  // Bound guide work independently of recording length. Viewport positions
+  // follow the camera, while contact tests stay in original world space.
+  function showClip(core, clip, frame, dx, render) {
+    const { source, evaluator, follow, step: i, joint, keys } = clip;
+    if (
+      clipView?.evaluator !== evaluator ||
+      follow !== clipView.follow ||
+      joint !== focus ||
+      i < clipView.first ||
+      i >= clipView.first + bank.length
+    ) {
+      const first = Math.max(0, Math.min(i - 90, source.count - 181));
+      const samples = Array.from({ length: Math.min(181, source.count) }, (_, n) => {
+        const sample = evaluator.pose(first + n);
+        if (follow) {
+          const origin = sample.joints[0].p.x;
+          for (const j of sample.joints) j.p.x -= origin;
+        }
+        return sample;
+      });
+      const local = keys.map((k) => ({ ...k, step: k.step - first }));
+      refresh(core, samples, { ...source.take, keys: local }, joint, source.roles);
+      clipView = { evaluator, follow, first, show: render };
+    }
+    clipView.dx = dx;
+    clipView.region = source.track?.positions
+      ? clipSupportHull(contactSource(clip), i, frame)
+      : supportHull(frame);
+    if (follow) for (const j of frame.joints) j.p.x -= dx;
+    show(frame, i / (source.count - 1), i - clipView.first, false, false);
+  }
+
+  function show(frame, position, i, editing, physics) {
+    pose = frame;
+    phase = position;
+    step = i;
+    enabled = !editing;
+    const waiting = physics && !frame.stats;
+    currentMass = mass?.sample(frame, position);
+    el('massHeight').textContent = currentMass ? currentMass.y.toFixed(3) + ' m' : 'Unavailable';
+    if (enabled) {
+      const hint = el('viewfoot').firstElementChild.lastChild;
+      const message = physics
+        ? !waiting && (reach() || autoPose())
+          ? 'Drag a ring to edit a copy  ·  Click a bone to trace its path'
+          : 'Click a bone to trace its path  ·  Drag a path to scrub'
+        : drag
+          ? (drag.limited ? 'Reach limit  ·  ' : '') +
+            (drag.supported ? 'Gold shows weight shift  ·  Mint shows support' : 'No other planted support')
+          : autoPose()
+            ? 'Drag a hand or foot ring to shift weight  ·  Drag empty space to orbit'
+            : reach()
+              ? 'Drag a ring to reach  ·  Shift-drag a diamond to move the paired keys'
+              : 'Drag a bone to pose  ·  Drag empty space to orbit  ·  Scroll to zoom';
+      if (hint.textContent !== message) hint.textContent = message;
+    }
+    tools.hidden = !enabled;
+    moments.hidden = !enabled || !moments.childElementCount;
+    el('reach').disabled = waiting || !free;
+    el('autoPose').disabled = waiting;
+    handles.toggleAttribute('hidden', waiting || (!autoPose() && !reach()));
+    if (plan) {
+      const joint = !physics && !el('pose').hidden && auto(focus) ? focus : -1;
+      const mass =
+        currentMass && take.travel
+          ? currentMass.clone().setX(currentMass.x - pose.travel * phase)
+          : currentMass;
+      plan(
+        frame,
+        joint,
+        mass,
+        joint < 0 ? [] : (clipView?.region ?? supportHull(frame)),
+        -(clipView?.dx ?? 0),
+      );
+    }
+    layer.toggleAttribute(
+      'hidden',
+      !enabled || (!paths.length && !showOnions() && handles.hasAttribute('hidden')),
+    );
+    for (const button of moments.children)
+      button.setAttribute('aria-current', Number(button.dataset.step) === step);
+  }
+
+  // Project from the same camera and playhead as the WebGL figure. Motion
+  // guides never enter the picking mesh, the simulation or the bake.
+  const v = new Vector3();
+  function draw(camera, width, height) {
+    if (layer.hasAttribute('hidden')) return;
+    function project(p, dx = 0) {
+      v.copy(p);
+      v.x += dx;
+      v.project(camera);
+      if (!(v.z >= -1 && v.z <= 1)) return null;
+      return { x: Math.round((1 + v.x) * width * 5) / 10, y: Math.round((1 - v.y) * height * 5) / 10 };
+    }
+    const neighbor = (offset) => {
+      if (!showOnions()) return '';
+      const i = step + offset;
+      const intervals = bank.length - 1;
+      // A simulated clip has actual endpoints. Only authored poses repeat.
+      if ((clipView || pose.stats) && (i < 0 || i > intervals)) return '';
+      const sample = bank[clipView || pose.stats ? i : (i + intervals) % intervals];
+      return skeleton(sample, take.travel ? (i * sample.travel) / intervals : 0, project);
+    };
+    previous(neighbor(-12));
+    next(neighbor(12));
+    // A five-cycle trial can have thousands of samples. Moving the
+    // playhead alone never changes their projected paths.
+    projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    if (projectedWidth !== width || projectedHeight !== height || !projected.equals(projection)) {
+      for (const path of paths) path.draw(project);
+      projectedWidth = width;
+      projectedHeight = height;
+      projected.copy(projection);
+    }
+    const dx = take.travel ? pose.travel * phase : 0;
+    const p = (weight || drag) && currentMass;
+    const c = p && project(p);
+    const level = clipView?.region[0]?.y ?? 0;
+    const origin = clipView ? -clipView.dx : dx;
+    const floor = p && project(v.set(p.x, level, p.z));
+    plumb(link(c, floor));
+    footprint(point(floor));
+    centre(point(c));
+    centreDot(point(c));
+    const region = p ? (clipView?.region ?? supportHull(pose)).map((q) => project(q, origin)) : [];
+    support(
+      region.length && region.every(Boolean)
+        ? 'M' + region.map(coords).join('L') + (region.length > 2 ? 'Z' : region.length === 1 ? 'h0' : '')
+        : '',
+    );
+    bearing(drag ? link(project(v.copy(drag.start).setY(level), origin), floor) : '');
+    limit(
+      drag?.limited && pose.joints[focus]
+        ? link(project(pose.joints[focus].p, dx), project(drag.goal, origin))
+        : '',
+    );
+    if (!handles.hasAttribute('hidden')) {
+      for (const target of targets) {
+        const { ring, i } = target;
+        const pos = project(pose.joints[i].p, take.travel ? pose.travel * phase : 0);
+        target.pos = pos;
+        ring.toggleAttribute('hidden', !pos);
+        if (!pos) continue;
+        ring.classList.toggle('active', focus === i);
+        ring.setAttribute('cx', pos.x);
+        ring.setAttribute('cy', pos.y);
+      }
+    }
+  }
+
+  function handle(x, y) {
+    if (!enabled || handles.hasAttribute('hidden')) return;
+    let nearest,
+      radius = 14;
+    for (const { pos, i } of targets) {
+      if (!pos) continue;
+      const d = Math.hypot(pos.x - x, pos.y - y);
+      if (d < radius) {
+        nearest = i;
+        radius = d;
+      }
+    }
+    return nearest;
+  }
+
+  function pick(x, y, path) {
+    if (!enabled || (path && !paths.includes(path))) return null;
+    const hit = pathHit(path ? [path] : paths, x, y, step, path ? 40 : 7);
+    if (hit && clipView) return { ...hit, step: hit.step + clipView.first };
+    if (hit && !pose.stats && hit.step === bank.length - 1) hit.step = take.travel ? hit.step - 1 : 0;
+    return hit;
+  }
+  function auto(index) {
+    return enabled && !handles.hasAttribute('hidden') && autoPose() && targets.some((t) => t.i === index);
+  }
+  function dragging(info) {
+    drag = info;
+  }
+  function clear() {
+    clipView = drag = pose = bank = mass = take = roles = currentMass = weight = null;
+    targets = paths = [];
+    enabled = false;
+    traces.replaceChildren();
+    handles.replaceChildren();
+    tools.hidden = true;
+    layer.toggleAttribute('hidden', true);
+  }
+  return { refresh, show, showClip, draw, pick, handle, auto, dragging, clear };
+}

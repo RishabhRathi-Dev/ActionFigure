@@ -1,11 +1,12 @@
 import { Euler, MathUtils, Quaternion, Vector3 } from 'three';
 import { maxRecordingSamples } from './recording-limits.js';
 import { trackedPose } from './tracked-preview.js';
+import { compilePlacement } from './clip-placement.js';
 
 export const maxClipKeys = 1024;
 const inRange = (i, size) => Number.isInteger(i) && i >= 0 && i < size;
 
-export function validateClipKeys(keys, jointCount, count) {
+export function validateClipKeys(keys, jointCount, count, joints) {
   if (!Array.isArray(keys) || keys.length > maxClipKeys)
     throw new Error('Video motion supports up to ' + maxClipKeys + ' correction keys.');
   if (!inRange(jointCount, 81) || jointCount < 1 || !inRange(count, maxRecordingSamples + 1) || count < 2)
@@ -25,8 +26,23 @@ export function validateClipKeys(keys, jointCount, count) {
     const index = step * jointCount + joint;
     if (seen.has(index)) throw new Error('This bone already has a correction key at this sample.');
     seen.add(index);
-    result.push({ joint, step, degrees: [...degrees] });
+    const entry = { joint, step, degrees: [...degrees] };
+    if (key.offset !== undefined) {
+      const v = key.offset;
+      if (
+        !Array.isArray(v) ||
+        v.length !== 3 ||
+        ![0, 1, 2].every((i) => Number.isFinite(v[i]) && Math.abs(v[i]) <= 2) ||
+        (joint !== 0 && ((joints && !joints[joint]?.foot) || degrees.some(Boolean)))
+      )
+        throw new Error('Invalid motion position key.');
+      entry.offset = [...v];
+    }
+    result.push(entry);
   }
+  for (const { joint, offset } of result)
+    if (offset && joint && result.some((k) => !k.offset && k.joint >= joint - 2 && k.joint <= joint))
+      throw new Error('Remove leg rotation keys before moving the foot.');
   return result;
 }
 
@@ -61,6 +77,12 @@ function channel(keys, time) {
 // Keep authored offsets separate from the full-rate capture. The clip can
 // contain over 100,000 poses, so only export materializes a second pose bank.
 export function compileClipKeys(sequence, keys) {
+  // A saved result belongs to the previous set of edits. It is only
+  // restored explicitly by withCorrection, never inherited by a new bake.
+  if (sequence.resolved) {
+    const { resolved, ...input } = sequence;
+    sequence = input;
+  }
   const { rig, count, track } = sequence;
   const { joints, prop, duration } = rig;
   const stride = 3 * (joints.length + Number(!!prop));
@@ -72,7 +94,7 @@ export function compileClipKeys(sequence, keys) {
     duration <= 0
   )
     throw new Error('Expected a full video motion.');
-  const clean = validateClipKeys(keys, joints.length, count);
+  const clean = validateClipKeys(keys, joints.length, count, joints);
   const groups = joints.map(() => []);
   for (const key of clean) groups[key.joint].push(key);
   const time = (step) => sequence.times?.[step] ?? (step * duration) / (count - 1);
@@ -121,7 +143,7 @@ export function compileClipKeys(sequence, keys) {
       else delta.toArray(output, tip);
     }
   }
-  return {
+  const rotationsOnly = {
     angles,
     pose(step) {
       const pose = trackedPose(sequence, step);
@@ -139,4 +161,7 @@ export function compileClipKeys(sequence, keys) {
       return { ...base, track: { ...track, positions } };
     },
   };
+  return clean.some((k) => k.offset)
+    ? compilePlacement(sequence, groups, rotationsOnly, time)
+    : rotationsOnly;
 }

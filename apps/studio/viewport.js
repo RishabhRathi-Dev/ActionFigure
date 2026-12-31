@@ -240,13 +240,15 @@ export class Viewport {
   #ghost;
   #reference;
   #route;
+  #drawGuides;
   #sites;
   #projection = new T.Vector3();
   #resize;
   #dirty = true;
   #view = 'orbit';
 
-  constructor(canvas, axes, route, ghost, onOrbit) {
+  constructor(canvas, axes, route, ghost, onOrbit, drawGuides) {
+    this.#drawGuides = drawGuides;
     this.#ghost = ghost;
     this.#route = route;
     this.#sites = ['origin', 'guide', 'insertion'].map((key, i) => ({
@@ -384,6 +386,22 @@ export class Viewport {
     }
   }
 
+  rememberCamera() {
+    const position = this.#camera.position.clone();
+    const view = this.#view;
+    const { minDistance, maxDistance } = this.#controls;
+    const target = this.#controls.target.clone();
+    return () => {
+      this.#view = view;
+      this.#controls.minDistance = minDistance;
+      this.#controls.maxDistance = maxDistance;
+      this.#controls.target.copy(target);
+      this.#camera.position.copy(position);
+      this.#controls.update();
+      this.#dirty = true;
+    };
+  }
+
   fit(mode = this.#view) {
     this.#view = mode;
     const { dir, distance: dist } = frameCamera(this.#size, this.#camera.aspect, mode, this.#camera.fov);
@@ -399,7 +417,7 @@ export class Viewport {
     this.#grid.visible = value;
     this.#dirty = true;
   }
-  drag(index, start, pose, angles) {
+  drag(index, start, pose, angles, reach) {
     return beginDrag(
       this.#camera,
       this.#renderer.domElement.getBoundingClientRect(),
@@ -408,6 +426,7 @@ export class Viewport {
       index,
       start,
       angles,
+      reach,
     );
   }
 
@@ -541,6 +560,8 @@ export class Viewport {
       g.lastChild.setAttribute('y', 3 - v.y * 29);
     }
     this.#renderer.render(this.#scene, this.#camera);
+    const canvas = this.#renderer.domElement;
+    this.#drawGuides?.(this.#camera, canvas.clientWidth, canvas.clientHeight);
     this.#drawGhost();
     this.#drawRoute();
     this.#dirty = false;

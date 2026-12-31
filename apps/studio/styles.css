@@ -25,6 +25,7 @@ body {
   background: var(--bg);
   height: 100dvh;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 58px minmax(0, 1fr) auto;
   overflow: hidden;
 }
@@ -124,6 +125,7 @@ header {
 }
 .title {
   flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -132,6 +134,15 @@ header {
   border-left: 1px solid #43454f;
   margin-left: 13px;
   font-size: 13px;
+}
+#takeName {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#draft {
+  flex-shrink: 0;
+  color: var(--gold);
 }
 .divider {
   width: 1px;
@@ -149,6 +160,7 @@ main {
   min-height: 0;
 }
 aside {
+  min-width: 0;
   background: var(--surface);
   padding: 0 17px 16px;
   overflow: auto;
@@ -161,8 +173,41 @@ aside {
 }
 #inspector {
   border-left: 1px solid var(--edge);
-  padding-inline: 20px;
+  padding-inline: 16px;
   container-type: inline-size;
+  scroll-padding-block: 120px 50px;
+}
+#library {
+  display: flex;
+  flex-direction: column;
+}
+#library > * {
+  flex-shrink: 0;
+}
+#library #createRig {
+  margin: 9px 0 0;
+  color: #cbbdf5;
+  font-size: 13px;
+  background: transparent;
+  border: 1px dashed #564d71;
+}
+#library #createRig:hover {
+  background: #332f47;
+  color: white;
+}
+#libraryTools {
+  margin-top: auto;
+  padding-top: 12px;
+}
+#libraryTools button {
+  margin-top: 6px;
+  width: 100%;
+  justify-content: start;
+  font-size: 13px;
+  border-color: transparent;
+}
+#libraryTools svg {
+  color: #c0aaff;
 }
 h2 {
   justify-content: space-between;
@@ -198,16 +243,16 @@ p {
 }
 #rigs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
 }
 #rigs button {
   flex-direction: column;
   position: relative;
-  background: #252730;
+  background: linear-gradient(#2c2e39, #24252f);
   border: 1px solid var(--edge);
-  padding: 8px 3px 7px;
-  gap: 4px;
+  padding: 7px 3px;
+  gap: 3px;
   font-size: 12px;
   color: #b7bacb;
 }
@@ -216,12 +261,22 @@ p {
 }
 #rigs svg {
   width: 100%;
-  height: clamp(46px, 7.7vh, 100px);
+  height: clamp(46px, 6.5vh, 94px);
+  fill: #c6cbdd;
+}
+#rigs button:is(:hover, [aria-pressed='true']) .rig-left {
+  color: var(--mint);
+  fill: currentColor;
+  opacity: 0.9;
+}
+#rigs button:is(:hover, [aria-pressed='true']) .rig-right {
+  color: var(--gold);
+  fill: currentColor;
 }
 #rigs button[aria-pressed='true'] {
-  background: #332d49;
+  background: radial-gradient(ellipse at 50% 20%, #514865, #332c49);
   border-color: #a890f6;
-  color: #d6c6ff;
+  color: #f2eaff;
 }
 #rigs button[aria-pressed='true']:after {
   content: '';
@@ -239,7 +294,11 @@ section {
   margin-top: 20px;
 }
 #performance h3 {
-  margin-bottom: 10px;
+  margin-bottom: 8px;
+}
+main:has(#physics[hidden]) .trialLabel,
+main:has(#physics:not([hidden])) .takeLabel {
+  display: none;
 }
 .preset {
   width: 100%;
@@ -248,6 +307,11 @@ section {
   font-size: 13px;
   gap: 10px;
   height: 37px;
+  padding-inline: 9px;
+}
+.preset svg {
+  width: 20px;
+  height: 20px;
 }
 .preset[aria-pressed='true']:after {
   content: '';
@@ -260,7 +324,7 @@ section {
   margin-top: -2px;
 }
 #rigInfo {
-  margin: 12px 0 0;
+  margin: 0 0 14px;
   font-size: 12px;
 }
 .tabs {
@@ -287,7 +351,88 @@ section {
 #pose {
   margin-top: 0;
   border: 0;
-  padding-top: 22px;
+  padding-top: 18px;
+}
+#plantControl {
+  margin-top: 12px;
+}
+.gaitHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.gaitHead h3 {
+  margin: 0;
+}
+.gaitHead small {
+  gap: 4px;
+}
+.gaitHead svg {
+  width: 14px;
+}
+#gaitPad {
+  width: 100%;
+  margin: 9px 0;
+  border-radius: 7px;
+  background:
+    radial-gradient(#454754 0.9px, transparent 1px) center / 16px 16px,
+    #15171e;
+  cursor: move;
+  touch-action: none;
+  fill: none;
+  stroke-linecap: round;
+  user-select: none;
+}
+#gaitLength {
+  cursor: ew-resize;
+}
+#gaitHeight {
+  cursor: ns-resize;
+}
+#gaitPad g:hover circle {
+  stroke-width: 2.5;
+}
+#gait:has(:disabled) :is(.gaitHead, #gaitPad) {
+  opacity: 0.5;
+  pointer-events: none;
+}
+#gait:has(:disabled) small,
+#propPanel:has(#acting:not(:checked)) #effort {
+  display: none;
+}
+#stepControls .range:has(#lift) {
+  --violet: var(--mint);
+}
+#stepControls .range:has(#lift) output {
+  color: #9de9df;
+  background: #23393c;
+}
+#stepControls #lift::-webkit-slider-thumb {
+  background: #a2efe4;
+}
+@container (min-width: 210px) {
+  #stepControls {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 13px;
+  }
+  #stepControls .rangeHead {
+    font-size: clamp(11px, 5cqw, 12px);
+    gap: 3px;
+  }
+  #stepControls output {
+    min-width: 0;
+    font-size: 11px;
+    padding-inline: 4px;
+  }
+}
+@container (min-width: 210px) and (max-width: 226px) {
+  #stepControls .range output,
+  #stepControls .range:has(#lift) output {
+    padding-inline: 0;
+    background: transparent;
+  }
 }
 .range {
   display: block;
@@ -920,6 +1065,7 @@ dialog dl {
 .focus main {
   grid-template-columns: 1fr;
 }
+.focus #library,
 .focus aside {
   display: none;
 }
@@ -945,6 +1091,13 @@ dialog dl {
   }
   .range {
     margin-bottom: 10px;
+  }
+  #libraryTools {
+    padding-top: 0;
+  }
+  #performance {
+    margin-top: 10px;
+    padding-top: 10px;
   }
   #rigs button {
     padding-block: 5px;
@@ -995,7 +1148,7 @@ dialog dl {
     inset: 10px 10px auto;
   }
 }
-@media (max-width: 810px) {
+@media (max-width: 875px) {
   .title,
   .divider {
     display: none;
@@ -1007,6 +1160,8 @@ dialog dl {
   #export {
     padding-inline: 8px;
   }
+}
+@media (max-width: 810px) {
   :root {
     --left: 153px;
     --right: 180px;
@@ -1022,6 +1177,15 @@ dialog dl {
   }
   #rigs svg {
     width: 50%;
+  }
+  #libraryTools button,
+  .preset {
+    font-size: 12px;
+    padding-inline: 5px;
+    gap: 5px;
+  }
+  .preset[aria-pressed='true']:after {
+    display: none;
   }
   #transport button:not(#play) {
     width: 25px;
@@ -1049,7 +1213,7 @@ dialog dl {
     padding: 6px;
   }
   main {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 43% minmax(0, 1fr);
   }
   #viewport {
     grid-row: 1;
@@ -1061,10 +1225,11 @@ dialog dl {
     overflow: visible;
   }
   #rigs {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   #rigs button {
     flex-direction: column;
+    font-size: 11px;
   }
   #rigs svg {
     width: 100%;
@@ -1116,11 +1281,25 @@ dialog dl {
     display: none;
   }
 }
+@media (max-width: 374px) {
+  #rigs {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #library h2,
+  #inspector h2 {
+    font-size: 13px;
+  }
+  .gaitHead small svg,
+  #libraryTools button svg,
+  .preset svg {
+    display: none;
+  }
+}
 #physics .switch {
-  margin-block: 14px;
+  margin-block: 10px;
 }
 #physics .range {
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 #physics .row {
   gap: 8px;
@@ -1136,6 +1315,7 @@ dialog dl {
 #physics #trialStatus {
   color: var(--gold);
   font-weight: 600;
+  margin-block: 0 9px;
 }
 #physics #trialStatus[data-state='ready'] {
   color: var(--mint);
@@ -1144,16 +1324,147 @@ dialog dl {
 #walkCycles {
   margin-top: 8px;
 }
+#trialMoves {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+#trialMoves button {
+  min-height: 53px;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  border: 1px solid var(--edge);
+}
+#trialMoves button[aria-pressed='true'] {
+  color: #b3f2e8;
+  border-color: #4ca798;
+  background: #203e40;
+}
+#trialMoves svg {
+  width: 22px;
+  height: 22px;
+}
+#movement {
+  display: none;
+}
+#trialLoad {
+  margin-top: 8px;
+}
+#trialLoad .row {
+  justify-content: space-between;
+}
+#trialLoad h3 {
+  margin-bottom: 0;
+}
+#trialPeak {
+  color: var(--mint);
+  font-size: 12px;
+  min-height: 29px;
+  padding-inline: 4px;
+}
+#trialPlot {
+  position: relative;
+  height: 56px;
+  background: repeating-linear-gradient(to right, var(--edge) 0 1px, transparent 1px 25%), var(--bg);
+  border-radius: 5px;
+}
+#trialPlot svg,
+#trialPlot input {
+  width: 100%;
+  height: 100%;
+}
+#trialPlot:has(:disabled) svg,
+#trialPlot:not(:has(:disabled)) small {
+  display: none;
+}
+#trialPlot small {
+  display: grid;
+  place-items: center;
+  height: 100%;
+}
+#trialPlot input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  touch-action: pan-y;
+  cursor: ew-resize;
+}
+#trialPlot input:disabled {
+  cursor: default;
+}
+#trialPlot:focus-within {
+  outline: 2px solid var(--violet);
+}
+#trialForce {
+  stroke: var(--mint);
+  stroke-width: 1.6;
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+#trialCursor {
+  stroke: white;
+  stroke-width: 1.4;
+}
+#dynamics .range:has(#load:disabled) {
+  display: none;
+}
+@container (min-width: 183px) {
+  #dynamics {
+    display: grid;
+    gap: 0 14px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #dynamics .rangeHead {
+    flex-direction: column;
+    gap: 0;
+    font-size: 12px;
+    align-items: start;
+  }
+  #dynamics output {
+    background: transparent;
+    padding: 0;
+    text-align: left;
+    font-size: 11px;
+    color: #c6b6f5;
+  }
+  #dynamics input {
+    margin-top: 1px;
+  }
+  #trialSwitches {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  #trialSwitches .switch {
+    font-size: 12px;
+  }
+}
+@media (min-width: 681px) {
+  #trialSetup > .row {
+    position: sticky;
+    bottom: 0;
+    background: var(--surface);
+    box-shadow:
+      0 18px 0 var(--surface),
+      0 -4px 6px var(--surface);
+    padding-block: 6px;
+  }
+}
 #driveReadout,
 #measures {
   font-variant-numeric: tabular-nums;
   gap: 6px;
 }
-#measures dd {
-  white-space: nowrap;
+#measures {
+  border-top: 1px solid var(--edge);
+  padding-top: 14px;
+  margin-top: 14px;
 }
 #driveReadout {
   padding: 10px;
+  margin-top: 16px;
   background: var(--bg);
   border-radius: 8px;
   font-size: 12px;
@@ -1181,22 +1492,104 @@ dialog dl {
 .trialHeader h3 {
   margin: 0;
 }
-#inspector .tabs {
+#inspectorHead {
   position: sticky;
   top: 0;
   z-index: 2;
-  grid-template-columns: 1fr auto 1fr 1fr;
-  box-shadow: 0 -6px 0 6px var(--surface);
+  background: var(--surface);
+  box-shadow: 0 0 0 5px var(--surface);
+}
+#dataTab {
+  margin: 0 2px 0 auto;
+  font-size: 12px;
+  gap: 5px;
+  padding-inline: 8px;
+  min-height: 29px;
+  color: #bcc0d1;
+  border: 1px solid var(--edge);
+}
+#dataTab[aria-expanded='true'] {
+  color: var(--mint);
+  border-color: #4ca798;
+  background: #203e40;
+}
+#dataPanel {
+  padding-block: 18px;
+}
+#dataPanel dl {
+  gap: 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+#inspector:has(#dataPanel:not([hidden])) :is(#pose, #motion, #trialSetup, #muscles, .trialHeader),
+#inspector:has(#physics[hidden]) #trialReport,
+#inspector:has(#muscles[hidden], #muscleEditor[hidden]) #muscleReadout {
+  display: none;
+}
+#inspector .tabs {
+  grid-template-columns: 1fr 0.9fr 1fr 1fr;
+  gap: 2px;
 }
 #inspector .tabs button {
+  min-height: 53px;
+  flex-direction: column;
+  gap: 4px;
+  padding-inline: 1px;
   font-size: 12px;
 }
-#muscleTab:not([aria-pressed='true']) {
-  color: #ffc1d0;
+#inspector .tabs button[aria-pressed='true'] {
+  color: #dfd4ff;
+  background: #373051;
+}
+#inspector .tabs svg {
+  width: 19px;
+  height: 19px;
+}
+#physicsTab svg {
+  color: var(--mint);
+}
+#muscleTab svg {
+  color: #ff96ab;
 }
 @container (max-width: 216px) {
+  #inspector .tabs button {
+    font-size: 11px;
+  }
+  #dataTab {
+    padding-inline: 5px;
+  }
+}
+@container (max-width: 180px) {
   #inspector .tabs {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #inspector .tabs button {
+    flex-direction: row;
+    gap: 3px;
+    min-height: 32px;
+  }
+  #inspector .tabs svg {
+    width: 15px;
+  }
+  #dataTab svg,
+  .gaitHead small svg,
+  #trialMoves {
+    display: none;
+  }
+  .gaitHead h3 {
+    letter-spacing: 0.5px;
+    font-size: 10px;
+  }
+  .gaitHead small {
+    font-size: 11px;
+  }
+  #movement {
+    display: block;
+  }
+  #trialLoad .row {
+    flex-wrap: wrap;
+    gap: 0;
   }
 }
 #driveShortcut {
@@ -1375,7 +1768,7 @@ dialog dl {
 #lockNotice {
   color: var(--gold);
   background: #47352f;
-  margin-bottom: 9px;
+  margin-top: 10px;
 }
 #lockedSteps {
   position: absolute;
@@ -1456,14 +1849,14 @@ dialog dl {
   width: 100%;
   margin-bottom: 7px;
 }
-#muscleReadout {
+#muscleReadout,
+#muscleSummary {
   background: var(--bg);
   padding: 10px;
   border-radius: 8px;
 }
-#muscleReadout dl {
-  font-size: 12px;
-  gap: 4px;
+#muscleReadout {
+  margin-bottom: 15px;
 }
 #muscleTension,
 #muscleActivation {
@@ -1549,10 +1942,6 @@ dialog dl {
 }
 #muscles #muscleName {
   max-width: 70%;
-}
-#experiments {
-  margin-top: 20px;
-  width: 100%;
 }
 #bench {
   width: 660px;

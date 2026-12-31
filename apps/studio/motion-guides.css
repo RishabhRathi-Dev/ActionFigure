@@ -1,0 +1,379 @@
+:root {
+  --weight: #ffd976;
+}
+#plantNotice {
+  color: var(--gold);
+  overflow-wrap: anywhere;
+}
+#posePad {
+  display: block;
+  width: 100%;
+  margin: 4px 0 14px;
+  background: #15171e;
+  border-radius: 8px;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  cursor: move;
+  touch-action: none;
+}
+#posePad:focus-visible {
+  outline: 2px solid var(--mint);
+}
+#planStance {
+  stroke-width: 10;
+  opacity: 0.78;
+}
+#planWeight {
+  stroke-width: 6;
+}
+#placement:not([hidden]) ~ #rotations:has(:disabled),
+#pose:has(#placement:not([hidden])) #pivot {
+  display: none;
+}
+#blankMotion {
+  display: flex;
+  gap: 6px;
+  margin-top: 7px;
+}
+#blankMotion button {
+  flex: 1;
+  padding: 0 5px;
+}
+#motionDuration {
+  width: 66px;
+  padding-left: 8px;
+}
+body:has(#physics:not([hidden])) #blankMotion {
+  display: none;
+}
+body:not([data-clip]) #clipReport,
+#clipReport:empty {
+  display: none;
+}
+#clipReport p {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+#clipPlot {
+  position: relative;
+  height: 60px;
+  background: repeating-linear-gradient(to right, var(--edge) 0 1px, transparent 1px 25%), var(--bg);
+  border-radius: 5px;
+}
+#clipPlot svg,
+#clipPlot input {
+  width: 100%;
+  height: 100%;
+}
+#clipPlot input {
+  position: absolute;
+  inset: 0;
+  cursor: ew-resize;
+  opacity: 0;
+  margin: 0;
+  touch-action: pan-y;
+}
+#clipPlot:focus-within {
+  outline: 2px solid var(--violet);
+}
+#clipSlip div {
+  display: grid;
+  grid-template-columns: 50px 1fr;
+  font-size: 12px;
+  align-items: center;
+  margin-bottom: 10px;
+  color: var(--muted);
+}
+#clipSlip i {
+  background: var(--bg);
+  border-radius: 3px;
+}
+#clipSlip b {
+  background: var(--gold);
+  border-radius: inherit;
+  display: block;
+  height: 9px;
+}
+#clipSlip #clipSlipAfter {
+  background: var(--mint);
+}
+#clipSlip[data-still] div {
+  display: none;
+}
+#clipSlip[data-still] h3 {
+  color: var(--mint);
+}
+#inspector #clipActions {
+  padding-top: 14px;
+}
+.motionGuides {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.motionGuides .previousPose,
+.motionGuides .nextPose {
+  stroke: var(--gold);
+  stroke-width: 4;
+  opacity: 0.45;
+}
+.motionGuides .nextPose {
+  stroke: var(--mint);
+}
+.arcLine {
+  stroke: currentColor;
+  stroke-width: 1.6;
+  opacity: 0.76;
+}
+.arcDots {
+  stroke: currentColor;
+  stroke-width: 4;
+}
+.arcKeys {
+  fill: var(--violet);
+  stroke: #28223e;
+  stroke-width: 1.4;
+}
+.weightCentre,
+.weightFoot,
+.weightDot,
+.weightLine {
+  stroke: var(--weight);
+}
+.weightLine {
+  stroke-dasharray: 3 5;
+  stroke-width: 1.8;
+}
+.weightCentre {
+  stroke-width: 15;
+}
+.weightFoot {
+  stroke-width: 9;
+}
+.weightDot {
+  stroke: #332f20;
+  stroke-width: 7;
+}
+.weightSupport {
+  stroke: var(--mint);
+  stroke-width: 8;
+  fill: #65e5c02e;
+  opacity: 0.65;
+}
+.weightShift {
+  stroke: var(--weight);
+  stroke-width: 3;
+}
+.reachLimit {
+  stroke: #ff9476;
+  stroke-width: 2;
+  stroke-dasharray: 3 4;
+}
+.autoHandle,
+.reachHandle {
+  stroke: #ebf8ff;
+  stroke-width: 2;
+  fill: #17283766;
+  filter: drop-shadow(0 1px 2px #17181e);
+}
+.autoHandle {
+  stroke: var(--mint);
+  fill: #103c405c;
+}
+.autoHandle.active {
+  stroke: white;
+  fill: #5ce6c975;
+}
+.reachHandle.active {
+  stroke: var(--mint);
+  fill: #14494166;
+}
+.motionTools,
+#flightSteps {
+  position: absolute;
+  display: flex;
+  gap: 3px;
+  padding: 4px;
+  background: #181920e0;
+  border: 1px solid #ffffff18;
+  border-radius: 10px;
+}
+.motionTools {
+  left: 17px;
+  top: 66px;
+  flex-direction: column;
+}
+.motionTools button,
+#flightSteps button {
+  font-size: 12px;
+  font-weight: 500;
+  min-height: 32px;
+}
+.motionTools button {
+  justify-content: start;
+  padding: 0 9px;
+}
+.motionTools svg {
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+.motionTools :is([data-tool='autoPose'], [data-tool='paths'])[aria-pressed='true'] {
+  background: #223e3f;
+  color: var(--mint);
+}
+.motionTools [data-tool='weight'][aria-pressed='true'] {
+  color: var(--weight);
+  background: #433828;
+}
+#flightSteps {
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+#recordingMotionTools {
+  left: 12px;
+  top: 48px;
+}
+#recordingViewfoot {
+  position: absolute;
+  pointer-events: none;
+  left: 16px;
+  bottom: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.recordingStage {
+  container-type: size;
+}
+@container (max-width: 690px) {
+  #recordingMotionTools button span {
+    display: none;
+  }
+  #recordingMotionTools button {
+    padding: 0 6px;
+  }
+  #recordingViewfoot {
+    font-size: 11px;
+  }
+}
+@container (max-height: 280px) {
+  #recordingMotionTools {
+    top: auto;
+    bottom: 6px;
+    flex-direction: row;
+  }
+  #recordingViewfoot {
+    display: none;
+  }
+}
+#flightSteps button[aria-current='true'] {
+  color: var(--violet);
+  background: #393050;
+}
+#viewport:has(#flightSteps:not([hidden])) #viewfoot span {
+  visibility: hidden;
+}
+#massCurve,
+#loadCurve {
+  width: 100%;
+  height: 100%;
+  stroke: var(--lane);
+  stroke-width: 1.4;
+  fill: none;
+}
+#massCurve path,
+#loadCurve path {
+  vector-effect: non-scaling-stroke;
+}
+.lane .contactLabel {
+  width: var(--label);
+  justify-content: start;
+  padding: 0 6px 0 0;
+  font: inherit;
+  color: inherit;
+  min-height: 18px;
+}
+.lane > span > span,
+.lane .contactLabel span {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.lane .contactLabel:hover {
+  color: var(--lane);
+}
+.lane > * > b {
+  flex-shrink: 0;
+}
+.lane .diamond {
+  z-index: 1;
+  min-height: 0;
+  padding: 0;
+  border-radius: 2px;
+  touch-action: none;
+  cursor: ew-resize;
+}
+.lane .diamond::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+.lane .diamond.selected {
+  z-index: 2;
+  box-shadow: 0 0 0 1px #201828;
+}
+.lane .diamond.stack::after {
+  content: '';
+  position: absolute;
+  inset: -3px 3px 3px -3px;
+  border-top: 1px solid #f0ebff;
+  border-left: 1px solid #f0ebff;
+  border-radius: 2px;
+}
+.lane .diamond:is(:hover, :focus-visible) {
+  background: white;
+  opacity: 1 !important;
+}
+#keyDrop {
+  position: absolute;
+  bottom: 20px;
+  transform: translateX(-50%);
+  background: var(--violet);
+  padding: 3px 6px;
+  border-radius: 5px;
+  color: #16171c;
+  font-size: 11px;
+  white-space: nowrap;
+}
+@media (max-width: 1100px), (max-height: 690px) {
+  #motionTools {
+    top: 57px;
+    left: 10px;
+  }
+  #motionTools button span {
+    display: none;
+  }
+  #motionTools button {
+    padding: 0 6px;
+  }
+}
+@media (max-width: 760px) {
+  #flightSteps button {
+    font-size: 11px;
+    padding: 0 6px;
+    min-height: 26px;
+  }
+  #flightSteps {
+    bottom: 5px;
+  }
+}

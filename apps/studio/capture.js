@@ -1,14 +1,8 @@
 import { Core, rigs } from './core.js';
 import { captureStep, links, retarget, recordMotion, landmark, landmarkIds } from './retarget.js';
 import { maxRecordingSeconds, maxRecordingJumps } from './recording-limits.js';
-import {
-  detectJumps,
-  rawPose,
-  trackingLimit,
-  slipLimit,
-  recordingPose,
-  recordingIndex,
-} from './recording.js';
+import { detectJumps, trackingLimit, slipLimit } from './recording.js';
+import { createCapturePreview } from './capture-guides.js';
 import { reconstructVideo, runRecording } from './recording-player.js';
 import { createTakePicker } from './take-picker.js';
 import { possibleSubjectChange } from './video-cuts.js';
@@ -17,34 +11,9 @@ import { trackedRange } from './video-takes.js';
 import { tuneTake, tuningSummary } from './take-tuning.js';
 import { until, trackVideo, scanWeapon, correctLandmark, recordingSampling } from './video-track.js';
 
-function preview(canvas, poses, front) {
-  const ctx = canvas.getContext('2d');
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  const project = (p) => [front ? -p.z : p.x, -p.y];
-  const points = poses.flatMap((p) => p.joints.map((j) => project(j.p)));
-  const bounds = [0, 1].map((i) => [
-    Math.min(...points.map((p) => p[i])),
-    Math.max(...points.map((p) => p[i])),
-  ]);
-  const scale = Math.min(...bounds.map(([a, b], i) => (i ? 232 : 405) / Math.max(0.01, b - a)));
-  const pixel = (p) =>
-    project(p).map((v, i) => (i ? 138 : 250) + scale * (v - (bounds[i][0] + bounds[i][1]) / 2));
-  for (const [index, pose] of poses.entries()) {
-    ctx.strokeStyle = index ? '#61deca' : '#b39aff';
-    ctx.lineWidth = index ? 3 : 5;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    for (const joint of pose.joints) {
-      if (joint.parent < 0) continue;
-      ctx.moveTo(...pixel(pose.joints[joint.parent].p));
-      ctx.lineTo(...pixel(joint.p));
-    }
-    ctx.stroke();
-  }
-}
-
 export function createCapture({ download, el, bytes, take, pause, apply, showRecording }) {
   const get = (id) => el('capture' + id);
+  const preview = createCapturePreview(get, render);
   const dialog = get(''),
     video = get('Video'),
     canvas = get('Canvas');
@@ -309,18 +278,13 @@ export function createCapture({ download, el, bytes, take, pause, apply, showRec
       : once() || get('Feet').checked
         ? ''
         : 'Direct keys can move planted feet and break the physics solve.';
-    get('Summary').textContent = candidate
-      ? candidate.channels.length +
-        (candidate.channels.length === 1 ? ' bone · ' : ' bones · ') +
-        candidate.added +
-        ' keys · ' +
-        candidate.replaced +
-        ' replaced · ' +
-        candidate.duration.toFixed(2) +
-        ' s'
+    get('Instructions').hidden = !!candidate;
+    get('Instructions').textContent = once()
+      ? 'Full video up to 24 hours, in place at Earth gravity. Uses the current rig, prop and drive. The original walk and its keys stay separate.'
       : 'Use a section with matching start and end poses. The take loops at the rig’s supported speed.';
-    if (once())
-      get('Summary').textContent = candidate
+    get('Summary').hidden = !candidate;
+    if (candidate)
+      get('Summary').textContent = once()
         ? frames.length +
           ' samples · ' +
           candidate.channels.length +
@@ -329,7 +293,14 @@ export function createCapture({ download, el, bytes, take, pause, apply, showRec
           ' s · ' +
           jumps.length +
           (jumps.length === 1 ? ' jump' : ' jumps')
-        : 'Full video up to 24 hours, in place at Earth gravity. Uses the current rig, prop and drive. The original walk and its keys stay separate.';
+        : candidate.channels.length +
+          (candidate.channels.length === 1 ? ' bone · ' : ' bones · ') +
+          candidate.added +
+          ' keys · ' +
+          candidate.replaced +
+          ' replaced · ' +
+          candidate.duration.toFixed(2) +
+          ' s';
     get('Angle').textContent = front ? 'Front' : 'Side';
   }
   function clearResult() {
@@ -432,19 +403,17 @@ export function createCapture({ download, el, bytes, take, pause, apply, showRec
       overlay(frames[index]);
     }
     if (following()) return;
-    if (once()) {
-      const poses = [candidate ? rawPose(candidate, index) : core.stance(source.physics?.load)];
-      if (solved)
-        poses.push(
-          recordingPose(solved, recordingIndex(solved, video.currentTime - get('In').valueAsNumber)),
-        );
-      preview(get('Rig'), poses, front);
-      return;
-    }
-    const step = frames.length ? captureStep(index, frames.length) : 0;
-    const poses = [core.sample(step / 120)];
-    if (solved) poses.push(solved.frames[step]);
-    preview(get('Rig'), poses, front);
+    preview({
+      core,
+      front,
+      candidate,
+      solved,
+      index,
+      count: frames.length,
+      step: once() ? undefined : frames.length ? captureStep(index, frames.length) : 0,
+      time: t - get('In').valueAsNumber,
+      load: source.physics?.load,
+    });
   }
   function rebuild() {
     solved = candidate = undefined;

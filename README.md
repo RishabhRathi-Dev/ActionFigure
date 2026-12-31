@@ -162,8 +162,8 @@ All four editors can edit the same keyed walk and change its speed and gravity. 
 ## Make a take
 
 1. Press **Space** to play the default human walk. Drag empty space to orbit, right-drag to pan, and scroll to zoom. **F** reframes the rig.
-2. Choose a performance. Turn down **Intensity** for a plain carry. Adjust **Stride length**, **Step height** or **Speed**. Enable **Root motion** to advance by one stride per cycle.
-3. Click or drag a bone. In **Pose**, set the angles for its incoming segment. Its pivot is the parent joint. The pelvis turns the whole figure. The first key applies to the entire loop. Scrub to another step and drag again to shape the motion. Cyan and amber timeline bars indicate planted feet. Edits can move a foot away from its planned contact.
+2. Choose a performance. Drag the top of **Step arc** to change step height, the landing point to change stride length, or the background to edit both. Use the sliders for fine adjustments. Turn down **Intensity** for a plain carry. Enable **Root motion** to advance by one stride per cycle.
+3. With **Auto pose** on, drag a mint ring at a hand, foot or paw. Orbit first to set the direction of the drag. The hips shift, the spine turns and the limbs adjust together. For a two-bone edit choose **Reach** and drag a wrist or ankle ring. Drag other bones to rotate them around their parents.
 4. **Save** downloads the current rig's editable `.af.json` take. **Open** restores it. Each rig keeps its own unsaved edits in memory while the page is open. Save each take you want to keep before closing.
 5. **Export GLB** bakes a named skeletal hierarchy and any prop socket into a glTF 2.0 binary clip. The file contains 121 samples over the selected motion. A continuous walk adds 120 samples per extra stride, up to 601. It carries joint motion, grip direction and prop length. The Studio mannequin and prop meshes stay in the viewport. Use the [Blender add-on](hosts/blender/README.md) to turn the clip into an editable armature and Action.
 
@@ -177,6 +177,30 @@ All four editors can edit the same keyed walk and change its speed and gravity. 
 | Elephant | Quadruped | Tree lift | Trunk tip |
 
 Use **←** and **→** to step, **Home** for the beginning, **K** to key a selected bone, **Delete** to remove its current key, **Ctrl+Z** and **Ctrl+Y** for history, and **V** to focus the viewport. Use **?** for help.
+
+### Shape the pose and timing
+
+Choose **New motion** with any stock or custom rig to animate from a stationary stance. The duration selector offers 1–60 seconds at 60 samples per second. Move the playhead and drag the rings to set poses. The tip of a custom branch with at least two added links gets a ring too. Use **Back to draft** and **Resume motion** to switch between the walk and the clip.
+
+The same **Auto pose**, **Reach**, **Paths**, **Weight** and **Onion skin** tools work on recorded motion. Pause in playback and drag a ring to open the result in Studio. Undo restores the original. Recorded edits ease back into the source around the edited sample. **Save** keeps the original performance, timing and editable keys together in an `.afvideo` file. GLB bakes the displayed poses. Contact bars for recordings estimate support from foot height and movement. Long clips show a local path and a sampled timeline overview.
+
+Select a mint ring and drag in **From above** in the Pose inspector to move it along the floor while keeping your camera angle. Gold marks the centre of mass, mint marks contact and grey marks the feet. Focus the grid and use arrow keys for 1 cm adjustments or **Shift + arrow** for 5 cm. The ring on the figure controls height in the current camera plane.
+
+After a **Physics** or **Muscles** trial finishes, click a joint to trace it or drag to edit a copy. The copy keeps every solved sample and the original timing. For an in-place view, Studio aligns world travel with the frame where you started dragging. **Back to draft** returns to the original trial at the same frame. The floor-load curve and force readings belong to that trial.
+
+On a clip, drag the **Review edits** curve in **Motion** to scrub through the largest changes. **Correct motion** runs a separate contact and muscle pass between keyed poses. The **Physics** tab compares peak foot slip before and after that pass. Open **Data** for the measurements. Editing a copy leaves the original simulation intact.
+
+Try [PlantedSlash.af.json](fixtures/studio/PlantedSlash.af.json) with **Open**. Play the human sword walk and choose **Review**. The blue reference shows the original action. Scrub through steps 46–83 to see the keyed weight shift while the feet follow the same path. Select **Pose → Pelvis** to move a key.
+
+- **Paths** traces the feet in Motion and the selected joint in Pose. Drag an exposed part of a trace to scrub the take. In Physics, click a bone to inspect its trajectory without leaving the trial. Click again to see the feet.
+- **Weight** shows the centre of mass of the rig and prop, with a dotted line to the floor. The gold timeline curve scales to the height range of the current take. Open **Data** to see the height in metres, timing, distance and any simulation readings. The projection alone cannot establish dynamic balance.
+- **Onion skin** shows the poses 12 steps earlier in amber and 12 steps later in mint. Authored poses wrap around the loop. Simulated takes stop at the clip boundaries. These guides stay out of the GLB.
+- **Auto pose** adds keys to ease into and out of the gesture. Try lifting the right foot on Human step 6. Gold shows where the weight shifts and mint marks the supporting contacts. A dashed coral line indicates a reach limit. Undo restores the whole gesture. Turn Auto pose off for individual rotations.
+- For a weight transfer, start with both feet planted. The solver estimates the available shift from stance, body and prop masses, timing, gravity and friction. It checks reach and joint heights through the loop. Lifting a sole support or lifting near a contact change can leave a brief airborne interval. Check the contact bars and run **Physics** to assess the motion under load.
+- Auto pose enables **Plant feet** to keep the remaining ankle, pad and swing paths on the walk. Explicit bend, ankle or pad rotation keys release that limb for the loop. A toe key still rotates around the pad. Position keys steer a foot even with planting off. Remove those keys to rotate that leg manually. Studio stores optional pelvis and pad offsets in metres in viewport order (forward, up, right). Use baked GLB for Godot playback of translated poses.
+- Click a foot name to move between contact bars. Click a key diamond to select its bone and step. Drag to retime, **Ctrl-drag** to copy, or **Shift-drag** to move all keys at that step together. For example, a Reach edit adds a pair of keys. Dropping onto an existing key for the same bone leaves both keys unchanged.
+
+The editor now carries angular velocity through successive keys moving in the same direction on each axis. It eases into holds and reversals, including across the loop seam. Existing takes with three or more keys on one bone can have different in-between poses. The saved angles and times stay fixed.
 
 ## Calibrate a muscle
 
@@ -203,7 +227,7 @@ In **Review**, capture A before editing B in Motion or Pose. Enable the ghost to
 1. Choose a rig and a prop or plain walk. In **Motion**, set stride, lift and intensity. Intensity zero gives a carry. In Studio, enable **Root motion** to see forward travel and include it in the exported clip.
 2. Open **Physics**. Choose **Walk**, **Jump** or **Turning leap**. The jumps are one-shot actions with a crouch, push-off, tucked flight and landing. They use the selected prop posture, require 1× speed and do not accept walk pose keys. Use **Motion** or **Pose** to return to the editable walk.
 3. Drag a slider and press **Run trial**. Set the floor friction, drive strength, prop mass multiplier or a lateral impulse. The kick in m/s multiplies the total mass to give the impulse in N·s. Choose **Muscles only** for a tension-driven trial, then adjust **Tension scale**. The guided motor mode supplies a measured stabilizing torque during support.
-4. Scrub to see actual loaded feet, tracking error, guide effort, floor load and slip. **Save** preserves the editable take and trial settings. **Open** re-simulates a saved trial. **Export GLB** writes the displayed result. The native Lab exports world-space point data as CSV.
+4. Scrub **Floor load** or choose **Peak sample** to inspect the largest sampled force. For a clear jump, **Takeoff**, **Apex** and **Landing** select the last supported sample, highest airborne centre of mass and first return of floor load. Open **Data** for tracking error, guide effort, slip and the solver peak, which can occur between samples. **Save** preserves the editable take and trial settings. **Open** re-simulates a saved trial. **Export GLB** writes the displayed result. The native Lab exports world-space point data as CSV.
 5. Try **Mechanics lab** in Studio for the two-palm catch, latched door, loaded arm, strap and wind experiments. Select a parameter, click a chart to compare channels at one instant, then export the trace.
 
 Open the **Muscles** tab in the Studio inspector to load presets or add a route. Origin, optional guide and insertion are located along bone segments. Change excitation and set Start and Release in percent in Muscle settings. Response sets the time constant in milliseconds. The preview shows the selected path, interval tension, activation, length, rate, moment arm and work. A routing guide redirects a cable internally. The separate balance guide applies an external torque.
@@ -275,12 +299,17 @@ npm run build
 npm run check
 npm test
 npm run test:ui
+npm run test:motion
+npm run test:autopose
+npm run test:custom-motion
 node scripts/examples.mjs out/Examples
 npm run physics:examples
 node scripts/profile-examples.mjs
 ```
 
 The UI regression uses locally installed Chrome. Set `CHROME_CHANNEL=msedge` to use Edge. Native parity checks use the built CLI when available. Browser export checks use the Khronos glTF validator and a separate GLB reader.
+
+For changes to any animation window, see [Studio visual controls](apps/studio/README.md) for the shared components, gesture behaviour and preview tests.
 
 For video, the first Studio build downloads [Pose Landmarker Lite, float16 revision 1](https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task). For an offline rebuild, supply this file at `build/pose_landmarker_lite.task`. The builder verifies SHA-256 `59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a`. The HTML embeds the detector, model, WebAssembly and dependency notices. Opening Studio and tracking footage require no server or upload.
 

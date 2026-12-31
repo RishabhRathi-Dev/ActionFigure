@@ -176,6 +176,7 @@ test('Direct keys, support conflicts, sample budget, timing and unsafe rotations
       }),
     /flips/,
   );
+  assert.deepEqual(core.angles(1, 0.5), [0, 0, 0], 'failed flip check must restore the source take');
 });
 
 test('Patch matching rejects flat colours and lost markers and tracks odd pixel shifts', () => {

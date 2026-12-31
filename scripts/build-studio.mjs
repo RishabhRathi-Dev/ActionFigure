@@ -99,7 +99,7 @@ const html = read('apps/studio/studio.template.html')
   .replace('<!--CAPTURE-->', () => read('apps/studio/capture.template.html'))
   .replace('/*POSE_ASSETS*/', () => assets)
   .replace('/*STYLES*/', () =>
-    ['styles', 'comparison', 'muscles', 'designer', 'capture']
+    ['styles', 'comparison', 'muscles', 'designer', 'capture', 'motion-guides']
       .map((name) => read('apps/studio/' + name + '.css'))
       .join('\n'),
   )

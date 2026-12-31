@@ -1,5 +1,5 @@
 import { checkRecording, checkedLanding } from './glb.js';
-import { validateClipKeys } from './clip-keys.js';
+import { compileClipKeys, validateClipKeys } from './clip-keys.js';
 import { recordingStem } from './tracked-preview.js';
 import { maxRecordingSamples } from './recording-limits.js';
 
@@ -8,11 +8,12 @@ import { maxRecordingSamples } from './recording-limits.js';
 // and an optional unit prop axis. A second pose block holds the comparison.
 // Version 2 stores sparse editor keys in the header and/or exact simulation
 // times as count little-endian float64 values just before the first pose.
-// Both pose banks stay untouched. Older readers reject clips with new data.
+// Version 3 appends the editor physics result after all existing banks.
+// Both input banks stay untouched. Older readers reject clips with new data.
 // No video, media URLs, decoder state or externally supplied hierarchy.
 const magic = 0x4d564641;
 const maxHeader = 256 * 1024;
-const maxBytes = 8 + maxHeader + maxRecordingSamples * (81 * 3 * 4 * 2 + 8);
+const maxBytes = 8 + maxHeader + maxRecordingSamples * (81 * 3 * 4 * 3 + 8);
 const littleEndian = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
 const align = (n) => Math.ceil(n / 4) * 4;
 
@@ -40,11 +41,40 @@ function readBlock(buffer, Type) {
   return values;
 }
 
+function resolutionSettings(value) {
+  requireValid(value && typeof value === 'object' && !Array.isArray(value));
+  const { strength, friction, influence } = value;
+  const bounded = (x, max) => Number.isFinite(x) && x >= 0 && x <= max;
+  requireValid(bounded(strength, 1) && bounded(friction, 2) && bounded(influence, 1));
+  return { strength, friction, influence };
+}
+
+// Check whole authored poses, including inherited rotations and placement
+// constraints. A rigid translation or reversed axis can pass link checks.
+function validatePinnedSteps(sequence, keys, positions) {
+  const authored = compileClipKeys(sequence, keys);
+  const stride = 3 * (sequence.rig.joints.length + Number(!!sequence.rig.prop));
+  for (const step of new Set([0, sequence.count - 1, ...keys.map((key) => key.step)])) {
+    const { joints, prop } = authored.pose(step, true);
+    let cursor = step * stride;
+    const check = ({ x, y, z }) => {
+      requireValid(
+        Math.hypot(x - positions[cursor], y - positions[cursor + 1], z - positions[cursor + 2]) < 0.0002,
+      );
+      cursor += 3;
+    };
+    for (const { p } of joints) check(p);
+    if (prop) check(prop.axis);
+  }
+}
+
 export function saveVideoMotion(sequence, name) {
   requireValid(sequence?.sourceMotion === true);
   checkRecording(sequence);
   const { take, count, rig, track, before, editorKeys: keys = [], times, variableTime = false } = sequence;
-  const editorKeys = validateClipKeys(keys, rig.joints.length, count);
+  const editorKeys = validateClipKeys(keys, rig.joints.length, count, rig.joints);
+  const { resolved } = sequence;
+  const settings = resolved === undefined ? undefined : resolutionSettings(resolved);
   const landing = checkedLanding(sequence.landing, count);
   requireValid(rig.duration >= 0.2 && !take.keys.length);
   const size = count * (rig.joints.length + Number(!!rig.prop)) * 3;
@@ -58,10 +88,20 @@ export function saveVideoMotion(sequence, name) {
   }
   validatePoses(track.positions, rig, count);
   if (before) validatePoses(before, rig, count);
+  if (settings) {
+    requireValid(valid(resolved.positions));
+    validatePoses(resolved.positions, rig, count);
+    validatePinnedSteps(
+      { sourceMotion: true, rig, track, count, times, landing },
+      editorKeys,
+      resolved.positions,
+    );
+  }
   const header = new TextEncoder().encode(
     JSON.stringify({
-      version: editorKeys.length || variableTime ? 2 : 1,
+      version: settings ? 3 : editorKeys.length || variableTime ? 2 : 1,
       name: recordingStem(take.species, name),
+      ...(sequence.selfAnimated === true && { selfAnimated: true }),
       take,
       count,
       seconds: rig.duration,
@@ -71,6 +111,7 @@ export function saveVideoMotion(sequence, name) {
       landing,
       ...(editorKeys.length && { editorKeys }),
       ...(variableTime && { variableTime }),
+      ...(settings && { resolved: settings }),
     }),
   );
   requireValid(header.length <= maxHeader);
@@ -83,6 +124,7 @@ export function saveVideoMotion(sequence, name) {
   if (variableTime) parts.push(block(times));
   parts.push(block(track.positions));
   if (before) parts.push(block(before));
+  if (settings) parts.push(block(resolved.positions));
   return new Blob(parts, { type: 'application/octet-stream' });
 }
 
@@ -109,7 +151,7 @@ function validatePoses(values, rig, count) {
 }
 
 export async function openVideoMotion(core, file) {
-  // Read and validate the bounded header before allocating either pose bank.
+  // Read and validate the bounded header before allocating any pose bank.
   requireValid(file.size >= 8 && file.size <= maxBytes);
   const prefix = new DataView(await file.slice(0, 8).arrayBuffer());
   const length = prefix.getUint32(4, true);
@@ -119,10 +161,14 @@ export async function openVideoMotion(core, file) {
   const header = JSON.parse(
     new TextDecoder('utf-8', { fatal: true }).decode(await file.slice(8, 8 + length).arrayBuffer()),
   );
-  requireValid((header?.version === 1 || header?.version === 2) && typeof header.corrected === 'boolean');
+  requireValid([1, 2, 3].includes(header?.version) && typeof header.corrected === 'boolean');
+  requireValid((header.version === 3) === (header.resolved !== undefined));
+  const settings = header.version === 3 ? resolutionSettings(header.resolved) : undefined;
+  if (settings) requireValid(Object.keys(header.resolved).length === 3);
   const { count, seconds, corrected, mode = 'body', loop = false, variableTime = false } = header;
   requireValid(['body', 'upper', 'side', 'front'].includes(mode) && typeof loop === 'boolean');
   requireValid(header.variableTime === undefined || variableTime === true);
+  requireValid(header.selfAnimated === undefined || typeof header.selfAnimated === 'boolean');
   const take = core.load(header.take);
   requireValid(
     !take.keys.length && take.speed === 1 && !take.travel && Number.isFinite(seconds) && seconds >= 0.2,
@@ -134,12 +180,15 @@ export async function openVideoMotion(core, file) {
   requireValid(Number.isInteger(count) && count >= 2 && count <= maxRecordingSamples);
   const landing = checkedLanding(header.landing, count);
   const editorKeys =
-    header.editorKeys === undefined ? [] : validateClipKeys(header.editorKeys, rig.joints.length, count);
+    header.editorKeys === undefined
+      ? []
+      : validateClipKeys(header.editorKeys, rig.joints.length, count, rig.joints);
   requireValid(header.editorKeys === undefined || editorKeys.length > 0);
-  requireValid((header.version === 2) === (editorKeys.length > 0 || variableTime));
+  if (!settings) requireValid((header.version === 2) === (editorKeys.length > 0 || variableTime));
   const size = count * (rig.joints.length + Number(!!rig.prop)) * 3 * 4;
   const firstPose = start + (variableTime ? 8 * count : 0);
-  requireValid(file.size === firstPose + size * (corrected ? 2 : 1));
+  const afterInputs = firstPose + size * (corrected ? 2 : 1);
+  requireValid(file.size === afterInputs + (settings ? size : 0));
   const dt = seconds / (count - 1);
   const times = variableTime
     ? readBlock(await file.slice(start, firstPose).arrayBuffer(), Float64Array)
@@ -153,14 +202,24 @@ export async function openVideoMotion(core, file) {
   };
   const positions = await read(firstPose);
   const before = corrected ? await read(firstPose + size) : undefined;
+  const resolved = settings && { ...settings, positions: await read(afterInputs) };
+  if (resolved)
+    validatePinnedSteps(
+      { sourceMotion: true, rig, track: { positions }, count, times, landing },
+      editorKeys,
+      resolved.positions,
+    );
   const template = take.design && core.rigTemplate(take.species);
   const roles = take.design?.bones.map((b) => template.bones[b.source]?.name ?? 'Custom');
-  const details = ['Saved video motion'];
+  const details = [header.selfAnimated ? 'Custom motion' : 'Saved video motion'];
   if (editorKeys.length)
     details.push(editorKeys.length + ' editor key' + (editorKeys.length === 1 ? '' : 's'));
   if (landing) details.push('Estimated landing level +' + Math.round(landing.height * 1000) + ' mm');
-  if (corrected) details.push('Physics corrected', 'Show original to compare.');
-  else details.push(variableTime ? 'Simulation timing preserved.' : 'Physics correction off.');
+  if (resolved || corrected) {
+    details.push(resolved ? 'Editor physics applied' : 'Physics corrected');
+    if (corrected) details.push('Show original to compare.');
+  } else if (!header.selfAnimated)
+    details.push(variableTime ? 'Simulation timing preserved.' : 'Physics correction off.');
   const quality = { message: details.join(' · '), warning: false };
   return {
     name: recordingStem(take.species, header.name),
@@ -168,6 +227,7 @@ export async function openVideoMotion(core, file) {
       mode,
       loop,
       sourceMotion: true,
+      ...(header.selfAnimated === true && { selfAnimated: true }),
       tracked: true,
       take,
       rig,
@@ -177,6 +237,7 @@ export async function openVideoMotion(core, file) {
       roles,
       track: { positions },
       ...(editorKeys.length && { editorKeys }),
+      ...(resolved && { resolved }),
       ...(landing && { landing }),
       before,
       quality,

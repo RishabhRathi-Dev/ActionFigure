@@ -10,6 +10,7 @@ import { liveOrigin, siteBase } from '../scripts/pages-base.mjs';
 
 await mkdir('build/screens', { recursive: true });
 const browser = await chromium.launch({
+  downloadsPath: resolve('build/downloads'),
   channel: process.env.CHROME_CHANNEL || 'chrome',
   headless: true,
   args: [

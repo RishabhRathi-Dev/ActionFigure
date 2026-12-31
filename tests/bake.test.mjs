@@ -8,6 +8,7 @@ import { AnimationMixer, LoopOnce, Vector3 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Core, fresh, rigs, steps } from '../apps/studio/core.js';
 import { bake } from '../apps/studio/glb.js';
+import { createReview } from '../apps/studio/review.js';
 
 const wasm = readFileSync(new URL('../build/studio.wasm', import.meta.url));
 const subjects = [
@@ -176,6 +177,96 @@ test('cyclic keys blend across the seam, move the prop and survive export', asyn
   assert.ok(edited.prop.axis.distanceTo(base.prop.axis) > 1);
   assert.deepEqual(edited.joints[0], base.joints[0]);
   await verifyBake(core, take);
+});
+
+test('a wrist passes through a loop key at speed and carries the prop into the GLB', async () => {
+  const core = new Core(wasm);
+  const take = { ...fresh(), acting: true };
+  core.load(take);
+  const base = core.sample(0);
+  const joint = base.joints[base.prop.joint].parent;
+  take.keys = [
+    { joint, step: 90, degrees: [0, -7, 0] },
+    { joint, step: 30, degrees: [0, 23, 0] },
+    { joint, step: 0, degrees: [0, 8, 0] },
+    { joint, step: 60, degrees: [0, 0, 0] },
+  ];
+  assert.deepEqual(core.load(take), take);
+  for (const { step, degrees } of take.keys) assert.deepEqual(core.angles(joint, step / steps), degrees);
+  assert.deepEqual(core.sample(0), core.sample(1));
+  const h = 1e-4;
+  const incoming = (8 - core.angles(joint, 1 - h / steps)[1]) / h;
+  const outgoing = (core.angles(joint, h / steps)[1] - 8) / h;
+  assert.ok(Math.abs(incoming - 0.5) < 1e-5 && Math.abs(outgoing - 0.5) < 1e-5);
+  await verifyBake(core, take);
+});
+
+test('planted gait GLB keeps the authored contact targets', async () => {
+  const core = new Core(wasm);
+  const take = {
+    ...fresh(),
+    travel: true,
+    plantFeet: true,
+    keys: [{ joint: 0, step: 20, degrees: [0, 12, 0] }],
+  };
+  assert.equal(core.load(take).plantFeet, true);
+  await verifyBake(core, take);
+});
+
+test('pelvis and pad translations in viewport metres survive save and GLB playback', async () => {
+  const core = new Core(wasm);
+  const take = core.load({ ...fresh(), acting: true, travel: true, plantFeet: true });
+  const base = core.sample(0);
+  const pad = base.joints.findIndex((j) => j.foot);
+  for (const joint of [0, pad]) {
+    const shift = joint === 0 ? [0.01, -0.03, 0.01] : [0.03, 0.08, 0.02];
+    for (const step of [100, 0, 20])
+      take.keys.push({ joint, step, degrees: [0, 0, 0], offset: step ? [0, 0, 0] : shift });
+  }
+  assert.deepEqual(core.load(JSON.parse(JSON.stringify(take))), take);
+  const pose = core.sample(0);
+  assert.equal(pose.joints[pad].planted, false);
+  for (const key of take.keys) {
+    assert.deepEqual(core.offset(key.joint, key.step / steps), key.offset);
+    if (key.step) continue;
+    const moved = pose.joints[key.joint].p.clone().sub(base.joints[key.joint].p);
+    near(moved, new Vector3(...key.offset), 'translation', 1e-12);
+  }
+  await verifyBake(core, take);
+});
+
+test('a single-pose probe leaves full reach validation to the publishing instance', () => {
+  const core = new Core(wasm);
+  const scratch = new Core(wasm);
+  const take = core.load(fresh());
+  const original = core.sample(0.25);
+  const joint = original.joints.findIndex((j) => j.foot);
+  const key = (step, offset) => ({ joint, step, degrees: [0, 0, 0], offset });
+  // An explicit pad trajectory must be reachable even with Plant feet off.
+  for (const offset of [
+    [2, 0, 0],
+    [0, -0.1, 0],
+  ]) {
+    const draft = { ...take, keys: [key(0, [0, 0, 0]), key(30, offset)] };
+    assert.deepEqual(scratch.probe(draft, 0), core.sample(0));
+    assert.throws(() => scratch.probe(draft, 0.25), /foot cannot reach/);
+    assert.throws(() => core.load(draft), /foot cannot reach/);
+    assert.deepEqual(core.sample(0.25), original);
+  }
+});
+
+test('a protected interval rejects a changed tangent even when both end keys stay put', () => {
+  const core = new Core(wasm);
+  const review = createReview({ el: () => ({}), core, bytes: wasm });
+  const take = review.read({
+    ...fresh(),
+    keys: [15, 30, 31, 50].map((step) => ({ joint: 1, step, degrees: [0, step, 0] })),
+    review: { lock: { start: 30, end: 31 } },
+  });
+  const edit = structuredClone(take);
+  edit.keys[0].degrees[1] = 40;
+  assert.throws(() => review.load(edit, take), /would move protected/);
+  assert.deepEqual(core.angles(1, 30.5 / steps), [0, 30.5, 0]);
 });
 
 const executable = process.platform === 'win32' ? 'actionfigure.exe' : 'actionfigure';

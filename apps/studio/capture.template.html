@@ -130,9 +130,19 @@
       <div id="capturePreview">
         <canvas width="500" height="276" id="captureRig" aria-label="Rig preview before and after simulation"></canvas>
         <div><span id="captureBefore">Target</span><span id="captureSolved">Physics</span></div>
+        <div class="motionTools" role="group" aria-label="Rig preview guides">
+          <button id="capturePaths" data-tool="paths" aria-controls="captureRig" aria-pressed="true" title="Trace nearby hand and foot motion">Paths</button>
+          <button id="captureWeight" data-tool="weight" aria-controls="captureRig" aria-pressed="false" title="Gold shows the centre of mass. Mint shows grounded supports on a walk or physics result.">Weight</button>
+          <button id="captureOnions" data-tool="onions" aria-controls="captureRig" aria-pressed="false" title="See the earlier pose in amber and the later pose in mint">Onion skin</button>
+        </div>
+        <button id="captureDataTab" class="previewDataTab" data-i="chart" aria-controls="captureDataPanel" aria-expanded="false" title="Show or hide rig height and take data">Data</button>
         <button id="captureAngle" title="Change preview direction">Side</button>
       </div>
-      <output id="captureSummary"></output>
+      <div id="captureDataPanel" class="previewDataPanel" role="region" aria-labelledby="captureDataTab" hidden>
+        <output id="captureSummary"></output>
+        <span>Centre of mass height <output id="captureMassHeight" aria-live="off"></output></span>
+      </div>
+      <small id="captureInstructions"></small>
       <small id="captureChannels"></small>
       </div>
     </section>
@@ -150,6 +160,7 @@
 
 <dialog id="recording" aria-labelledby="recordingTitle">
   <h2><span id="recordingTitle">Recording</span><small id="recordingRepeat">Play once</small>
+    <button id="recordingDataTab" class="previewDataTab" data-i="chart" aria-controls="recordingDataPanel" aria-expanded="false" title="Show or hide live recording data">Data</button>
     <button id="recordingHelp" data-i="help" title="Recording help (F1)" aria-label="Recording help" aria-haspopup="dialog" aria-controls="guide"></button>
     <button id="recordingClose" title="Close recording" data-i="close"></button>
   </h2>
@@ -160,10 +171,15 @@
     </div>
     <div class="recordingStage">
       <canvas id="recordingCanvas" aria-label="Physics recording. Drag to orbit and scroll to zoom."></canvas>
+      <div id="recordingMotionTools" hidden></div>
+      <div id="recordingViewfoot"><span>Drag a ring to edit this pose in Studio</span></div>
       <svg id="recordingGhost" hidden aria-hidden="true"><path/><path/><path/></svg>
       <svg id="recordingAxes" width="66" height="66" viewBox="-33 -33 66 66" aria-hidden="true"></svg>
-      <output id="recordingStats"></output>
     </div>
+  </div>
+  <div id="recordingDataPanel" class="previewDataPanel" role="region" aria-labelledby="recordingDataTab" hidden>
+    <output id="recordingStats" aria-live="off"></output>
+    <span>Centre of mass height <output id="recordingMassHeight" aria-live="off"></output></span>
   </div>
   <div class="captureActions">
     <button id="recordingPlay" class="primary">Play</button>
@@ -187,6 +203,63 @@
   </div>
 </dialog>
 <template id="clipControls">
+  <div id="clipPulse">
+    <div class="row">
+      <button class="secondary" id="clipOnset" title="Start excitation at this sample, before release">Start here</button>
+      <button class="secondary" id="clipRelease" title="End excitation at this sample, after start">Release here</button>
+    </div>
+    <div id="clipWindow"></div>
+  </div>
+  <div id="clipActions">
+    <div class="row">
+      <button class="primary" id="clipCorrect">Correct motion</button>
+      <button class="secondary" id="clipClear" title="Keep edited poses and pulls. Remove the correction from playback.">Remove</button>
+    </div>
+    <p id="clipStatus" role="status"></p>
+  </div>
+  <section id="clipPhysics" hidden>
+    <h3>Motion correction</h3>
+    <p>Settle contacts between poses. Keys and timing stay fixed. Further edits update the correction automatically.</p>
+    <label class="range">
+      <span class="rangeHead">Contact correction<output for="clipStrength"></output></span>
+      <input id="clipStrength" type="range" min="0" max="100" step="1">
+    </label>
+    <label class="range">
+      <span class="rangeHead">Floor friction<output for="clipFriction"></output></span>
+      <input id="clipFriction" type="range" min="0" max="2" step="0.01">
+    </label>
+    <label class="range">
+      <span class="rangeHead">Muscle influence<output for="clipInfluence"></output></span>
+      <input id="clipInfluence" type="range" min="0" max="100" step="1">
+    </label>
+    <button class="secondary" id="clipEditMuscles">Edit muscle pulls</button>
+    <div id="clipSlip" hidden>
+      <h3>Peak foot slip</h3>
+      <div>Before<i><b id="clipSlipBefore"></b></i></div>
+      <div>After<i><b id="clipSlipAfter"></b></i></div>
+      <button id="clipCorrectionPeak" class="secondary">Go to peak correction</button>
+    </div>
+  </section>
+  <section id="clipMotion" hidden>
+    <h3>Playback</h3>
+    <label class="range">
+      <span class="rangeHead">Preview speed<output for="clipSpeed"></output></span>
+      <input id="clipSpeed" type="range" min="0.1" max="2" value="1" step="0.05">
+    </label>
+    <p>Slowing the preview keeps the original timing in your export.</p>
+    <div class="row"><button id="clipStart" class="secondary">Start</button><button id="clipEnd" class="secondary">End</button></div>
+    <h3>Review edits</h3>
+    <div id="clipPlot">
+      <svg viewBox="0 0 240 60" preserveAspectRatio="none" aria-hidden="true">
+        <path id="clipChangeCurve" stroke="var(--mint)" stroke-width="1.6" fill="none"/>
+        <line id="clipChangeCursor" y1="0" y2="60" stroke="var(--violet)" stroke-width="2"/>
+      </svg>
+      <input type="range" id="clipChangeSeek" aria-label="Scrub changes from the original motion" min="0" step="1">
+    </div>
+    <p id="clipDelta"></p>
+    <button id="clipPeak" class="secondary">Go to largest change</button>
+    <button id="clipReset" class="secondary">Restore opening version</button>
+  </section>
   <aside id="clipPanel">
     <h2>Recorded motion</h2>
     <h3 id="clipName"></h3>
@@ -195,6 +268,7 @@
     <button class="secondary" id="clipSource">Back to video</button>
     <section>
       <h3>Compare</h3>
+      <label class="switch" id="clipEditedRow" hidden>Before correction<input type="checkbox" id="clipEdited"><span></span></label>
       <label class="switch">Before edits<input type="checkbox" id="clipCompare"><span></span></label>
       <label class="switch" id="clipBeforeRow">Before physics<input type="checkbox" id="clipBefore"><span></span></label>
       <label class="switch">Follow rig<input type="checkbox" id="clipFollow"><span></span></label>
@@ -206,7 +280,7 @@
         <button id="clipPrev" class="secondary" title="Previous key">‹ Prev</button>
         <button id="clipNext" class="secondary" title="Next key">Next ›</button>
       </div>
-      <p>Save keeps the recording and editable keys together. Export GLB bakes the result.</p>
+      <p>Save keeps your motion and editable keys together. Export GLB bakes the result.</p>
     </section>
   </aside>
   <button id="clipResume" class="secondary" hidden>Resume motion</button>

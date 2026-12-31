@@ -1,4 +1,4 @@
-import { Core, rigs, steps } from './core.js';
+import { Core, plantedJoint, rigs, steps } from './core.js';
 import { sameSkeleton } from './rig.js';
 
 const validStep = (value) => Number.isInteger(value) && value >= 0 && value < steps;
@@ -16,9 +16,16 @@ function channel(take, joint) {
 function preserve(old, next, active, candidate) {
   const lock = old.review?.lock;
   if (!lock) return next;
-  if (authored.some((name) => next[name] !== old[name]))
+  if (authored.some((name) => next[name] !== old[name]) || !!old.plantFeet !== !!next.plantFeet)
     throw new Error(span(lock) + ' protected. Unlock before changing the whole motion.');
   if (next.keys === old.keys) return next;
+  // Adding or removing even a zero-valued leg key changes IK membership
+  // across the entire cycle. Comparing just the angle curves would miss it.
+  if (old.plantFeet || [...old.keys, ...next.keys].some((k) => k.joint && k.offset)) {
+    const { joints } = active.sample(0);
+    if (joints.some((j, i) => j.foot && plantedJoint(old, joints, i) !== plantedJoint(next, joints, i)))
+      throw new Error(span(lock) + ' protected. Unlock before changing foot placement.');
+  }
   const joints = new Set([...old.keys, ...next.keys].map((key) => key.joint));
   const edited = [];
   const inside = (key) => contains(lock, key.step);
@@ -34,12 +41,18 @@ function preserve(old, next, active, candidate) {
 
   // Take::angles is a piecewise cubic with knots on integer steps. Matching
   // four samples per unit interval also checks the motion between steps.
+  const translated = new Set([...old.keys, ...next.keys].filter((k) => k.offset).map((k) => k.joint));
   function changes(joint) {
     for (let i = 3 * lock.start; i <= 3 * lock.end; ++i) {
       const phase = i / (3 * steps);
       const a = active.angles(joint, phase);
       const b = candidate.angles(joint, phase);
       if (a.some((x, axis) => Math.abs(x - b[axis]) > 1e-9)) return true;
+      if (translated.has(joint)) {
+        const start = active.offset(joint, phase);
+        const end = candidate.offset(joint, phase);
+        if (start.some((x, axis) => Math.abs(x - end[axis]) > 1e-9)) return true;
+      }
     }
     return false;
   }
@@ -56,8 +69,11 @@ function preserve(old, next, active, candidate) {
   const keys = [...next.keys];
   for (const joint of affected) {
     for (const step of new Set([lock.start, lock.end])) {
-      if (!keys.some((key) => key.joint === joint && key.step === step))
-        keys.push({ joint, step, degrees: active.angles(joint, step / steps) });
+      if (!keys.some((key) => key.joint === joint && key.step === step)) {
+        const key = { joint, step, degrees: active.angles(joint, step / steps) };
+        if (translated.has(joint)) key.offset = active.offset(joint, step / steps);
+        keys.push(key);
+      }
     }
   }
   const pinned = { ...next, keys };

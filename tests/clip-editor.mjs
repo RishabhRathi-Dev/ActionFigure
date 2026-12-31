@@ -94,6 +94,7 @@ async function checkExport(bytes, source) {
 }
 
 const browser = await chromium.launch({
+  downloadsPath: resolve('build/downloads'),
   channel: process.env.CHROME_CHANNEL || 'chrome',
   headless: true,
   args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--disable-gpu-compositing'],

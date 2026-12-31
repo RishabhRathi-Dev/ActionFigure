@@ -83,9 +83,17 @@ bool files::readProject(const Json& data, Project& out) {
     for (const auto& k : keys) {
         const auto& a = k.at("degrees");
         if (!a.is_array() || a.size() != 3) return false;
-        candidate.keys.push_back({index(k.at("joint"), 0, static_cast<int>(max_joints) - 1),
-                                  index(k.at("step"), 0, steps - 1),
-                                  {number(a[0]), number(a[1]), number(a[2])}});
+        Key key{index(k.at("joint"), 0, static_cast<int>(max_joints) - 1),
+                index(k.at("step"), 0, steps - 1),
+                {number(a[0]), number(a[1]), number(a[2])}};
+        if (k.contains("offset")) {
+            // Studio stores key translations in its Y-up viewport axes.
+            // The native evaluator uses forward, left, up.
+            const auto& v = k.at("offset");
+            if (!v.is_array() || v.size() != 3) return false;
+            key.offset = Vec3{number(v[0]), -number(v[2]), number(v[1])};
+        }
+        candidate.keys.push_back(key);
     }
     if (data.contains("physics") && !readPhysics(data.at("physics"), candidate)) return false;
     candidate.profile.rig.species = c.species;
@@ -162,7 +170,12 @@ bool writeProject(std::ostream& output, const Project& p) noexcept try {
     Json keys = Json::array();
     for (const auto& key : p.keys) {
         const auto& a = key.degrees;
-        keys.push_back({{"joint", key.joint}, {"step", key.step}, {"degrees", {a.x, a.y, a.z}}});
+        Json row{{"joint", key.joint}, {"step", key.step}, {"degrees", {a.x, a.y, a.z}}};
+        if (key.offset) {
+            const auto v = *key.offset;
+            row["offset"] = {v.x, v.z, -v.y};
+        }
+        keys.push_back(std::move(row));
     }
     Json data{{"version", 1}, {"species", static_cast<int>(c.species)}, {"acting", c.acting},
                     {"stride", c.stride}, {"lift", c.lift}, {"action", c.action}, {"speed", p.speed},

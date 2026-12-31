@@ -100,6 +100,29 @@ void roundtrip(const fs::path& path, Species species, bool acting, Movement move
     }
 }
 
+void offsets() {
+    const std::string start = R"({"version":1,"species":0,"stride":1,"lift":1,"action":1,)"
+                              R"("speed":1,"acting":false,"travel":true,"keys":[)"
+                              R"({"joint":0,"step":0,"degrees":[0,1,0],"offset":)";
+    const std::string end = R"(},{"joint":6,"step":10,"degrees":[0,0,0],"offset":[0,0,0]},)"
+                            R"({"joint":6,"step":20,"degrees":[0,0,0],"offset":[0,0.04,0]},)"
+                            R"({"joint":1,"step":20,"degrees":[0,1,0]}]})";
+    Project p;
+    require(decodeProject(start + "[0.002,-0.01,0.005]" + end, p), "read Studio translations");
+    require(p.keys.size() == 4 && p.keys[0].offset &&
+            length(*p.keys[0].offset - Vec3{.002, -.005, -.01}) == 0 &&
+            p.keys[1].offset && length(*p.keys[1].offset) == 0 &&
+            p.keys[2].offset && p.keys[2].offset->z == .04 && !p.keys[3].offset,
+            "changed key axes, units or IK membership");
+    const auto saved = encode(p);
+    Project copy;
+    require(decodeProject(saved, copy) && encode(copy) == saved &&
+            copy.keys[1].offset && !copy.keys[3].offset, "offset round trip");
+    for (auto invalid : {"null", "{}", "[1,0]", "[1,0,0,0]", "[true,0,0]", "[0,0,-3]"})
+        require(!decodeProject(start + invalid + end, copy) && encode(copy) == saved,
+                "bad offset accepted or replaced project");
+}
+
 void invalid(const fs::path& path) {
     Project p;
     p.controls.acting = true;
@@ -152,6 +175,7 @@ int main() try {
             for (auto movement : {Movement::walk, Movement::jump, Movement::leap})
                 roundtrip(scratch.path, species, acting, movement);
     invalid(scratch.path);
+    offsets();
     std::cout << "36 calibrated project round-trips and failure checks passed\n";
     return 0;
 } catch (const std::exception& e) {

@@ -173,6 +173,7 @@ try {
   await click('undo');
   await page.locator('#muscleEmpty').waitFor();
   await click('driveShortcut');
+  await click('dataTab');
   await page.locator('#driveMonitor').waitFor();
   assert.equal(await value('driveMode'), 'muscles');
   await click('undo');
@@ -225,7 +226,7 @@ try {
   assert.match(await text('parameterName'), /palm gap/);
   await capture('mechanics');
   for (const name of ['Door', 'Reach', 'Strap', 'Cape', 'Catch']) {
-    await page.getByRole('button', { name, exact: true }).click();
+    await page.locator('#cases').getByRole('button', { name, exact: true }).click();
     assert.equal(await page.locator('#graphs .trace').count(), 3);
   }
   await page.locator('#parameter').fill('0');
@@ -250,11 +251,11 @@ try {
   await click('runTrial');
   await ready();
   assert.equal(JSON.parse(await download('save')).physics.gravity, 9.5);
-  await page.locator('#movement').selectOption('1');
+  await click('trialJump');
   await ready();
   assert.equal(await value('gravity'), '9.81');
   assert.equal(await gravity.isDisabled(), true);
-  await page.locator('#movement').selectOption('0');
+  await click('trialWalk');
   await ready();
   assert.equal(await gravity.isEnabled(), true);
   const drive = page.locator('#driveMode');
@@ -282,7 +283,9 @@ try {
   await click('prev');
   assert.equal(await text('step'), '600');
   assert.match(await text('trialStatus'), /Walk 5\/5/);
+  await click('dataTab');
   assert.equal((await download('driveCSV')).toString().trim().split('\n').length, 601);
+  await click('dataTab');
   const longWalk = await download('save');
   assert.equal(JSON.parse(longWalk).physics.cycles, 5);
   const longBake = await download('export');
@@ -297,7 +300,7 @@ try {
   const keyed = JSON.parse(await download('save'));
   assert.equal(keyed.keys[0].step, 60);
   await click('physicsTab');
-  await page.locator('#movement').selectOption('1');
+  await click('trialJump');
   await click('save');
   assert.match(await text('notice'), /Save from Pose/);
   await click('poseTab');
@@ -314,7 +317,7 @@ try {
   await click('undo');
   await click('physicsTab');
   await ready();
-  await page.locator('#movement').selectOption('1');
+  await click('trialJump');
   await ready();
   assert.equal(await cycles.isVisible(), false);
   assert.equal(JSON.parse(await download('save')).physics.cycles, undefined);
@@ -344,13 +347,17 @@ try {
   const limitedClip = await download('export');
   await drive.selectOption('motors');
   await ready();
-  assert.equal(await page.locator('#driveReadout').isVisible(), false);
   assert.equal(await page.locator('#capacity').isVisible(), false);
+  await click('dataTab');
+  assert.equal(await page.locator('#driveReadout').isVisible(), false);
+  await click('dataTab');
   await page.locator('#file').setInputFiles({
     name: 'drive.af.json',
     mimeType: 'application/json',
     buffer: limitedFile,
   });
+  await page.waitForFunction(() => !document.querySelector('#driveReadout').hidden);
+  await click('dataTab');
   await page.locator('#driveReadout').waitFor();
   await ready();
   assert.equal(await value('driveMode'), 'muscles');
@@ -389,15 +396,17 @@ try {
     .setInputFiles({ name: 'drive.af.json', mimeType: 'application/json', buffer: conditioned });
   await page.waitForFunction(() => document.querySelector('#drivePoint')?.value === '24');
   await ready();
+  await click('dataTab');
   assert.equal(await value('driveChannel'), '3');
   assert.equal(await value('localCapacity'), '0.3');
   await click('resetDrive');
   await ready();
   assert.equal(await value('globalResponse'), '2');
+  await click('dataTab');
   await click('clearTrial');
   await ready();
   assert.equal(await value('driveMode'), 'guided');
-  await page.locator('#movement').selectOption('2');
+  await click('trialTurn');
   await ready();
   assert.match(await text('trialStatus'), /Turning leap · Airborne/);
   assert.equal(await text('guideForce'), '0 N');
@@ -557,7 +566,7 @@ try {
   assert.equal(await route.isVisible(), false);
   await click('rig0');
   await ready();
-  await page.locator('#movement').selectOption('1');
+  await click('trialJump');
   await click('poseTab');
   assert.equal(await page.locator('#physics').isVisible(), false);
   assert.ok(!(await text('takeName')).includes('Physics'));

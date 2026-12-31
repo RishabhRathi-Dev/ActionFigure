@@ -1,6 +1,7 @@
 #pragma once
 
 #include <af/model.hpp>
+#include <optional>
 #include <span>
 
 namespace af {
@@ -12,6 +13,9 @@ struct Key {
     int joint{};
     int step{}; // 0..119. The closing sample is the start of the next loop.
     Vec3 degrees{}; // additive X, Y, Z rotations about the parent joint
+    // Metres (forward, left, up) from the gait's pelvis or foot pad.
+    // An explicit zero pad offset still identifies an IK target.
+    std::optional<Vec3> offset{};
 };
 
 // Free posing is the editor default. A physical walk keeps the planned
@@ -29,10 +33,12 @@ public:
     [[nodiscard]] bool evaluate(double phase, Pose& out,
                                 FootPlacement feet = FootPlacement::authored) const noexcept;
     [[nodiscard]] Vec3 angles(int joint, double phase) const noexcept;
+    [[nodiscard]] Vec3 offset(int joint, double phase) const noexcept;
 
 private:
     Controls settings_{};
     std::array<Key, max_keys> keys_{};
     std::size_t count_{};
+    bool padTargets_{};
 };
 } // namespace af

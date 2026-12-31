@@ -52,10 +52,17 @@ jobs:
         run: npm test
       - name: Test the offline editor in Chrome
         run: npm run test:ui
+      - name: Check pose controls across the editor, trials and recorded clips
+        run: |
+          npm run test:motion
+          npm run test:autopose
+          npm run test:custom-motion
       - name: Check video playback and exports on all stock and custom skeletons
         run: npm run test:video:rigs
       - name: Check recording handoff, undo and edited GLB playback
-        run: node tests/clip-editor.mjs
+        run: |
+          node tests/clip-editor.mjs
+          node tests/clip-tools.mjs
       - name: Stage and test Pages routes, download and video capture
         env:
           PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}

@@ -1,7 +1,12 @@
+import { Vector3 } from 'three';
 import { createDesigner } from './designer.js';
+import { createMotionGuides } from './motion-guides.js';
+import { autoController, beginAutoPose } from './auto-pose.js';
+import { createWorkspace } from './workspace.js';
 import { createCapture } from './capture.js';
 import { openVideoMotion } from './video-file.js';
 import { createClipEditor } from './clip-editor.js';
+import { newMotion, trialMotion } from './custom-motion.js';
 import { createPlayer } from './recording-player.js';
 import { sameSkeleton } from './rig.js';
 import { createComparison } from './comparison.js';
@@ -10,7 +15,7 @@ import { TrialPanel } from './trials.js';
 import { createMuscles } from './muscles.js';
 import { createReview } from './review.js';
 import { createBench } from './bench.js';
-import { Core, fresh, rigs, steps, movements, healthyDrive, validateTiming } from './core.js';
+import { Core, fresh, rigs, steps, movements, healthyDrive, validateTiming, plantedJoint } from './core.js';
 import { bake } from './glb.js';
 import { Viewport } from './viewport.js';
 import { icon, miniature } from './icons.js';
@@ -49,7 +54,7 @@ function slider(parent, id, title, min, max, step, format, apply) {
   el(parent).append(label);
   let grouping = false;
   input.oninput = () => {
-    grouping = apply(Number(input.value), grouping);
+    grouping = apply(Number(input.value), grouping) || grouping;
   };
   input.onchange = input.onblur = () => {
     grouping = false;
@@ -64,9 +69,18 @@ function slider(parent, id, title, min, max, step, format, apply) {
 function start() {
   const bytes = Uint8Array.from(atob(AF_WASM), (c) => c.charCodeAt(0));
   const core = new Core(bytes);
-  const view = new Viewport(el('view'), el('axes'), el('musclePath'), el('ghost'), () => {
-    el('camera').value = 'orbit';
-  });
+  let scratch;
+  const guides = createMotionGuides(el, seek, show);
+  const view = new Viewport(
+    el('view'),
+    el('axes'),
+    el('musclePath'),
+    el('ghost'),
+    () => {
+      el('camera').value = 'orbit';
+    },
+    guides.draw,
+  );
   const rigsState = rigs.map((_, i) => ({
     take: fresh(i),
     undo: [],
@@ -95,6 +109,7 @@ function start() {
   const authoredStep = () => currentStep() % steps;
   const changed = (s) => s.saved !== JSON.stringify(s.take);
   const keyHere = (k) => k.joint === selected && k.step === authoredStep();
+  const constrained = () => plantedJoint(state.take, frames[0].joints, selected);
 
   document.querySelectorAll('[data-i]').forEach((b) => {
     b.insertAdjacentHTML('afterbegin', icon(b.dataset.i));
@@ -105,22 +120,28 @@ function start() {
   });
 
   let physics = false;
+  let traced = -1;
   let trial = null;
+  let clip;
   const redraw = () => {
+    if (clip?.active()) return;
     refreshReview();
     show();
   };
+  const muscleTake = () => (clip?.active() ? clip.take() : state.take);
   const muscles = createMuscles({
     el,
     core,
-    take: () => state.take,
-    commit,
-    redraw: show,
+    getCore: () => (clip?.active() ? motionCore() : core),
+    take: muscleTake,
+    commit: (data) => (clip.active() ? clip.setMuscles(data) : commit(data)),
+    redraw: () => (clip.active() ? clip.show() : show()),
+    recording: () => (clip.active() ? clip.measurements() : undefined),
     notify,
     seek,
-    frames: () => frames,
+    frames: () => (clip.active() ? [] : frames),
     pause: () => playback(false),
-    onSelect: redraw,
+    onSelect: () => (clip.active() ? clip.compare() : redraw()),
   });
   const comparison = createComparison({
     el,
@@ -212,7 +233,21 @@ function start() {
     },
   });
 
-  const clip = createClipEditor({
+  let clipCore;
+  const motionCore = () => (clipCore ??= new Core(bytes));
+  // A preview may close without opening a clip. Apply guide changes on
+  // return too, without replacing the current take or resetting its clock.
+  for (const dialog of [el('recording'), el('capture')])
+    dialog.addEventListener('close', () => {
+      if (clip.active() || el('capture').open || el('recording').open) return;
+      refreshTracks();
+      show();
+    });
+  clip = createClipEditor({
+    bytes,
+    muscles,
+    guides,
+    motionCore,
     el,
     view,
     rotation,
@@ -221,22 +256,33 @@ function start() {
     notify,
     playback,
     thin: () => thin,
-    enter() {
+    enter(keepCamera) {
       ++serial;
       designer.close();
-      if (document.body.classList.contains('focus')) focus();
+      if (!keepCamera && document.body.classList.contains('focus')) focus();
       if (el('dataTab')?.getAttribute('aria-expanded') === 'true') el('dataTab').click();
       if (physics && !trial) panel.cancel(false);
       el('hover').hidden = true;
       el('notice').hidden = true;
     },
-    leave() {
+    leave(keepCamera, restoreMuscles) {
+      restoreMuscles(frames[0].joints);
       ++serial;
       el('scrub').setAttribute('aria-valuemax', finalStep());
-      refresh({ rebuild: true, fit: true });
+      refresh({ rebuild: true, fit: !keepCamera });
       if (physics && !trial) panel.run();
     },
   });
+
+  el('newMotion').onclick = () => {
+    try {
+      const source = newMotion(motionCore(), state.take, Number(el('motionDuration').value));
+      const name = state.take.design?.name ?? rigs[state.take.species][0];
+      clip.open(source, name + ' pose study', 0, false);
+    } catch (error) {
+      notify(error.message);
+    }
+  };
 
   function updateHistory() {
     el('undo').disabled = state.undo.length === 0;
@@ -253,18 +299,26 @@ function start() {
   function updateKeys() {
     const exists = state.take.keys.some(keyHere);
     const locked = review.protectedAt(authoredStep());
-    el('addKey').disabled = exists || locked;
+    const planted = constrained();
+    el('addKey').disabled = exists || locked || planted;
     if (!posing) return;
     const angles = core.angles(selected, phase);
     rotation.forEach((set, i) => {
       set(angles[i]);
-      el('axis' + i).disabled = locked;
+      el('axis' + i).disabled = locked || planted;
     });
     el('removeKey').disabled = !exists || locked;
-    el('addKey').lastChild.textContent = locked ? 'Protected' : exists ? 'Keyed' : 'Add key';
+    el('addKey').lastChild.textContent = locked
+      ? 'Protected'
+      : exists
+        ? 'Keyed'
+        : planted
+          ? 'Planted'
+          : 'Add key';
   }
 
   function show() {
+    if (clip?.active()) return clip.show();
     const t = state.take;
     const i = currentStep();
     const position = trial ? i / intervals() : phase;
@@ -272,15 +326,17 @@ function start() {
     if (trial) panel.show(pose, trial.movement, i);
     const route = physics ? muscles.show(pose, i) : null;
     view.compare(physics ? comparison.show(i) : review.show(pose, phase, selected));
+    guides.show(pose, position, i, designer.open(), physics);
     view.pose(
       pose,
       position,
       t.travel,
-      designer.open() ? designer.selected() : posing ? selected : -1,
+      designer.open() ? designer.selected() : posing ? selected : traced,
       walked,
       route,
     );
     showTime(position, seconds, i);
+    workspace.show(i);
     updateKeys();
   }
 
@@ -296,8 +352,38 @@ function start() {
     const baseline = comparison.refresh();
     view.bounds(frames, state.take.travel, physics ? baseline : reference);
   }
+  function refreshTracks() {
+    const joint = posing ? selected : traced;
+    const centers = guides.refresh(core, frames, state.take, joint, roles, trial);
+    drawTracks(frames, physics ? [] : state.take.keys, joint, roles, centers);
+    el('plantFeet').checked = !!state.take.plantFeet;
+    el('plantFeet').disabled = !!state.take.review?.lock;
+    const { joints } = frames[0];
+    const released = joints.filter(
+      (j, index) => j.foot && state.take.plantFeet && !plantedJoint(state.take, joints, index),
+    );
+    el('plantNotice').hidden = !released.length;
+    if (released.length)
+      el('plantNotice').textContent =
+        'Leg keys override planting for ' + released.map((j) => j.name).join(', ') + '.';
+    const parent = joints[selected].parent;
+    const controlled = state.take.keys.some(
+      (k) => k.offset && k.joint && selected >= k.joint - 2 && selected <= k.joint + 1,
+    );
+    const hand =
+      autoController(joints, roles, selected) && !joints[selected].foot && roles?.[selected] !== 'Custom';
+    el('pivot').textContent = hand
+      ? 'Auto pose keys the arm. These sliders rotate the hand at the wrist.'
+      : controlled
+        ? 'Drag the foot ring with Auto pose. Remove its position keys for manual rotation.'
+        : constrained()
+          ? 'Turn off Plant feet to pose this joint.'
+          : parent < 0
+            ? 'Rotate the whole rig about the pelvis.'
+            : 'Pivot at ' + joints[parent].name + ' · Followers rotate with the bone.';
+  }
   function setPanel(isPose, joint = selected, isPhysics = false, editMuscles = false, solved = null) {
-    el('inspector').scrollTop = 0;
+    workspace.closeData();
     press('physicsTab', isPhysics && !editMuscles);
     muscles.toggle(isPhysics && editMuscles);
     // Both inspector tabs share the same trial. Keep its playhead and worker alive.
@@ -306,11 +392,11 @@ function start() {
       return;
     }
     const switchMode = physics !== isPhysics;
+    if (switchMode) traced = -1;
     physics = isPhysics;
     panel.cancel();
     if (switchMode) refreshReview();
     el('physics').hidden = !physics;
-    el('readout').hidden = physics;
     if (isPose) seek(currentStep());
     selected = joint;
     posing = isPose;
@@ -319,13 +405,7 @@ function start() {
     el('pose').hidden = !posing;
     el('motion').hidden = posing || physics;
     el('joint').value = selected;
-    const { joints } = frames[0];
-    const parent = joints[selected].parent;
-    el('pivot').textContent =
-      parent < 0
-        ? 'Rotate the whole rig about the pelvis.'
-        : 'Pivot at ' + joints[parent].name + ' · Followers rotate with the bone.';
-    drawTracks(frames, state.take.keys, posing ? selected : -1, roles);
+    refreshTracks();
     show();
     if (physics) panel.run(solved);
   }
@@ -372,7 +452,8 @@ function start() {
     refreshReview();
     if (resetCamera) el('camera').value = 'orbit';
     if (fit) view.fit(el('camera').value);
-    drawTracks(frames, trial ? [] : t.keys, posing ? selected : -1, roles);
+    refreshTracks();
+    workspace.refresh(t, frames, trial);
     updateHistory();
     designer.refresh();
     show();
@@ -385,6 +466,10 @@ function start() {
       next = review.load(data, old);
     } catch (error) {
       notify(error.message);
+      for (const [key, set] of Object.entries(ranges)) set(old[key]);
+      el('plantFeet').checked = !!old.plantFeet;
+      el('loaded').checked = el('acting').checked = old.acting;
+      el('travel').checked = el('trialTravel').checked = old.travel;
       updateKeys();
       return false;
     }
@@ -448,6 +533,7 @@ function start() {
     phase = loaded ? 0 : 0.05;
     walked = 0;
     selected = 1;
+    traced = -1;
     posing = false;
     refresh({ rebuild: true, fit: true, resetCamera: true });
     const editing = loaded ? preview === 'muscles' : !el('muscles').hidden;
@@ -457,6 +543,10 @@ function start() {
     if (clip.active()) return clip.key(change, grouped);
     if (!posing) setPanel(true);
     seek(currentStep());
+    if (constrained()) {
+      notify(el('pivot').textContent);
+      return false;
+    }
     if (review.protectedAt(currentStep())) {
       notify('Protected step. Unlock it in Review before editing.');
       return false;
@@ -464,8 +554,12 @@ function start() {
     const t = state.take;
     const degrees = change?.degrees || core.angles(selected, phase);
     if (change?.axis !== undefined) degrees[change.axis] = change.angle;
-    const keys = t.keys.filter((k) => !keyHere(k));
-    keys.push({ joint: selected, step: currentStep(), degrees });
+    const bend = change?.bend && frames[0].joints[selected].parent;
+    const keys = t.keys.filter((k) => !keyHere(k) && !(k.joint === bend && k.step === currentStep()));
+    if (change?.bend) keys.push({ joint: bend, step: currentStep(), degrees: change.bend });
+    const entry = { joint: selected, step: currentStep(), degrees };
+    if (selected === 0 && t.keys.some((k) => k.joint === 0 && k.offset)) entry.offset = core.offset(0, phase);
+    keys.push(entry);
     return commit({ ...t, keys }, grouped);
   }
   function removeKey() {
@@ -535,12 +629,14 @@ function start() {
 
   el('undo').onclick = () => history(true);
   el('redo').onclick = () => history(false);
-  el('motionTab').onclick = () => (clip.active() ? clip.exit() : setPanel(false));
+  el('motionTab').onclick = () => (clip.active() ? clip.panel('motion') : setPanel(false));
   el('poseTab').onclick = () => {
-    if (!clip.active()) setPanel(true);
+    if (clip.active()) clip.panel('pose');
+    else setPanel(true);
   };
-  el('physicsTab').onclick = () => setPanel(false, selected, true);
-  el('muscleTab').onclick = () => setPanel(false, selected, true, el('muscles').hidden);
+  el('physicsTab').onclick = () => (clip.active() ? clip.panel('physics') : setPanel(false, selected, true));
+  el('muscleTab').onclick = () =>
+    clip.active() ? clip.panel('muscle') : setPanel(false, selected, true, el('muscles').hidden);
   el('driveShortcut').onclick = () => {
     setPanel(false, selected, true);
     if (!state.take.physics?.muscleOnly) {
@@ -551,6 +647,7 @@ function start() {
   el('joint').onchange = (e) =>
     clip.active() ? clip.select(Number(e.target.value)) : setPanel(true, Number(e.target.value));
   el('reset').onclick = () => {
+    if (clip.active()) return el('clipReset').click();
     if (!commit({ ...fresh(state.take.species), design: state.take.design, review: state.take.review }))
       return;
     seek(0);
@@ -558,6 +655,7 @@ function start() {
     notify('Take reset. Undo restores your edits.');
   };
   el('addKey').onclick = () => key();
+  el('plantFeet').onchange = (e) => commit({ ...state.take, plantFeet: e.target.checked });
   el('removeKey').onclick = removeKey;
   el('travel').onchange = el('trialTravel').onchange = (e) =>
     commit({ ...state.take, travel: e.target.checked });
@@ -598,10 +696,12 @@ function start() {
   el('next').onclick = () => seek(currentStep() + 1);
   createBench(core, el, download, () => playback(false));
   const openHelp = createHelp(el, (target) => {
-    clip.exit();
+    if (!['poseTab', 'motionTab', 'physicsTab', 'muscleTab', 'reviewTab', 'dataTab'].includes(target))
+      clip.exit();
     designer.close();
+    workspace.closeData();
     if (document.body.classList.contains('focus')) focus();
-    if (target === 'motionTab' && el('library').hidden) el('closeReview').click();
+    if (!clip.active() && target === 'motionTab' && el('library').hidden) el('closeReview').click();
     const button = el(target);
     // Some of the tab actions toggle when selected a second time.
     if (button.getAttribute('aria-pressed') !== 'true') button.click();
@@ -612,8 +712,8 @@ function start() {
     (state.take.design?.name ?? rigs[state.take.species][0]).toLowerCase().replace(/[^\p{L}\p{N}_-]/gu, '-') +
     (state.take.acting ? '-action' : '-walk');
   el('muscleExport').onclick = () => {
-    const { species, acting, muscles = [] } = state.take;
-    const profile = { ...fresh(species), design: state.take.design, acting, travel: true, muscles };
+    const { species, acting, muscles = [], design } = muscleTake();
+    const profile = { ...fresh(species), design, acting, travel: true, muscles };
     download(
       rigs[species][0].toLowerCase() + '-muscles.af.json',
       new Blob([JSON.stringify(profile, null, 2)], { type: 'application/json' }),
@@ -631,7 +731,7 @@ function start() {
       const parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
       if (revision !== serial) throw new Error('Take changed while importing. Try again.');
       const source = parsed?.take ?? parsed;
-      if (source?.version !== 1 || !sameSkeleton(state.take, source) || !Array.isArray(source.muscles))
+      if (source?.version !== 1 || !sameSkeleton(muscleTake(), source) || !Array.isArray(source.muscles))
         throw new Error('Choose a muscle profile for this rig.');
       muscles.importProfile(source.muscles);
     } catch (error) {
@@ -711,6 +811,12 @@ function start() {
 
   let gesture;
   const canvas = el('view');
+  function traceJoint(index) {
+    traced = traced === index ? -1 : index;
+    if (traced >= 0 && el('paths').getAttribute('aria-pressed') !== 'true') el('paths').click();
+    refreshTracks();
+    show();
+  }
   // Intercept bone gestures before OrbitControls sees the pointer. A drag
   // owns the initial orientation and makes one undoable edit, however many
   // pointer events the browser delivers.
@@ -720,13 +826,30 @@ function start() {
       if (clip.active()) return clip.pointerDown(e);
       el('hover').hidden = true;
       if (e.button !== 0 || !e.isPrimary || gesture || e.altKey) return;
-      const index = view.pick(e.clientX, e.clientY);
-      if (index === undefined) return;
+      const handle = guides.handle(e.offsetX, e.offsetY);
+      const index = handle ?? view.pick(e.clientX, e.clientY);
+      if (index === undefined) {
+        const hit = guides.pick(e.offsetX, e.offsetY);
+        if (!hit) return;
+        e.stopImmediatePropagation();
+        canvas.setPointerCapture(e.pointerId);
+        gesture = { id: e.pointerId, path: hit.path };
+        seek(hit.step);
+        return;
+      }
       e.stopImmediatePropagation();
       if (designer.pick(index) || muscles.pick(index)) return;
+      if (physics && !trial) return traceJoint(index);
+      const auto = guides.auto(index);
+      if (auto) el('notice').hidden = true;
       canvas.setPointerCapture(e.pointerId);
-      setPanel(true, index);
+      if (trial) playback(false);
+      else {
+        setPanel(true, index);
+        if (!auto && constrained()) return;
+      }
       gesture = {
+        trial,
         id: e.pointerId,
         x: e.clientX,
         y: e.clientY,
@@ -734,42 +857,162 @@ function start() {
         serial,
         step: currentStep(),
         joint: index,
-        move: view.drag(index, e, core.sample(phase), (i) => core.angles(i, phase)),
+        reach: handle !== undefined,
+        auto,
+        move: view.drag(
+          index,
+          e,
+          trial ? frames[currentStep()] : core.sample(phase),
+          trial ? () => [0, 0, 0] : (i) => core.angles(i, phase),
+          auto ? 'auto' : handle !== undefined,
+        ),
       };
     },
     true,
   );
-  canvas.addEventListener('lostpointercapture', (e) => {
+  canvas.addEventListener('pointercancel', (e) => {
+    if (gesture?.trial && gesture.id === e.pointerId) gesture = null;
+  });
+  const pad = el('posePad');
+  function startPlan(e, move) {
+    if (gesture || pad.hasAttribute('data-drag')) return false;
+    el('notice').hidden = el('hover').hidden = true;
+    const start = { id: e.pointerId, auto: true, x: e.clientX, y: e.clientY, move };
+    if (clip.active()) return clip.startPlan(start);
+    if (!posing || !guides.auto(selected)) return false;
+    seek(currentStep());
+    gesture = { ...start, step: currentStep(), joint: selected, serial };
+    return true;
+  }
+  pad.onpointerdown = (e) => {
+    if (!e.isPrimary || e.button !== 0) return;
+    const scale = (pad.dataset.scale * pad.getBoundingClientRect().width) / 240;
+    const move = (x, y) => new Vector3((x - e.clientX) / scale, 0, (y - e.clientY) / scale);
+    if (!startPlan(e, move)) return;
+    pad.setPointerCapture(e.pointerId);
+    pad.setAttribute('data-drag', '');
+  };
+  pad.onpointermove = (e) => {
+    if (pad.hasPointerCapture(e.pointerId)) dragGesture(e);
+  };
+  pad.onlostpointercapture = (e) => {
+    pad.removeAttribute('data-drag');
+    finishGesture(e);
+  };
+  pad.onkeydown = (e) => {
+    const dx = Number(e.key === 'ArrowRight') - Number(e.key === 'ArrowLeft');
+    const dz = Number(e.key === 'ArrowDown') - Number(e.key === 'ArrowUp');
+    if (!dx && !dz) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const delta = new Vector3(dx, 0, dz).multiplyScalar(e.shiftKey ? 0.05 : 0.01);
+    if (startPlan(e, () => delta)) {
+      dragGesture(e);
+      finishGesture(e);
+    }
+  };
+  canvas.addEventListener('lostpointercapture', finishGesture);
+  function finishGesture(e) {
     if (clip.active()) return clip.pointerEnd(e);
     if (gesture?.id !== e.pointerId) return;
+    if (gesture.trial && gesture.trial === trial && gesture.serial === serial) traceJoint(gesture.joint);
+    else if (gesture.auto) {
+      guides.dragging(null);
+      show();
+    }
     gesture = null;
-  });
-  canvas.addEventListener('pointermove', (e) => {
+  }
+  canvas.addEventListener('pointermove', dragGesture);
+  function dragGesture(e) {
     if (clip.active()) return clip.pointerMove(e);
     if (e.pointerId === gesture?.id) {
+      if (gesture.path) {
+        const hit = guides.pick(e.offsetX, e.offsetY, gesture.path);
+        if (hit && currentStep() !== hit.step) seek(hit.step);
+        return;
+      }
+      if (serial !== gesture.serial || currentStep() !== gesture.step || playing) return;
       if (
-        serial !== gesture.serial ||
-        currentStep() !== gesture.step ||
-        selected !== gesture.joint ||
-        !posing ||
-        playing
+        !gesture.grouped &&
+        e.type !== 'keydown' &&
+        Math.hypot(e.clientX - gesture.x, e.clientY - gesture.y) < 4
       )
         return;
-      if (!gesture.grouped && Math.hypot(e.clientX - gesture.x, e.clientY - gesture.y) < 4) return;
-      gesture.grouped = key({ degrees: gesture.move(e.clientX, e.clientY) }, gesture.grouped);
+      if (gesture.trial) {
+        const start = gesture;
+        gesture = null;
+        if (trial !== start.trial) return;
+        try {
+          const source = trialMotion(motionCore(), trial, start.step);
+          const name =
+            (source.take.design?.name ?? rigs[source.take.species][0]) + ' ' + movements[trial.movement];
+          if (clip.open(source, name, start.step, false, start)) clip.pointerMove(e);
+        } catch (error) {
+          notify(error.message);
+        }
+        return;
+      }
+      if (selected !== gesture.joint || !posing) return;
+      const move = gesture.move(e.clientX, e.clientY);
+      if (gesture.auto) {
+        if (review.protectedAt(gesture.step))
+          return notify('Protected step. Unlock it in Review before editing.');
+        try {
+          gesture.solve ??= beginAutoPose(
+            core,
+            (scratch ??= new Core(bytes)),
+            state.take,
+            gesture.step,
+            selected,
+            roles,
+          );
+          const { take, guide } = gesture.solve(move);
+          if (take === state.take) return;
+          guides.dragging(guide);
+          // The solver snapshots the initial curves. Keep the current
+          // review state once the first pointer move revokes acceptance.
+          const revision = state.take.review ? { ...take, review: state.take.review } : take;
+          if (commit(revision, gesture.grouped)) gesture.grouped = true;
+          else guides.dragging(null);
+        } catch (error) {
+          notify(error.message);
+        }
+      } else
+        gesture.grouped = key(gesture.reach ? move : { degrees: move }, gesture.grouped) || gesture.grouped;
       gesture.serial = serial;
       return;
     }
     if (e.buttons) return;
-    const index = view.pick(e.clientX, e.clientY);
+    const handle = guides.handle(e.offsetX, e.offsetY);
+    const index = handle ?? view.pick(e.clientX, e.clientY);
+    const hit = index === undefined && guides.pick(e.offsetX, e.offsetY);
     const tag = el('hover');
-    tag.hidden = index === undefined;
-    canvas.style.cursor = muscles.picking() ? 'crosshair' : tag.hidden ? 'grab' : 'move';
+    tag.hidden = index === undefined && !hit;
+    canvas.style.cursor = muscles.picking()
+      ? 'crosshair'
+      : tag.hidden
+        ? 'grab'
+        : hit
+          ? 'ew-resize'
+          : physics && !trial
+            ? 'pointer'
+            : 'move';
     if (tag.hidden) return;
-    tag.textContent = frames[0].joints[index].name;
-    tag.style.left = Math.min(e.offsetX + 12, canvas.clientWidth - 115) + 'px';
+    const action = guides.auto(index)
+      ? ' · Drag to auto pose'
+      : handle !== undefined
+        ? ' · Drag to reach'
+        : physics && !muscles.picking()
+          ? index === traced
+            ? ' · Show feet'
+            : ' · Trace joint'
+          : '';
+    tag.textContent = hit
+      ? hit.path.label + ' · ' + hit.step + ' · Drag to scrub'
+      : frames[0].joints[index].name + action;
+    tag.style.left = Math.max(0, Math.min(e.offsetX + 12, canvas.clientWidth - tag.offsetWidth - 6)) + 'px';
     tag.style.top = Math.max(5, e.offsetY - 31) + 'px';
-  });
+  }
   canvas.addEventListener('pointerleave', () => {
     el('hover').hidden = true;
   });
@@ -830,7 +1073,11 @@ function start() {
             v: 'expand',
             k: 'addKey',
             delete: 'removeKey',
-            escape: document.body.classList.contains('focus') ? 'expand' : 'motionTab',
+            escape: document.body.classList.contains('focus')
+              ? 'expand'
+              : clip.active()
+                ? 'clipExit'
+                : 'motionTab',
           };
     const id = Object.hasOwn(bindings, k) && bindings[k];
     if (id) {
@@ -857,7 +1104,29 @@ function start() {
   document.addEventListener('visibilitychange', () => {
     last = performance.now();
   });
-  initializeTimeline(seek, finalStep);
+  const workspace = createWorkspace(el, { take: () => state.take, commit, seek });
+  initializeTimeline(seek, finalStep, {
+    select(joint, step) {
+      if (physics || designer.open()) return;
+      setPanel(true, joint);
+      seek(step);
+      return state.take;
+    },
+    retime({ take, joint, step, target, copy, all }) {
+      if (state.take !== take || !posing || joint !== selected) return;
+      const picked = take.keys.filter((k) => k.step === step && (all || k.joint === joint));
+      if (!picked.length || step === target) return;
+      const channels = new Set(picked.map((k) => k.joint));
+      if (take.keys.some((k) => channels.has(k.joint) && k.step === target)) {
+        notify('A selected bone already has a key here. Choose an empty step.');
+        seek(step);
+        return;
+      }
+      const keys = take.keys.filter((k) => copy || k.step !== step || !channels.has(k.joint));
+      keys.push(...picked.map((key) => ({ ...key, step: target })));
+      seek(commit({ ...take, keys }) ? target : step);
+    },
+  });
   choose(0);
   playback(false);
   function animate(now) {

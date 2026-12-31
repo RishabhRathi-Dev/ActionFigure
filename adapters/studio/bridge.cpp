@@ -19,6 +19,10 @@ _LIBCPP_END_NAMESPACE_STD
 // adapter before the next call. Each clip owns all its frames. No heap view crosses calls.
 namespace {
 af::Take take;
+af::FootPlacement placement{};
+// Check the export knots and the intervening half-steps before publishing
+// a planted edit. The continuous player normally evaluates its exact phase.
+constexpr int fitSteps = 2 * af::steps;
 af::Controls controls;
 af::RigDesign standard;
 std::shared_ptr<af::RigDesign> draft;
@@ -53,6 +57,7 @@ bool ready{};
 std::array<af::Key, af::max_keys> staged{};
 std::size_t count{};
 bool overflow{};
+bool stagedOffsets{}, fitted{};
 af::Pose frame;
 std::array<double, 9 + 9 * af::max_joints> output{};
 std::array<double, 3> edit{};
@@ -66,6 +71,7 @@ AF_EXPORT(beginEdit) void beginEdit() {
     stagedRig = {};
     count = 0;
     overflow = false;
+    stagedOffsets = false;
 }
 
 // The JS boundary copies bounded UTF-8 labels into a dedicated scratch area.
@@ -161,19 +167,25 @@ AF_EXPORT(appendMuscle) bool appendMuscle(int a, double u, int b, double v, int 
     return true;
 }
 
-AF_EXPORT(appendKey) bool appendKey(int joint, int step, double x, double y, double z) {
-    if (count == staged.size()) {
+AF_EXPORT(appendKey) bool appendKey(int joint, int step, double x, double y, double z,
+                                    double dx, double dy, double dz, int hasOffset) {
+    if (count == staged.size() || (hasOffset != 0 && hasOffset != 1)) {
         overflow = true;
         return false;
     }
-    staged[count++] = {joint, step, {x, y, z}};
+    auto& key = staged[count++];
+    key = {joint, step, {x, y, z}};
+    if (hasOffset) {
+        key.offset = af::Vec3{dx, dy, dz};
+        stagedOffsets = true;
+    }
     return true;
 }
 
-AF_EXPORT(commitEdit) bool commitEdit(int species, double stride, double lift, double action, int acting,
-                                       unsigned drivePoint) {
+AF_EXPORT(commitEdit) int commitEdit(int species, double stride, double lift, double action, int acting,
+                                    unsigned drivePoint, int plantFeet, double probePhase, int checkFloor) {
     if (overflow || species < 0 || species > static_cast<int>(af::Species::elephant) ||
-        (acting != 0 && acting != 1)) return false;
+        (acting != 0 && acting != 1) || (plantFeet != 0 && plantFeet != 1) || probePhase > 1) return false;
     af::Controls next{static_cast<af::Species>(species), 0, stride, lift, action, acting != 0};
     next.design = std::move(draft);
     if (drivePoint) {
@@ -186,7 +198,29 @@ AF_EXPORT(commitEdit) bool commitEdit(int species, double stride, double lift, d
         af::BodyModel body;
         if (!reference(species, pose, body, next.design) || !af::validMuscleProfile(body, pose, stagedRig)) return false;
     }
-    if (!take.replace(next, std::span(staged).first(count))) return false;
+    af::Take candidate;
+    if (!candidate.replace(next, std::span(staged).first(count))) return false;
+    const auto mode = plantFeet ? af::FootPlacement::preserveGait : af::FootPlacement::authored;
+    // Only an isolated scratch instance may probe a single pose while
+    // fitting a drag. The editor still validates the whole candidate.
+    const bool single = probePhase >= 0;
+    const bool check = count && (plantFeet || stagedOffsets);
+    if (check) {
+        af::Pose probe;
+        for (int i = 0; i <= (single ? 0 : fitSteps); ++i) {
+            const double phase = single ? probePhase : static_cast<double>(i) / fitSteps;
+            if (!candidate.evaluate(phase, probe, mode)) return -1;
+            // Auto pose also moves remote branches such as jaws and tails.
+            // Apply this extra constraint to generated poses only, so an
+            // artist's existing free-rotation keys remain editable.
+            if (checkFloor)
+                for (std::size_t j = 0; j < probe.count; ++j)
+                    if (probe.joints[j].position.z < -1e-7) return -2;
+        }
+    }
+    take = std::move(candidate);
+    placement = mode;
+    fitted = check && !single;
     activeRig = stagedRig;
     controls = next;
     keyCount = count;
@@ -199,6 +233,12 @@ AF_EXPORT(commitEdit) bool commitEdit(int species, double stride, double lift, d
 AF_EXPORT(angles) const double* angles(int joint, double phase) {
     const auto a = take.angles(joint, phase);
     edit = {a.x, a.y, a.z};
+    return edit.data();
+}
+
+AF_EXPORT(offset) const double* offset(int joint, double phase) {
+    const auto v = take.offset(joint, phase);
+    edit = {v.x, v.y, v.z};
     return edit.data();
 }
 
@@ -384,7 +424,16 @@ AF_EXPORT(recordFrame) const double* recordFrame(unsigned i, unsigned points) {
 }
 
 AF_EXPORT(evaluate) const double* evaluate(double phase) {
-    return take.evaluate(phase, frame) ? pack() : nullptr;
+    if (take.evaluate(phase, frame, placement)) return pack();
+    // An extremely narrow reach violation between checks must never switch
+    // to a free foot for one frame. Hold the closest validated pose instead.
+    if (!fitted || !(phase >= 0 && phase <= 1)) return nullptr;
+    const double held = static_cast<int>(phase * fitSteps + .5) / static_cast<double>(fitSteps);
+    if (!take.evaluate(held, frame, placement)) return nullptr;
+    // The viewport adds root travel at the requested phase, even on a hold.
+    for (std::size_t i = 0; i < frame.count; ++i)
+        frame.joints[i].position.x += (held - phase) * frame.travel;
+    return pack();
 }
 
 AF_EXPORT(simulateBody) bool simulateBody(int movement, double mu, double load, double strength,

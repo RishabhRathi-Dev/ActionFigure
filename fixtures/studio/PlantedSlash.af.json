@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "species": 0,
+  "stride": 0.86,
+  "lift": 1.12,
+  "action": 1,
+  "acting": true,
+  "travel": true,
+  "speed": 1,
+  "keys": [
+    { "step": 0, "joint": 0, "degrees": [0, 2, 0] },
+    { "step": 24, "joint": 0, "degrees": [0, -1, -5] },
+    { "step": 46, "joint": 0, "degrees": [0, -4, -11] },
+    { "step": 56, "joint": 0, "degrees": [0, 0, -6] },
+    { "step": 74, "joint": 0, "degrees": [0, 11, 10] },
+    { "step": 83, "joint": 0, "degrees": [0, 13, 11] },
+    { "step": 99, "joint": 0, "degrees": [0, 6, 4] },
+    { "step": 0, "joint": 1, "degrees": [0, 0, 0] },
+    { "step": 30, "joint": 1, "degrees": [2, -1, -6] },
+    { "step": 51, "joint": 1, "degrees": [3, -4, -10] },
+    { "step": 63, "joint": 1, "degrees": [0, 0, -2] },
+    { "step": 78, "joint": 1, "degrees": [-4, 4, 13] },
+    { "step": 90, "joint": 1, "degrees": [-2, 2, 6] },
+    { "step": 110, "joint": 1, "degrees": [0, 0, 0] }
+  ],
+  "plantFeet": true,
+  "review": {
+    "reference": {
+      "version": 1,
+      "species": 0,
+      "stride": 0.86,
+      "lift": 1.12,
+      "action": 1,
+      "acting": true,
+      "travel": true,
+      "speed": 1,
+      "keys": []
+    }
+  }
+}

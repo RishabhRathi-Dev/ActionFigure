@@ -5,6 +5,17 @@ import { maxRecordingSeconds, maxRecordingSamples, maxRecordingJumps } from './r
 // Only native sample rejection may retry an optional contact fit.
 export class MocapCorrectionError extends Error {}
 
+export class PoseFitError extends Error {
+  constructor(floor = false) {
+    super(
+      floor
+        ? 'A joint would pass through the floor.'
+        : 'A foot cannot reach safely. Reduce the pose or stride, or turn off Plant feet.',
+    );
+    this.floor = floor;
+  }
+}
+
 export const rigs = [
   ['Human', 'Sword', 'Sword slash'],
   ['Dinosaur', 'Stone', 'Stone lift'],
@@ -49,6 +60,20 @@ export const fresh = (species = 0) => ({
   travel: false,
   keys: [],
 });
+
+// Both stock and custom rigs keep each support chain contiguous. Match
+// preserveFeet in take.cpp: an explicit knee, ankle or pad key releases that
+// limb for the whole cycle. A toe key still pivots about the fitted pad.
+export function plantedJoint(take, joints, joint) {
+  return joints.some(
+    (j, pad) =>
+      j.foot &&
+      joint >= pad - 2 &&
+      joint <= pad + 1 &&
+      (take.keys.some((k) => k.joint === pad && k.offset) ||
+        (take.plantFeet && !take.keys.some((k) => k.joint >= pad - 2 && k.joint <= pad))),
+  );
+}
 
 const integer = (x, max) => Number.isInteger(x) && x >= 0 && x < max;
 
@@ -260,6 +285,22 @@ export class Core {
   // Only commit a whole, validated revision. Returning a clean copy keeps
   // unknown fields and mutable references out of the document and undo stack.
   load(data) {
+    return this.#load(data, -1);
+  }
+
+  // An isolated reactor can evaluate one iteration of the pose solver.
+  // Only load() validates the entire clip for publication in the editor.
+  probe(data, phase) {
+    if (!Number.isFinite(phase) || phase < 0 || phase > 1) throw new Error('Invalid probe phase.');
+    this.#load(data, phase);
+    return this.sample(phase);
+  }
+
+  checkAutoPose(data) {
+    this.#load(data, -1, true);
+  }
+
+  #load(data, probePhase, checkFloor = false) {
     const reject = () => {
       throw new Error('Invalid take, unsupported version or key limit exceeded.');
     };
@@ -272,6 +313,7 @@ export class Core {
       data.speed > 2 ||
       typeof data.acting !== 'boolean' ||
       typeof data.travel !== 'boolean' ||
+      (data.plantFeet !== undefined && typeof data.plantFeet !== 'boolean') ||
       !Array.isArray(data.keys) ||
       data.keys.length > 256
     )
@@ -294,10 +336,17 @@ export class Core {
         !Array.isArray(k.degrees) ||
         k.degrees.length !== 3 ||
         !k.degrees.every(Number.isFinite) ||
-        !api.appendKey(k.joint, k.step, ...k.degrees)
+        (k.offset !== undefined &&
+          (!Array.isArray(k.offset) ||
+            k.offset.length !== 3 ||
+            !k.offset.every((v) => Number.isFinite(v) && Math.abs(v) <= 2)))
       )
         reject();
-      return { joint: k.joint, step: k.step, degrees: [...k.degrees] };
+      const [x, y, z] = k.offset ?? [0, 0, 0];
+      if (!api.appendKey(k.joint, k.step, ...k.degrees, x, -z, y, Number(!!k.offset))) reject();
+      const key = { joint: k.joint, step: k.step, degrees: [...k.degrees] };
+      if (k.offset) key.offset = [...k.offset];
+      return key;
     });
     let muscles;
     if (data.muscles !== undefined) {
@@ -326,11 +375,23 @@ export class Core {
         return decodeMuscle(m.name, [...endpoints, ...params]);
       });
     }
-    if (!api.commitEdit(species, stride, lift, action, Number(acting), physics?.condition?.point ?? 0))
-      reject();
+    const committed = api.commitEdit(
+      species,
+      stride,
+      lift,
+      action,
+      Number(acting),
+      physics?.condition?.point ?? 0,
+      Number(!!data.plantFeet),
+      probePhase,
+      Number(checkFloor),
+    );
+    if (committed < 0) throw new PoseFitError(committed === -2);
+    if (!committed) reject();
     // A freed design's text addresses can be reused by the next revision.
     if (design || this.#active?.design) this.#labels.clear();
     const take = { version: 1, species, stride, lift, action, speed, acting, travel, keys };
+    if (data.plantFeet) take.plantFeet = true;
     if (design) take.design = design;
     if (physics) take.physics = physics;
     if (muscles) take.muscles = muscles;
@@ -341,6 +402,12 @@ export class Core {
   angles(joint, phase) {
     const ptr = this.#api.angles(joint, phase);
     return [...new Float64Array(this.#api.memory.buffer, ptr, 3)];
+  }
+
+  offset(joint, phase) {
+    const ptr = this.#api.offset(joint, phase);
+    const [x, y, z] = new Float64Array(this.#api.memory.buffer, ptr, 3);
+    return [x, z, -y || 0];
   }
 
   // Convert the core's (forward, left, up) to glTF's right-handed Y-up.

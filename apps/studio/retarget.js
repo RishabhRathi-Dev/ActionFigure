@@ -233,12 +233,15 @@ function measuredSwing(group, index, joints, relative, blend, refit) {
   return new Quaternion().setFromAxisAngle(rotationSum.normalize(), amount);
 }
 
-function checkInterpolation(keys) {
+function checkInterpolation(core, joint, keys) {
   for (let i = 0; i < keys.length; ++i) {
     const a = keys[i],
       b = keys[(i + 1) % keys.length];
     const expected = rotation(a).slerp(rotation(b), 0.5);
-    const actual = rotation(a.map((v, k) => (v + b[k]) / 2));
+    // Neighboring keys set the endpoint tangents, so the midpoint no
+    // longer has to be the arithmetic mean of these two Euler offsets.
+    const mid = (captureStep(i, keys.length) + captureStep(i + 1, keys.length)) / (2 * steps);
+    const actual = rotation(core.angles(joint, mid));
     if (actual.angleTo(expected) > Math.PI / 4)
       throw new Error('Rotation flips between samples. Trim the loop or reduce video influence.');
   }
@@ -558,7 +561,6 @@ export function retarget(
     }
   }
   if (keys.length > 256) throw new Error('This take would exceed 256 keys. Reduce the number of samples.');
-  for (const track of tracks.values()) checkInterpolation(track);
   const physics = { ...defaults, ...take.physics, movement: 0 };
   delete physics.cycles;
   // Keep the user's drive and load. New takes start with the unassisted
@@ -568,6 +570,12 @@ export function retarget(
     physics.muscleOnly = true;
   }
   const result = core.load({ ...take, keys, speed, physics });
+  try {
+    for (const [j, track] of tracks) checkInterpolation(core, j, track);
+  } catch (error) {
+    core.load(take);
+    throw error;
+  }
   return {
     take: result,
     channels: [...groups.keys()],

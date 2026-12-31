@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <ranges>
 #include <utility>
 
 namespace af {
@@ -32,42 +33,117 @@ Rotation rotation(Vec3 degrees) noexcept {
            Rotation{{0, motion_math::sine(a.y), 0}, motion_math::cosine(a.y)} *
            Rotation{{motion_math::sine(a.x), 0, 0}, motion_math::cosine(a.x)};
 }
+
+double spacing(const Key& a, const Key& b) noexcept {
+    return b.step - a.step + (b.step < a.step ? steps : 0);
+}
+
+// A periodic shape-preserving cubic (PCHIP). Use the same velocity
+// on both sides of a passing pose, including the seam. An axis only comes
+// to rest at a reversal or hold. Angles are authored offsets, so keep
+// their signed values even when a shorter path exists around the circle.
+template<class Value>
+Vec3 tangent(const Key& a, const Key& b, const Key& c, Value value) noexcept {
+    const double left = spacing(a, b), right = spacing(b, c);
+    const auto incoming = (value(b) - value(a)) / left;
+    const auto outgoing = (value(c) - value(b)) / right;
+    const auto slope = [left, right](double u, double v) {
+        if (u == 0 || v == 0 || (u < 0) != (v < 0)) return 0.0;
+        // Weighted harmonic mean for uneven key spacing. Scale by the
+        // smaller slope to avoid dividing by tiny changes.
+        const double w = (left + 2 * right) / (3 * (left + right));
+        return std::abs(u) < std::abs(v) ? u / (w + (1 - w) * (u / v))
+                                        : v / (1 - w + w * (v / u));
+    };
+    return {slope(incoming.x, outgoing.x), slope(incoming.y, outgoing.y),
+            slope(incoming.z, outgoing.z)};
+}
+
 // All built-in legs are mount -> bend -> ankle -> pad -> toe. Preserve
 // the original swing as well as stance so the two meet without a snap.
 // The solver still integrates the resulting targets without pinning feet.
 bool preserveFeet(const Pose& base, std::span<const Key> keys, const Take& take,
-                  double phase, Pose& pose) noexcept {
-    std::array<bool, max_joints> keyed{};
-    for (const auto& key : keys) keyed[static_cast<std::size_t>(key.joint)] = true;
+                  double phase, Pose& pose, FootPlacement feet) noexcept {
+    std::array<bool, max_joints> keyed{}, targets{};
+    for (const auto& key : keys) {
+        const auto index = static_cast<std::size_t>(key.joint);
+        if (key.offset) targets[index] = true;
+        else keyed[index] = true;
+    }
     const auto& b = base.joints;
     auto& q = pose.joints;
     for (std::size_t i = 0; i < pose.count; ++i) {
-        if (!b[i].foot) continue;
+        if (!b[i].foot || (!targets[i] && feet == FootPlacement::authored)) continue;
         if (i < 3 || i + 1 >= pose.count) return false;
         for (auto j = i - 2; j <= i + 1; ++j)
             if (b[j].parent != static_cast<int>(j - 1)) return false;
         if (keyed[i-2] || keyed[i-1] || keyed[i]) continue;
+        // A pad target steers the ankle, sole and toe as a unit. The
+        // translation is relative to the unedited gait, independent of
+        // where the pelvis moved. Unkeyed supports keep the old path.
+        auto shift = targets[i] ? take.offset(static_cast<int>(i), phase) : Vec3{};
+        if (targets[i]) {
+            if (b[i].position.z + shift.z < -1e-9) return false;
+            shift.z = std::max(shift.z, -b[i].position.z);
+        }
+        const auto ankle = b[i-1].position + shift;
+        const auto pad = b[i].position + shift;
         // The toe rotates about the pad. Its own channel survives an
         // upstream torso edit without moving the ankle or breaking stance.
         const auto toe = keyed[i+1]
             ? rotation(take.angles(static_cast<int>(i + 1), phase)).apply(b[i+1].position - b[i].position)
             : b[i+1].position - b[i].position;
         // Leave unrelated branches (such as a keyed head) bit-for-bit alone.
-        if (length(b[i-1].position - q[i-1].position) <= 1e-12 &&
-            length(b[i].position - q[i].position) <= 1e-12) {
+        if (targets[i] && (ankle.z < 0 || pad.z + toe.z < -1e-9)) return false;
+        if (length(ankle - q[i-1].position) <= 1e-12 &&
+            length(pad - q[i].position) <= 1e-12) {
             if (keyed[i+1]) q[i+1].position = q[i].position + toe;
             continue;
         }
         const auto root = q[i-3].position;
         const auto thigh = q[i-2].position - root;
         const auto axis = normalized(q[i-1].position - root);
-        const auto pole = thigh - dot(thigh, axis) * axis;
+        auto pole = thigh - dot(thigh, axis) * axis;
+        const auto target = normalized(ankle - root);
+        const double alignment = dot(axis, target);
+        if (!keys.empty() && alignment < .5) {
+            // Projecting the edited bend into the target plane loses an
+            // entire component at 90 degrees and can flip the knee. Fade
+            // to shortest-arc transport as that projection degenerates.
+            // Leave small edits and the recording refit exactly as before.
+            const auto t = std::clamp(1 - 2 * alignment, 0., 1.);
+            const auto weight = t * t * (3 - 2 * t);
+            // Keep the factor (1 + alignment) instead of dividing by
+            // it. Opposite axes have no unique shortest arc, so let the
+            // gait's original bend plane take over as that term vanishes.
+            pole = pole * (1 + alignment) - (axis + target) * (weight * dot(pole, target));
+            if (alignment < -.5) {
+                const auto leg = normalized(b[i-1].position - b[i-3].position);
+                const auto top = b[i-2].position - b[i-3].position;
+                const auto bend = top - leg * dot(top, leg);
+                const double bias = 1 + 2 * alignment;
+                const auto prior = (bend - target * dot(bend, target)) * (bias * bias);
+                // Extreme twist can oppose that bend. Limit amplification
+                // from normalizing nearly cancelling directions to 3x.
+                if (3 * length(pole + prior) < length(pole) + length(prior)) return false;
+                pole = pole + prior;
+            }
+        }
         const auto upper = length(b[i-2].position - b[i-3].position);
         const auto lower = length(b[i-1].position - b[i-2].position);
-        if (!solveTwoLink(root, b[i-1].position, pole, upper, lower, q[i-2].position)) return false;
+        if (!solveTwoLink(root, ankle, pole, upper, lower, q[i-2].position)) return false;
+        // A folded limb can still reach its pad with the elbow under the
+        // floor. Reject that support rather than switching bend branches.
+        if (!keys.empty() && (root.z < 0 || q[i-2].position.z < 0)) return false;
         q[i-1] = b[i-1];
         q[i] = b[i];
         q[i+1] = b[i+1];
+        if (targets[i]) {
+            q[i-1].position = ankle;
+            q[i].position = pad;
+            q[i+1].position = b[i+1].position + shift;
+            if (length(shift) > 1e-6) q[i].planted = false;
+        }
         if (keyed[i+1]) q[i+1].position = q[i].position + toe;
     }
     return true;
@@ -78,7 +154,7 @@ bool refitSupport(const Pose& base, Pose& edited) noexcept {
     if (!base.count || base.count > max_joints || base.count != edited.count ||
         base.design != edited.design) return false;
     Pose fitted = edited;
-    if (!preserveFeet(base, {}, Take{}, 0, fitted)) return false;
+    if (!preserveFeet(base, {}, Take{}, 0, fitted, FootPlacement::preserveGait)) return false;
     edited = std::move(fitted);
     return true;
 }
@@ -86,45 +162,78 @@ bool refitSupport(const Pose& base, Pose& edited) noexcept {
 bool Take::replace(Controls settings, std::span<const Key> keys) noexcept {
     Pose probe;
     if (keys.size() > max_keys || !sample(settings, probe)) return false;
+    bool targets = false;
     for (std::size_t i = 0; i < keys.size(); ++i) {
         const auto& k = keys[i];
         const auto a = k.degrees;
         if (k.joint < 0 || static_cast<std::size_t>(k.joint) >= probe.count ||
             k.step < 0 || k.step >= steps || !finite(a) ||
             std::max({std::abs(a.x), std::abs(a.y), std::abs(a.z)}) > 180) return false;
+        if (k.offset) {
+            const auto d = *k.offset;
+            if (!finite(d) || std::max({std::abs(d.x), std::abs(d.y), std::abs(d.z)}) > 2) return false;
+            if (k.joint != 0) {
+                if (!probe.joints[static_cast<std::size_t>(k.joint)].foot ||
+                    a.x != 0 || a.y != 0 || a.z != 0) return false;
+                // One leg cannot use a pad trajectory and FK overrides at
+                // the same time. The toe still has its own rotation channel.
+                for (const auto& other : keys)
+                    if (!other.offset && other.joint >= k.joint - 2 && other.joint <= k.joint)
+                        return false;
+                targets = true;
+            }
+        }
         for (const auto& other : keys.first(i)) {
             if (k.joint == other.joint && k.step == other.step) return false;
         }
     }
     std::copy(keys.begin(), keys.end(), keys_.begin());
     count_ = keys.size();
+    padTargets_ = targets;
+    // Group the private copy once so sampling can find adjacent keys
+    // without rescanning every channel for each joint in every frame.
+    std::ranges::sort(std::span(keys_).first(count_), {}, [](const Key& k) {
+        return std::pair{k.joint, k.step};
+    });
     settings_ = settings;
     return true;
 }
 
-Vec3 Take::angles(int joint, double phase) const noexcept {
+namespace {
+template<class Value>
+Vec3 curve(std::span<const Key> keys, int joint, double phase, Value value) noexcept {
     if (!(phase >= 0 && phase <= 1)) return {};
+    const auto track = std::ranges::equal_range(keys, joint, {}, &Key::joint);
+    if (track.empty()) return {};
+    if (track.size() == 1) return value(track.front());
+
     const double time = phase * steps;
-    double before = steps + 1, after = steps + 1;
-    Vec3 a{}, b{};
-    for (std::size_t i = 0; i < count_; ++i) {
-        const auto& k = keys_[i];
-        if (k.joint != joint) continue;
-        double delta = time - k.step;
-        if (std::abs(delta) < 1e-9 || std::abs(delta) == steps) return k.degrees;
-        if (delta < 0) delta += steps;
-        if (delta < before) {
-            before = delta;
-            a = k.degrees;
-        }
-        if (steps - delta < after) {
-            after = steps - delta;
-            b = k.degrees;
-        }
-    }
-    const double t = before / (before + after);
+    auto b = std::ranges::lower_bound(track, time, {}, &Key::step);
+    if (b == track.end()) b = track.begin();
+    const auto a = (b == track.begin() ? track.end() : b) - 1;
+    const double width = spacing(*a, *b);
+    const double elapsed = time - a->step + (time < a->step ? steps : 0);
+    if (elapsed < 1e-9) return value(*a);
+    if (width - elapsed < 1e-9) return value(*b);
+    const double t = elapsed / width;
     const double blend = t * t * (3 - 2 * t);
-    return a + blend * (b - a);
+    const auto eased = value(*a) + blend * (value(*b) - value(*a));
+    if (track.size() == 2) return eased;
+    const auto before = (a == track.begin() ? track.end() : a) - 1;
+    const auto after = b + 1 == track.end() ? track.begin() : b + 1;
+    const auto start = tangent(*before, *a, *b, value);
+    const auto end = tangent(*a, *b, *after, value);
+    return eased + (width * t * (1 - t)) * ((1 - t) * start - t * end);
+}
+} // namespace
+
+Vec3 Take::angles(int joint, double phase) const noexcept {
+    return curve(std::span(keys_).first(count_), joint, phase, [](const Key& k) { return k.degrees; });
+}
+
+Vec3 Take::offset(int joint, double phase) const noexcept {
+    return curve(std::span(keys_).first(count_), joint, phase,
+                 [](const Key& k) { return k.offset.value_or(Vec3{}); });
 }
 
 bool Take::evaluate(double phase, Pose& out, FootPlacement feet) const noexcept {
@@ -138,6 +247,8 @@ bool Take::evaluate(double phase, Pose& out, FootPlacement feet) const noexcept 
         return true;
     }
     Pose result = base;
+    result.joints[0].position = base.joints[0].position + offset(0, phase);
+    if (result.joints[0].position.z < 0) return false;
 
     std::array<Rotation, max_joints> orientation{};
     for (std::size_t i = 0; i < base.count; ++i) {
@@ -161,8 +272,8 @@ bool Take::evaluate(double phase, Pose& out, FootPlacement feet) const noexcept 
     if (base.prop.joint >= 0) {
         result.prop.axis = orientation[static_cast<std::size_t>(base.prop.joint)].apply(base.prop.axis);
     }
-    if (feet == FootPlacement::preserveGait &&
-        !preserveFeet(base, std::span(keys_).first(count_), *this, phase, result)) return false;
+    if ((feet == FootPlacement::preserveGait || padTargets_) &&
+        !preserveFeet(base, std::span(keys_).first(count_), *this, phase, result, feet)) return false;
     out = result;
     return true;
 }

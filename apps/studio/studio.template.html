@@ -31,20 +31,28 @@
 <main>
   <aside id="library">
     <h2><span data-i="layers">Rig library</span><small id="rigCount">06</small></h2>
-    <button id="createRig" class="secondary">＋ Create rig</button>
     <div id="myRigs" hidden>
       <select id="myRig" aria-label="My rigs"></select>
       <button id="editRig" class="secondary">Edit structure</button>
     </div>
     <div id="rigs"></div>
+    <button id="createRig" class="secondary" data-i="plus">Create rig</button>
     <section id="performance">
-      <h3>Performance</h3>
-      <button id="walk" class="preset" data-i="walk">Walk cycle</button>
-      <button id="act" class="preset" data-i="spark"><span id="actName"></span></button>
+      <h3><span class="takeLabel">Performance</span><span class="trialLabel">Prop</span></h3>
+      <button id="walk" class="preset" data-i="walk"><span class="takeLabel">Walk cycle</span><span class="trialLabel">No prop</span></button>
+      <button id="act" class="preset"><span id="actName" class="takeLabel"></span><span class="trialLabel" id="loadName"></span></button>
+      <div id="blankMotion">
+        <button id="newMotion" class="secondary" data-i="plus" title="Start with this rig standing still. Keep the current draft.">New motion</button>
+        <select id="motionDuration" aria-label="New motion duration" title="New motion duration">
+          <option value="1">1 s</option><option value="2" selected>2 s</option><option value="4">4 s</option>
+          <option value="8">8 s</option><option value="15">15 s</option><option value="30">30 s</option><option value="60">60 s</option>
+        </select>
+      </div>
     </section>
-    <div class="subtle" id="rigInfo"></div>
-    <button class="secondary" id="videoCapture" data-i="play" aria-haspopup="dialog" aria-controls="capture">Video to rig</button>
-    <button class="secondary" id="experiments" data-i="sliders">Mechanics lab</button>
+    <div id="libraryTools">
+      <button class="secondary" id="videoCapture" data-i="video" aria-haspopup="dialog" aria-controls="capture">Video to rig</button>
+      <button class="secondary" id="experiments" data-i="experiment">Mechanics lab</button>
+    </div>
   </aside>
   <aside id="boneTree" hidden>
     <h2><span data-i="bone">Structure</span><small id="boneCount"></small></h2>
@@ -155,6 +163,7 @@
         <button id="expand" title="Focus viewport (V)" data-i="expand"></button>
       </div>
     </div>
+    <div id="motionTools"></div>
     <div id="hover" hidden></div>
     <div id="viewfoot">
       <span data-i="mouse">Drag a bone to pose &nbsp; · &nbsp; Drag empty space to orbit &nbsp; · &nbsp; Scroll to zoom</span>
@@ -196,17 +205,49 @@
     </section>
   </aside>
   <aside id="inspector">
-    <h2><span data-i="sliders">Inspector</span><button id="reset" title="Reset this rig's take" data-i="reset"></button></h2>
-    <button id="lockNotice" title="Manage protected authored steps in Review" hidden></button>
-    <div class="tabs">
-      <button id="motionTab">Motion</button>
-      <button id="poseTab">Pose</button>
-      <button id="physicsTab" aria-controls="trialSetup trialReport">Physics</button>
-      <button id="muscleTab" aria-controls="muscles">Muscles</button>
+    <div id="inspectorHead">
+      <h2>Inspector
+        <button id="dataTab" data-i="chart" aria-controls="dataPanel" aria-expanded="false" title="Show or hide live take and simulation data">Data</button>
+        <button id="reset" title="Reset this rig's take" data-i="reset"></button>
+      </h2>
+      <div class="tabs" role="group" aria-label="Editing mode">
+        <button id="motionTab" data-i="motion" aria-controls="motion">Motion</button>
+        <button id="poseTab" data-i="pose" aria-controls="pose">Pose</button>
+        <button id="physicsTab" data-i="physics" aria-controls="trialSetup trialReport">Physics</button>
+        <button id="muscleTab" data-i="muscle" aria-controls="muscles">Muscles</button>
+      </div>
     </div>
+    <button id="lockNotice" title="Manage protected authored steps in Review" hidden></button>
     <section id="motion">
-      <h3>Walk settings</h3>
+      <h3>Walk cycle</h3>
       <div id="settings"></div>
+      <div id="gait">
+        <div class="gaitHead"><h3>Step arc</h3><small data-i="drag">Drag to shape</small></div>
+        <svg id="gaitPad" viewBox="0 0 240 108" aria-hidden="true">
+          <defs>
+            <linearGradient id="gaitShade" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop stop-color="var(--mint)" stop-opacity=".24"/>
+              <stop offset="100%" stop-color="var(--mint)" stop-opacity=".025"/>
+            </linearGradient>
+          </defs>
+          <path d="M12 86H228" stroke="#565c6b"/>
+          <path id="gaitReference" stroke="#7c849a" stroke-dasharray="3 4"/>
+          <path id="gaitArc" fill="url(#gaitShade)" stroke="var(--mint)" stroke-width="2.2"/>
+          <path id="gaitGuide" stroke="#a3dbcba8" stroke-dasharray="2 3"/>
+          <circle cx="20" cy="86" r="3" fill="var(--mint)"/>
+          <g id="gaitHeight">
+            <circle r="17" fill="transparent"/>
+            <circle r="10" fill="#203d3c" stroke="var(--mint)" stroke-width="1.5"/>
+            <path d="M0 -5V5m-3-7 3-3 3 3m-6 4 3 3 3-3" stroke="var(--mint)"/>
+          </g>
+          <g id="gaitLength">
+            <circle r="17" fill="transparent"/>
+            <circle r="10" fill="#362b51" stroke="var(--violet)" stroke-width="1.5"/>
+            <path d="M-5 0H5m-7-3-3 3 3 3m4-6 3 3-3 3" stroke="var(--violet)"/>
+          </g>
+        </svg>
+        <div id="stepControls"></div>
+      </div>
       <label class="switch">Root motion<input type="checkbox" id="travel"><span></span></label>
       <div id="propPanel">
         <h3>Prop action</h3>
@@ -217,19 +258,43 @@
     <section id="pose" hidden>
       <h3>Selected bone</h3>
       <select id="joint" aria-label="Select bone"></select>
+      <label class="switch" id="plantControl" title="Hold unkeyed feet on the walk. Auto pose targets stay active. Leg rotation keys release that leg.">Plant feet<input type="checkbox" id="plantFeet"><span></span></label>
+      <p id="plantNotice" hidden></p>
       <p id="pivot"></p>
+      <div id="placement" hidden>
+        <div class="gaitHead"><h3>From above</h3><small data-i="drag">Drag to place</small></div>
+        <svg id="posePad" viewBox="0 0 240 126" tabindex="0" role="group" aria-label="Place along the floor. Drag or use arrow keys." aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown">
+          <title>Drag to move across the floor. Use the ring in the scene to change height.</title>
+          <defs><pattern id="planGrid" width="20" height="21" patternUnits="userSpaceOnUse"><path d="M20 0H0V21" fill="none" stroke="#3b3e49"/></pattern></defs>
+          <rect width="240" height="126" fill="url(#planGrid)"/>
+          <path id="planBody" stroke="#81869a" stroke-width="2"/>
+          <path id="planFeet" stroke="#b4b8cc" stroke-width="7"/>
+          <path id="planStance" stroke="var(--mint)" stroke-width="5" fill="#65e5c033"/>
+          <path id="planWeight" stroke="var(--weight)" stroke-width="8"/>
+          <circle id="planTarget" r="9" fill="#163539" stroke="var(--mint)" stroke-width="2"/>
+          <path id="planDot" stroke="var(--mint)" stroke-width="4"/>
+          <path stroke="#b4b8cc" d="M216 113h14m-4-4 4 4-4 4"/>
+          <text x="205" y="117" fill="#b4b8cc" font-size="10">X</text>
+        </svg>
+      </div>
       <div id="rotations"></div>
       <div class="row"><button class="secondary" id="addKey" data-i="key">Add key</button>
         <button id="removeKey" title="Remove key at this step" data-i="trash"></button>
       </div>
-      <p>Sliders key the current step. One key applies to the whole loop. Add another to animate between poses.</p>
+      <p>Drag a diamond to retime a bone. Shift-drag to move the whole pose. Undo reverses the last drag.</p>
     </section>
     <section id="physics" hidden>
       <div class="trialHeader">
         <h3 id="trialHeading">Body trial</h3>
         <button id="driveShortcut" title="Open muscle-only controls in Physics" hidden>Muscle drive ↗</button>
       </div>
+      <p id="trialStatus" role="status"></p>
       <div id="trialSetup">
+      <div id="trialMoves" role="group" aria-label="Trial movement">
+        <button id="trialWalk" data-i="walk">Walk</button>
+        <button id="trialJump" data-i="jump">Jump</button>
+        <button id="trialTurn" data-i="turn" title="Turning leap">Turn</button>
+      </div>
       <select id="movement" aria-label="Trial movement">
         <option value="0">Walk</option><option value="1">Jump</option><option value="2">Turning leap</option>
       </select>
@@ -239,13 +304,26 @@
         <option value="muscles">Muscles only</option>
       </select>
       <select id="walkCycles" aria-label="Continuous walk cycles" title="Carry body motion and activation across cycles in one simulation" hidden></select>
-      <label class="switch"><span id="trialProp"></span><input type="checkbox" id="loaded"><span></span></label>
-      <label class="switch">Root motion<input type="checkbox" id="trialTravel"><span></span></label>
+      <div id="trialLoad">
+        <div class="row"><h3>Floor load</h3><button id="trialPeak" title="Go to the largest sampled floor force">Peak sample</button></div>
+        <div id="trialPlot">
+          <small>Awaiting simulation</small>
+          <svg viewBox="0 0 240 60" preserveAspectRatio="none" aria-hidden="true">
+            <path id="trialShade" fill="#61deca1a"/>
+            <path id="trialForce"/>
+            <line id="trialCursor" y1="0" y2="60"/>
+          </svg>
+          <input type="range" id="trialSeek" aria-label="Scrub floor force" min="0" max="120" step="1">
+        </div>
+      </div>
+      <div id="trialSwitches">
+        <label class="switch"><span id="trialProp"></span><input type="checkbox" id="loaded"><span></span></label>
+        <label class="switch">Root motion<input type="checkbox" id="trialTravel"><span></span></label>
+      </div>
       <div id="dynamics"></div>
       <div class="row"><button id="runTrial" class="primary">Run trial</button>
         <button id="clearTrial" class="secondary">Defaults</button></div>
       </div>
-      <p id="trialStatus" role="status"></p>
       <div id="muscles" hidden>
         <p id="muscleMode"></p>
         <div id="muscleEmpty">
@@ -281,17 +359,8 @@
             <div id="muscleCompareStatus" role="status"></div>
             <button id="musclePeakShift" hidden>Go to peak shift</button>
           </div>
-          <div id="muscleReadout">
+          <div id="muscleSummary">
             <strong id="muscleEffect"></strong>
-            <dl>
-              <dt title="Mean pull over the last solver tick after limiting">Tension</dt><dd id="muscleTension"></dd>
-              <dt title="Response to excitation at the end of the tick">Activation</dt><dd id="muscleActivation"></dd>
-              <dt title="Total cable length through all attachments">Length</dt><dd id="muscleLength"></dd>
-              <dt title="Positive when the cable lengthens, negative when it shortens">Length rate</dt><dd id="muscleRate"></dd>
-              <dt title="Leverage about the insertion bone’s parent">Moment arm</dt><dd id="muscleLever"></dd>
-              <dt title="Tension times moment arm. Magnitude about the insertion bone’s parent.">Pull torque</dt><dd id="muscleTorque"></dd>
-              <dt title="Positive when the pull adds energy. Negative when it absorbs energy.">Tick work</dt><dd id="muscleWork"></dd>
-            </dl>
             <div id="muscleInterpretation"></div>
             <div id="muscleLimited" hidden></div>
           </div>
@@ -365,6 +434,38 @@
           <span></span><button id="muscleStopPick" title="Cancel picking (Esc)">Cancel</button>
         </div>
       </div>
+    </section>
+    <div id="dataPanel" role="region" aria-labelledby="dataTab" hidden>
+      <h3>Take info</h3>
+      <div class="subtle" id="rigInfo"></div>
+      <div id="readout">
+        <dl><dt>Duration</dt><dd id="duration"></dd><dt>Travel distance</dt><dd id="distance"></dd>
+          <dt>Centre of mass height</dt><dd id="massHeight"></dd>
+          <dt>Pose keys</dt><dd id="keyCount"></dd></dl>
+      </div>
+      <div id="clipReport"></div>
+      <div id="muscleReadout">
+        <h3>Selected pull</h3>
+        <dl>
+          <dt title="Mean pull over the last solver tick after limiting">Tension</dt><dd id="muscleTension"></dd>
+          <dt title="Response to excitation at the end of the tick">Activation</dt><dd id="muscleActivation"></dd>
+          <dt title="Total cable length through all attachments">Length</dt><dd id="muscleLength"></dd>
+          <dt title="Positive when the cable lengthens, negative when it shortens">Length rate</dt><dd id="muscleRate"></dd>
+          <dt title="Leverage about the insertion bone’s parent">Moment arm</dt><dd id="muscleLever"></dd>
+          <dt title="Tension times moment arm. Magnitude about the insertion bone’s parent.">Pull torque</dt><dd id="muscleTorque"></dd>
+          <dt title="Positive when the pull adds energy. Negative when it absorbs energy.">Tick work</dt><dd id="muscleWork"></dd>
+        </dl>
+      </div>
+      <dl id="measures" hidden>
+        <dt>Mass with load</dt><dd id="bodyMass"></dd>
+        <dt title="Vertical ground reaction at this sample.">Floor force</dt><dd id="reaction"></dd>
+        <dt title="Largest vertical ground reaction across every solver step of the whole trial, including between samples.">Peak floor force</dt><dd id="floorPeak"></dd>
+        <dt title="End of the first solver interval with this peak.">Peak tick</dt><dd id="floorAt"></dd>
+        <dt>Guide effort</dt><dd id="guideForce"></dd>
+        <dt>Tracking error</dt><dd id="tracking"></dd>
+        <dt>Foot slip</dt><dd id="slip"></dd>
+        <dt>Solver steps</dt><dd id="substeps"></dd>
+      </dl>
       <div id="trialReport">
       <dl id="driveReadout" hidden aria-label="Muscle drive at this solver step">
         <dt>Peak tension</dt><dd id="peakTension"></dd>
@@ -395,24 +496,9 @@
         </div>
         <p>Apply replaces the previous adjustment. Local capacity multiplies the tension scale for the selected channel or joint.</p>
       </section>
-      <dl id="measures" hidden>
-        <dt>Mass with load</dt><dd id="bodyMass"></dd>
-        <dt title="Vertical ground reaction at this sample.">Floor force</dt><dd id="reaction"></dd>
-        <dt title="Largest vertical ground reaction across every solver step of the whole trial, including between samples.">Peak floor force</dt><dd id="floorPeak"></dd>
-        <dt title="End of the first solver interval with this peak.">Peak tick</dt><dd id="floorAt"></dd>
-        <dt>Guide effort</dt><dd id="guideForce"></dd>
-        <dt>Tracking error</dt><dd id="tracking"></dd>
-        <dt>Foot slip</dt><dd id="slip"></dd>
-        <dt>Solver steps</dt><dd id="substeps"></dd>
-      </dl>
       <p>Motion returns to your editable walk. Save keeps the take and trial settings. Export GLB bakes the current result.</p>
       </div>
-    </section>
-    <section id="readout">
-      <h3>Take info</h3>
-      <dl><dt>Duration</dt><dd id="duration"></dd><dt>Distance per cycle</dt><dd id="distance"></dd>
-        <dt>Pose keys</dt><dd id="keyCount"></dd></dl>
-    </section>
+    </div>
   </aside>
 </main>
 <footer>
@@ -486,11 +572,14 @@
       <div id="guideRigs" aria-hidden="true"></div>
       <ol>
         <li>Choose a skeleton in the <strong>Rig library</strong>. Start with Human and press <kbd>Space</kbd> to play or pause.</li>
-        <li>In <strong>Motion</strong>, adjust Speed, Stride length and Step height. Turn on Root motion to see the character travel forward.</li>
+        <li>In <strong>Motion</strong>, drag the top of the <strong>Step arc</strong> to raise a foot and the landing point to lengthen the stride. Drag the background to change both. The dashed curve shows the default step before pose edits.</li>
+        <li>Use the sliders for fine adjustments. Turn on Root motion to see the character travel forward. Select <strong>Data</strong> to see timing, distance and key counts. Select it again to continue editing.</li>
         <li>Choose <strong>Sword slash</strong> under Performance. Adjust Intensity to change the swing. Choose Walk cycle to put the sword away.</li>
         <li>Use <strong>Save</strong> to keep editing later, or <strong>Export GLB</strong> to take the animation into another app.</li>
       </ol>
       <p>Drag empty space to orbit. Right-drag to pan, use the wheel to zoom and press <kbd>F</kbd> to fit the rig.</p>
+      <p>Drag a coloured <strong>Path</strong> beside a foot to scrub the movement. Click a foot name on the timeline to jump between its contact bars. <strong>Weight</strong> shows the centre of mass including any prop. Follow its height on the gold curve, or open Data for the value at this step. The dotted line drops to the floor. It does not tell you whether the rig can balance.</p>
+      <p><strong>Onion skin</strong> shows the pose 12 steps before in amber and 12 steps after in mint. The guides stay out of your export.</p>
     </article>
     <article data-title="Rig designer" data-icon="bone">
       <h3>Build a custom rig</h3>
@@ -518,6 +607,10 @@
       <h3>Match a human performance</h3>
       <p>For a strike, turn or advancing step, choose any stock or custom skeleton. In <strong>Full body → Dinosaur</strong>, the name after the arrow is your target rig. The video should show one person. Quadrupeds pair front feet with opposite hind steps. Choose <strong>Follow arms</strong> for swipes or reaching. Choose <strong>Track movement</strong> at 30 samples per second. For a compilation use <strong>Split at cuts</strong> first. Select one take, then <strong>Play video motion</strong>.</p>
       <p><strong>Edit in Studio</strong> brings the entire take into the main timeline at the current sample without downloading it. Select a bone and drag it or adjust the rotation sliders. Move a key by dragging its diamond. Use <strong>Before edits</strong> to compare the recording and <strong>Before physics</strong> to check the original pose when available.</p>
+      <h3>Correct an edited recording</h3>
+      <p>Scrub to the pose and drag a ring with <strong>Auto pose</strong> or rotate a bone in <strong>Pose</strong>. Choose <strong>Correct motion</strong> to settle contacts between keys. Every keyed pose stays fixed, so adjust a keyed foot yourself if it crosses the floor. Further edits update the result automatically.</p>
+      <p>Use <strong>Physics</strong> for correction strength, friction and muscle influence. Check <strong>Data</strong> for skipped intervals. In <strong>Muscles</strong>, pick two bones or load a preset. Scrub to the desired samples and choose <strong>Start here</strong> and <strong>Release here</strong>. <strong>Compare without this pull</strong> shows what that route changes.</p>
+      <p><strong>Before correction</strong> shows your edits without the last pass. Use <strong>Motion</strong> to slow the preview or jump to the largest change. <strong>Remove</strong> keeps your edits and removes the pass. <strong>Undo</strong> brings it back. Save the editable result as <strong>.afvideo</strong>.</p>
       <p><strong>Back to video</strong> returns to your split takes. <strong>Back to draft</strong> restores the previous project. Choose <strong>Resume motion</strong> to return to the last recording. Save edited takes as <strong>.afvideo</strong> before switching to another recording or leaving Studio. Export GLB bakes the edits.</p>
       <p><strong>Save video motion</strong> preserves the exact performance in a local <strong>.afvideo</strong> file. Use <strong>Open</strong> in Studio to replay, edit or export it. A corrected take includes the original pose overlay. Keep the footage to adjust tracking.</p>
       <p>Check the guard, reach, takeoff and landing against the original. Pause, step a sample with ‹ or › and scrub both views together. Orbit the rig to check depth. <strong>Video view</strong> resets the viewing direction. <strong>Export motion GLB</strong> saves the reconstructed take, including travel, for Godot or Blender.</p>
@@ -587,16 +680,26 @@
         <li>Press <kbd>Space</kbd> to see the motion between keys. A single key holds one offset for the entire loop.</li>
         <li>To remove a key, select its bone and step, then press <kbd>Delete</kbd>. Use Undo to restore it.</li>
       </ol>
-      <p>Pose keys belong to the 120-step walk. Check Review if a step is protected. Root rotation at the pelvis moves the whole rig.</p>
+      <p>For a walk, keys use the 120-step cycle. Check Review if a step is protected. Root rotation at the pelvis moves the whole rig.</p>
+      <p>To start from rest, select a rig and a duration, then choose <strong>New motion</strong>. Pose at different times to animate it. <strong>Back to draft</strong> restores your walk. <strong>Resume motion</strong> brings your clip back.</p>
+      <p>Drag a ring in recording playback or a completed Physics or Muscles trial to edit a copy at the current frame. A click in a trial still traces the selected bone. <strong>Undo</strong> restores the original pose. <strong>Back to draft</strong> returns to the trial. Use <strong>Save</strong> for a motion with editable keys or <strong>Export GLB</strong> for playback.</p>
+      <p><strong>Auto pose</strong> starts on. Drag a mint hand, foot or paw ring. The hips, spine and limbs follow the drag. The gold line shows the shift in weight and mint marks the remaining support. A dashed coral line shows the reach limit. Orbit first to change the direction of the drag.</p>
+      <p>With a ring selected, drag in <strong>From above</strong> to move along the floor without changing your camera. Click the grid and use the arrow keys for 1 cm steps or Shift and an arrow for 5 cm. Use the ring on the figure to change height.</p>
+      <p>To lift a foot, choose a step where both feet touch the ground. Lifting the only support leaves the body briefly airborne. Check the contact bars and play the transition. Studio adds keys to ease in and out of the pose. One Undo restores the whole gesture.</p>
+      <p>Enable <strong>Reach</strong> and drag a wrist or ankle ring in the viewport. Studio bends the elbow or knee to reach the target, adding two keys in one edit. Orbit before dragging to change the direction of the edit.</p>
+      <p>Auto pose enables <strong>Plant feet</strong> to keep the other feet on the original walk. Rotation keys on a knee, ankle or pad release that leg for the loop. Foot position keys keep steering their leg even with Plant feet off. Remove those keys before rotating the leg manually.</p>
+      <p>Click a diamond to select its bone. Drag to change timing. Hold <kbd>Ctrl</kbd> to copy, or <kbd>Shift</kbd> to move every key at that step. Keys on the selected bone also appear along its path.</p>
     </article>
     <article data-title="Physics & jumps" data-icon="spark" data-panel="physicsTab">
       <h3>Run a physical trial</h3>
       <ol>
-        <li>Open <strong>Physics</strong> and choose Walk, Jump or Turning leap. For either flight, use <strong>1× speed</strong>, gravity of 9.81 m/s² and no pose keys.</li>
+        <li>Open <strong>Physics</strong> and choose Walk, Jump or Turn for a turning leap. For either flight, use <strong>1× speed</strong>, gravity of 9.81 m/s² and no pose keys.</li>
         <li>Pick a drive. <strong>Motors + stance guide</strong> adds balancing torque. <strong>Motors</strong> removes that help. <strong>Muscles only</strong> drives movement through tension.</li>
         <li>Toggle the prop, adjust Floor friction or Prop mass, then choose <strong>Run trial</strong>. Play the result or step through takeoff and landing.</li>
-        <li>Check Floor force, Tracking error and Foot slip. The timeline shows which foot pads carry load in the trial. Motion shows planned footfalls.</li>
+        <li>Drag across <strong>Floor load</strong> or choose <strong>Peak sample</strong> to find the strongest sampled impact. The timeline shows which foot pads carry load in the trial. Motion shows planned footfalls.</li>
+        <li>Open <strong>Data</strong> for floor force, tracking error and foot slip. The solver can measure a higher peak between samples. In Muscles, Data also shows tension and work for the selected pull.</li>
       </ol>
+      <p>Click a bone to follow its path through the trial. Click again for foot paths. For a clear flight, choose <strong>Takeoff</strong> for the last supported sample, <strong>Apex</strong> for peak mass height, or <strong>Landing</strong> for the return of floor force.</p>
       <p>Switch back to Motion to edit the walk. Export GLB uses the preview you have open.</p>
     </article>
     <article data-title="Kick recovery" data-icon="play" data-panel="physicsTab">
@@ -623,7 +726,7 @@
       <h3>Find a weak joint</h3>
       <p>Custom pulls are the routes you draw in Muscles. The generated muscle drive supplies the pulls used to control movement at each joint.</p>
       <ol>
-        <li>Choose <strong>Physics → Muscles only</strong>. Scroll to Muscle drive and select a joint or grip to inspect six channels of activation and pull.</li>
+        <li>Choose <strong>Physics → Muscles only</strong>. Open <strong>Data</strong> and select a joint or grip under Muscle drive to inspect six channels of activation and pull.</li>
         <li>Under <strong>Drive condition</strong>, select a channel, reduce Local capacity and press Apply. The adjustment replaces the previous one. Tension scale affects the whole rig.</li>
         <li>Check <strong>First limit</strong>. Choose Inspect sample to select that joint at the first sample at or after the limit.</li>
         <li>Choose <strong>Export joint CSV</strong> for the sampled trace. Reset in Drive condition restores the channels and response.</li>

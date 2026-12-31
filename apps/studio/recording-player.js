@@ -1,5 +1,9 @@
+import { runWorker } from './recording-job.js';
 import { saveVideoMotion } from './video-file.js';
+import { withCorrection } from './clip-results.js';
 import { compileClipKeys } from './clip-keys.js';
+import { createRecordingTools } from './recording-tools.js';
+import { setupPreviewData } from './capture-guides.js';
 import { Viewport } from './viewport.js';
 import { Core, rigs, restoreVectors } from './core.js';
 import { recordingPose, assess, recordingIndex } from './recording.js';
@@ -20,57 +24,9 @@ export async function reconstructVideo(bytes, take, frames, options, signal) {
   return result;
 }
 
-function runWorker(request, signal, onProgress) {
-  return new Promise((resolve, reject) => {
-    signal.throwIfAborted();
-    const url = URL.createObjectURL(new Blob([AF_WORKER], { type: 'text/javascript' }));
-    let worker;
-    try {
-      worker = new Worker(url);
-    } finally {
-      URL.revokeObjectURL(url);
-    }
-    const abort = () => finish(signal.reason);
-    let timer;
-    function refreshTimeout() {
-      clearTimeout(timer);
-      timer = setTimeout(
-        () => finish(new Error('The solver stopped responding. Try a shorter section.')),
-        240000,
-      );
-    }
-    refreshTimeout();
-    function finish(error, value) {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', abort);
-      worker.terminate();
-      if (error) reject(error);
-      else resolve(value);
-    }
-    worker.onerror = worker.onmessageerror = () => finish(new Error('Recording simulation unavailable.'));
-    worker.onmessage = ({ data }) => {
-      if (Number.isFinite(data?.progress)) {
-        refreshTimeout();
-        onProgress?.(data.progress);
-        return;
-      }
-      if (data?.recording) return finish(null, data.recording);
-      if (typeof data?.error !== 'string') return finish(new Error('Recording simulation unavailable.'));
-      const error = new Error(data.error);
-      if (data.retryable === true) error.retryable = true;
-      finish(error);
-    };
-    signal.addEventListener('abort', abort, { once: true });
-    try {
-      worker.postMessage(request);
-    } catch (error) {
-      finish(error);
-    }
-  });
-}
-
 export function createPlayer(el, bytes, download, pauseEditor, edit) {
   const get = (key) => el('recording' + key);
+  setupPreviewData(get);
   const dialog = get(''),
     video = get('Video'),
     slider = get('Scrub');
@@ -87,6 +43,7 @@ export function createPlayer(el, bytes, download, pauseEditor, edit) {
     playing = false,
     compare = false;
   const buttons = [
+    'DataTab',
     'Play',
     'Fit',
     'Follow',
@@ -184,8 +141,31 @@ export function createPlayer(el, bytes, download, pauseEditor, edit) {
     get('Play').textContent = playing ? 'Pause' : slider.value === slider.max ? 'Replay' : 'Play';
   };
   let last = -1;
+  const tools =
+    edit &&
+    createRecordingTools({
+      el,
+      bytes,
+      seek(i) {
+        slider.value = i;
+        play(false);
+      },
+      pause() {
+        play(false);
+      },
+      invalidate() {
+        last = -1;
+      },
+      warn(message) {
+        get('Status').textContent = message;
+        get('Status').dataset.warning = true;
+      },
+      apply({ source, step, follow, joint, keys }) {
+        if (edit(source, titleStem, step, follow, { joint, keys })) dialog.close();
+      },
+    });
   function viewingAngle() {
-    if (!sequence.sourceMotion) return 'orbit';
+    if (!sequence.sourceMotion || sequence.selfAnimated) return 'orbit';
     return sequence.mode === 'front' ? 'videoFront' : 'video';
   }
   function poseAt(i) {
@@ -244,17 +224,26 @@ export function createPlayer(el, bytes, download, pauseEditor, edit) {
       last = i;
       const pose = poseAt(i);
       const offset = follow ? pose.joints[0].p.x : 0;
-      if (follow) centre(pose, offset);
-      view.pose(pose, i / end, false, -1, offset, null);
+      if (tools) tools.show(i, follow);
+      else {
+        if (follow) centre(pose, offset);
+        view.pose(pose, i / end, false, -1, offset, null);
+      }
       const reference = compare
         ? sequence.before
           ? trackedPose({ ...sequence, track: { positions: sequence.before } }, i)
-          : recordingPose(sequence, i, true)
+          : sequence.sourceMotion
+            ? trackedPose(sequence, i)
+            : recordingPose(sequence, i, true)
         : null;
       view.compare(reference ? { pose: reference, x: -offset } : null);
       if (sequence.tracked) {
         get('Stats').textContent =
-          (sequence.before ? 'Physics' : sequence.sourceMotion ? 'Rig' : 'Tracked poses') +
+          (sequence.before || sequence.resolved
+            ? 'Physics'
+            : sequence.sourceMotion
+              ? 'Rig'
+              : 'Tracked poses') +
           ' · Sample ' +
           (i + 1) +
           ' / ' +
@@ -303,6 +292,7 @@ export function createPlayer(el, bytes, download, pauseEditor, edit) {
     job = null;
     detachSource();
     cancelAnimationFrame(raf);
+    tools?.reset();
     corrections = sequence = track = stem = titleStem = null;
     playing = compare = follow = false;
     last = -1;
@@ -316,11 +306,11 @@ export function createPlayer(el, bytes, download, pauseEditor, edit) {
   get('Close').onclick = () => dialog.close();
   get('Fit').onclick = () => view.fit(viewingAngle());
   get('Compare').onclick = () => {
-    if (!sequence || (sequence.tracked && !sequence.before)) return;
+    if (!sequence || (sequence.tracked && !sequence.before && !corrections)) return;
     compare = !compare;
     last = -1;
     get('Compare').setAttribute('aria-pressed', compare);
-    get('Compare').textContent = sequence.before
+    get('Compare').textContent = sequence.sourceMotion
       ? compare
         ? 'Hide original'
         : 'Show original'
@@ -403,22 +393,34 @@ export function createPlayer(el, bytes, download, pauseEditor, edit) {
     // treat extra fields inside a recording opened from disk as trusted.
     const motion = reference?.sequence?.sourceMotion === true;
     const tracked = motion || isTrackedPreview(candidate);
-    const mode = motion ? 'Video motion' : tracked ? 'Tracked poses' : 'In-place simulation';
+    const authored = motion && reference.sequence.selfAnimated;
+    const mode = authored
+      ? 'Custom motion'
+      : motion
+        ? 'Video motion'
+        : tracked
+          ? 'Tracked poses'
+          : 'In-place simulation';
     job = new AbortController();
     const signal = job.signal;
     buttons.forEach((k) => (get(k).disabled = true));
     get('Edit').hidden = !edit;
     get('Save').hidden = tracked && !motion;
-    get('Save').textContent = motion ? 'Save video motion' : 'Save in-place test';
+    get('Save').textContent = authored ? 'Save motion' : motion ? 'Save video motion' : 'Save in-place test';
     get('Save').title = motion
       ? 'Reopen this exact performance in Studio (.afvideo)'
       : 'Replay stationary targets in Studio or Windows Lab (.afmotion.json)';
-    get('Compare').hidden = tracked && !(motion && reference.sequence.before);
+    get('Compare').hidden =
+      tracked &&
+      !(
+        motion &&
+        (reference.sequence.before || reference.sequence.resolved || reference.sequence.editorKeys?.length)
+      );
     get('Compare').textContent = motion ? 'Show original' : 'Show target';
     get('Compare').setAttribute('aria-pressed', 'false');
     get('Prev').hidden = get('Next').hidden = !motion;
     get('Follow').hidden = !motion;
-    get('Fit').textContent = motion ? 'Video view' : 'Fit';
+    get('Fit').textContent = motion && !authored ? 'Video view' : 'Fit';
     get('Export').textContent = motion ? 'Export motion GLB' : tracked ? 'Export raw GLB' : 'Export GLB';
     get('Export').title =
       motion && reference.sequence.landing
@@ -435,6 +437,7 @@ export function createPlayer(el, bytes, download, pauseEditor, edit) {
     get('Status').dataset.warning = false;
     get('Title').textContent = mode;
     get('Repeat').textContent = motion && reference.sequence.loop ? 'Loop' : 'Play once';
+    get('MassHeight').textContent = 'Unavailable';
     get('Stats').textContent = get('Time').textContent = '';
     get('Ghost').setAttribute('hidden', '');
     dialog.showModal();
@@ -449,7 +452,14 @@ export function createPlayer(el, bytes, download, pauseEditor, edit) {
             })));
       if (signal.aborted || !dialog.open) return;
       sequence = result;
-      if (motion && sequence.editorKeys?.length) corrections = compileClipKeys(sequence, sequence.editorKeys);
+      if (motion && (sequence.resolved || sequence.editorKeys?.length)) {
+        corrections = withCorrection(
+          sequence,
+          compileClipKeys(sequence, sequence.editorKeys ?? []),
+          sequence.resolved,
+        );
+        corrections.validate?.();
+      }
       track = tracked ? null : input;
       const { rig, count, take: loaded } = sequence;
       titleStem = recordingStem(loaded.species, name, tracked && !motion);
@@ -484,7 +494,9 @@ export function createPlayer(el, bytes, download, pauseEditor, edit) {
         document.createElementNS('http://www.w3.org/2000/svg', 'svg'),
         get('Ghost'),
         () => {},
+        tools?.draw,
       );
+      tools?.open(view, sequence, poseAt);
       view.rebuild(poseAt(0), loaded.species === 0, !!loaded.design, sequence.roles);
       if (motion) {
         const stride = 3 * (rig.joints.length + Number(!!rig.prop));
