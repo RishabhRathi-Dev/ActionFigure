@@ -24,18 +24,28 @@ Each column is an average error relative to the visible performer. Distances are
 
 | Measure | Dance published | Dance Studio | Flip published | Flip Studio |
 | --- | ---: | ---: | ---: | ---: |
-| Hip-relative pose | 9.08% | 5.43% | 8.64% | 4.60% |
-| Overall position | 8.40% | 5.41% | 12.84% | 6.53% |
-| Hip travel | 2.97% | 2.13% | 11.39% | 6.27% |
-| Frame change | 4.23% | 2.32% | 3.73% | 2.80% |
+| Hip-relative pose | 9.08% | 5.43% | 8.64% | 4.59% |
+| Overall position | 8.40% | 5.41% | 12.84% | 5.44% |
+| Hip travel | 2.97% | 2.13% | 11.39% | 5.11% |
+| Frame change | 4.23% | 2.32% | 3.73% | 2.74% |
 | Limb direction for dance, torso for flip | 13.58° | 7.28° | 10.33° | 4.27° |
 | Planted ankle spread | 2.34% | 1.20% | — | — |
 
-All eleven primary checks passed on these examples after development. They serve as regression cases. Accuracy on unseen footage needs separate evaluation. With projected torso length alone as the denominator, dance hip travel error is 5.84% for Studio versus 7.75% for the published rig. Folded or overlapping limbs in the flip can be uncertain by 10–15 pixels. The actor lands on a raised mat while the green figure reaches a flat floor. The shot-wide average hides the shallower tuck at frame 412. On the sixteen airborne samples alone the same four-joint overall position error fell from 13.43% to 11.51%. The green figure scored 10.33%. The timing and 9.81 m/s² acceleration constrain how far Studio can raise the body. No direct 3D joint tracks, ground reaction forces, raw solver settings or matched armed examples are available. The figures describe these particular published frames.
+The eleven whole-shot checks and the following three flip checks passed on the original projections. The dance values above use frozen detector observations for repeatability. A separate fresh browser scan measured 0.84% planted ankle spread and 2.06% hip travel. The same movements were used during development. They serve as regression tests.
 
-We also tested a mirrored re-encode and an 80% resize of each crop. The mat estimate spans 156–180 mm with first touch at sample 34 in all three Human flips. Reflected dance hip travel error decreased from about 3.9% to 2.92%, within manual annotation uncertainty of 2.97%. Reflected flip position error rose slightly from 6.40% to 6.50% while the projected torso direction improved. The 2D score can conceal 3D slides. A separate paired check on identical detected dance frames before and after adjusting the legs covered 72 sequences. Across 16,648 consecutive pad or toe positions within 0.5 mm of the floor, mean travel declined from 4.04 to 3.56 mm. No step grew by more than 0.05 mm. The largest forepaw movement on an edited Elephant remains 371 mm. On the reduced Human clip the late supporting toe's peak step fell from 59 to 20 mm, at the cost of about a pixel of ankle error later in the hold. The root, prop and contact times stayed unchanged in this leg adjustment.
+| Flip detail | Published | Studio before this pass | Studio now |
+| --- | ---: | ---: | ---: |
+| Overall position in flight, frames 402–417 | 10.33% | 11.51% | 8.25% |
+| Overall position in the tuck, frames 409–415 | 9.48% | 12.55% | 9.01% |
+| Absolute projected knee angle error in the tuck | 18.35° | 7.21° | 4.31° |
 
-The angular correction lowered mean squared changes of 3D angular momentum by 16.3% for the accepted rotations in a separate 72-case check. The simulation still follows the measured tuck and does not conserve angular momentum exactly. After a raised landing is detected the solver checks three neighbouring contact frames on each side. In the twelve raised trials the number of nearby support samples outside the impulse cone fell from 40 to 23. The other targets used more time and a flat landing. The measured impulses are finite differences of the loaded centre of mass, not measured forces from the filmed actor.
+The two position windows share the original whole-shot scale and initial hip. The directed torso still trails the first of the repeated images by about 22° at frame 412. The landing ankle is about 28 pixels behind the performer at frame 418. The actor lands on a raised mat while the published figure uses a flat floor. The smaller and reflected encodes measured 8.27% and 7.71% in flight, 9.28% and 8.63% during the tuck. First touch stayed at sample 34 in all three Human flips.
+
+The tuck margin is sensitive to annotation error. In 1,000 seeded trials we perturbed each marked performer coordinate independently within ±10 pixels and recalculated the scales. Studio retained the lower flight error in 852 trials, the lower tuck error in 578 and the lower knee angle error in all 1,000. These are sensitivity counts. Missing matched 3D tracks, force data and armed examples limit what this comparison can establish.
+
+The knee fit uses the existing loaded angular momentum and torque checks and leaves the thigh and torso directions alone. Ground corrections require compatible heel motion and measured late-flight pelvis travel. All 72 flip trials preserved clearance and the prop axis, with worst gravity residual below 0.00045 m/s². In the twelve raised landings, nearby samples outside the impulse cone fell from 23 to 16. Across all 72 trials they fell from 154 to 147. Most large animals use longer flat-floor flights. A local knee second difference rose by 35 mm while the overall peak stayed unchanged.
+
+In the three dance encodes the largest step of a grounded paw fell from 371 to 241 mm on the edited Elephant. In 960 paired body-mode replays of the action takes and sports clips, the foretoe rotation pass alone reduced 109 grounded steps, including 24 in turns. It checks both the toe and pad after rounding, and compensates the loaded limb without moving the body. The edited Elephant in take 27 still moves 210 mm with its prop. The edited Crocodile in take 24 moves 217 mm. Both remain visible in playback.
 
 #### Quick change of support
 
@@ -248,7 +258,16 @@ Studio scanned ten public clips at 30 samples per second and played the tracked 
 
 With **Trim to performer** on, the playback ranges in original sample numbers were Golf A 0–203, Golf B 0–191, Golf C 0–313, baseball 0–291 and paddleboarding 143–682. The remaining five kept their entire length. Golf B and baseball exclude short fragments on the other side of a cut. Trimming left a 101-sample gap inside the outdoor tennis clip. That section is estimated.
 
-The fresh automatic Human result covered 266 of 267 visual marks. Mean absolute bearing error was 53.83°. Of those directions, 106 were within 20°, 72 within the individual visual tolerances and 66 missed by more than 90°. Two baseball directions projected to less than 5% of shaft length and remain in those counts. The original blind pair still had 28 misses above 90° across 73 scored marks. Compared with the fixed observations below, Tennis A measured 17.7° with zero over 90° and Tennis B 44.8° with seven over 90°. These two warnings stay visible. The comparisons use different observation sets and cannot attribute the change to a solver revision.
+Fresh automatic Human runs covered 266 of 267 independent marks. The mean absolute bearing error fell from 53.83° to 35.50°. The count within 20° rose from 106 to 145, and the count within the individual visual tolerances rose from 72 to 99. No scored direction projected to less than 5% of shaft length. Errors above 90° fell from 66 to 39. These are marked frames, some adjacent, rather than distinct reversal events.
+
+| Previously difficult shot | Earlier marks over 90° | Current |
+| --- | ---: | ---: |
+| Baseball | 17 | 10 |
+| Paddleboarding | 11 | 0 |
+| Tennis C | 11 | 6 |
+| Tennis E | 9 | 5 |
+
+The other six shots had 18 remaining errors above 90°. Training or tuning against these known shots makes them regression evidence. In the private 30-take action scan, the unassisted direction marks still had one disagreement above 90° out of 320. At sample 3269 the right-hand blade is hidden while a second pole is visible. The reference was kept unchanged. The shaft continues through the gap, so this disagreement cannot establish a physical reversal.
 
 The [public benchmark](fixtures/video/bearings.json) stores the source URLs, SHA-256 fingerprints, sample clocks and independent marks. Only the offline test reads this file. Exact matches automatically report coverage, projection and accuracy warnings in the corpus command below. Unknown files get playback and physical checks only. Warnings highlight changes relative to the fixed observations. They do not certify visual quality. Keep new evaluation footage separate from these repeatable regression cases.
 
