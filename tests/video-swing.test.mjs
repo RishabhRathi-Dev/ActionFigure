@@ -1,4 +1,4 @@
-import { easeSwingDepth } from '../apps/studio/video-aim.js';
+import { easeSwingDepth, liftProjection } from '../apps/studio/video-aim.js';
 import { clearTrackedTip } from '../apps/studio/video-weapon.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -290,5 +290,99 @@ test('A fast close grip follows consecutive blur exposures and ignores isolated 
       }),
     ),
     -1,
+  );
+});
+
+test('A foreshortened reversal regains projected length only with sustained support and available tilt', () => {
+  const run = (reverse, change) => {
+    const frames = [],
+      positions = new Float64Array(13 * 75),
+      sign = reverse ? -1 : 1;
+    for (let i = 0; i < 13; i++) {
+      const crossing = i >= 4 && i < 10;
+      const lines = [{ angle: 0, score: 1.2, offset: 1, clean: 18, background: 0.04 }];
+      frames.push({
+        time: i / 30,
+        swing: crossing ? { from: (i - 2) / 30, to: (i + 2) / 30, lines } : undefined,
+      });
+      const span = 0.2;
+      positions.set([sign * (crossing ? span : -span), 0, sign * Math.sqrt(1 - span ** 2)], i * 75 + 72);
+    }
+    change?.(frames);
+    liftProjection({ positions, frames, stride: 75, start: 0, end: 13, rate: 30, reverse }, 0.6);
+    for (let i = 1; i < 13; i++) {
+      const k = i * 75 + 72;
+      assert.ok(Math.abs(Math.hypot(...positions.slice(k, k + 3)) - 1) < 1e-7);
+      assert.equal(Math.abs(positions[k + 1]), 0);
+      assert.ok(
+        positions[k] * positions[k - 75] + positions[k + 2] * positions[k - 73] >= Math.cos(16 / 30) - 1e-7,
+      );
+    }
+    return positions;
+  };
+  const a = run(false),
+    b = run(true),
+    k = 6 * 75 + 72;
+  assert.ok(a[k] > 0.4);
+  assert.ok(a.every((v, i) => Math.abs(v + b[i]) < 1e-7));
+  assert.equal(run(false, (f) => (f[4].weaponAngle = 0))[k], 0.2);
+  assert.equal(run(false, (f) => delete f[7].swing)[k], 0.2);
+});
+
+test('Compact rays survive a foreshortened reversal but cannot flip an extended sleeve', () => {
+  const side = 200,
+    next = swingTracker(side, side, 1, 30);
+  const frames = Array.from({ length: 25 }, (_, i) => {
+    const image = {
+      11: mark(0.6, 0.25),
+      12: mark(0.4, 0.25),
+      23: mark(0.6, 0.55),
+      24: mark(0.4, 0.55),
+      14: mark(0.3, 0.6),
+      16: mark(0.5, 0.5),
+      15: mark(0.7, 0.8),
+    };
+    const f = { time: i / 30, image, weapon: [i < 12 ? 180 : 0, 0.22] };
+    const pixels = new Uint8Array(side * side).fill(120);
+    if (i >= 10 && i <= 14)
+      for (let y = 98; y <= 102; y++)
+        for (let x = 12; x < 54; x++) pixels[y * side + 100 + (i < 12 ? -x : x)] = 223;
+    next(f, pixels);
+    return f;
+  });
+  for (let i = 10; i <= 14; i++) {
+    assert.ok(Math.cos((frames[i].swing.compact * Math.PI) / 180) * (i < 12 ? -1 : 1) > 0.95);
+    // Isolate the compact cue by withholding full-shaft confirmation.
+    frames[i].swing.lines = [{ angle: 90, score: 0.5, clean: 4, offset: 0, background: 0.2 }];
+  }
+  function run(change = () => {}, reverse = false) {
+    const input = structuredClone(frames);
+    change(input);
+    const positions = new Float64Array(75 * input.length);
+    for (let i = 0; i < input.length; i++) positions[i * 75 + 72] = reverse ? 1 : -1;
+    refineSwing(
+      { frames: input, positions, start: 0, end: input.length, stride: 75, rate: 30, reverse },
+      { aspect: 1, single: true },
+    );
+    return positions[12 * 75 + 72];
+  }
+  assert.ok(run() > 0);
+  assert.ok(run(undefined, true) < 0);
+  assert.ok(
+    run((f) => {
+      f[9].weaponAngle = 45;
+    }) < 0,
+  );
+  assert.ok(run((f) => delete f[13].swing.compact) < 0);
+  assert.ok(
+    run((f) => {
+      f[12].weaponAngle = 45;
+    }) < 0,
+  );
+  assert.ok(
+    run((f) => {
+      f[12].image[12] = mark(0.85, 0.5);
+      f[12].image[14] = mark(0.7, 0.5);
+    }) < 0,
   );
 });

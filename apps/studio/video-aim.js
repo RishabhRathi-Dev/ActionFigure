@@ -166,3 +166,85 @@ export function fitAimDepth({ frames, positions, start, end, stride, rate, rever
   flush();
   return count;
 }
+
+// A coherent moving shaft can remain severely foreshortened after a fast
+// reversal. Trust a run rather than a single ray. Preserve exact headings,
+// depth sign, manual controls, and the angle budget on both sides.
+export function liftProjection({ frames, positions, stride, start, end, rate, reverse }, smoothing) {
+  if (stride !== 75 || !(rate >= 15 && rate <= 30 && smoothing > 0)) return;
+  const step = 16 / rate,
+    radius = Math.round(0.12 * rate);
+  function read(i) {
+    const k = i * stride + 72,
+      x = positions[k],
+      y = positions[k + 1],
+      z = positions[k + 2],
+      span = Math.hypot(x, y);
+    return {
+      i,
+      k,
+      x: x / Math.max(span, 1e-9),
+      y: y / Math.max(span, 1e-9),
+      z,
+      span,
+      tilt: Math.atan2(z, span),
+    };
+  }
+  let first,
+    strong = 0;
+  for (let i = start; i <= end; i++) {
+    const ray = i < end && swingLines(frames, i, start, end)?.[0];
+    const p = ray && read(i);
+    const supported =
+      ray &&
+      p.span > 1e-5 &&
+      p.span < 0.65 &&
+      ray.score >= 0.7 &&
+      ray.clean >= 10 &&
+      ray.background <= 0.2 &&
+      Math.abs(ray.offset) <= 8 &&
+      (reverse ? -1 : 1) * Math.cos(Math.atan2(p.y, p.x) - (ray.angle * Math.PI) / 180) > 0.97;
+    if (supported) {
+      first ??= i;
+      if (ray.score > 1 && ray.clean >= 14) strong++;
+      continue;
+    }
+    if (first == null) continue;
+    const a = first,
+      hits = strong;
+    first = undefined;
+    strong = 0;
+    if (a <= start || i >= end || i - a < Math.max(3, radius) || hits < 2) continue;
+    const before = read(a - 1),
+      after = read(i);
+    if (!(before.span > 1e-5 && after.span > 1e-5)) continue;
+    const reversed = (u, v) => u.x * v.x + u.y * v.y < -0.5;
+    if (!reversed(before, read(a)) && !reversed(read(i - 1), after)) continue;
+    if (
+      frames
+        .slice(Math.max(start, a - radius), Math.min(end, i + radius))
+        .some((f) => f?.poseEdited || Number.isFinite(f?.weaponAngle))
+    )
+      continue;
+    for (let j = a; j < i; j++) {
+      const v = read(j),
+        left = read(j - 1),
+        right = read(j + 1);
+      if (!(left.span > 1e-5 && right.span > 1e-5)) continue;
+      const target = Math.min(
+        0.75,
+        v.span + (Math.min(j - a + 1, i - j) * Math.min(1, smoothing * 2) * 5) / rate,
+      );
+      const tilt = Math.sign(v.z) * Math.acos(target);
+      const next = permitted(v, right, step - 1e-6, permitted(v, left, step - 1e-6, tilt));
+      const x = v.x * Math.cos(next),
+        y = v.y * Math.cos(next),
+        z = Math.sin(next);
+      const can = (q) => q.x * x * q.span + q.y * y * q.span + q.z * z > Math.cos(step) + 1e-7;
+      if (!can(left) || !can(right)) continue;
+      positions[v.k] = x;
+      positions[v.k + 1] = y;
+      positions[v.k + 2] = z;
+    }
+  }
+}

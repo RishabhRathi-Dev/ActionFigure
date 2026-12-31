@@ -123,6 +123,40 @@ The moving-camera control check above isolates camera recovery. In a separate pa
 
 On the 360 tracked action transfers, peak elephant grip speed fell from 56.24 to 40.43 m/s and the giraffe from 40.74 to 32.37 m/s. The stock elephant's peak chest deviation was 26.6°, with 1.06° at the 95th percentile. The largest change at a long endpoint was 2.20 m. Grounded contact decisions were preserved, but 11 measured intervals rose above 1% of leg height. The 95th percentile of front-foot slip rose from 1.343 to 1.353 m/s on the elephant and from 0.661 to 0.712 m/s on the giraffe. Root differences were below 4.5 micrometres. This limits retargeting artifacts, with no guarantee of biomechanically realistic speed. Compare the same take with **Ease fast body turns** off. Regressions cover unwrapped full turns, shot-local headings, sparse footage and crossed shoulder labels in `tests/video-turn.test.mjs`.
 
+## Wrist, weapon and planted-foot review after phase 136
+
+The 125.83 s action clip has 3,776 samples at 30 Hz. The same 29 boundaries yield 30 takes. Each take was solved on the human, dinosaur, crocodile, cheetah, giraffe and elephant plus an edited version of each. Both test banks below were used during development. Treat the measurements as regression results on this video. They do not predict accuracy on unseen recordings or establish parity with a commercial editor.
+
+| Projected human weapon direction | Before phase 134 | Automatic | With 67 reviewed marks |
+| --- | ---: | ---: | ---: |
+| Mean absolute difference on 320 labels | 18.43° | 10.37° | 9.66° |
+| At most 20° | 244 | 268 | 270 |
+| Over 90° | 19 | 2 | 2 |
+
+The two remaining disagreements are zero-based samples 3269 and 3400. In take 27 the right hand disappears behind the body and in take 28 the tip leaves the image. The visible shaft belongs to the other hand in both cases. The original labels remain in the denominator. Switching weapon identity can make the direction score better while losing the intended action. These are individual samples, so the count does not describe every reversal in the movie. A separate check against the 45 additional difficult directions in the marks file went from 16 over 90° to zero automatically, with mean error 74.48° to 17.29°. No marks were loaded in the automatic runs. The assisted run includes marks on the scored footage.
+
+- At samples 2130–2133 in take 18, the projected wrist differed from the reviewer’s estimated centre by 105, 103, 128 and 135 px before and 13, 5, 1 and 11 px after, on a 1280 × 720 image. These reference centres have about 17–20 px uncertainty. Only the visible part of the crossing is measurable. Elbow bend stayed between 20° and 87° in the recovered interval. The right hand remained at least 16 cm from the estimated spine through the rear pass. Two earlier wrist controls still differ by 54 and 63 px.
+- In take 20 the visible length of the projected shaft at samples 2357–2359 recovered from 31–42% of the full length to 74–75%. Sample 2356 remains near 29% because the projected direction reverses suddenly. A nearly end-on shaft has an unreliable screen bearing. For the stock crocodile only 302 of the 320 automatic directions are projectable. Two of those differed by over 90°.
+- The motion cue stores a bounded window of up to 21 grayscale exposures and one scratch plane per scan. The saved observations contain directions, confidence information and the sampling interval. Tests cover panning backgrounds, short projections, current and late cuts, manual directions, changes to the grip, opposite grips and competing moving lines. The floor-clearance search now gives a feasible 16 rad/s path priority when one exists. Small post-contact changes remain possible.
+
+### Tight turns under physics correction
+
+For the matched contact comparison, each of 12 rigs was run with no prop and with video tracking. That gives 720 takes and 90,624 poses. The held-foot comparison retained 50,925 low quadruped support intervals. Summed pad travel across repeated test runs fell from 194.48 m to 162.05 m. Biped pad travel stayed at 8.93 m. A separate side-view walking check covered 24 runs. The four kick views and a sports clip were checked on the same 24 combinations for floor clearance, flight and link length.
+
+The table uses only confirmed forepaw holds in turns above 3° per frame with a quiet, visible source ankle. Speeds are in m/s across stock and custom rigs with and without props. The human ankle guides a quadruped’s inferred step, so it cannot provide ground truth for the animal.
+
+| Rig | Matched intervals | Mean before | Mean after | 95th percentile before | 95th percentile after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Crocodile | 948 | 1.176 | 1.091 | 3.981 | 4.010 |
+| Cheetah | 1,348 | 0.221 | 0.160 | 0.849 | 0.543 |
+| Giraffe | 1,596 | 0.305 | 0.212 | 1.626 | 0.988 |
+| Elephant | 1,424 | 0.766 | 0.580 | 3.215 | 2.470 |
+| All | 5,316 | 0.562 | 0.454 | 2.588 | 2.257 |
+
+Of those intervals, 2,021 improved by over 0.05 m/s and 233 worsened by over 0.05 m/s. The number above 1 m/s fell from 879 to 678. The peak fell from 9.33 to 7.62 m/s. Crocodile turns still show sliding. The extra constraint that restored its 95th percentile increased the mean of its ten fastest intervals and the pooled 95th percentile. The accepted fit keeps the shoulder trajectory and original contact timing. Some holds cannot stay stationary within the available leg reach. In a separate 176-case pivot stress test, four cases needed the original fit. They reproduced its result exactly after a clean retry. The action and side-walk comparisons needed no retries.
+
+The private review package separates 1,320 unarmed, rig grip, tracked and alternate foreleg runs from 360 with direction marks. All 1,680 saved recordings reopened and regenerated identical GLB bytes, spanning 211,456 poses. Visual review sampled each take. It did not grade every pose on every rig. Private recordings, reference angles and local players stay out of the public build.
+
 ## Reproduce the checks
 
 With the dependencies described in README.md installed, build the native and Studio targets in a Windows x64 developer shell. Run each suite separately on a memory-constrained machine. The optional `AF_LOW_MEMORY=1` environment variable runs the browser checks at three quarters of the usual device pixel density while keeping viewport sizes and assertions unchanged.

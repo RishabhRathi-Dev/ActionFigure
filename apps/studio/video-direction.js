@@ -367,8 +367,20 @@ function movingTargets(fit, grip) {
       const clear = score > 1 && clean >= 18 && background < 0.1;
       if (grip.single) {
         if (contrast(f.weapon, prior) >= 0.33 && same < 0.33) continue;
+        const arm = forearm(f, grip.aspect);
+        // An extended forearm confirms the end only if a near-centred
+        // line also reappears against a quiet background.
+        const extended =
+          right.visibility >= 0.6 &&
+          arm?.extension > 0.9 &&
+          Math.cos(arm.angle - a) > 0.92 &&
+          Math.cos(prior - a) < 0.5 &&
+          agrees >= 1 &&
+          background < 0.1 &&
+          Math.abs(offset) <= 2 &&
+          f.weapon[1] < 0.3;
         const hiddenElbow =
-          !forearm(f, grip.aspect) &&
+          !arm &&
           score > 0.85 &&
           clean >= 12 &&
           background < 0.05 &&
@@ -379,8 +391,8 @@ function movingTargets(fit, grip) {
               j >= start && j < end && validLines(frames[j]?.weapon) && contrast(frames[j].weapon, a) > 0.3
             );
           });
-        if (!hiddenElbow && !clear && !(same > 0.23 && background < 0.05 && agrees)) continue;
-        if (!hiddenElbow && !same && (!agrees || clean < 20)) continue;
+        if (!extended && !hiddenElbow && !clear && !(same > 0.23 && background < 0.05 && agrees)) continue;
+        if (!extended && !hiddenElbow && !same && (!agrees || clean < 20)) continue;
         // Reject a competing moving prop across a stable direction.
         const adjacent = [i - 1, i + 1];
         if (
@@ -431,7 +443,8 @@ function constrainSwing(fit, targets) {
     const span = sign * Math.hypot(positions[k], positions[k + 1]);
     positions[k] = span * Math.cos(angle);
     positions[k + 1] = span * Math.sin(angle);
-    for (let j = Math.max(start, i - near); j <= Math.min(end - 1, i + near); j++) local[j] = marker;
+    for (let j = Math.max(start, i - near); j <= Math.min(end - 1, i + near); j++)
+      if (!Number.isFinite(frames[j]?.weaponAngle)) local[j] = marker;
   }
   for (const key of targets) {
     if (previous && key.i - previous.i <= near && Math.cos(key.angle - previous.angle) > 0.85) {
@@ -543,6 +556,59 @@ function sleeveTargets({ frames, positions, stride, start, end, rate, reverse },
   return targets;
 }
 
+// A foreshortened handle can reverse while the long shaft disappears.
+// Check two exposures before and after. A sleeve or an isolated line
+// cannot establish a new heading without an independent contrast ray.
+function compactTargets({ frames, positions, stride, start, end, rate, reverse }, aspect) {
+  const out = [],
+    sign = reverse ? -1 : 1;
+  const heading = (i) => Math.atan2(sign * positions[i * stride + 73], sign * positions[i * stride + 72]);
+  const near = [];
+  for (let i = start; i < end; i++) {
+    const f = frames[i],
+      q = f?.swing?.compact;
+    if (
+      !Number.isFinite(q) ||
+      !swingLines(frames, i, start, end) ||
+      !validLines(f.weapon) ||
+      Number.isFinite(f.weaponAngle) ||
+      f.poseEdited
+    )
+      continue;
+    near[i] = q * radians;
+  }
+  for (let i = start + 2; i < end - 2; i++) {
+    const a = near[i];
+    if (
+      a === undefined ||
+      ![near[i - 2], near[i - 1], near[i + 1], near[i + 2]].every(Number.isFinite) ||
+      !(
+        Math.cos(a - near[i - 1]) < -0.9 &&
+        Math.cos(a - near[i - 2]) < -0.9 &&
+        Math.cos(a - near[i + 1]) > 0.9 &&
+        Math.cos(a - near[i + 2]) > 0.9
+      )
+    )
+      continue;
+    if (Math.cos(heading(i - 1) - a) > -0.7 || Math.cos(heading(i) - a) > 0.9) continue;
+    const margin = Math.round(0.1 * rate);
+    let locked = false;
+    for (let j = Math.max(start, i - margin); j <= Math.min(end - 1, i + 2 + margin); j++)
+      if (frames[j]?.poseEdited || Number.isFinite(frames[j]?.weaponAngle)) locked = true;
+    if (locked) continue;
+    let alt = 0;
+    for (let j = i; j <= i + 2; j++) if (contrast(frames[j].weapon, a)) alt++;
+    if (!alt) continue;
+    const arm = forearm(frames[i], aspect);
+    if (!arm || (arm.extension > 0.85 && Math.cos(arm.angle - a) < -0.8)) continue;
+    for (let j = i; j <= i + 2; j++) {
+      if (frames[j].weapon[1] >= 0.3) break;
+      out.push({ i: j, angle: near[j] });
+    }
+  }
+  return out;
+}
+
 export function refineSwing(fit, grip) {
   if (grip.single) {
     const { frames, positions, stride, start, end, rate, reverse } = fit;
@@ -553,6 +619,7 @@ export function refineSwing(fit, grip) {
   constrainSwing(fit, moving);
   if (grip.automatic) constrainSwing(fit, sweepRelease(fit, grip, moving));
   if (!grip.automatic) constrainSwing(fit, sleeveTargets(fit, grip.aspect));
+  if (grip.single) constrainSwing(fit, compactTargets(fit, grip.aspect));
 }
 
 // A blurred blade can keep moving while the two wrists cross. Follow

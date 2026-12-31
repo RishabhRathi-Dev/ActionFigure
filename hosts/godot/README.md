@@ -4,7 +4,7 @@ In the extracted Windows package, open `Godot/LiveBody.exe`. In a source build, 
 
 ## Bring video into Godot
 
-For a travelling take on any stock or custom skeleton, check **Correct with physics** in Studio and use **Show original** to compare each foot plant against the reconstructed pose. For optional direction tracking enable the prop in Studio, choose **Track weapon from video**, set the search size and check the swing. Shift-click the tip in the capture editor to correct a reversed direction. Replay and export each take. Godot plays the baked result with those corrections already applied.
+For a travelling take on any stock or custom skeleton, check **Correct with physics** in Studio and use **Show original** to compare each foot plant against the reconstructed pose. For optional direction tracking enable the prop in Studio, choose **Track weapon from video**, set the search size and check the swing. For a fast swing, use 30 Hz and compare the right hand with the video on each side of an overlap. Orbit to inspect depth and check planted paws during a turn. Shift-click a visible tip in the capture editor to correct a reversed direction. Replay and export each take. Godot plays the baked result with those corrections already applied.
 
 When you play a **Video motion** clip in this viewer, it also checks for toes and prop tips dipping through the floor between keys. It can bend the knee to lift a sole vertically or rotate the prop about its socket. Stepping to a saved key always shows the original export. Other GLB players use their own interpolation.
 

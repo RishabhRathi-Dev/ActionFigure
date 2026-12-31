@@ -7,7 +7,7 @@ const positive = (d) => Math.min(1, Math.max(0, d));
 // Compare the palm area with the central interval of four neighbouring
 // exposures. Distance outside this interval rejects stationary detail
 // and tolerates one outlier (e.g. the same blade on a nearby frame).
-function motionRay([a, b, mid, c, d], w, h, image, g, range = 1, offsets) {
+function motionRay([a, b, mid, c, d], w, h, image, g, range = 1, offsets, cue) {
   const visible = (id, minimum = 0.27) => {
     const p = landmark(image, id);
     return p && (p.visibility ?? 1) >= minimum && p.x > 0 && p.x < 1 && p.y > 0 && p.y < 1
@@ -61,6 +61,7 @@ function motionRay([a, b, mid, c, d], w, h, image, g, range = 1, offsets) {
   // A narrow moving strip must separate from both flanks. Reward
   // consistent light or dark contrast and continuity along the shaft.
   const scores = [];
+  let shortScore = 0;
   const margin = Math.ceil(0.22 * torso) + 3;
   for (let i = 0; i < directions.length; i++) {
     const [cos, sin] = directions[i];
@@ -116,6 +117,17 @@ function motionRay([a, b, mid, c, d], w, h, image, g, range = 1, offsets) {
         if (j >= 9) distal += net;
         else prox += net;
 
+        // Projected length may collapse during a camera-axis crossing.
+        // Keep the strongest compact shaft separately from long rays.
+        if (j === 5 && Math.abs(offset) <= 2) {
+          const contrast = Math.max(dark, bright);
+          const strength = (contrast + nearRun + 0.5 * clean + prox) / 6 - 0.075 * Math.abs(offset);
+          if (strength > shortScore) {
+            shortScore = strength;
+            cue.compact =
+              strength >= 1.5 && contrast >= 2.5 && clean >= 3 && background <= 1.2 ? i * 3 : undefined;
+          }
+        }
         n++;
       }
       if (n < 12) continue;
@@ -194,8 +206,9 @@ export function swingTracker(width, height, range, rate) {
     const samples = [0, 1, 2, 3, 4].map((i) => window[i * step].pixels);
 
     const offsets = cameraOffsets(window, width, step, rate);
-    const lines = motionRay(samples, width, height, centre.image, scratch, range, offsets);
-    if (lines) centre.swing = { lines, from: window[0].frame.time, to: frame.time };
+    const cue = { from: window[0].frame.time, to: frame.time };
+    const lines = motionRay(samples, width, height, centre.image, scratch, range, offsets, cue);
+    if (lines) centre.swing = { lines, ...cue };
   };
 }
 

@@ -9,7 +9,7 @@ import { fresh } from './core.js';
 import { markerMotion } from './video-marker.js';
 import { elbowChains, refineElbows } from './video-elbows.js';
 import { repairBodyCrossings } from './video-sides.js';
-import { easeSwingDepth, fitAimDepth } from './video-aim.js';
+import { easeSwingDepth, fitAimDepth, liftProjection } from './video-aim.js';
 import { cameraTravel } from './video-travel.js';
 import { recoverProfileWalk } from './video-profile.js';
 import { upperFrames } from './video-upper.js';
@@ -842,6 +842,7 @@ function performerMotion(
       if (tracking) {
         const fit = { frames, positions, stride, start, end, rate, reverse: grip === 'track-reverse' };
         easeSwingDepth(fit, smoothing);
+        liftProjection(fit, smoothing);
         aimed += fitAimDepth(fit);
         softenWeaponMarks(fit);
       }
