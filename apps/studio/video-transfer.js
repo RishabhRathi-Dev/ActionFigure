@@ -521,7 +521,11 @@ export function transferPerformance({
           placeLeg(leg, out, length, yaw, actor, flight, forelegs, spans, anchors?.[slot]);
       let floor = Infinity;
       for (const { pad } of legs) floor = Math.min(floor, out[pad].y, out[pad + 1].y);
-      const delta = flight - floor;
+      // Raising a custom support chain after moving its hip alone
+      // changes the limb length. Keep the entire parent chain clear.
+      let delta = flight - floor;
+      for (const { pad } of legs)
+        for (let j = pad - 3; j >= 0; j = rest[j].parent) delta = Math.max(delta, -out[j].y);
       for (const [j, p] of out.entries()) {
         const parent = rest[j].parent;
         if (parent < 0 || refitted.has(j)) {

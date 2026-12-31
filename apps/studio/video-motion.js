@@ -1,3 +1,4 @@
+import { isolatedInversions, recoverCroppedStance } from './video-crop.js';
 import { recoverRearReach, aimRearReach } from './video-reach.js';
 import { detectJumps } from './recording.js';
 import { MathUtils, Quaternion, Vector3 } from 'three';
@@ -660,6 +661,7 @@ function performerMotion(
     if (mark.apex > 0 && mark.apex < seconds) bySample.set(Math.round(mark.apex / dt), mark);
   }
   const flight = new Float32Array(count);
+  let inferredStance = 0;
   let missed = 0,
     cropped = 0,
     hands = 0;
@@ -674,10 +676,11 @@ function performerMotion(
     const start = edges[shot - 1],
       end = edges[shot];
     const scales = [];
+    const rejected = isolatedInversions(frames, start, end, rate);
     const stale = staleStart(frames, start, end, aspect);
     for (let i = start; i < end; i++) {
       const frame = frames[i];
-      const seen = stale && i === start ? null : measure(frame, aspect, length, dir);
+      const seen = rejected[i - start] || (stale && i === start) ? null : measure(frame, aspect, length, dir);
       if (!seen) {
         missed++;
         continue;
@@ -755,6 +758,8 @@ function performerMotion(
         dir[j].toArray(positions, i * stride + 3 * j);
       }
     }
+    if (!upper)
+      inferredStance += recoverCroppedStance({ frames, positions, start, end, stride, rate, bones });
     if (smoothing > 0) {
       softenTurns(positions, stride, start, end, rate, turnLimits);
       for (const first of new Set(reaches.map((r) => r.first)))
@@ -768,6 +773,7 @@ function performerMotion(
           true,
         );
     }
+
     const base = upper && !partialTravel ? positions.slice(start * stride, (start + 1) * stride) : null;
     for (let i = start; i < end; i++) {
       for (let j = 1; j < dir.length; j++) dir[j].fromArray(positions, i * stride + 3 * j);
@@ -785,7 +791,7 @@ function performerMotion(
       if (upper && !partialTravel) origin.set(0, 0, 0);
       // The estimated camera range is relative to the first frame. Keep
       // both feet above the floor and allow visible clearance in flight.
-      origin.y = -Math.min(...[6, 7, 15, 16].map((j) => p[j].y));
+      origin.y = -Math.min(0, p[3].y, p[12].y, p[6].y, p[7].y, p[15].y, p[16].y);
       if (valid[i]) {
         const { hip, image } = observations(frames[i], aspect);
         const torso = mean(image[11], image[12]).sub(hip).setZ(0).length();
@@ -898,6 +904,10 @@ function performerMotion(
   }
   if (!positions.every(Number.isFinite)) throw new Error('Invalid video poses. Check tracking and trim.');
   const quality = qualityReport(count, missed, upper ? 0 : cropped, hands, errors, edges.length - 1);
+  if (inferredStance) {
+    quality.warning = true;
+    quality.message += ' · Estimated stance on ' + inferredStance + ' cropped samples';
+  }
   if (missed) {
     const change = frames.findIndex((frame, i) => !frame?.image && possibleSubjectChange(frames, i));
     if (change >= 0) quality.message += ' · Check performer at ' + times[change].toFixed(2) + ' s';

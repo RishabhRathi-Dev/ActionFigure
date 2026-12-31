@@ -1,3 +1,4 @@
+import { recoverMovingGrip } from './video-moving-grip.js';
 import { recoverHandSweep } from './video-hand-sweep.js';
 import { point, forearm, validLines, refineSwing } from './video-direction.js';
 import { swingTracker } from './video-swing.js';
@@ -887,6 +888,7 @@ function fitShot(frames, positions, stride, start, end, rate, reverse, grip) {
     const fit = { frames, positions, stride, start, end, rate, reverse };
     refineSwing(fit, grip);
     recoverHandSweep(fit, grip);
+    recoverMovingGrip(fit, grip);
   }
   return matched;
 }
