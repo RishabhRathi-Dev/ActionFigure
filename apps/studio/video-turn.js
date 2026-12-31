@@ -49,7 +49,7 @@ export function planBodyTurns(measured, from, start, end, rate, budget) {
         .fromArray(measured, k + left * 3)
         .sub(other.fromArray(measured, k + right * 3))
         .setY(0);
-    const turn = i === start ? Math.PI : Math.min(12 / rate, Math.PI/2-1e-4);
+    const turn = i === start ? Math.PI : Math.min(12 / rate, Math.PI / 2 - 1e-4);
     if (delta(3, 12).lengthSq() > 1e-6)
       yaw.rotateTowards(target.setFromAxisAngle(up, Math.atan2(-across.x, -across.z)), turn);
     target.copy(yaw);

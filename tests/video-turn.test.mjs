@@ -78,9 +78,15 @@ test('ordinary turns and opening pose after a cut agree with the short-rig fit',
     for (const [j, q] of axes.entries()) assert.ok(q.angleTo(after[i][j]) < 1e-6);
 });
 
-test('sparse footage cannot cross the chest antipode between two observations',()=>{
- const hip=[2.75,-.97,.97],chest=[-1.8,2.53,2.93];
- const rows=sample(0,3,7,i=>hip[i],i=>chest[i]);
- for(let i=1;i<rows.length;i++)
-   assert.ok(rows[i][2].angleTo(rows[i-1][2])<Math.PI/2);
+test('sparse footage cannot cross the chest antipode between two observations', () => {
+  const hip = [2.75, -0.97, 0.97],
+    chest = [-1.8, 2.53, 2.93];
+  const rows = sample(
+    0,
+    3,
+    7,
+    (i) => hip[i],
+    (i) => chest[i],
+  );
+  for (let i = 1; i < rows.length; i++) assert.ok(rows[i][2].angleTo(rows[i - 1][2]) < Math.PI / 2);
 });
