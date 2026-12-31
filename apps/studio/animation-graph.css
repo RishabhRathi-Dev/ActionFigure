@@ -68,8 +68,70 @@
   width: 190px;
 }
 #stateGraph #graphName {
-  max-width: 270px;
-  margin-right: auto;
+  max-width: 192px;
+  flex: 1 1 126px;
+}
+.graphTargets,
+#graphRigs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.graphTargets {
+  flex: 2 1 435px;
+  justify-content: center;
+  margin-inline: 6px;
+}
+.graphOutput {
+  width: clamp(72px, 7vw, 112px);
+  margin-right: 6px;
+}
+.graphOutput small {
+  color: var(--muted);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+#graphTargetName {
+  display: block;
+  color: var(--mint);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+#graphRigs {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+#stateGraph #graphRigs button,
+#stateGraph #graphProp {
+  flex: none;
+  padding: 2px 5px;
+  gap: 3px;
+  border: 1px solid var(--edge);
+  font-size: 11px;
+  min-width: 37px;
+}
+#graphRigs svg {
+  width: 26px;
+  height: 26px;
+}
+#stateGraph #graphRigs button[aria-pressed='true'] {
+  color: var(--mint);
+  background: #193636;
+  border-color: #407774;
+}
+#graphProp {
+  margin-left: 3px;
+}
+@media (min-width: 731px) and (max-width: 1100px) {
+  .graphTop strong {
+    width: auto;
+  }
+  #stateGraph #graphName {
+    max-width: 122px;
+  }
 }
 #stateGraph #graphClose {
   font-size: 23px;
@@ -140,6 +202,7 @@
   color: #b0b5c8;
   font-size: 11px;
   margin-top: 4px;
+  white-space: nowrap;
 }
 .graphCard .graphInfo {
   padding-right: 7px;
@@ -160,6 +223,11 @@
   position: relative;
   overflow: hidden;
   background: radial-gradient(ellipse at 50% 45%, #343844, #191b23);
+}
+#stateGraph[aria-busy] .graphViewer {
+  pointer-events: none;
+  cursor: progress;
+  opacity: 0.6;
 }
 #graphMotionGuides {
   height: calc(100% - 48px);
@@ -262,19 +330,27 @@
 .graphInspector .switch,
 #graphPair,
 #graphClipName {
-  margin: 14px 0;
+  margin: 8px 0;
+}
+.graphInspector {
+  padding-block: 12px;
 }
 .graphInspector button {
   width: 100%;
 }
 .graphInspector .switch {
   border-top: 1px solid var(--edge);
-  padding-top: 12px;
+  padding-top: 7px;
 }
 #graphPair {
   display: block;
   overflow-wrap: anywhere;
   color: var(--mint);
+}
+#stateGraph #graphKeep {
+  color: var(--mint);
+  background: #193636;
+  margin: 5px 0 1px;
 }
 .graphBoard {
   grid-column: 2/-1;
@@ -409,7 +485,7 @@
   font-weight: 600;
 }
 .graphEmpty {
-  gap: 14px;
+  gap: 9px;
   position: absolute;
   inset: 0;
   display: grid;
@@ -417,6 +493,10 @@
   color: var(--muted);
   text-align: center;
   padding: 10px;
+}
+#stateGraph #graphMixed {
+  color: var(--mint);
+  border-color: #407774;
 }
 .graphBottom {
   justify-content: space-between;
@@ -474,6 +554,19 @@
   #stateGraph #graphName {
     max-width: none;
     flex: 1 0 40%;
+  }
+  .graphTargets {
+    order: 1;
+    flex: 1 0 100%;
+    margin: 3px 0 0;
+    justify-content: flex-start;
+  }
+  .graphOutput {
+    flex: none;
+    margin-right: 0;
+  }
+  #graphProp {
+    margin-left: auto;
   }
   #graphClose {
     order: -1;

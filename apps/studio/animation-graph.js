@@ -1,20 +1,39 @@
-import { Core, defaults, fresh, steps } from './core.js';
+import { Core, fresh, restoreVectors, steps } from './core.js';
 import { newMotion, trialMotion } from './custom-motion.js';
 import { openVideoMotion } from './video-file.js';
 import { compileClipKeys } from './clip-keys.js';
 import { runWorker } from './recording-job.js';
-import {
-  emptyGraph,
-  connect,
-  compatible,
-  composeGraph,
-  validateGraph,
-  nextId,
-  routeGraph,
-} from './state-graph.js';
+import { emptyGraph, connect, targetTake, validateGraph, nextId, routeGraph } from './state-graph.js';
 import { openGraph, saveGraph } from './graph-file.js';
 import { createGraphPreview } from './graph-preview.js';
 import { createBoard, layout } from './graph-board.js';
+import { createTargets, rigName } from './graph-targets.js';
+
+// Keep long fits cancellable and off the UI thread. Clone only the
+// selected route and omit the comparison banks of any recorded clips.
+async function buildRoute(bytes, graph, signal) {
+  const path = routeGraph(graph);
+  const clips = [...new Set(path.map((p) => p.clip))].map(({ id, name, source }) => ({
+    id,
+    name,
+    source: {
+      ...source,
+      before: undefined,
+      // Do not copy an unneeded second large bank to the worker. A
+      // resolved clip contributes its displayed poses and original pins.
+      track: source.resolved ? { positions: source.resolved.positions } : source.track,
+    },
+  }));
+  const route = {
+    ...graph,
+    clips,
+    nodes: path.map((p) => p.node),
+    edges: path.flatMap((p) => (p.edge ? [p.edge] : [])),
+  };
+  const result = await runWorker({ bytes, graph: route }, signal);
+  restoreVectors({ frames: [result.source.rig] });
+  return result;
+}
 
 export function createAnimationGraph({ el, bytes, pause, current, edit, download }) {
   const dialog = el('stateGraph');
@@ -29,12 +48,22 @@ export function createAnimationGraph({ el, bytes, pause, current, edit, download
     snapshot,
     job,
     cache,
+    pending,
     previewing;
   const dirty = () => graph !== saved;
   const node = (id) => graph.nodes.find((n) => n.id === id);
   const asset = (id) => graph.clips.find((c) => c.id === node(id)?.clip);
   const selected = () => graph.edges.find((e) => e.id === selection.edge);
   const label = (e) => asset(e.from).name + ' → ' + asset(e.to).name;
+  const outputTake = () => graph.target ?? asset(graph.start)?.source.take;
+  const needsFit = (source) =>
+    outputTake() && JSON.stringify(targetTake(source.take)) !== JSON.stringify(targetTake(outputTake()));
+  const targets = createTargets(el, (target) => {
+    changePlayback((g) => {
+      if (target) g.target = target;
+      else delete g.target;
+    });
+  });
   function status(message, warning = false) {
     get('Status').textContent = message;
     get('Status').toggleAttribute('data-warning', warning);
@@ -80,11 +109,15 @@ export function createAnimationGraph({ el, bytes, pause, current, edit, download
   get('AutoPhysics').title = 'Apply Auto physics to the active path when previewing or editing it.';
   const board = createBoard(el, {
     starters: () => !!snapshot,
-    example() {
+    example(mixed) {
+      const current = snapshot.source.take;
       change(
         (g) => {
           for (const name of ['Idle', 'Walk', 'Jump']) {
-            const clip = { ...starterClip(name), id: nextId(g.clips, 'c') };
+            let take = current;
+            if (mixed && name === 'Walk') take = fresh(current.species === 3 ? 4 : 3);
+            if (mixed && name === 'Jump') take = fresh(current.species === 0 ? 1 : 0);
+            const clip = { ...starterClip(name, take), id: nextId(g.clips, 'c') };
             g.clips.push(clip);
             const n = {
               id: nextId(g.nodes, 's'),
@@ -139,19 +172,28 @@ export function createAnimationGraph({ el, bytes, pause, current, edit, download
   function cancel() {
     job?.abort();
     job = null;
+    pending = null;
     dialog.removeAttribute('aria-busy');
-    get('Scrub').disabled = false;
+    get('Scrub').disabled = get('Keep').disabled = false;
     get('Build').disabled = get('Preview').disabled = !graph.nodes.length;
   }
-  function reset(next, sel = {}) {
+  function changePlayback(update) {
+    // Several quick target clicks can arrive while the first request
+    // is still running. Carry the same playhead through the last choice.
+    const resume =
+      pending ?? (previewing && { start: get('Scrub').valueAsNumber, play: preview.isPlaying() });
+    change(update, selection, resume ? undefined : get('Scrub').valueAsNumber);
+    if (resume) output(false, resume.start, resume.play);
+  }
+  function reset(next, sel = {}, sample) {
     cancel();
     cache = null;
     graph = next;
     selection = sel;
     link = null;
-    render();
+    render(sample);
   }
-  function change(update, sel = selection) {
+  function change(update, sel = selection, sample) {
     // Only metadata is copied. A clip is a read-only snapshot shared by
     // all instances, history entries and the solver until replaced.
     const next = { ...graph };
@@ -168,7 +210,7 @@ export function createAnimationGraph({ el, bytes, pause, current, edit, download
     undo.push({ graph, selection });
     if (undo.length > 40) undo.shift();
     redo.length = 0;
-    reset(next, sel);
+    reset(next, sel, sample);
   }
   function history(from, to) {
     if (!from.length) return;
@@ -176,8 +218,44 @@ export function createAnimationGraph({ el, bytes, pause, current, edit, download
     const prior = from.pop();
     reset(prior.graph, prior.selection);
   }
-  function statePanel(n) {
+  async function previewRoute(route, name, sample) {
+    const signal = begin();
+    try {
+      // A branch change may immediately request full path playback.
+      await Promise.resolve();
+      if (signal.aborted) return;
+      const { source, step } = await buildRoute(bytes, { ...route, auto: false }, signal);
+      if (!signal.aborted) preview.show(source, name, sample ?? step);
+    } catch (error) {
+      if (!signal.aborted) {
+        preview.close();
+        get('Now').textContent = 'Preview unavailable';
+        fail(error);
+      }
+    } finally {
+      if (!signal.aborted) cancel();
+    }
+  }
+  function showClip(clip, sample = 0) {
+    const { source, name } = clip;
+    const take = outputTake();
+    if (!needsFit(source)) {
+      preview.show(source, name, sample);
+      return;
+    }
+    const single = {
+      ...emptyGraph(),
+      target: targetTake(take),
+      clips: [{ id: 'clip', name, source }],
+      nodes: [{ id: 'state', clip: 'clip', x: 0, y: 0, first: 0, last: source.count - 1 }],
+      start: 'state',
+    };
+    previewRoute(single, name + ' → ' + rigName(take), sample);
+  }
+  function statePanel(n, sample) {
     const { source, name } = asset(n.id);
+    get('Keep').hidden = !needsFit(source);
+    get('Edit').textContent = needsFit(source) ? 'Edit original' : 'Edit clip';
     get('Update').disabled = !snapshot;
     get('ClipName').value = name;
     get('Start').disabled = n.id === graph.start;
@@ -202,9 +280,9 @@ export function createAnimationGraph({ el, bytes, pause, current, edit, download
           g.nodes.find((v) => v.id === n.id)[key.toLowerCase()] = input.valueAsNumber;
         });
     }
-    preview.show(source, name, Math.round((n.first + n.last) / 2));
+    showClip(asset(n.id), sample ?? Math.round((n.first + n.last) / 2));
   }
-  function edgePanel(e) {
+  function edgePanel(e, sample) {
     get('Pair').textContent = label(e);
     const slider = get('Seconds');
     slider.value = e.seconds;
@@ -214,11 +292,10 @@ export function createAnimationGraph({ el, bytes, pause, current, edit, download
     get('Primary').textContent = primary ? 'Active branch' : 'Make active';
     // Preview the transition as the user edits it, independently of
     // whichever branch is chosen for playback of the complete graph.
-    const pair = { ...graph, start: e.from, edges: [e] };
-    const { source, step } = composeGraph(core, pair);
-    preview.show(source, label(e), step);
+    const pair = { ...graph, target: targetTake(outputTake()), start: e.from, edges: [e] };
+    previewRoute(pair, label(e), sample);
   }
-  function render() {
+  function render(sample) {
     cancel();
     showing = null;
     get('Branches').replaceChildren();
@@ -232,6 +309,7 @@ export function createAnimationGraph({ el, bytes, pause, current, edit, download
     get('Save').disabled = !graph.clips.length;
     get('Auto').checked = graph.auto;
     get('Name').value = graph.name;
+    targets(core, graph, asset(graph.start)?.source, snapshot?.source);
     get('State').hidden = !n;
     get('Transition').hidden = !e;
     get('Intro').hidden = !!n || !!e;
@@ -257,11 +335,11 @@ export function createAnimationGraph({ el, bytes, pause, current, edit, download
           : 'Add a motion or import an .afvideo clip.',
     );
     try {
-      if (e) edgePanel(e);
-      else if (n) statePanel(n);
+      if (e) edgePanel(e, sample);
+      else if (n) statePanel(n, sample);
       else {
         const clip = asset(graph.start) ?? snapshot;
-        if (clip) preview.show(clip.source, clip.name);
+        if (clip) showClip(clip, sample);
       }
     } catch (error) {
       fail(error);
@@ -277,16 +355,13 @@ export function createAnimationGraph({ el, bytes, pause, current, edit, download
       while (g.nodes.some((n) => Math.abs(n.x - at.x) < 170 && Math.abs(n.y - at.y) < 82)) at.y += 136;
       g.nodes.push({ id: sel.node, clip: id, ...at, first: 0, last: clip.source.count - 1 });
       if (!g.start) g.start = sel.node;
-      if (prior && compatible(asset(prior).source, clip.source)) connect(g, prior, sel.node);
+      if (prior) connect(g, prior, sel.node);
     }, sel);
     get('Canvas')
       .querySelector('[data-state="' + sel.node + '"]')
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    if (prior && !compatible(asset(prior).source, clip.source))
-      status('Different rig. Set this state as start to preview its own path.');
   }
-  function starterClip(name) {
-    const { take } = snapshot.source;
+  function starterClip(name, take = snapshot.source.take) {
     const config = { ...fresh(take.species), acting: take.acting, design: take.design, travel: true };
     let source;
     if (name === 'Idle') source = newMotion(core, config, 1);
@@ -309,7 +384,7 @@ export function createAnimationGraph({ el, bytes, pause, current, edit, download
     cancel();
     job = new AbortController();
     dialog.setAttribute('aria-busy', 'true');
-    get('Scrub').disabled = get('Build').disabled = get('Preview').disabled = true;
+    get('Keep').disabled = get('Scrub').disabled = get('Build').disabled = get('Preview').disabled = true;
     return job.signal;
   }
   async function output(build, start = 0, play = true) {
@@ -318,23 +393,12 @@ export function createAnimationGraph({ el, bytes, pause, current, edit, download
       return;
     }
     const signal = begin();
+    if (!build) pending = { start, play };
     try {
       if (!cache) {
-        status('Aligning states and planting feet…');
-        const result = composeGraph(core, graph);
-        const { source } = result;
-        if (graph.auto) {
-          const settings = {
-            autoPhysics: true,
-            strength: 1,
-            friction: source.take.physics?.friction ?? defaults.friction,
-            influence: 1,
-          };
-          const solved = await runWorker({ bytes, clip: { source, keys: [], settings } }, signal);
-          if (signal.aborted) return;
-          source.resolved = { ...settings, positions: solved.positions };
-          result.stats = solved.stats;
-        }
+        status('Fitting ' + rigName(outputTake()) + ' and planting feet…');
+        const result = await buildRoute(bytes, graph, signal);
+        if (signal.aborted) return;
         cache = result;
       }
       const { source, sections, step } = cache;
@@ -451,6 +515,27 @@ export function createAnimationGraph({ el, bytes, pause, current, edit, download
       read(files, id === 'File');
     };
   get('Add').onclick = () => add(snapshot);
+  get('Keep').onclick = async () => {
+    const n = node(selection.node);
+    const name = (asset(n.id).name + ' · ' + rigName(outputTake())).slice(0, 80);
+    const signal = begin();
+    try {
+      const single = { ...graph, start: n.id, target: targetTake(outputTake()), edges: [] };
+      const { source } = await buildRoute(bytes, single, signal);
+      if (signal.aborted) return;
+      const id = nextId(graph.clips, 'c');
+      change((g) => g.clips.push({ id, name, source }));
+      const card = get('Cards').querySelector('[data-clip-id="' + id + '"]');
+      if (card) {
+        card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        status('Added ' + name + ' to the library. The original clip is unchanged.');
+      }
+    } catch (error) {
+      if (!signal.aborted) fail(error);
+    } finally {
+      if (!signal.aborted) cancel();
+    }
+  };
   get('Edit').onclick = () => {
     const { source, name } = asset(selection.node);
     try {
@@ -472,13 +557,9 @@ export function createAnimationGraph({ el, bytes, pause, current, edit, download
     });
   for (const name of ['Idle', 'Walk', 'Jump']) get(name).onclick = () => starter(name);
   get('Auto').onchange = (e) => {
-    const resume = previewing,
-      playing = preview.isPlaying(),
-      step = get('Scrub').valueAsNumber;
-    change((g) => {
+    changePlayback((g) => {
       g.auto = e.target.checked;
     });
-    if (resume) output(false, step, playing);
   };
   get('Arrange').onclick = () => change((g) => g.nodes.forEach((n, i) => Object.assign(n, layout(i))));
   get('Start').onclick = () =>

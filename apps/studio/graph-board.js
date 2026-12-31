@@ -1,5 +1,6 @@
 import { svg, thumbnail } from './graph-preview.js';
 import { routeGraph } from './state-graph.js';
+import { rigName } from './graph-targets.js';
 
 const seconds = (t) => t.toFixed(2) + ' s';
 function element(tag, cls, text = '') {
@@ -13,10 +14,10 @@ function card({ name, source }, first = 0, last = source.count - 1) {
   const info = element('span', 'graphInfo');
   info.append(
     element('b', '', name),
-    element('small', '', seconds(source.times[last] - source.times[first])),
+    element('small', '', seconds(source.times[last] - source.times[first]) + ' · ' + rigName(source.take)),
   );
   button.append(thumbnail(source, Math.round((first + last) / 2)), info);
-  button.title = name;
+  button.title = name + ' · ' + rigName(source.take);
   return button;
 }
 
@@ -49,7 +50,7 @@ export function createBoard(el, actions) {
       const wrap = element('div', 'graphCard'),
         button = card(clip);
       button.dataset.clipId = clip.id;
-      button.title = 'Add another state using ' + clip.name;
+      button.title = 'Add another state using ' + button.title;
       button.onclick = () => actions.reuse(clip);
       wrap.append(button);
       if (!nodes.some((n) => n.clip === clip.id)) {
@@ -68,8 +69,11 @@ export function createBoard(el, actions) {
       if (!clips.length && actions.starters()) {
         const demo = element('button', 'secondary', 'Try Idle → Walk → Jump');
         demo.id = 'graphExample';
-        demo.onclick = actions.example;
-        empty.append(demo);
+        demo.onclick = () => actions.example(false);
+        const mixed = element('button', 'secondary', 'Try mixed rigs');
+        mixed.id = 'graphMixed';
+        mixed.onclick = () => actions.example(true);
+        empty.append(demo, mixed);
       }
       area.append(empty);
       return;

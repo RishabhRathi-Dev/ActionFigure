@@ -122,6 +122,7 @@ export function createGraphPreview(el, bytes, apply, warn, onStep) {
     source = input;
     sections = parts;
     const end = source.count - 1;
+    i = Math.max(0, Math.min(i, end));
     slider.max = end;
     el('graphNow').textContent = label;
     step = -1;

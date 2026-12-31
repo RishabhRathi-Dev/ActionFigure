@@ -223,7 +223,7 @@ test('A solved library asset keeps its raw bank, reference and displayed correct
   assert.equal(source.editorKeys, undefined);
 });
 
-test('Only compatible skeletons and props connect, regardless of joint labels', () => {
+test('Matching rigs bypass transfer while different bone lengths can connect automatically', () => {
   const core = new Core(bytes);
   const graph = reused(core);
   const draft = newSkeleton(core, 0, 'Actor', false);
@@ -234,8 +234,9 @@ test('Only compatible skeletons and props connect, regardless of joint labels', 
   draft.design.size = 1.2;
   graph.clips.push({ id: 'big', name: 'Giant', source: newMotion(core, draft) });
   graph.nodes.push({ id: 'other', clip: 'big', x: 10, y: 10, first: 1, last: 40 });
-  assert.throws(() => connect(graph, 'entry', 'other'), /skeleton/);
-  assert.equal(graph.edges.length, 3);
+  assert.ok(!compatible(asset, graph.clips[1].source));
+  connect(graph, 'entry', 'other');
+  assert.equal(graph.edges.length, 4);
   assert.equal(validateGraph(graph), graph);
 });
 
@@ -281,6 +282,15 @@ test('Untrusted graph metadata cannot introduce dangling references, invalid tri
   const file = await saveGraph(reused(core)).arrayBuffer();
   for (const change of [
     (g) => (g.version = 3),
+    (g) => (g.version = 2),
+    (g) => (g.target = fresh(3)),
+    (g) => Object.assign(g, { version: 2, target: { ...fresh(), design: { bones: [] } } }),
+    (g) => Object.assign(g, { version: 2, target: { ...fresh(), species: 80 } }),
+    (g) =>
+      Object.assign(g, {
+        version: 2,
+        target: { ...fresh(), keys: [{ step: 2, joint: 5, degrees: [0, 1, 2] }] },
+      }),
     (g) => (g.auto = 'false'),
     (g) => (g.name = ' '),
     (g) => (g.start = 'nowhere'),

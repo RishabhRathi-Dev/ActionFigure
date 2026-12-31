@@ -2,6 +2,11 @@
   <div class="graphTop">
     <strong>Animation library</strong>
     <input id="graphName" aria-label="Graph name" maxlength="80" value="Motion study">
+    <div class="graphTargets">
+      <div class="graphOutput"><small>Retarget</small><b id="graphTargetName"></b></div>
+      <div id="graphRigs" role="group" aria-label="Output rig"></div>
+      <button id="graphProp" aria-label="Toggle target prop"></button>
+    </div>
     <button id="graphNew">New</button>
     <button id="graphOpen" data-i="folder">Open</button>
     <input hidden type="file" id="graphFile" accept=".afgraph">
@@ -45,8 +50,9 @@
       <label class="range"><span class="rangeHead">In<output for="graphFirst"></output></span><input id="graphFirst" type="range" min="0" step="1"></label>
       <label class="range"><span class="rangeHead">Out<output for="graphLast"></output></span><input id="graphLast" type="range" min="1" step="1"></label>
       <button class="secondary" id="graphStart">Set as start</button>
+      <button hidden id="graphKeep" title="Add this trimmed state on the output rig to the library">Keep retargeted clip</button>
       <div class="graphRow">
-        <button id="graphEdit" title="Edit this animation in Studio">Edit clip</button>
+        <button id="graphEdit" title="Edit the original library animation in Studio">Edit clip</button>
         <button id="graphUpdate" title="Replace this clip in every linked state with the current Studio motion">Update clip</button>
       </div>
       <button id="graphRemove">Remove state</button>

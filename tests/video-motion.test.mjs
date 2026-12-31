@@ -10,6 +10,7 @@ import { packLandmarks } from '../apps/studio/retarget.js';
 import { trackedPose } from '../apps/studio/tracked-preview.js';
 import { openVideoMotion, saveVideoMotion } from '../apps/studio/video-file.js';
 import { videoMotion } from '../apps/studio/video-motion.js';
+import { composeGraph, emptyGraph } from '../apps/studio/state-graph.js';
 
 const core = new Core(readFileSync('build/studio.wasm'));
 const aspect = 16 / 9;
@@ -167,6 +168,48 @@ for (const acting of [false, true]) {
     checkBones(motion);
   });
 }
+
+test('A saved video take drives a renamed custom rig and a four-legged target without another tracking pass', async () => {
+  const frames = clip((t) =>
+    actor({
+      arm: 1.25 * Math.cos(t * Math.PI),
+      step: Math.sin((t * Math.PI) / 2),
+      x: 0.25 * t,
+    }),
+  );
+  const motion = capture(frames, true, { grip: 'forearm' });
+  const { sequence } = await openVideoMotion(core, saveVideoMotion(motion, 'Step and reach'));
+  const graph = {
+    ...emptyGraph(),
+    clips: [{ id: 'video', name: 'Step and reach', source: sequence }],
+    nodes: [{ id: 'step', clip: 'video', x: 0, y: 0, first: 0, last: sequence.count - 1 }],
+    start: 'step',
+  };
+  const custom = newSkeleton(core, 0, 'Dancer', false);
+  custom.design.size = 0.85;
+  custom.design.bones[19].name = 'Wrist control';
+  custom.design.bones[19].scale = 1.2;
+  for (const target of [{ ...custom, acting: true }, fresh(3)]) {
+    const { source } = composeGraph(core, { ...graph, target });
+    assert.deepEqual(source.times, motion.times);
+    assert.equal(source.take.species, target.species);
+    checkBones(source);
+    const middle = trackedPose(source, 30);
+    const pads = source.rig.joints.flatMap((j, i) => (j.foot ? [i] : []));
+    assert.ok(middle.joints[pads[0]].p.y > 0.08, 'The advancing hind foot lost its lift');
+    if (target.design) {
+      assert.equal(middle.joints[19].name, 'Wrist control');
+      const measured = vector(trackedPose(motion, 30), 18, 19);
+      assert.ok(vector(middle, 18, 19).angleTo(measured) < 1e-4);
+      assert.ok(middle.prop.axis.angleTo(measured) < 1e-4);
+    } else {
+      assert.equal(pads.length, 4);
+      assert.ok(middle.joints[pads[3]].p.y > 0.08, 'The opposite forepaw did not follow the lifted foot');
+    }
+    assert.deepEqual(sequence.track.positions, motion.track.positions);
+    assert.deepEqual(sequence.before, motion.before);
+  }
+});
 
 test('A bad late contact never replaces the first corrected samples or poisons a retry', () => {
   const raw = capture(

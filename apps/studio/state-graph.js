@@ -4,6 +4,10 @@ import { compileClipKeys } from './clip-keys.js';
 import { blendTransition } from './state-blend.js';
 import { alignState, plantTransition } from './state-support.js';
 import { flatExit, rebaseApproach, restoreStage } from './state-landing.js';
+import { fresh, rigs } from './core.js';
+import { motionRig } from './custom-motion.js';
+import { transferPose } from './retarget-pose.js';
+import { fitRetargetSupports } from './retarget-support.js';
 
 export const emptyGraph = () => ({
   name: 'Motion study',
@@ -23,12 +27,17 @@ function valid(ok) {
   if (!ok) throw new Error('Invalid animation graph. Check the clips, states and transitions.');
 }
 
-// Match actual skeletons and sockets, not display names. A renamed copy
-// may use the same motion, but a different limb length requires retargeting.
+// A target is just a rig configuration. Do not carry the current motion's
+// edits, muscle commands or indexed channels into other animations.
+export function targetTake({ species, acting, design, physics }) {
+  return { ...fresh(species), acting, ...(design && { design }), ...(physics && { physics }) };
+}
+
+// Only skip the fit for identical geometry. Two custom branches can have
+// equal lengths while pointing in different directions at rest.
 export function compatible(a, b) {
   const x = a.rig,
     y = b.rig;
-  const length = (joints, i) => joints[i].p.distanceTo(joints[joints[i].parent].p);
   return (
     a.take.species === b.take.species &&
     x.joints.length === y.joints.length &&
@@ -38,7 +47,8 @@ export function compatible(a, b) {
       (j, i) =>
         j.parent === y.joints[i].parent &&
         !!j.foot === !!y.joints[i].foot &&
-        (!i || Math.abs(length(x.joints, i) - length(y.joints, i)) < 1e-6),
+        (a.take.design?.bones[i].source ?? i) === (b.take.design?.bones[i].source ?? i) &&
+        j.p.distanceTo(y.joints[i].p) < 1e-6,
     )
   );
 }
@@ -54,6 +64,20 @@ export function validateGraph(graph) {
     }
   };
   valid(label(name) && typeof graph.auto === 'boolean');
+  const { target } = graph;
+  if (target !== undefined)
+    valid(
+      target?.version === 1 &&
+        Number.isInteger(target.species) &&
+        !!rigs[target.species] &&
+        typeof target.acting === 'boolean' &&
+        target.speed === 1 &&
+        target.travel === false &&
+        Array.isArray(target.keys) &&
+        !target.keys.length &&
+        target.muscles === undefined &&
+        (target.design === undefined || Array.isArray(target.design?.bones)),
+    );
   ids(clips, 64);
   ids(nodes, 128);
   ids(edges, 256);
@@ -89,10 +113,6 @@ export function validateGraph(graph) {
         edge.seconds <= 1.5,
     );
     seen.add(pair);
-    if (!compatible(states.get(edge.from), states.get(edge.to)))
-      throw new Error(
-        'Connect clips with the same skeleton, bone lengths and prop. Retarget the other motion first.',
-      );
   }
   return graph;
 }
@@ -137,9 +157,10 @@ function crop(clip, node) {
   const times = source.times.slice(first, last + 1);
   for (let i = 1; i < times.length; i++) times[i] -= times[0];
   times[0] = 0;
-  const pins = [...(source.pinSteps ?? []), ...keys.map((k) => k.step)]
+  const pins = [...new Set([...(source.pinSteps ?? []), ...keys.map((k) => k.step)])]
     .filter((i) => i >= first && i <= last)
-    .map((i) => i - first);
+    .map((i) => i - first)
+    .sort((a, b) => a - b);
   const { muscles, ...take } = source.take;
   return {
     take,
@@ -159,6 +180,33 @@ function crop(clip, node) {
   };
 }
 
+// Fit before aligning states. Every bridge and subsequent physics pass
+// then sees exactly one skeleton, one payload and one set of point masses.
+function retarget(source, target, masses) {
+  const result = {
+    ...source,
+    take: target.take,
+    roles: target.roles,
+    rig: { ...target.rig, duration: source.rig.duration, travel: 0 },
+  };
+  if (compatible(source, target)) return result;
+  const transfer = transferPose(source, target);
+  result.track = { positions: transfer.positions };
+  if (source.landing) {
+    const { height, edge } = source.landing;
+    result.landing = checkedLanding(
+      {
+        ...source.landing,
+        height: Math.min(0.4, height * transfer.scale),
+        edge: edge * transfer.scale,
+      },
+      source.count,
+    );
+  }
+  fitRetargetSupports(source, result, transfer, masses);
+  return result;
+}
+
 export function composeGraph(core, graph) {
   validateGraph(graph);
   const path = routeGraph(graph);
@@ -169,9 +217,11 @@ export function composeGraph(core, graph) {
   );
   if (total > maxRecordingSamples)
     throw new Error('Trim the path to fit ' + maxRecordingSamples.toLocaleString() + ' samples.');
-  const base = crop(path[0].clip, path[0].node);
-  core.load(base.take);
+  const firstClip = crop(path[0].clip, path[0].node);
+  const target = graph.target ? motionRig(core, graph.target) : firstClip;
+  if (!graph.target) core.load(target.take);
   const masses = core.mocapMasses();
+  const base = retarget(firstClip, target, masses);
   const stride = base.track.positions.length / base.count;
   const positions = new Float32Array(total * stride),
     times = new Float64Array(total);
@@ -206,7 +256,7 @@ export function composeGraph(core, graph) {
     }
     if (!edge) break;
     const next = path.find((item) => item.node.id === edge.to);
-    const incoming = crop(next.clip, next.node);
+    const incoming = next === path[0] ? base : retarget(crop(next.clip, next.node), target, masses);
     if (incoming.landing && landing) throw new Error('Only one raised landing fits on a path.');
     const aligned = alignState(
       previous,

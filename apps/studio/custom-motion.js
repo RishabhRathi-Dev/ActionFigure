@@ -7,16 +7,21 @@ import { contactSource, createClipBalance, markClipContacts } from './clip-conta
 import { recordingIndex } from './recording.js';
 import { trackedPose } from './tracked-preview.js';
 
-function motionBank(core, draft, seconds, count) {
+export function motionRig(core, draft) {
   const take = core.load({ ...draft, keys: [], speed: 1, travel: false, plantFeet: false });
   const rig = core.stance(take.physics?.load);
+  const template = take.design && core.rigTemplate(take.species);
+  const roles = take.design?.bones.map((b) => template.bones[b.source]?.name ?? 'Custom');
+  return { take, rig, roles };
+}
+
+function motionBank(core, draft, seconds, count) {
+  const { take, rig, roles } = motionRig(core, draft);
   rig.duration = seconds;
   rig.travel = 0;
   const dt = seconds / (count - 1);
   const times = Float64Array.from({ length: count }, (_, i) => (i === count - 1 ? seconds : i * dt));
   const positions = new Float32Array(count * 3 * (rig.joints.length + Number(!!rig.prop)));
-  const template = take.design && core.rigTemplate(take.species);
-  const roles = take.design?.bones.map((b) => template.bones[b.source]?.name ?? 'Custom');
   return {
     take,
     rig,

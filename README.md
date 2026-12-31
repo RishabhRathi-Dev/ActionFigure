@@ -22,7 +22,7 @@ Each editor includes **Help**. For a first exercise, play the human walk, add th
 | --- | --- | --- |
 | Editable rig, keys, muscles and physics settings | **Save** a physical project as `.af.json` | Studio, Lab, Godot or Blender. Keep a separate Studio copy for reviews and protected poses. |
 | A travelling performance to replay or export | **Save video motion** as `.afvideo` | Studio **Open** restores the rig, full poses and timing. Corrected takes also include the original pose overlay. |
-| A reusable animation library and state graph | **Animations → Save graph** as `.afgraph` | Studio **Open** restores the clips, trims, branches, layout, timing and Auto physics choice. |
+| A reusable animation library and state graph | **Animations → Save graph** as `.afgraph` | Studio **Open** restores the original clips, output rig, trims, branches, layout, timing and Auto physics choice. |
 | A stationary physics test to simulate again | **Save in-place test** as `.afmotion.json` in the recording player | Studio or Windows Lab. Keep the original video to correct tracking or jump marks. |
 | A finished animation | **Export GLB** from the player showing the desired result | Godot’s **Open baked GLB** or Blender’s ActionFigure add-on. |
 | Live impulses, release and playhead | Godot’s **Save take** as `.aftake.json` | The matching Godot player. |
@@ -187,9 +187,15 @@ Use **←** and **→** to step, **Home** for the beginning, **K** to key a sele
 4. **Edit clip** opens a reusable animation in Studio. Return to **Animations** and choose **Update clip** to apply the current Studio version to every state using that animation. Graph undo restores the previous version. Each instance keeps its own trim.
 5. **Save graph** keeps the whole library in a portable file. **Edit path in Studio** opens the active route at the first transition. Use **Weight** to compare the paths, adjust a pose, save the resulting motion or export its GLB.
 
-Each handoff inserts time between the last sample of one state and the first sample of the next. Studio aligns the incoming motion to the outgoing figure, checks planted feet and blends root, joint and prop motion. Connect clips with matching skeletons, bone lengths and prop sockets. Different rigs can share a library and use separate paths. Align or retarget incompatible clips on the intended rig before connecting them.
+### Play a graph on another rig
 
-A path can include one raised landing. Keep takeoff and touchdown inside the trim. Studio places the approach on the lower floor and the following motion on the higher floor. A path that crosses the platform edge without clearance needs a different trim or approach.
+Open **Animations → Try mixed rigs** in an empty library. Play the path and choose a silhouette under **Retarget** to change the whole performance at the current frame. **Start** follows whichever rig supplies the start state. **Studio** uses the rig in the main editor, including a custom design. The other silhouettes include stock rigs and designs from the library. Use the prop icon to attach or remove the target's prop.
+
+You can connect walks, trials, hand-keyed motion and imported video clips from different rigs. The library cards identify the source rigs. Studio matches body roles, adjusts stride to leg reach and fits supports on the output rig before blending states. A biped driving a four-legged rig moves diagonally opposite paws together. Extra branches without a matching source follow their attachment. Very different proportions can put a footprint out of reach. Review those poses with the foot and **Weight** guides.
+
+Select a state and choose **Keep retargeted clip** to add its trimmed motion to the library on the output rig. This bakes a new clip with the original timing and protected poses. **Edit original** opens the source with its editable keys. You can also save the whole graph and change the output rig again later.
+
+A path can include one raised landing. Keep takeoff and touchdown inside the trim. Studio scales the ledge with the stride, up to a height of 0.4 m, and places the following motion on the higher floor. A path that crosses the platform edge without clearance needs a different trim or approach.
 
 ### Shape the pose and timing
 

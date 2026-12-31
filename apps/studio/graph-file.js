@@ -19,7 +19,8 @@ export function saveGraph(graph) {
     parts.push(file);
     return { id, name, size: file.size };
   });
-  const json = new TextEncoder().encode(JSON.stringify({ ...graph, version: 1, clips }));
+  // A v1 reader must not silently discard an explicit output skeleton.
+  const json = new TextEncoder().encode(JSON.stringify({ ...graph, version: graph.target ? 2 : 1, clips }));
   check(json.length <= maxHeader);
   const prefix = new DataView(new ArrayBuffer(8));
   prefix.setUint32(0, magic, true);
@@ -38,12 +39,15 @@ export async function openGraph(core, file) {
     new TextDecoder('utf-8', { fatal: true }).decode(await file.slice(8, 8 + length).arrayBuffer()),
   );
   check(
-    raw?.version === 1 &&
+    (raw?.version === 1 ? raw.target === undefined : raw?.version === 2 && raw.target !== undefined) &&
       Array.isArray(raw.clips) &&
       raw.clips.length <= 64 &&
       Array.isArray(raw.nodes) &&
       Array.isArray(raw.edges),
   );
+  // Rebuild custom bones and sockets through the same compiler as Studio.
+  // The header never supplies world joints, mappings or mass buffers.
+  const target = raw.version === 2 ? core.load(raw.target) : undefined;
   const clips = [];
   let cursor = 8 + length;
   for (const { id, name, size } of raw.clips) {
@@ -55,6 +59,7 @@ export async function openGraph(core, file) {
   }
   check(cursor === file.size);
   return validateGraph({
+    ...(target && { target }),
     name: raw.name,
     auto: raw.auto,
     start: raw.start,

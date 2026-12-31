@@ -5,6 +5,7 @@ import { Vector3 } from 'three';
 import { Core, fresh } from '../apps/studio/core.js';
 import { solveEditedClip } from '../apps/studio/clip-solve.js';
 import { newMotion } from '../apps/studio/custom-motion.js';
+import { newSkeleton } from '../apps/studio/designer.js';
 import { composeGraph, connect, emptyGraph } from '../apps/studio/state-graph.js';
 import { openVideoMotion, saveVideoMotion } from '../apps/studio/video-file.js';
 
@@ -127,4 +128,34 @@ test('A second stage, a cut takeoff or landing, and movement back off the platfo
   const p = graph.clips[0].source.track.positions;
   for (let k = p.length - stride; k < p.length - 3; k += 3) p[k] -= 3;
   assert.throws(() => composeGraph(core, graph), /landing edge/);
+});
+
+test('A resized target scales the ledge, keeps the measured flight clock and lands the following state', async () => {
+  for (const direction of [-1, 1]) {
+    const { graph, jump } = path(direction);
+    const original = composeGraph(core, graph).source;
+    const target = newSkeleton(core, 0, 'Long stride', false);
+    target.design.size = 1.25;
+    target.design.bones[2].name = 'Body';
+    graph.target = target;
+    const { source } = composeGraph(core, graph);
+    assert.deepEqual(source.times, original.times);
+    assert.deepEqual(source.pinSteps, original.pinSteps);
+    assert.equal(source.landing.direction, direction);
+    assert.ok(Math.abs(source.landing.height - jump.landing.height * 1.25) < 1e-6);
+    assert.ok(Math.abs(source.landing.edge - jump.landing.edge * 1.25) < 1e-6);
+    const { first, last, height } = source.landing;
+    const { positions } = source.track;
+    const stride = positions.length / source.count;
+    for (const [j, joint] of source.rig.joints.entries()) {
+      if (!joint.foot) continue;
+      const y = (i) => positions[i * stride + j * 3 + 1];
+      assert.ok(Math.abs(y(first)) < 1e-6);
+      assert.ok(y((first + last) / 2) > height);
+      for (let i = last; i < source.count; ++i) assert.ok(Math.abs(y(i) - height) < 1e-6);
+    }
+    const { sequence } = await openVideoMotion(core, saveVideoMotion(source, 'Step up'));
+    assert.deepEqual(sequence.landing, source.landing);
+    assert.deepEqual(sequence.take.design, target.design);
+  }
 });

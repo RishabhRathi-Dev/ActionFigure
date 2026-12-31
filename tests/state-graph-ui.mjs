@@ -206,6 +206,19 @@ try {
   await snap('example');
   await click('graphUndo');
   await counts(0, 0, 0);
+  await click('graphMixed');
+  await counts(3, 3, 4);
+  await ready('Human');
+  await el('graphScrub').fill('118');
+  await snap('mixed');
+  const mixed = await readGraph(await saveGraph());
+  assert.deepEqual(
+    mixed.clips.map((c) => c.source.take.species),
+    [0, 3, 1],
+  );
+  assert.equal(mixed.target, undefined);
+  await click('graphUndo');
+  await counts(0, 0, 0);
   await el('graphName').fill('Leap study');
   await el('graphName').press('Tab');
   const current = await add(el('graphAdd'));
@@ -489,6 +502,89 @@ try {
   const prior = await readClip(await download('save', '.afvideo'));
   assert.equal(prior.editorKeys?.length ?? 0, 0);
   assert.deepEqual(prior.track.positions, custom.clips.at(-1).source.track.positions);
+
+  // Switch the entire custom path in place, including a rapid switch
+  // while a previous fit is in flight. Then bake one trim to the shelf.
+  await page.setViewportSize(desktop);
+  await open();
+  const target = (id) => modal.locator('#graphRigs button[data-rig="' + id + '"]');
+  async function ready(name) {
+    await page.waitForFunction(() => !document.querySelector('#stateGraph').hasAttribute('aria-busy'));
+    assert.equal(await el('graphTargetName').textContent(), name);
+    assert.equal(
+      await el('graphStatus').getAttribute('data-warning'),
+      null,
+      await el('graphStatus').textContent(),
+    );
+  }
+  await click('graphPreview');
+  await ready('Graph puppet');
+  await el('graphScrub').fill('64');
+  await page.evaluate(() => {
+    for (const id of ['stock-4', 'stock-3'])
+      document.querySelector('#graphRigs [data-rig="' + id + '"]').click();
+  });
+  await ready('Cheetah');
+  assert.equal(await el('graphScrub').inputValue(), '64');
+  assert.equal(await el('graphPreview').getAttribute('aria-pressed'), 'false');
+  await click('graphProp');
+  await ready('Cheetah');
+  assert.equal(await el('graphScrub').inputValue(), '64');
+  await snap('retarget');
+  await states.first().click();
+  await ready('Cheetah');
+  await el('graphFirst').fill('6');
+  await ready('Cheetah');
+  await click('graphKeep');
+  await cards.nth(3).waitFor();
+  await counts(4, 3, 2);
+  const converted = await readGraph(await saveGraph());
+  const copy = converted.clips.at(-1).source;
+  assert.equal(copy.count, custom.clips[0].source.count - 6);
+  assert.equal(copy.take.species, 3);
+  assert.ok(copy.rig.prop);
+  assert.equal(copy.resolved.autoPhysics, true);
+  for (const [i, clip] of custom.clips.entries())
+    assert.deepEqual(converted.clips[i].source.track.positions, clip.source.track.positions);
+  await target('start').click();
+  await ready('Graph puppet');
+  await add(cards.nth(3));
+  await counts(4, 4, 3);
+  await ready('Graph puppet');
+  await click('graphStart');
+  await ready('Cheetah');
+  await el('graphScrub').fill('27');
+  await target('studio').click();
+  await ready('Graph puppet');
+  assert.equal(await el('graphScrub').inputValue(), '27');
+  await click('graphUndo');
+  await ready('Cheetah');
+  await click('graphRedo');
+  await ready('Graph puppet');
+  const saved = await saveGraph();
+  await clear();
+  await load(saved);
+  await states.nth(3).waitFor();
+  await ready('Graph puppet');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await target('stock-5').click();
+  await ready('Elephant');
+  await snap('retarget-phone');
+  await target('studio').click();
+  await ready('Graph puppet');
+  await page.setViewportSize(desktop);
+  await click('graphClose');
+  await click('clipExit');
+  await open();
+  await click('graphBuild');
+  await modal.waitFor({ state: 'hidden' });
+  await solved();
+  const returned = await readClip(await download('save', '.afvideo'));
+  assert.equal(returned.take.design.name, 'Graph puppet');
+  assert.equal(returned.rig.joints[hand].name, 'Glove');
+  assert.equal(returned.rig.prop, null);
+  assert.deepEqual(returned.times, copy.times);
+  await checkExport(await download('export', '.glb'), returned);
   assert.deepEqual(errors, []);
   console.log(
     'State graph passed',

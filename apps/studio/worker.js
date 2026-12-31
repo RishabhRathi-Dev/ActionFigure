@@ -1,10 +1,31 @@
 import { solveEditedClip } from './clip-solve.js';
-import { Core, RecordingError, restoreVectors } from './core.js';
+import { Core, defaults, RecordingError, restoreVectors } from './core.js';
+import { composeGraph } from './state-graph.js';
 import { videoMotion } from './video-motion.js';
 
 self.onmessage = ({ data }) => {
   try {
     const core = new Core(data.bytes);
+    if (data.graph) {
+      restoreVectors({ frames: data.graph.clips.map((clip) => clip.source.rig) });
+      const recording = composeGraph(core, data.graph);
+      const { source } = recording;
+      const buffers = [source.track.positions.buffer, source.times.buffer];
+      if (data.graph.auto) {
+        const settings = {
+          autoPhysics: true,
+          strength: 1,
+          friction: source.take.physics?.friction ?? defaults.friction,
+          influence: 1,
+        };
+        const solved = solveEditedClip(core, { source, keys: [], settings });
+        source.resolved = { ...settings, positions: solved.positions };
+        recording.stats = solved.stats;
+        buffers.push(solved.positions.buffer);
+      }
+      self.postMessage({ recording }, buffers);
+      return;
+    }
     if (data.clip) {
       restoreVectors({ frames: [data.clip.source.rig] });
       const recording = solveEditedClip(core, data.clip);
