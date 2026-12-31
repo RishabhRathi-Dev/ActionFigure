@@ -1026,3 +1026,9 @@ The full action recording produced 3,776 samples and the same 29 boundaries. The
 - **Edit in Studio** opens the preview at the displayed sample. The full clip stays separate from the 120-step walk. Switching back restores the draft, its playhead and undo history. A suspended local video retains the split list and settings for the next take.
 - Store sparse rotations over the incoming positions. Preserve props, landing level, comparison poses and timing. AFVM v2 adds correction keys and optional exact simulation times. Unedited uniform takes keep v1. GLB export bakes the corrections.
 - Tested all six rigs, stock and custom, with and without props. Verified a live split jump, raw targets, an in-place simulation, key dragging, undo and redo, edited save/reopen and GLB playback. The untouched jump GLB was byte-identical before and after handoff. The handoff test now runs in the Pages workflow.
+
+## Muscle response on recorded motion
+
+- Measure cable tension, activation, moment arm and work on the actual recording clock. Use changes in cable length to avoid false damping when a rigid limb rotates.
+- Project bounded, mass-weighted muscle displacements onto the captured skeleton. Keep the recorded root, foot contacts, prop axis, explicit keys, endpoints, flight and adjacent takeoff and landing samples intact. This is a constrained pose adjustment, not a new dynamic trial.
+- Nine muscle checks passed, including 240 walking preset cases across all six stock and scaled custom rigs with and without props. Separate maths and physics reviews covered activation, rigid rotations, force limits and flight boundaries.
