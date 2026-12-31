@@ -1,3 +1,4 @@
+import { inversionWindows, inversion } from './video-inversion.js';
 import { captureStep, landmark, packLandmarks, setLandmark } from './retarget.js';
 import { maxRecordingSeconds, maxRecordingSamples } from './recording-limits.js';
 import { followPatch, markPatch } from './point-track.js';
@@ -137,6 +138,32 @@ export async function trackVideo({
     } else frames.push({ ...sample, time: t });
     context.drawImage(source, 0, 0);
     progress(frames.at(-1), i);
+  }
+  if (recording && detector) {
+    const aspect = source.width / source.height;
+    const rate = (count - 1) / (end - start);
+    for (const window of inversionWindows(frames, aspect, rate)) {
+      const retry = [];
+      const rescan = trackWeapon && weaponTracker(ctx, profile, rate);
+      for (let i = window.start; i < window.end; i++) {
+        const time = frames[i].time;
+        // A seek right on a frame boundary may decode its predecessor.
+        // Stay inside the exposure without changing the sample clock.
+        await seekVideo(video, Math.min(end, time + 0.001), signal);
+        ctx.drawImage(video, 0, 0, source.width, source.height);
+        const sample = await detector(source, 0, true);
+        const frame = {
+          ...frames[i],
+          image: packLandmarks(sample.image),
+          world: packLandmarks(sample.world),
+        };
+        if (rescan) frame.weapon = rescan(sample.image, frame);
+        retry.push(frame);
+      }
+      if (inversion(retry, aspect, 0, retry.length, rate)) {
+        for (const [i, frame] of retry.entries()) frames[window.start + i] = frame;
+      }
+    }
   }
   return frames;
 }

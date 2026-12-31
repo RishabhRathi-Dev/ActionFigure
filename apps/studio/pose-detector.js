@@ -45,13 +45,13 @@ export async function openDetector(signal) {
   }
   try {
     await request({ wasm, model }, [wasm.buffer, model.buffer]);
-    return async (canvas, ms) => {
+    return async (canvas, ms, still = false) => {
       const frame = await createImageBitmap(canvas);
       if (signal.aborted) {
         frame.close();
         signal.throwIfAborted();
       }
-      return request({ frame, ms }, [frame]);
+      return request({ frame, ms, still }, [frame]);
     };
   } catch (error) {
     stop();

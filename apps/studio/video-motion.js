@@ -23,6 +23,8 @@ import { upperFrames } from './video-upper.js';
 import { transferPerformance } from './video-transfer.js';
 import { fitSupport } from './video-support-fit.js';
 import { fitDepth } from './video-depth-fit.js';
+import { inversion, inversionWindows, unwind } from './video-inversion.js';
+import { fitInvertedFlight } from './video-inverted-flight.js';
 import { fitSlowFlight } from './video-slow-flight.js';
 import { fitFlight } from './video-flight-fit.js';
 import { settleSpin } from './video-momentum.js';
@@ -444,6 +446,92 @@ export function videoMotion(core, source, frames, options = {}) {
     ).includes(grip)
   )
     throw new Error('Invalid video motion settings.');
+  const edges = [0, ...shotCuts(frames), frames.length];
+  const count = frames.length,
+    dt = seconds / (count - 1),
+    rate = Math.min(30, 1 / dt);
+  const settings = {
+    core,
+    source,
+    aspect,
+    seconds,
+    smoothing,
+    jumps,
+    grip,
+    depth,
+    physics,
+    mode,
+    joint,
+    markerHeight,
+    relative,
+    loop,
+    partialTravel,
+    profileWalk,
+    camera,
+    easeTurns,
+    forelegs,
+    marker,
+    edges,
+    count,
+    dt,
+    rate,
+  };
+  if (mode === 'body' && physics && jumps === undefined && !loop && 1 / dt <= 36) {
+    const turns = [];
+    let shot = 1;
+    for (const { start, end } of inversionWindows(frames, aspect, rate)) {
+      while (edges[shot] <= start) ++shot;
+      if (edges[shot] < end) continue;
+      const turn = inversion(frames, aspect, start, end, rate);
+      if (turn) turns.push({ ...turn, shot });
+    }
+    if (turns.length) {
+      // Solve the limbs in a co-rotating frame. Restore the complete
+      // rotation about the loaded mass centre only after the target
+      // rig has its own lengths, contacts, accessories and masses.
+      const local = frames.slice();
+      for (const turn of turns) unwind(local, aspect, turn);
+      const raw = resolveShotBank({ ...settings, physics: false }, frames);
+      const balanced = resolveShotBank(settings, local, turns, raw.track.positions);
+      if (balanced) return balanced;
+      // A large rig can have insufficient time to clear the ground.
+      // A failed fit must never publish a partially unrolled take.
+      const fallback = resolveShotBank(settings, frames);
+      fallback.quality.warning = true;
+      fallback.quality.message += ' · Review rotation and floor clearance';
+      return fallback;
+    }
+  }
+  return resolveShotBank(settings, frames);
+}
+
+function resolveShotBank(settings, frames, turns = [], originalBank) {
+  const {
+    core,
+    source,
+    aspect,
+    seconds,
+    smoothing,
+    jumps,
+    grip,
+    depth,
+    physics,
+    mode,
+    joint,
+    markerHeight,
+    relative,
+    loop,
+    partialTravel,
+    profileWalk,
+    camera,
+    easeTurns,
+    forelegs,
+    marker,
+    edges,
+    count,
+    dt,
+    rate,
+  } = settings;
   const take = core.load({ ...source, keys: [], travel: false, speed: 1 });
   const rig = core.stance(take.physics?.load);
   const direct = marker || (take.species === 0 && !take.design);
@@ -459,10 +547,6 @@ export function videoMotion(core, source, frames, options = {}) {
       core.load(take);
     }
   }
-  const edges = [0, ...shotCuts(frames), frames.length];
-  const count = frames.length,
-    dt = seconds / (count - 1),
-    rate = Math.min(30, 1 / dt);
   const original = frames;
   if (mode === 'body')
     frames = repairBodyCrossings(frames, edges, rate, aspect, !!rig.prop && grip.startsWith('track'));
@@ -558,7 +642,9 @@ export function videoMotion(core, source, frames, options = {}) {
       quality.message += ' · Camera travel estimated';
     }
   }
-  const before = physics ? positions.slice() : undefined;
+  const working = physics ? positions.slice() : undefined;
+  const before = originalBank ?? working;
+  let nextTurn = 0;
   const correction = {
     ticks: 0,
     normalImpulse: 0,
@@ -568,6 +654,8 @@ export function videoMotion(core, source, frames, options = {}) {
     depthPairs: 0,
     flights: 0,
     slowFlights: 0,
+    inversions: 0,
+    extended: 0,
     spins: 0,
   };
   if (physics) {
@@ -596,7 +684,12 @@ export function videoMotion(core, source, frames, options = {}) {
         markerHeight,
         landmarks: take.species >= 2 && forelegs === 'steps' ? [27, 28, 28, 27] : undefined,
       };
-      const { adjusted, plants, result, fallback, pivotFallback } = correctVideoShot(core, input, before, dt);
+      const { adjusted, plants, result, fallback, pivotFallback } = correctVideoShot(
+        core,
+        input,
+        working,
+        dt,
+      );
       if (fallback || pivotFallback) ++fallbacks;
       // Work on one complete native solution at a time. The UI can
       // still overlay the untouched capture from the separate before bank.
@@ -627,6 +720,18 @@ export function videoMotion(core, source, frames, options = {}) {
       correction.supportSamples += support.corrected;
       correction.flights += flight.corrected;
       if (jumps === undefined) correction.slowFlights += fitSlowFlight(fit);
+      while (turns[nextTurn]?.shot === shot) {
+        const i = nextTurn++;
+        const turn = turns[i];
+        const previous = turns[i - 1],
+          next = turns[i + 1];
+        const low = previous?.shot === shot ? Math.floor((previous.last + turn.first) / 2) + 1 : start;
+        const high = next?.shot === shot ? Math.floor((turn.last + next.first) / 2) + 1 : end;
+        const arc = fitInvertedFlight({ ...fit, start: low, end: high }, turn);
+        if (!arc) return;
+        if (arc.first !== turn.first || arc.last !== turn.last) correction.extended++;
+        correction.inversions++;
+      }
       reviewDepth?.();
       correction.plants += plants;
       correction.ticks += result.ticks;
@@ -664,6 +769,11 @@ export function videoMotion(core, source, frames, options = {}) {
     if (correction.supportSamples || correction.depthPairs) quality.message += ' · Contacts refined';
     if (correction.flights || correction.spins) quality.message += ' · Flight balanced';
     if (correction.slowFlights) quality.message += ' · Estimated slow-motion flight';
+    if (correction.inversions) quality.message += ' · Aerial rotation';
+    if (correction.extended) {
+      quality.warning = true;
+      quality.message += ' · Extended flight for rig clearance';
+    }
     if (review) {
       quality.warning = true;
       quality.message += ' · Check foot depth at ' + times[review.index].toFixed(2) + ' s';

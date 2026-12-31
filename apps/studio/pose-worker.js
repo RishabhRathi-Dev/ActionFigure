@@ -2,7 +2,8 @@ import { PoseLandmarker } from '@mediapipe/tasks-vision';
 
 // Each import owns a fresh temporal tracker. No decoded video frames leave
 // the worker and the caller terminates it after the last inference or abort.
-let tracker;
+let tracker,
+  still = false;
 async function create({ wasm, model }) {
   const wasmLoaderPath = URL.createObjectURL(new Blob([AF_VISION_LOADER], { type: 'text/javascript' }));
   const wasmBinaryPath = URL.createObjectURL(new Blob([wasm], { type: 'application/wasm' }));
@@ -31,7 +32,13 @@ self.onmessage = async ({ data }) => {
       self.postMessage({ ready: true });
       return;
     }
-    const result = tracker.detectForVideo(frame, ms);
+    if (data.still && !still) {
+      // This pass runs after the temporal scan has finished. Reuse the
+      // model and worker, releasing the video tracker's stale history.
+      await tracker.setOptions({ runningMode: 'IMAGE' });
+      still = true;
+    }
+    const result = still ? tracker.detect(frame) : tracker.detectForVideo(frame, ms);
     self.postMessage({ image: result.landmarks[0], world: result.worldLandmarks[0] });
   } catch (error) {
     self.postMessage({ error: String(error.message ?? error).slice(0, 240) });
