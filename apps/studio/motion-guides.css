@@ -224,7 +224,7 @@ body:not([data-clip]) #clipReport,
   fill: #14494166;
 }
 .motionTools,
-#flightSteps {
+.jumpMoments {
   position: absolute;
   display: flex;
   gap: 3px;
@@ -314,13 +314,15 @@ body:not([data-clip]) #clipReport,
     left: 58px;
   }
 }
-@container (min-width:661px) and (max-width:770px) {
+@container (min-width: 661px) {
   #boneSelection {
-    max-width: calc(100% - 344px);
+    left: 150px;
+    transform: none;
+    max-width: min(275px, 50% - 185px);
   }
 }
 .motionTools button,
-#flightSteps button {
+.jumpMoments button {
   font-size: 12px;
   font-weight: 500;
   min-height: 32px;
@@ -350,10 +352,24 @@ body:not([data-clip]) #clipReport,
   color: var(--weight);
   background: #433828;
 }
-#flightSteps {
+.jumpMoments {
   bottom: 18px;
   left: 50%;
   transform: translateX(-50%);
+  max-width: calc(100% - 14px);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.jumpMoments button {
+  flex: none;
+  padding: 0 8px;
+}
+@container (max-width: 440px) {
+  .jumpMoments button {
+    font-size: 11px;
+    padding: 0 4px;
+    min-height: 26px;
+  }
 }
 #recordingMotionTools {
   left: 12px;
@@ -579,11 +595,15 @@ body:not([data-clip]) #clipReport,
     font-size: 11px;
   }
 }
-#flightSteps button[aria-current='true'] {
+.jumpMoments button[aria-current='true'] {
   color: var(--violet);
   background: #393050;
 }
-#viewport:has(#flightSteps:not([hidden])) #viewfoot span {
+#viewport:has(#flightSteps:not([hidden])) #notice {
+  bottom: 68px;
+}
+#viewport:has(#flightSteps:not([hidden])) #viewfoot span,
+.recordingStage:has(.jumpMoments:not([hidden])) #recordingViewfoot {
   visibility: hidden;
 }
 #massCurve,
@@ -681,12 +701,12 @@ body:not([data-clip]) #clipReport,
   }
 }
 @media (max-width: 760px) {
-  #flightSteps button {
+  .jumpMoments button {
     font-size: 11px;
     padding: 0 6px;
     min-height: 26px;
   }
-  #flightSteps {
+  .jumpMoments {
     bottom: 5px;
   }
 }
@@ -695,10 +715,10 @@ body:not([data-clip]) #clipReport,
     display: grid;
     grid-template-columns: repeat(2, auto);
   }
-  #flightSteps {
+  .jumpMoments {
     bottom: 5px;
   }
-  #flightSteps button {
+  .jumpMoments button {
     padding: 0 6px;
     min-height: 26px;
   }

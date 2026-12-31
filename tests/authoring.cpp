@@ -118,6 +118,113 @@ void checkOffsets() {
     }
 }
 
+void checkJumpCurves() {
+    using namespace af;
+    Take take;
+    // The launch preparation crosses the loop boundary. Flight has unequal
+    // ascent and descent times, and each leg tucks by a different amount.
+    const auto key = [](int joint, int step, double height) {
+        return Key{joint, step, {}, Vec3{0, 0, height}};
+    };
+    const auto jump = [&](double depth) {
+        return std::array{
+            key(0, 114, -depth), key(0, 4, 0), key(0, 28, .18), key(0, 44, 0), key(0, 51, -depth),
+            key(6, 4, 0), key(6, 28, .26), key(6, 44, 0),
+            key(15, 4, 0), key(15, 28, .22), key(15, 44, 0)};
+    };
+    const auto at = [&](double step, int joint = 0) {
+        return take.offset(joint, (step < 0 ? step + steps : step) / steps).z;
+    };
+    const auto near = [](double a, double b) { return std::abs(a - b) < 1e-11; };
+    const auto slope = [&](double step, double h) { return (at(step + h) - at(step)) / h; };
+    auto keys = jump(.09);
+    require(take.replace({}, keys), "tucked jump");
+    for (int i = 0; i <= 64; ++i) {
+        const double t = i / 64.;
+        const double arc = .18 * t * (2 - t);
+        const double fold = t * t * t * (10 + t * (6 * t - 15));
+        for (double step : {4 + 24 * t, 44 - 16 * t}) {
+            require(near(at(step), arc), "lost parabolic pelvis");
+            require(near(at(step, 6) - at(step), .08 * fold) &&
+                    near(at(step, 15) - at(step), .04 * fold), "incorrect relative tuck");
+        }
+    }
+    for (double h : {-1e-5, 1e-5}) {
+        require(std::abs(slope(4, h) - .36 / 24) < 1e-7 &&
+                std::abs(slope(44, h) + .36 / 16) < 1e-7, "lost contact velocity");
+        for (double step : {-6., 28., 51.})
+            require(std::abs(slope(step, h)) < 1e-7, "moving at compression or apex");
+    }
+    // The cap prevents a shallow compression from overshooting either key.
+    require(take.replace({}, jump(.01)), "shallow jump");
+    for (int i = 0; i <= 128; ++i) {
+        const double t = i / 128.;
+        const double expected = -.01 * (1 - t * t * t);
+        require(near(at(-6 + 10 * t), expected) && near(at(51 - 7 * t), expected),
+                "unbounded compression tangent");
+    }
+
+    // Changing the foot tracks must also clear cached crouch tangents.
+    Take ordinary;
+    require(ordinary.replace({}, std::span(keys).first<5>()), "standard crouch");
+    keys[9].offset->z = .18;
+    require(take.replace({}, keys) && at(16) == ordinary.offset(0, 16. / steps).z &&
+            at(0) == ordinary.offset(0, 0).z, "partial tuck reinterpreted as a jump");
+    keys[6].offset->z = .18;
+    require(take.replace({}, keys) && near(at(16), .135) && near(at(36), .135) &&
+            at(0) == ordinary.offset(0, 0).z, "rigid jump changed its original crouch");
+    keys = jump(.09);
+    for (auto& k : keys) k.offset->z += .01;
+    require(ordinary.replace({}, std::span(keys).first<5>()) && take.replace({}, keys) &&
+            at(16) == ordinary.offset(0, 16. / steps).z, "nonzero baseline mistaken for takeoff");
+}
+
+void checkJumpGeometry() {
+    using namespace af;
+    for (int id = 0; id <= 6; ++id) {
+        Controls c{.species = static_cast<Species>(id % 6), .acting = true};
+        Take neutral, jump;
+        Pose base, pose;
+        require(neutral.replace(c, {}) && neutral.evaluate(0, base), "jump baseline");
+        if (id == 6) {
+            // Refitted joints cannot accept custom children. The hip can.
+            RigDesign rig{"Hip attachment", {}, base.prop.joint};
+            for (std::size_t i = 0; i < base.count; ++i) {
+                const auto& j = base.joints[i];
+                rig.bones.push_back({std::string(j.name), j.parent, static_cast<int>(i), {}, .02, 1});
+            }
+            rig.bones.push_back({"Pouch", 3, -1, {.05, .1, -.08}, .02, .2});
+            c.design = std::make_shared<const RigDesign>(rig);
+            require(neutral.replace(c, {}) && neutral.evaluate(0, base), "custom jump baseline");
+        }
+        std::vector<Key> keys;
+        for (std::size_t i = 0; i < base.count; ++i) {
+            if (i && !base.joints[i].foot) continue;
+            const auto j = static_cast<int>(i);
+            keys.push_back({j, 100, {}, Vec3{}});
+            keys.push_back({j, 4, {}, Vec3{.07, -.02, i ? .16 : .13}});
+            keys.push_back({j, 34, {}, Vec3{}});
+        }
+        require(jump.replace(c, keys), "jump keys");
+        for (int n = 0; n <= 2 * steps; ++n) {
+            const double phase = n / (2. * steps);
+            require(neutral.evaluate(phase, base) &&
+                    jump.evaluate(phase, pose, FootPlacement::preserveGait), "jump IK");
+            for (std::size_t i = 1; i < pose.count; ++i) {
+                const auto parent = static_cast<std::size_t>(base.joints[i].parent);
+                const auto span = [&](const Pose& p) {
+                    return length(p.joints[i].position - p.joints[parent].position);
+                };
+                require(std::abs(span(base) - span(pose)) < 1e-10, "jump stretched a link");
+                if (n != 224 || !base.joints[i].foot) continue;
+                const auto delta = pose.joints[i].position - base.joints[i].position;
+                require(length(delta - Vec3{.035, -.01, .75 * .13 + .5 * .03}) < 1e-10 &&
+                        !pose.joints[i].planted, "lost wrapped takeoff or foot clearance");
+            }
+        }
+    }
+}
+
 void checkStance() {
     using namespace af;
     for (int id = 0; id < 6; ++id) for (bool acting : {false, true}) {
@@ -169,6 +276,8 @@ int main() try {
     using namespace af;
     checkCurves();
     checkOffsets();
+    checkJumpCurves();
+    checkJumpGeometry();
     checkStance();
     Take take;
     Pose base, pose;

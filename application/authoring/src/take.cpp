@@ -46,18 +46,27 @@ bool flightEdge(const Key& a, const Key& b) noexcept {
     return (std::abs(x) <= 1e-6 && y > .001) || (std::abs(y) <= 1e-6 && x > .001);
 }
 
-bool padsMatch(std::span<const Key> keys, const Pose& rig, const Key& a, const Key& b) noexcept {
+bool padsMatch(std::span<const Key> keys, const Pose& rig, const Key& a, const Key& b, bool& tucked) noexcept {
+    const bool rising = b.offset->z > a.offset->z;
+    const auto& contact = rising ? a : b;
+    const auto& apex = rising ? b : a;
+    bool rigid = true;
+    tucked = true;
     for (std::size_t i = 0; i < rig.count; ++i) {
         if (!rig.joints[i].foot) continue;
         const auto pad = std::ranges::equal_range(keys, static_cast<int>(i), {}, &Key::joint);
         const auto start = std::ranges::lower_bound(pad, a.step, {}, &Key::step);
         if (start == pad.end() || start->step != a.step) return false;
         const auto end = start + 1 == pad.end() ? pad.begin() : start + 1;
-        if (end->step != b.step || !flightEdge(*start, *end) ||
-            std::abs(start->offset->z - a.offset->z) > 1e-6 ||
-            std::abs(end->offset->z - b.offset->z) > 1e-6) return false;
+        if (end->step != b.step || !flightEdge(*start, *end)) return false;
+        if (std::abs((rising ? start : end)->offset->z - contact.offset->z) > 1e-6) return false;
+        const double lift = (rising ? end : start)->offset->z - apex.offset->z;
+        rigid &= std::abs(lift) <= 1e-6;
+        tucked &= lift > .001;
     }
-    return true;
+    // Different limbs can fold by different amounts. A solitary raised
+    // foot or a small discrepancy between keys is still an ordinary edit.
+    return rigid || tucked;
 }
 
 // A periodic shape-preserving cubic (PCHIP). Use the same velocity
@@ -218,24 +227,47 @@ bool Take::replace(Controls settings, std::span<const Key> keys) noexcept {
     std::ranges::sort(sorted, {}, [](const Key& k) {
         return std::pair{k.joint, k.step};
     });
-    flightFrom_.fill(false);
+    vertical_.fill({});
     if (padTargets_) {
         const auto root = std::ranges::equal_range(sorted, 0, {}, &Key::joint);
         for (auto a = root.begin(); a != root.end(); ++a) {
             const auto b = a + 1 == root.end() ? root.begin() : a + 1;
-            if (flightEdge(*a, *b) && padsMatch(sorted, probe, *a, *b))
-                flightFrom_[static_cast<std::size_t>(a->step)] = true;
+            bool tucked;
+            if (!flightEdge(*a, *b) || !padsMatch(sorted, probe, *a, *b, tucked)) continue;
+            const auto rise = b->offset->z - a->offset->z;
+            vertical_[static_cast<std::size_t>(a->step)] =
+                {tucked ? VerticalArc::tuck : VerticalArc::rigid, rise};
+            if (!tucked) continue;
+
+            // Carry the flight velocity through ground contact. Limit the
+            // Hermite tangent to three times the secant so a shallow crouch
+            // cannot dip below its key, even on a long preparation.
+            const bool rising = rise > 0;
+            const auto contact = rising ? a : b;
+            const auto crouch = rising ? (a == root.begin() ? root.end() : a) - 1
+                                       : (b + 1 == root.end() ? root.begin() : b + 1);
+            if (!crouch->offset || crouch->offset->z >= 0) continue;
+            const double depth = contact->offset->z - crouch->offset->z;
+            if (depth <= 0) continue;
+            const auto start = rising ? crouch : contact;
+            const double width = spacing(*start, rising ? *contact : *crouch);
+            const double slope = 2 * std::abs(rise) / spacing(*a, *b);
+            vertical_[static_cast<std::size_t>(start->step)] =
+                {rising ? VerticalArc::push : VerticalArc::absorb, std::min(slope * width, 3 * depth)};
         }
     }
     settings_ = settings;
     return true;
 }
 
-namespace {
-template<class Value>
-Vec3 curve(std::span<const Key> keys, int joint, double phase, Value value,
-           std::span<const bool> flightFrom = {}) noexcept {
+template<bool Position>
+Vec3 Take::curve(int joint, double phase) const noexcept {
     if (!(phase >= 0 && phase <= 1)) return {};
+    const auto keys = std::span(keys_).first(count_);
+    const auto value = [](const Key& key) {
+        if constexpr (Position) return key.offset.value_or(Vec3{});
+        else return key.degrees;
+    };
     const auto track = std::ranges::equal_range(keys, joint, {}, &Key::joint);
     if (track.empty()) return {};
     if (track.size() == 1) return value(track.front());
@@ -258,24 +290,31 @@ Vec3 curve(std::span<const Key> keys, int joint, double phase, Value value,
         const auto end = tangent(*a, *b, *after, value);
         result = result + (width * t * (1 - t)) * ((1 - t) * start - t * end);
     }
-    // Preserve horizontal travel and every angle. Only the common vertical
-    // displacement has constant acceleration and zero velocity at the apex.
-    if (!flightFrom.empty() && flightFrom[static_cast<std::size_t>(a->step)] && a->offset && b->offset) {
-        const auto change = b->offset->z - a->offset->z;
-        const auto fraction = change > 0 ? t * (2 - t) : t * t;
-        result.z = a->offset->z + fraction * change;
+    if constexpr (Position) {
+        const auto arc = vertical_[static_cast<std::size_t>(a->step)];
+        if (arc.kind == VerticalArc::regular || !a->offset || !b->offset) return result;
+        const double from = a->offset->z, change = b->offset->z - from;
+        if (arc.kind == VerticalArc::rigid || arc.kind == VerticalArc::tuck) {
+            // Common parabolic motion plus a relative fold with zero speed
+            // and acceleration at the ground and apex, in either direction.
+            const double rise = arc.kind == VerticalArc::rigid ? change : arc.amount;
+            const double ballistic = rise > 0 ? t * (2 - t) : t * t;
+            const double fold = t * t * t * (10 + t * (6 * t - 15));
+            result.z = from + rise * ballistic + (change - rise) * fold;
+        } else if (joint == 0) {
+            const double contact = arc.kind == VerticalArc::push ? t : 1 - t;
+            result.z = from + change * blend - arc.amount * t * (1 - t) * contact;
+        }
     }
     return result;
 }
-} // namespace
 
 Vec3 Take::angles(int joint, double phase) const noexcept {
-    return curve(std::span(keys_).first(count_), joint, phase, [](const Key& k) { return k.degrees; });
+    return curve<false>(joint, phase);
 }
 
 Vec3 Take::offset(int joint, double phase) const noexcept {
-    return curve(std::span(keys_).first(count_), joint, phase,
-                 [](const Key& k) { return k.offset.value_or(Vec3{}); }, flightFrom_);
+    return curve<true>(joint, phase);
 }
 
 bool Take::evaluate(double phase, Pose& out, FootPlacement feet) const noexcept {

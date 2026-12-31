@@ -441,6 +441,71 @@ async function dragAutoGroup({ connected = false, file } = {}) {
   return draft && sorted(new Set(draft.keys.map((k) => k.joint)));
 }
 
+// Compare to the original at the same step. Ordinary walking already bends
+// the knees, lifts the feet and moves the pelvis up and down.
+function jumpPhases(original, edited, apex, label) {
+  const delta = (i, joint) => edited[i][joint].p.y - original[i][joint].p.y;
+  const leg = (row, pad) => row[pad - 3].p.distanceTo(row[pad - 1].p);
+  const bend = (i, pad) => leg(original[i], pad) - leg(edited[i], pad);
+  const floor = (i) => Math.min(...[6, 7, 15, 16].map((j) => edited[i][j].p.y));
+  const height = edited.map((_, i) => delta(i, 0));
+  for (const joint of [0, 6, 7, 15, 16, 11, 20]) {
+    const dy = delta(apex, joint);
+    assert.ok(dy > 0.02, label + ' moved ' + original[apex][joint].name + ' by ' + dy + ' m');
+  }
+  for (const pad of [6, 15]) {
+    assert.ok(delta(apex, pad) > height[apex] + 0.008, label + ' did not tuck foot ' + pad);
+    assert.ok(bend(apex, pad) > 0.005, label + ' kept a straight leg at foot ' + pad);
+  }
+  for (const i of edited.keys()) assert.ok(floor(i) > -0.0005, label + ' below ground at ' + i);
+  function crouch(start, end, phase) {
+    const lowest = Math.min(...height.slice(start, end));
+    const i = height.indexOf(lowest, start);
+    assert.ok(lowest < -0.008, label + ' missing ' + phase + ' crouch');
+    assert.ok(floor(i) < 0.0005, label + ' lost contact during ' + phase);
+    assert.ok(Math.max(bend(i, 6), bend(i, 15)) > 0.005, label + ' missing knee bend during ' + phase);
+    return i;
+  }
+  const load = crouch(0, apex, 'anticipation');
+  const land = crouch(apex + 1, steps, 'landing');
+  const recovery = steps - 1;
+  for (const i of [0, recovery])
+    for (const j of [0, 6, 15, 11, 20])
+      assert.ok(edited[i][j].p.distanceTo(original[i][j].p) < 0.003, label + ' did not settle at ' + i);
+  return [load, apex, land];
+}
+
+async function scrubHeight(i) {
+  const scrub = el('scrub');
+  const box = await scrub.boundingBox();
+  await scrub.click({ position: { x: (i * box.width) / steps, y: box.height / 2 } });
+  assert.equal(await scrub.getAttribute('aria-valuenow'), String(i));
+  return (await studio.center(0)).y;
+}
+
+async function jumpButtons(original, edited, phases) {
+  const shortcuts = el('flightSteps').locator('button');
+  const names = ['Crouch', 'Takeoff', 'Apex', 'Landing', 'Absorb', 'Recover'];
+  assert.deepEqual(await shortcuts.allTextContents(), names);
+  const samples = [];
+  const heights = [];
+  for (const [i, name] of names.entries()) {
+    const button = shortcuts.nth(i);
+    await button.click();
+    const sample = Number(await el('scrub').getAttribute('aria-valuenow'));
+    assert.equal(await button.getAttribute('aria-current'), 'true', name);
+    assert.equal(Number(await button.getAttribute('data-step')), sample);
+    assert.ok(!i || samples.at(-1) < sample, 'Jump phases out of order at ' + name);
+    samples.push(sample);
+    heights.push((await studio.center(0)).y);
+  }
+  const [load, takeoff, apex, landing, absorb, recover] = samples;
+  assert.deepEqual([load, apex, absorb], phases);
+  for (const i of [takeoff, landing, recover])
+    assert.ok(edited[i][0].p.distanceTo(original[i][0].p) < 0.003, 'Jump shortcut missed contact at ' + i);
+  return { samples, heights };
+}
+
 async function jumpGestures(clip) {
   const camera = await el('camera').inputValue();
   await el('camera').selectOption('front');
@@ -448,17 +513,18 @@ async function jumpGestures(clip) {
   const step = Number(await el('scrub').getAttribute('aria-valuenow'));
   assert.ok(step > 0 && step < steps);
   // Check the saved pose in world space so a camera change can't pass for a jump.
-  async function pose() {
+  async function track() {
     assert.equal(Number(await el('scrub').getAttribute('aria-valuenow')), step);
     const file = await save();
     if (clip) {
       const source = await readClip(file);
-      return compileClipKeys(source, source.editorKeys ?? []).pose(step, true).joints;
+      const evaluator = compileClipKeys(source, source.editorKeys ?? []);
+      return Array.from({ length: steps }, (_, i) => evaluator.pose(i, true).joints);
     }
     core.load(JSON.parse(file.buffer));
-    return core.sample(step / steps).joints;
+    return Array.from({ length: steps }, (_, i) => core.sample(i / steps).joints);
   }
-  const start = await pose();
+  const start = await track();
   const handles = [0, 6, 15, 11, 20];
   const rings = () => Promise.all(handles.map(studio.center));
   for (const group of [[0], [15, 6]]) {
@@ -475,13 +541,22 @@ async function jumpGestures(clip) {
     await page.mouse.move(x, y - 34, { steps: 5 });
     await page.mouse.up();
     await studio.selected(group);
-    const lifted = await pose();
-    for (const joint of [...handles, 7, 16]) {
-      const dy = lifted[joint].p.y - start[joint].p.y;
-      assert.ok(dy > 0.02, 'Jump via ' + group + ' moved ' + start[joint].name + ' by ' + dy + ' m');
-    }
+    const label = (clip ? 'New motion' : 'Walk') + ' jump via ' + (group.length === 1 ? 'pelvis' : 'feet');
+    const edited = await track();
+    const phases = jumpPhases(start, edited, step, label);
+    // Visit each phase in the live editor too. Compare the pelvis ring
+    // before and after Undo at identical playhead positions.
+    const { samples, heights } = await jumpButtons(start, edited, phases);
     await key('Control+z');
     assert.equal(await el('keyCount').textContent(), '0', 'One undo must remove the entire jump');
+    assert.ok(await el('flightSteps').isHidden(), 'Undo left stale jump shortcuts');
+    const rise = [];
+    for (const [n, i] of samples.entries()) rise.push((await scrubHeight(i)) - heights[n]);
+    assert.ok(
+      rise[0] < -1 && rise[2] > 5 && rise[4] < -1 && [1, 3, 5].every((i) => Math.abs(rise[i]) < 1),
+      label + ' ring heights: ' + rise,
+    );
+    await scrubHeight(step);
     for (const [i, p] of (await rings()).entries())
       assert.ok(Math.hypot(p.x - before[i].x, p.y - before[i].y) < 1, 'Undo left a jump handle displaced');
   }
@@ -495,10 +570,13 @@ async function jumpGestures(clip) {
   const dx = clip ? -0.01 : 0.01;
   await el('posePad').press(clip ? 'ArrowLeft' : 'ArrowRight');
   await studio.selected([11, 20]);
-  const shifted = await pose();
+  const shifted = (await track())[step];
   for (const joint of [11, 20]) {
-    const move = shifted[joint].p.x - start[joint].p.x;
-    assert.ok(Math.abs(move - dx) < 0.004, 'From Above moved ' + start[joint].name + ' by ' + move + ' m');
+    const move = shifted[joint].p.x - start[step][joint].p.x;
+    assert.ok(
+      Math.abs(move - dx) < 0.004,
+      'From Above moved ' + start[step][joint].name + ' by ' + move + ' m',
+    );
   }
   await key('Control+z');
   assert.equal(await el('keyCount').textContent(), '0');

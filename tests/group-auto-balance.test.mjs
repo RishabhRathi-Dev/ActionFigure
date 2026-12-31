@@ -189,15 +189,16 @@ test('Pelvis and all-pad jumps on blank clips release every contact before landi
       assert.ok(first > 0 && first < at - 1 && last > at + 1 && last < source.count - 1);
       assert.equal(air.length, last - first + 1);
       const duration = source.times[last + 1] - source.times[first - 1];
+      const peak = rise(at, 0);
+      for (const pad of feet) assert.ok(rise(at, pad) - peak > 0.01);
       for (const i of air) {
         const side = i < at ? first - 1 : last + 1;
         const t = (source.times[i] - source.times[at]) / (source.times[side] - source.times[at]);
         for (const j of [0, ...feet]) {
           const actual = sample(source, authored, i, j).y - sample(source, original, i, j).y;
-          assert.ok(
-            Math.abs(actual - height * (1 - t * t)) < 1e-6,
-            'pelvis and feet should travel on one parabolic arc',
-          );
+          const u = 1 - Math.abs(t);
+          const tuck = (rise(at, j) - peak) * (10 * u ** 3 - 15 * u ** 4 + 6 * u ** 5);
+          assert.ok(Math.abs(actual - peak * (1 - t * t) - tuck) < 1e-6, 'ballistic rise plus knee tuck');
         }
       }
       assert.ok(duration < previousDuration, 'A smaller jump should land sooner');
@@ -207,6 +208,25 @@ test('Pelvis and all-pad jumps on blank clips release every contact before landi
           assert.ok(keys.some((k) => k.step === i && k.joint === joint && k.offset));
         for (const pad of feet) assert.ok(Math.abs(rise(i, pad)) < 0.00051);
       }
+      const dips = keys
+        .filter((k) => !k.joint && k.offset[1] < 0)
+        .map((k) => k.step)
+        .sort((a, b) => a - b);
+      assert.equal(dips.length, 2);
+      assert.ok(dips[0] < first - 1 && dips[1] > last + 1);
+      for (const i of [dips[0], at, dips[1]]) {
+        if (i !== at) assert.ok(rise(i, 0) < -0.01);
+        for (const pad of feet) {
+          const span = (data) =>
+            sample(source, data, i, pad - 3).distanceTo(sample(source, data, i, pad - 1));
+          assert.ok(span(positions) < span(original) - 0.005, 'knee did not flex');
+        }
+      }
+      for (let i = 0; i < source.count; ++i) {
+        if (i >= first && i <= last) continue;
+        for (const j of soles) near(sample(source, positions, i, j), sample(source, original, i, j));
+      }
+      assert.ok(Math.abs(rise(source.count - 1, 0)) < 1e-6);
       assert.deepEqual(source.track.positions, original);
     }
   }

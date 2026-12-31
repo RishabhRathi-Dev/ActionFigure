@@ -601,7 +601,6 @@ body[data-clip]
     #plantControl,
     #plantNotice,
     #pose > p:last-child,
-    #flightSteps,
     #changedSteps,
     #lockedSteps
   ) {

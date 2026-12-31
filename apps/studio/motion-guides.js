@@ -4,6 +4,7 @@ import { supportHull } from './pose-balance.js';
 import { contactSource, clipSupportHull } from './clip-contacts.js';
 import { autoController } from './auto-pose.js';
 import { flightSteps, jointPaths, massPath, pathHit } from './motion-path.js';
+import { jumpMoments } from './jump-phases.js';
 import { secondaryControls } from './secondary-controls.js';
 import { createSelfContact } from './self-contact.js';
 import { createBoneToolbar } from './bone-toolbar.js';
@@ -134,6 +135,9 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   const overlaps = stroke(layer, 'selfOverlap');
   const moments = document.createElement('div');
   moments.id = idFor('flightSteps');
+  moments.className = 'jumpMoments';
+  moments.setAttribute('role', 'group');
+  moments.setAttribute('aria-label', 'Jump poses');
   moments.hidden = true;
   tools.after(moments);
   const toolbar = createBoneToolbar(tools, idFor);
@@ -300,24 +304,39 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     }
   }
 
-  function refresh(core, frames, active, selected, labels, trial) {
+  let jumps = [],
+    displayed;
+  function showMoments(current) {
+    const distance = (j) => Math.abs(current - j.apex);
+    const nearest = jumps.reduce((best, j) => (!best || distance(j) < distance(best) ? j : best), null);
+    if (nearest !== displayed) {
+      displayed = nearest;
+      moments.replaceChildren();
+      for (const [name, i] of Object.entries(nearest ?? {})) {
+        const button = document.createElement('button');
+        button.textContent = name[0].toUpperCase() + name.slice(1);
+        button.title = 'Go to ' + name + ' · step ' + i;
+        button.dataset.step = i;
+        button.onclick = () => seek(i);
+        moments.append(button);
+      }
+    }
+    for (const button of moments.children)
+      button.setAttribute('aria-current', Number(button.dataset.step) === current);
+  }
+
+  function refresh(core, frames, active, selected, labels, trial, clipKeys) {
     clipView = null;
     for (const [tool, state] of preferences) el(tool).setAttribute('aria-pressed', state);
     if (bank !== frames) {
       mass = massPath(core, frames, active.travel);
       el('weight').disabled = !mass;
-      moments.replaceChildren();
       const flight = trial?.movement && flightSteps(frames);
-      if (flight) {
-        for (const [name, i] of Object.entries(flight)) {
-          const button = document.createElement('button');
-          button.textContent = name[0].toUpperCase() + name.slice(1);
-          button.title = 'Go to ' + name + ' · step ' + i;
-          button.dataset.step = i;
-          button.onclick = () => seek(i);
-          moments.append(button);
-        }
-      }
+      jumps = flight
+        ? [flight]
+        : trial
+          ? []
+          : jumpMoments(clipKeys ?? active.keys, frames[0].joints, !clipKeys);
     }
     bank = frames;
     focus = selected;
@@ -349,7 +368,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
         return sample;
       });
       const local = keys.map((k) => ({ ...k, step: k.step - first }));
-      refresh(core, samples, { ...source.take, keys: local }, joint, source.roles);
+      refresh(core, samples, { ...source.take, keys: local }, joint, source.roles, null, keys);
       clipView = { evaluator, follow, first, show: render, contacts: createSelfContact(source) };
     }
     // Compare both mass paths in the same camera frame. Keep only the
@@ -423,6 +442,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       if (hint.textContent !== message) hint.textContent = message;
     }
     tools.hidden = !enabled;
+    showMoments(i + (clipView?.first ?? 0));
     moments.hidden = !enabled || !moments.childElementCount;
     el('reach').disabled = waiting || !free;
     el('autoPose').disabled = waiting;
@@ -451,8 +471,6 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       'hidden',
       !enabled || (!secondary.active() && !paths.length && !showOnions() && handles.hasAttribute('hidden')),
     );
-    for (const button of moments.children)
-      button.setAttribute('aria-current', Number(button.dataset.step) === step);
   }
 
   // Project from the same camera and playhead as the WebGL figure. Motion

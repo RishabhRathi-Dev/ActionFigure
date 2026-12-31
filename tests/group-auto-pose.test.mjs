@@ -7,6 +7,7 @@ import { compileClipKeys } from '../apps/studio/clip-keys.js';
 import { Core, defaults, fresh, rigs, steps } from '../apps/studio/core.js';
 import { beginClipAutoPose, newMotion, trialMotion } from '../apps/studio/custom-motion.js';
 import { newSkeleton } from '../apps/studio/designer.js';
+import { jumpMoments } from '../apps/studio/jump-phases.js';
 import { createPoseBalance } from '../apps/studio/pose-balance.js';
 
 const bytes = readFileSync(new URL('../build/studio.wasm', import.meta.url));
@@ -70,7 +71,7 @@ function checkGuards(take, channels, times) {
   }
 }
 
-test('Pelvis and all-foot drags lift every loaded rig together, including across the gait seam', () => {
+test('Pelvis and all-foot drags load, tuck and absorb on every loaded rig across the gait seam', () => {
   const core = new Core(bytes),
     scratch = new Core(bytes);
   const delta = new Vector3(0.09, 0.35, -0.04);
@@ -84,8 +85,21 @@ test('Pelvis and all-foot drags lift every loaded rig together, including across
       assert.equal(edit.guide.supported, false);
       scratch.load(edit.take);
       checkGoals(start, scratch.sample(phase), edit, delta, handles);
-      const width = Math.round((Math.sqrt((2 * delta.y) / defaults.gravity) * steps) / start.duration);
-      checkGuards(edit.take, [0, ...pads], [6, 6 + width, steps + 6 - width]);
+      const height = shift(start, scratch.sample(phase), 0).y;
+      const tuck = shift(start, scratch.sample(phase), pads[0]).y - height;
+      assert.ok(height > delta.y / 2 && tuck > 0.01);
+      const width = Math.round((Math.sqrt((2 * height) / defaults.gravity) * steps) / start.duration);
+      checkGuards(edit.take, pads, [6, 6 + width, steps + 6 - width]);
+      const [jump] = jumpMoments(edit.take.keys, start.joints, true);
+      assert.deepEqual(Object.keys(jump), ['crouch', 'takeoff', 'apex', 'landing', 'absorb', 'recover']);
+      assert.equal(jump.takeoff, steps + 6 - width);
+      assert.equal(jump.landing, 6 + width);
+      for (const i of [jump.crouch, jump.absorb]) {
+        const before = core.sample(i / steps),
+          after = scratch.sample(i / steps);
+        assert.ok(shift(before, after, 0).y < -0.01);
+        checkGeometry(before, after);
+      }
       // Walk out from the apex in both directions at half-step precision.
       for (const sign of [-1, 1]) {
         let previous = Infinity;
@@ -94,21 +108,37 @@ test('Pelvis and all-foot drags lift every loaded rig together, including across
           const before = core.sample(t),
             after = scratch.sample(t);
           const move = shift(before, after, 0);
-          assert.ok(move.y <= previous + 1e-9);
+          if (n <= 2 * width) assert.ok(move.y <= previous + 1e-9);
           previous = move.y;
           if (n === width) {
             // Halfway between takeoff and apex, constant acceleration has
             // covered 75% of the height. Horizontal travel still eases.
-            assert.ok(Math.abs(move.y - 0.75 * delta.y) < 1e-9);
+            assert.ok(Math.abs(move.y - 0.75 * height) < 1e-9);
             assert.ok(Math.abs(move.x - 0.5 * delta.x) < 1e-9);
             assert.ok(Math.abs(move.z - 0.5 * delta.z) < 1e-9);
           }
           const flying = n / 2 < width;
           if (flying) assert.ok(move.y > 0);
-          else assert.ok(move.length() < 1e-9);
-          for (const i of pads)
+          else {
+            assert.ok(move.y < 1e-9 && Math.hypot(move.x, move.z) < 1e-9);
+            checkGeometry(before, after);
+          }
+          for (const i of pads) {
             assert.equal(after.joints[i].planted, flying ? false : before.joints[i].planted);
-          checkTranslation(before, after, move);
+            const extra = shift(before, after, i).y - move.y;
+            if (n === width) assert.ok(Math.abs(extra - 0.5 * tuck) < 1e-9);
+            for (const j of [i - 1, i, i + 1]) {
+              const v = shift(before, after, j);
+              assert.ok(Math.abs(v.x - move.x) < 1e-9 && Math.abs(v.z - move.z) < 1e-9);
+              assert.ok(Math.abs(v.y - move.y - extra) < 1e-9);
+            }
+          }
+          for (const [i, { parent, p }] of after.joints.entries()) {
+            if (parent < 0) continue;
+            const length = before.joints[i].p.distanceTo(before.joints[parent].p);
+            assert.ok(Math.abs(length - p.distanceTo(after.joints[parent].p)) < 1e-6);
+          }
+          if (n === steps) checkTranslation(before, after, new Vector3());
         }
       }
       assert.deepEqual(scratch.sample(0), scratch.sample(1));
@@ -171,10 +201,13 @@ test('Draft jump timing follows height, gravity and the scaled gait clock, with 
       const edit = beginAutoPose(core, scratch, take, 60, 0)(new Vector3(0, height, 0));
       const seconds = Math.max(0.12, Math.sqrt((2 * height) / gravity));
       const width = Math.min(steps / 2 - 1, Math.round((seconds * steps * speed) / start.duration));
-      checkGuards(edit.take, [0, 6, 15], [60 - width, 60, 60 + width]);
+      checkGuards(edit.take, [6, 15], [60 - width, 60, 60 + width]);
       assert.equal(edit.guide.limited, height > 2);
       scratch.load(edit.take);
-      checkTranslation(start, scratch.sample(0.5), new Vector3(0, Math.min(height, 2), 0));
+      const pose = scratch.sample(0.5);
+      assert.ok(Math.abs(shift(start, pose, 0).y - Math.min(height, 2)) < 1e-9);
+      if (height > 2) checkTranslation(start, pose, new Vector3(0, 2, 0));
+      else for (const pad of [6, 15]) assert.ok(shift(start, pose, pad).y > height);
     }
   }
 });
@@ -226,6 +259,82 @@ test('A rotated ankle follows the pelvis in flight without conflicting foot posi
   checkTranslation(core.sample(phase), scratch.sample(phase), delta);
 });
 
+test('A jump swings free human arms and preserves keyed arms, props and recordings', () => {
+  const core = new Core(bytes);
+  const draft = newSkeleton(core, 0, 'Jumper', false);
+  draft.design.bones[9].name = 'Custom arm';
+  const source = newMotion(core, draft);
+  const lift = new Vector3(0, 0.2, 0);
+  const { take } = clipDrag(core, source, [], 60, [0])(lift);
+  const [jump] = jumpMoments(take.keys, source.rig.joints, false);
+  const next = compileClipKeys(source, take.keys);
+  const start = compileClipKeys(source, []);
+  for (const hand of hands) {
+    const advance = (i) => shift(start.pose(i), next.pose(i, true), hand).x;
+    assert.ok(advance(jump.crouch) < -0.05);
+    assert.ok(advance(jump.takeoff) > 0.1);
+    assert.ok(advance(jump.apex) > 0.1);
+    assert.equal(advance(jump.recover), 0);
+  }
+  const gesture = { step: 60, joint: 10, degrees: [2, -10, 5] };
+  for (const [clip, keys] of [
+    [source, [gesture]],
+    [{ ...source, selfAnimated: false }, []],
+    [newMotion(core, { ...fresh(), acting: true }), []],
+  ]) {
+    core.load(clip.take);
+    const edit = clipDrag(core, clip, keys, 60, [0])(lift);
+    assert.deepEqual(
+      edit.take.keys.filter((k) => !k.offset),
+      keys,
+    );
+    assert.equal(jumpMoments(edit.take.keys, clip.rig.joints, false).length, 1);
+  }
+});
+
+test('Horizontal corrections keep knee tuck and a full sole offset leaves headroom for the pelvis', () => {
+  const core = new Core(bytes);
+  for (const species of rigs.keys()) {
+    const source = newMotion(core, fresh(species));
+    const feet = source.rig.joints.flatMap((j, i) => (j.foot ? [i] : []));
+    const step = 60;
+    const first = clipDrag(core, source, [], step, [0])(new Vector3(0, 1.9, 0)).take.keys;
+    const y = (keys, joint) => keys.find((k) => k.joint === joint && k.step === step).offset[1];
+    const moved = clipDrag(core, source, first, step, feet)(new Vector3(0.01, 0, 0.01)).take.keys;
+    for (const j of [0, ...feet]) assert.ok(Math.abs(y(moved, j) - y(first, j)) < 1e-8);
+    const higher = clipDrag(core, source, moved, step, [0])(new Vector3(0, 0.06, 0)).take.keys;
+    assert.ok(Math.abs(y(higher, 0) - 1.96) < 1e-8);
+    for (const j of feet) assert.ok(y(higher, j) > 1.96 && y(higher, j) <= 2);
+    assert.deepEqual(
+      higher.filter((k) => k.step !== step),
+      first.filter((k) => k.step !== step),
+    );
+  }
+});
+
+test('The sample clock controls flight and nearby keys bound anticipation and recovery', () => {
+  const core = new Core(bytes);
+  const source = newMotion(core, fresh(), 4);
+  source.selfAnimated = false;
+  source.times = Float64Array.from(source.times, (t) => (t <= 2 ? t * 0.75 : 1.5 + 1.25 * (t - 2)));
+  const keys = [91, 142].map((step) => ({ joint: 0, step, degrees: [0, 0, 0], offset: [0, 0, 0] }));
+  const edit = clipDrag(core, source, keys, 120, [6, 15])(new Vector3(0, 0.3, 0));
+  const [jump] = jumpMoments(edit.take.keys, source.rig.joints, false);
+  assert.equal(jump.takeoff, 104);
+  assert.equal(jump.landing, 130);
+  assert.ok(91 < jump.crouch && jump.crouch < jump.takeoff);
+  assert.ok(jump.landing < jump.absorb && jump.absorb < jump.recover && jump.recover <= 142);
+  assert.deepEqual(edit.take.keys.slice(0, keys.length), keys);
+  const after = compileClipKeys(source, edit.take.keys, { momentum: true });
+  const before = compileClipKeys(source, keys);
+  for (const i of [0, 91, 142, source.count - 1])
+    checkTranslation(before.pose(i, true), after.pose(i, true), new Vector3());
+  for (const i of [112, 125]) {
+    assert.ok(Math.abs(after.offset(0, i)[1] - 0.15) < 1e-6);
+    assert.ok(Math.abs(after.offset(6, i)[1] - 0.2) < 1e-6);
+  }
+});
+
 test('Landing by the feet stops at contact while the pelvis can continue down into a crouch', () => {
   const core = new Core(bytes),
     scratch = new Core(bytes);
@@ -235,7 +344,8 @@ test('Landing by the feet stops at contact while the pelvis can continue down in
   const raised = core.load(jump.take);
   for (const index of [15, 0]) {
     const drag = beginAutoPose(core, scratch, raised, 6, index, undefined, index ? [6, 15] : [0]);
-    const edit = drag(new Vector3(0, -0.3, 0));
+    const distance = shift(grounded, core.sample(phase), index).y + 0.06;
+    const edit = drag(new Vector3(0, -distance, 0));
     assert.equal(edit.guide.flight, false);
     assert.equal(edit.guide.limited, index === 15);
     scratch.load(edit.take);

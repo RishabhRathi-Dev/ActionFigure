@@ -97,12 +97,15 @@ function crouch(joints, feet, delta, shift) {
 export function beginAutoPose(core, scratch, take, step, index, roles, selected) {
   const phase = step / steps;
   const start = core.sample(phase);
-  function prepare(indices, feet, liftSeconds) {
+  function prepare(indices, feet, liftSeconds, reserveGround) {
     if (liftSeconds) {
       // The live core already contains the previous pointer move. Read the
       // original curves for this height's takeoff and landing instead.
       scratch.probe(take, phase);
-      const width = clamp(Math.round((liftSeconds * steps * take.speed) / start.duration), 1, steps / 2 - 1);
+      const dt = start.duration / (steps * take.speed);
+      // Reserve a short loading and recovery interval on a fast loop.
+      const ground = reserveGround ? clamp(Math.round(0.12 / dt), 4, steps / 12) : 1;
+      const width = clamp(Math.round(liftSeconds / dt), 1, steps / 2 - ground);
       const times = [-1, 1].map((sign) => {
         let distance = width;
         for (const k of take.keys)
@@ -110,7 +113,23 @@ export function beginAutoPose(core, scratch, take, step, index, roles, selected)
             distance = Math.min(distance, wrap(sign * (k.step - step)));
         return sign * distance;
       });
-      return channels(scratch, take, step, indices, new Map([...indices].map((i) => [i, times])));
+      const pose = channels(scratch, take, step, indices, new Map([...indices].map((i) => [i, times])));
+      return {
+        ...pose,
+        capacity: 256,
+        clock: {
+          period: steps,
+          contacts: times.map((n) => step + n),
+          seconds: (i) => (i - step) * dt,
+          nearest: (t) => step + clamp(Math.round(t / dt), 1 - steps / 2, steps / 2 - 1),
+          root: (i) => ({
+            joint: 0,
+            step: i,
+            degrees: scratch.angles(0, i / steps),
+            offset: scratch.offset(0, i / steps),
+          }),
+        },
+      };
     }
     const spans = new Map(),
       down = new Map(),
@@ -191,6 +210,7 @@ export function beginBodyDrag(take, step, index, roles, solver, selected) {
       solver,
       pads.filter((i) => !rotated(i)),
       [0],
+      labels,
     );
   const targets = dragTargets(joints, labels, index, selected);
   const arms = targets.filter((t) => !t.end.foot);
@@ -206,6 +226,7 @@ export function beginBodyDrag(take, step, index, roles, solver, selected) {
       solver,
       pads,
       targets.map((t) => t.i),
+      labels,
     );
   const balance = solver.balance(feet);
   if (!balance) throw new Error('Auto pose needs a rig with valid body masses.');

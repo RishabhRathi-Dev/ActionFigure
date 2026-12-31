@@ -36,10 +36,16 @@ public:
     [[nodiscard]] Vec3 offset(int joint, double phase) const noexcept;
 
 private:
+    struct VerticalArc {
+        enum Kind { regular, rigid, tuck, push, absorb } kind{};
+        double amount{}; // Signed pelvis rise for tuck, or contact slope times span for push/absorb.
+    };
+    template<bool Position> Vec3 curve(int joint, double phase) const noexcept;
+
     Controls settings_{};
     std::array<Key, max_keys> keys_{};
-    // All pad and pelvis tracks share the same marked flight intervals.
-    std::array<bool, steps> flightFrom_{};
+    // Indexed by the first step of a synchronized flight or its adjoining crouch.
+    std::array<VerticalArc, steps> vertical_{};
     std::size_t count_{};
     bool padTargets_{};
 };

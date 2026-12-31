@@ -96,7 +96,7 @@ export function beginClipAutoPose(core, clip, index, selected) {
   const first = nearby(-0.32),
     last = nearby(0.32);
   let candidate;
-  function prepare(indices, feet, liftSeconds) {
+  function prepare(indices, feet, liftSeconds, reserveGround) {
     const keys = initial.filter((k) => k.step !== step || !indices.has(k.joint));
     const angles = [],
       offsets = [],
@@ -108,7 +108,9 @@ export function beginClipAutoPose(core, clip, index, selected) {
     if (liftSeconds)
       for (const sign of [-1, 1]) {
         const limit = sign < 0 ? 0 : source.count - 1;
-        let at = nearby(sign * liftSeconds);
+        const available = Math.abs(times[limit] - times[step]);
+        const ground = reserveGround ? Math.min(0.12, available / 6) : 0;
+        let at = nearby(sign * Math.min(liftSeconds, available - ground));
         if (at === step && step !== limit) at += sign;
         for (const k of keys)
           if (indices.has(k.joint) && sign * (k.step - step) > 0 && sign * (at - k.step) > 0) at = k.step;
@@ -170,7 +172,18 @@ export function beginClipAutoPose(core, clip, index, selected) {
       throw new Error('Remove a few keys before adding this pose.');
     for (const key of keys)
       if (key.joint === 0) seconds = Math.min(seconds, Math.abs(times[key.step] - times[step]));
-    return { angles, offsets, keys, midpoints, seconds, capacity: maxClipKeys };
+    const clock = liftSeconds && {
+      contacts: [...bounds.values()],
+      seconds: (i) => times[i] - times[step],
+      nearest: nearby,
+      root: (i) => ({
+        joint: 0,
+        step: i,
+        degrees: evaluator.angles(0, i),
+        offset: evaluator.offset?.(0, i) ?? [0, 0, 0],
+      }),
+    };
+    return { angles, offsets, keys, midpoints, seconds, capacity: maxClipKeys, clock };
   }
   return beginBodyDrag(
     take,
@@ -180,6 +193,7 @@ export function beginClipAutoPose(core, clip, index, selected) {
     {
       start,
       prepare,
+      preserveUpper: !source.selfAnimated,
       ground: (p) => clipFloor(source, p),
       balance: (feet) => createClipBalance(core, contacts, step, start, feet),
       probe(proposal) {
