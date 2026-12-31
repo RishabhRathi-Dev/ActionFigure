@@ -1,3 +1,5 @@
+import { recoverClub } from './video-club.js';
+import { accents } from './video-accent.js';
 import { recoverMovingGrip } from './video-moving-grip.js';
 import { recoverHandSweep } from './video-hand-sweep.js';
 import { point, forearm, validLines, refineSwing } from './video-direction.js';
@@ -204,11 +206,15 @@ export function weaponTracker(ctx, profile = 'standard', rate) {
   const pixels = new Uint8Array(w * h);
   const sweep = swingTracker(w, h, weaponRange(profile), rate);
   return (image, frame) => {
-    if (frame) delete frame.swing;
+    if (frame) {
+      delete frame.swing;
+      delete frame.accent;
+    }
     if (!image) return;
     const rgba = ctx.getImageData(0, 0, w, h).data;
     for (let i = 0, k = 0; i < pixels.length; i++, k += 4)
       pixels[i] = (rgba[k] + 2 * rgba[k + 1] + rgba[k + 2]) >> 2;
+    if (frame && rate >= 15) frame.accent = accents(image, rgba, w, h);
     sweep?.(frame, pixels);
     return weaponEvidence(pixels, w, h, image, profile);
   };
@@ -889,6 +895,7 @@ function fitShot(frames, positions, stride, start, end, rate, reverse, grip) {
     refineSwing(fit, grip);
     recoverHandSweep(fit, grip);
     recoverMovingGrip(fit, grip);
+    recoverClub(fit, grip);
   }
   return matched;
 }

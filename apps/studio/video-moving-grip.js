@@ -1,4 +1,5 @@
-import { Quaternion, Vector3 } from 'three';
+import { followAccent } from './video-accent.js';
+import { commitGrip } from './video-grip-path.js';
 import { point, validLines } from './video-direction.js';
 import { swingLines } from './video-swing.js';
 const rad = Math.PI / 180;
@@ -9,7 +10,6 @@ const turn = (x) => Math.atan2(Math.sin(x), Math.cos(x));
 // includes rotated footage. Never replace a supported stationary grip.
 export function recoverMovingGrip({ frames, start, end, rate, positions, stride, reverse }, grip) {
   if (
-    !grip.single ||
     !(rate >= 15 && rate <= 30) ||
     end - start < rate ||
     stride !== 75 ||
@@ -57,6 +57,8 @@ export function recoverMovingGrip({ frames, start, end, rate, positions, stride,
   if (count * 2 < end - start) return;
   const winner = votes.indexOf(count),
     backdrop = 0.5 * Math.atan2(yy[winner], xx[winner]);
+  const fit = { frames, start, end, rate, positions, stride, reverse, aspect: grip.aspect };
+  if (!grip.single) return followAccent(fit);
   const common = (a) => Math.abs(Math.cos(a - backdrop)) > 0.94;
   let n = 0,
     support = 0,
@@ -118,12 +120,12 @@ export function recoverMovingGrip({ frames, start, end, rate, positions, stride,
     Math.hypot(cx, cy) > 0.87 * n ||
     support > n / 2
   )
-    return;
+    return followAccent(fit);
   const bias = Math.atan2(biasY, biasX);
   const radius = Math.ceil(rate * 0.35);
   // Use only neighbouring directions with a consistent hand pose.
   // Never propagate a candidate through a gap in the observations.
-  const sign = reverse ? -1 : 1;
+
   for (let i = 0; i < observations.length; i++) {
     const rec = observations[i];
     if (!rec || rec.confirmed || rec.weak) continue;
@@ -149,54 +151,8 @@ export function recoverMovingGrip({ frames, start, end, rate, positions, stride,
     rec.angle = rec.hand + Math.atan2(y + 0.25 * Math.sin(bias), x + 0.25 * Math.cos(bias));
   }
   recoverFoldedGrip({ observations, frames, start, end, rate, aspect: grip.aspect, common });
-  // Only corrected samples may move. Keep a reachable path to the next
-  // untouched direction. Skip a run if its endpoints already turn too fast.
-  const limit = 16 / rate;
-  const prev = new Vector3(),
-    next = new Vector3(),
-    key = new Vector3();
-  const spin = new Quaternion(),
-    identity = new Quaternion();
-  const read = (v, i) =>
-    v
-      .fromArray(positions, (start + i) * stride + 72)
-      .multiplyScalar(sign)
-      .normalize();
-  function towards(a, b, t) {
-    // Compute the rotation before copying a. The destination b may be key.
-    spin.setFromUnitVectors(a, b).slerp(identity, 1 - t);
-    key.copy(a).applyQuaternion(spin);
-  }
-  for (let i = 0; i < observations.length; ) {
-    if (observations[i]?.angle === undefined) {
-      i++;
-      continue;
-    }
-    let stop = i + 1;
-    while (stop < observations.length && observations[stop]?.angle !== undefined) stop++;
-    const right = stop < observations.length;
-    if (i) read(prev, i - 1);
-    if (right) read(next, stop);
-    if (i && right && prev.angleTo(next) > limit * (stop - i + 1)) {
-      i = stop;
-      continue;
-    }
-    for (; i < stop; i++) {
-      const k = (start + i) * stride + 72;
-      const z = Math.max(-1, Math.min(1, sign * positions[k + 2])),
-        span = Math.sqrt(1 - z * z),
-        a = observations[i].angle;
-      key.set(span * Math.cos(a), span * Math.sin(a), z);
-      const theta = i ? prev.angleTo(key) : 0;
-      if (theta > limit) towards(prev, key, limit / theta);
-      if (right && next.angleTo(key) > limit * (stop - i)) {
-        if (i) towards(prev, next, 1 / (stop - i + 1));
-        else towards(next, key, (limit * stop) / next.angleTo(key));
-      }
-      prev.copy(key);
-      key.multiplyScalar(sign).toArray(positions, k);
-    }
-  }
+  commitGrip(fit, observations);
+  followAccent(fit);
 }
 
 // When the wrist folds back, the line from wrist to fingertip turns

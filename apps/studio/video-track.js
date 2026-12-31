@@ -207,6 +207,7 @@ export function correctLandmark(frame, index, x, y, aspect) {
   if ([11, 12, 14, 16, 18, 20, 23, 24].includes(index)) {
     delete frame.weapon;
     delete frame.swing;
+    delete frame.accent;
     delete frame.weaponProfile;
   }
   return true;

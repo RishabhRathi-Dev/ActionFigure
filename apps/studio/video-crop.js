@@ -17,6 +17,31 @@ export function isolatedInversions(frames, start, end, rate) {
     return rise > 0.08 ? 1 : rise < -0.08 ? -1 : 0;
   }
   const missing = (i) => !frames[i]?.world || !frames[i]?.image;
+  let final = end - 1;
+  while (final >= start && missing(final)) final--;
+  function departed(left, first) {
+    if (left < start || first > final || first - left - 1 < 0.1 * rate || final - first + 1 > 0.4 * rate)
+      return false;
+    const image = frames[left].image;
+    const hip = (landmark(image, 23)?.x + landmark(image, 24)?.x) / 2;
+    if (!(hip < 0.12 || hip > 0.88) || orientation(left) !== 1) return false;
+    // Ignore only a brief, disconnected tail after leaving the frame.
+    // A reappearing upright torso, a clear foot or an edit wins.
+    for (let t = first; t <= final; t++) {
+      const f = frames[t];
+      if (f?.poseEdited || Number.isFinite(f?.weaponAngle)) return false;
+      if (missing(t)) continue;
+      const h = (landmark(f.image, 23)?.y + landmark(f.image, 24)?.y) / 2;
+      const s = (landmark(f.image, 11)?.y + landmark(f.image, 12)?.y) / 2;
+      if (
+        !Number.isFinite(h - s) ||
+        h - s > 0.06 ||
+        [27, 28].some((j) => landmark(f.image, j)?.visibility > 0.55)
+      )
+        return false;
+    }
+    return true;
+  }
   for (let i = start; i < end; ) {
     if (!missing(i)) {
       i++;
@@ -24,6 +49,10 @@ export function isolatedInversions(frames, start, end, rate) {
     }
     const left = i - 1;
     while (i < end && missing(i)) i++;
+    if (departed(left, i)) {
+      rows.fill(1, i - start);
+      break;
+    }
     if (i === end || left < start || i - left - 1 < 0.5 * rate || orientation(left) !== 1) continue;
     const first = i;
     while (i < end && !missing(i) && orientation(i) === -1) i++;

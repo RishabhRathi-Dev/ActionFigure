@@ -75,3 +75,33 @@ test('Visible ankles, authored poses and short crops keep the measured motion', 
     assert.deepEqual(args.positions, before);
   }
 });
+
+test('An actor leaving the frame is not replaced by a detached, inverted tail', () => {
+  const image = (x, y) => ({
+    11: { y },
+    12: { y },
+    23: { x, y: 0.65 },
+    24: { x, y: 0.65 },
+    27: { visibility: 0.1 },
+    28: { visibility: 0.1 },
+  });
+  const actor = {
+    world: { 11: { y: -0.3 }, 12: { y: -0.3 }, 23: { y: 0 }, 24: { y: 0 } },
+    image: image(0.04, 0.35),
+  };
+  const frames = [
+    actor,
+    actor,
+    {},
+    {},
+    {},
+    ...Array.from({ length: 5 }, () => ({ world: {}, image: image(0.7, 0.68) })),
+  ];
+  const ignored = () => isolatedInversions(frames, 0, frames.length, 30).reduce((a, b) => a + b);
+  assert.equal(ignored(), 5);
+  frames[7].poseEdited = true;
+  assert.equal(ignored(), 0);
+  delete frames[7].poseEdited;
+  frames[8].image = image(0.7, 0.35);
+  assert.equal(ignored(), 0);
+});

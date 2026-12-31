@@ -40,6 +40,10 @@ Keep a few clear poses on either side of a turn when trimming a take. At 18 samp
 
 For a visible arm, Studio can rotate the elbow around the line from the shoulder to the wrist to match the video more closely. This happens on the destination rig before physics. It leaves a branch or prop attached directly to the elbow alone. A quadruped’s front legs use their own contact solve.
 
+### Why the stance can change
+
+**Estimated stance** indicates that both feet were unreliable near a bottom crop and the estimated legs collapsed toward the hips. Studio blends in a stance aligned to the hips for the affected part. Treat the lower body as an estimate there. A brief inverted detection inside a long gap can also be rejected. Timing stays on the original sample clock. For a long section with the performer out of frame, split or trim around the gap before using the result in a game.
+
 ## Check a tight turn
 
 Pause on the last frame before a foot plant. Follow one foot against the grid until the next lift. A heel may move while the toe pivots in place. Look for the whole foot drifting during the hold.
@@ -54,6 +58,8 @@ Pause on the last frame before a foot plant. Follow one foot against the grid un
 
 The full-body correction shares small horizontal adjustments across adjacent holds. It checks leg reach and how fast both joints bend. The fitter can give up some grip to preserve a measured step or avoid crowding the other elbow. Flight, missing detections and visible swings do not provide measured plants. A single camera cannot establish exact floor forces, depth or balance.
 
+With **Opposite steps**, scrub across contact, the tightest part of the turn and release. On a fast turn the solver considers several placements of the front paw together, preserving its height and toe direction. It can reduce sliding where the leg has room to bend. A fully stretched limb can still slide. Check lift-off and touchdown separately, especially on long rigs. **Follow arms** keeps the measured arm-driven motion.
+
 ### Check fast turns on long rigs
 
 A human can rotate quickly while keeping a hand near the body. A long snout, tail or trunk sweeps farther during that same turn. On transferred body motion, **Ease fast body turns** uses the rig's horizontal reach to distribute the fastest turns before solving the feet. This includes custom proportions. Motion smoothing below 35% reduces the effect. Short rigs, still poses and normal turns can look the same with the setting on or off.
@@ -63,6 +69,8 @@ After a tight turn, check the front paws, the planted hind foot and the timing o
 ## Correct one weapon swing
 
 **Prop direction** starts at **Rig grip · tracking off**. For automatic aiming choose **Track weapon from video** and set **Weapon size** to the length you see. Size changes the search distance. The rig keeps its own prop geometry and socket.
+
+At 15–30 Hz the tracker can follow a moving shaft through overlapping hands or use a compact moving color patch when a repeated background line interferes. Clothing and other moving objects can still look like the tip. If the hands come together, check both wrists as well as the prop direction. The grip estimate cannot guarantee that both hands touch the shaft. After updating Studio, track the source again to collect new visual evidence. Existing saved recordings preserve their baked samples.
 
 - **One short reversal** — In the capture editor, pause where the tip is visible and Shift-click it in the video. The direction runs from the performer's right wrist to your mark. Replay a few samples on both sides. **Clear direction here** removes that mark.
 - **A long overlap** — Check the last clear view before the overlap and the first clear view after it. Mark the visible tip on either side if needed. Add another mark where a real reversal is visible. Avoid marking the other weapon or a sleeve.

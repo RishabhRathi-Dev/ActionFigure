@@ -130,6 +130,7 @@ function relabel(frame, sign, keepArms) {
   if (!keepArms) {
     delete out.weapon;
     delete out.swing;
+    delete out.accent;
     delete out.weaponProfile;
   }
   return out;

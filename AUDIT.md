@@ -161,6 +161,51 @@ Takes 6, 19 and 27 still show rapid sliding on long bodies with short forelegs. 
 
 The private review package separates 1,320 unarmed, rig grip, tracked and alternate foreleg runs from 360 with direction marks. All 1,680 saved recordings reopened and regenerated identical GLB bytes, spanning 211,456 poses. Visual review sampled each take. It did not grade every pose on every rig. Private recordings, reference angles and local players stay out of the public build.
 
+## Turns and equipment after phases 138–141
+
+Compared with 8d4278d, the 30 original action takes produced 1,320 automatic runs and 360 with optional direction marks. The grid covers six templates and six renamed, resized custom rigs. It includes unarmed, default grip, tracked grip and alternate foreleg transfers where applicable. All 1,680 recordings reopened, validated and regenerated identical GLB bytes. Godot checked every export. Blender parsed all 1,680 and imported 328 cases. The same handoff was tested on the side walk and four additional kick views and outdoor footage for length, clearance and contact changes.
+
+### Visible rotation and residual sliding
+
+The 320 original projected human directions went from 10.37° mean absolute error and two discrepancies over 90° to 9.87° and one. At sample 3269 in take 27 the other hand's pole is visible while the primary blade is hidden. The original reference was retained. A near-vertical projection in depth, a crop and a close overlap are estimates even when the angle agrees. The crocodile can flatten the projection to clear the floor when its socket is too low.
+
+Independent visual checks on selected visible samples showed 33.9° to 3.2° on take 27 (85 samples) and 12.6° to 5.4° on take 28 (37 samples). None of these current samples differed by more than 45°. Four blurry samples on take 28 averaged 25°. These checks overlap earlier reference angles and informed development. They cannot certify the hidden intervals or the original 3D trajectory.
+
+The table follows the same forepad through confirmed turn intervals on the four quadrupeds, stock and custom with and without tracked props. Distances sum repeated runs. Speeds measure horizontal motion of the supported pad on the ground. Rounding can affect totals.
+
+| Take | Intervals | Path before | Path after | 95th percentile before | 95th percentile after |
+|---|---:|---:|---:|---:|---:|
+| 6 | 360 | 10.63 m | 7.93 m | 3.36 m/s | 2.62 m/s |
+| 19 | 556 | 9.01 m | 7.37 m | 2.04 m/s | 1.20 m/s |
+| 27 | 164 | 5.99 m | 5.28 m | 5.26 m/s | 4.58 m/s |
+| All 30 | 5,316 | 80.19 m | 69.53 m | 2.24 m/s | 1.89 m/s |
+
+Across all takes 568 matched forepad speeds fell by over 0.05 m/s and 60 increased by over that amount. A separate check of low forefeet found roughly 5.4% more travel across touchdown and release. On take 27 the custom tracked crocodile still travels 599 mm at the toe over five rapid pivot intervals, down from 726 mm. At that extension holding the entire foot still conflicts with the shoulder trajectory and available reach. The source toes are cropped on part of take 19. Check the release and projected support, especially when the feet go out of view.
+
+## Independent video controls
+
+Used 30 Hz offline Studio observations, full body, camera motion on Auto and physics enabled. Scanned the full clips, then excluded leading or trailing samples without a detected performer. Kept internal gaps and original time indices. Each source generated 24 runs using every stock and edited rig, with either no prop or the automatic tracker. All 240 recordings (86,976 poses) reopened and regenerated valid GLBs. Worst link length error was below 1.2 micrometres. The earlier build rejected ten human cases, including moving-camera crops and a person leaving the frame. A long gap still has no observable motion inside it. Treat filled samples as inferred.
+
+A separate reviewer marked equipment directions from the original frames before seeing predictions. The first two marked clips became diagnostic examples. On the next five, 55 of 158 directions initially missed by over 90°. After review, these also became development footage. A further golf recording was checked for playback only. These eight clips were kept separate from the original action sequence. The last two clips below were held back for a new blind comparison. No reference directions were supplied to the tracker. The table uses stock Human with automatic tracking and no hand marks. The kit on the target rig can differ from the implement on screen.
+
+| Source | Scored / marked | Mean absolute error | Over 90° |
+|---|---:|---:|---:|
+| [Golf A, test3](https://github.com/realcryptopunk/golfdb) | 19 / 19 | 20.6° | 1 |
+| [Golf B, test4](https://github.com/realcryptopunk/golfdb) | No marks | — | — |
+| [Tennis A, khanh](https://github.com/khanhvu0/form-analyzer) | 16 / 16 | 14.9° | 0 |
+| [Tennis B, quan](https://github.com/khanhvu0/form-analyzer) | 29 / 29 | 41.2° | 6 |
+| [Golf, down the line](https://github.com/HeleenaRobert/golf-swing-analysis) | 23 / 23 | 15.9° | 1 |
+| [Golf C, test8](https://github.com/realcryptopunk/golfdb) | 32 / 32 | 54.2° | 9 |
+| [Tennis player serving](https://mixkit.co/free-stock-video/tennis-player-serving-873/) | 29 / 29 | 73.2° | 11 |
+| [Tennis on an outdoor court](https://mixkit.co/free-stock-video/tennis-players-at-an-outdoor-court-869/) | 45 / 45 | 62.2° | 9 |
+| [Baseball, blind](https://mixkit.co/free-stock-video/baseball-batter-871/) | 43 / 43 | 77.0° | 17 |
+| [Paddleboarding, blind](https://mixkit.co/free-stock-video/paddleboarder-1166/) | 30 / 31 | 67.2° | 11 |
+
+The two final clips had 28 discrepancies over 90° among 73 scored directions. The athlete was undetected at one early paddle mark. The bat was scored only while held. Near-axis reversals, actual release, a second hand, distant silhouettes and a moving platform are difficult. An angle discrepancy compares a sample with a visual bearing. It does not count distinct flip events. Nearby samples can show the same exposure. These clips do not provide motion-capture ground truth or a matched comparison with Cascadeur. On the side-view golf swing the median separation of the human hand centres was about 474 mm, mostly in estimated depth. Improving the shaft angle alone does not close the grip.
+
+To repeat the playback checks, build Studio, install desktop Chrome and run `npm run test:video:corpus -- "path/to/clip.mp4" "another.webm"`. The command opens local files in offline Chrome. It checks finite values, body and prop clearance, link lengths, recording round-trips, GLB validation and identical rebakes. It reports the first and last included source samples. Visual scoring requires independent annotations. Keep new blind sources separate when comparing revisions. No videos, private landmarks or recordings are bundled with the public app.
+
+
 ## Reproduce the checks
 
 With the dependencies described in README.md installed, build the native and Studio targets in a Windows x64 developer shell. Run each suite separately on a memory-constrained machine. The optional `AF_LOW_MEMORY=1` environment variable runs the browser checks at three quarters of the usual device pixel density while keeping viewport sizes and assertions unchanged.

@@ -55,6 +55,7 @@ function exchangeArms(frame) {
   // explicit tip marks and let nearby rays bridge this short interval.
   delete result.weapon;
   delete result.swing;
+  delete result.accent;
   delete result.weaponProfile;
   for (const key of ['image', 'world']) {
     const points = frame[key];
