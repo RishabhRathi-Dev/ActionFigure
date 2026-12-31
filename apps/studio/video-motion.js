@@ -25,7 +25,7 @@ import { settleFlightAngle } from './video-air-spin.js';
 import { supportExchange } from './video-transfer-flight.js';
 import { fitExchange } from './video-exchange-fit.js';
 import { fitStanceHeight } from './video-stance-height.js';
-import { fitStance } from './video-stance-fit.js';
+import { fitQuadSupport, fitStance } from './video-stance-fit.js';
 import { fitSupport } from './video-support-fit.js';
 import { fitDepth } from './video-depth-fit.js';
 import { inversion, inversionWindows, unwind } from './video-inversion.js';
@@ -754,6 +754,9 @@ function resolveShotBank(settings, frames, turns = [], originalBank) {
       ) {
         correction.supportSamples += fitStance(fit);
         correction.supportSamples += fitStanceHeight(fit);
+      }
+      if (!turns.length && jumps === undefined && camera !== 'follow' && !flight.corrected) {
+        correction.supportSamples += fitQuadSupport(fit, measured.stationary?.has(start) ? undefined : support);
       }
       while (turns[nextTurn]?.shot === shot) {
         const i = nextTurn++;
