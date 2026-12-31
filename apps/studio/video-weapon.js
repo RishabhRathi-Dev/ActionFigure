@@ -53,6 +53,70 @@ function ray(pixels, w, h, x, y, c, s, step, gap) {
   return total < 10 ? 0 : (Math.max(light, dark) / (total + 9)) * Math.min(1, flat / total + 0.12);
 }
 
+// When a textured or blurred shaft breaks the centre line, compare
+// three-sample bands instead. Both the near grip and the full shaft
+// must prefer the same, distinct end. Keep this below the shot-grip
+// threshold. A direct sighting still requires neighbouring support.
+function bandRay(pixels, w, h, cx, cy, torso, range, elbow, wrist, shoulder) {
+  const half = Math.max(1, 0.015 * torso),
+    gap = 0.075 * torso;
+  const margin = Math.ceil(gap + half) + 1;
+  const near = new Float32Array(directions.length);
+  const full = new Float32Array(directions.length);
+  function mean(index, side) {
+    return (pixels[index] + pixels[index - side] + pixels[index + side]) / 3;
+  }
+  const armAngle = elbow ? Math.atan2(wrist.y - elbow.y, elbow.x - wrist.x) : undefined;
+  for (const [i, [c, s]] of directions.entries()) {
+    const side = Math.round(-s * half) - w * Math.round(c * half);
+    const delta = Math.round(-s * gap) - w * Math.round(c * gap);
+    const dx = torso * 0.042 * range * c,
+      dy = -torso * 0.042 * range * s;
+    const start = 0.15 * Math.min(1, range);
+    const bias = armAngle !== undefined && Math.cos((i * Math.PI) / 90 - armAngle) > 0.965 ? 0.6 : 1;
+    for (let j = -6; j <= 6; j++) {
+      let x = cx + torso * (start * c - 0.022 * j * s),
+        y = cy - torso * (start * s + 0.022 * j * c);
+      const weight = (1 - 0.025 * Math.abs(j)) * bias;
+      let dark = 0,
+        light = 0,
+        count = 0;
+      for (let k = 0; k < 26; k++) {
+        x += dx;
+        y += dy;
+        if (x < margin || x >= w - margin || y < margin || y >= h - margin) break;
+        const index = Math.floor(x) + w * Math.floor(y);
+        const mid = mean(index, side),
+          a = mean(index + delta, side) - mid,
+          b = mean(index - delta, side) - mid;
+        dark += clamp((Math.min(a, b) - 5) / 40, 0, 1);
+        light += clamp((-Math.max(a, b) - 5) / 40, 0, 1);
+        count++;
+        if (count === 15) near[i] = Math.max(near[i], (weight * Math.max(dark, light)) / count);
+      }
+      if (count >= 15) full[i] = Math.max(full[i], (weight * Math.max(dark, light)) / (count + 7));
+    }
+  }
+  function peak(scores, minimum, lead) {
+    let best = 0;
+    for (let i = 1; i < scores.length; i++) if (scores[i] > scores[best]) best = i;
+    if (scores[best] < minimum) return;
+    for (let i = 0; i < scores.length; i++)
+      if (Math.cos(((i - best) * Math.PI) / 90) < 0.92 && scores[best] - scores[i] < lead) return;
+    return best * 2;
+  }
+  const a = peak(full, 0.32, 0.1),
+    b = peak(near, 0.45, 0.04);
+  if (a === undefined || b === undefined || Math.cos((a - b) * radians) < 0.94) return;
+  // The edge of a shirt can look like a shaft running straight from
+  // the wrist to the shoulder, even when the elbow lies to one side.
+  const [c, s] = directions[a / 2];
+  const x = shoulder.x - wrist.x,
+    y = wrist.y - shoulder.y;
+  if (x * c + y * s > torso * 0.4 && Math.abs(x * s - y * c) < gap) return;
+  return a;
+}
+
 // Return a small set of candidate image directions. Store only the line
 // evidence, never retain pixels or media references in the tracking bank.
 export function weaponEvidence(pixels, w, h, image, profile = 'standard') {
@@ -121,6 +185,17 @@ export function weaponEvidence(pixels, w, h, image, profile = 'standard') {
     candidates.push(best * 2, score);
     for (let j = -6; j <= 6; j++) scores[(best + j + 180) % 180] = 0;
   }
+  if (!candidates.length || candidates[1] < 0.22) {
+    const angle = bandRay(pixels, w, h, cx, cy, torso, range, elbow, wrist, right);
+    if (angle !== undefined) {
+      // Under 0.25 to leave hand order unchanged. Consistent rays at
+      // adjacent samples can still pass the 0.315 observation test.
+      const merged = [angle, 0.248];
+      for (let j = 0; j < candidates.length && merged.length < 6; j += 2)
+        if (Math.cos((candidates[j] - angle) * radians) < 0.97) merged.push(candidates[j], candidates[j + 1]);
+      return new Float32Array(merged);
+    }
+  }
   return candidates.length ? new Float32Array(candidates) : undefined;
 }
 
@@ -174,6 +249,17 @@ function observation(frames, i, start, end, rate, single) {
     if (rate >= 8) {
       const before = i > start && !frames[i]?.cut ? support(frames[i - 1]?.weapon, a) : 0;
       const after = i + 1 < end && !frames[i + 1]?.cut ? support(frames[i + 1]?.weapon, a) : 0;
+      // Three faint rays alternating ends are evidence for an axis,
+      // not for a one-frame reversal of the weapon.
+      if (
+        score < 0.25 &&
+        before > 0 &&
+        after > 0 &&
+        Math.max(before, after) < 0.25 &&
+        !support(frames[i - 1]?.weapon, a, true) &&
+        !support(frames[i + 1]?.weapon, a, true)
+      )
+        continue;
       score += 0.16 * (Math.min(0.4, before) + Math.min(0.4, after));
     }
     if (score > best) {
@@ -675,6 +761,64 @@ function swingArc(frames, grip, reverse, a, b) {
   return vote < -1 ? d - 2 * Math.PI * Math.sign(d) : d;
 }
 
+// At a crossing the off-hand prior can persist after the holding arm
+// changes direction. Require several independent, same-end sightings on
+// both sides of a missed sample. Never disturb a selected ray or a pin.
+function crossingPrior(frames, i, start, end, rate, aspect, prior) {
+  const arm = forearm(frames[i], aspect);
+  if (!arm || arm.wrist.visibility < 0.6 || Math.cos(arm.angle - prior) > 0.5) return;
+  const radius = clamp(Math.round(rate * 0.1), 2, 5);
+  const first = Math.max(start, i - radius),
+    last = Math.min(end - 1, i + radius);
+  let crossing = false;
+  const arms = [];
+  for (let n = first; n <= last; n++) {
+    if (Number.isFinite(frames[n]?.weaponAngle)) return;
+    const other = forearm(frames[n], aspect);
+    arms.push(other);
+    if (other && Math.cos(other.angle - arm.angle) < 0) crossing = true;
+  }
+  if (!crossing) return;
+  let heading,
+    best = 0;
+  for (let j = first; j <= last; j++) {
+    const rays = frames[j]?.weapon;
+    if (!validLines(rays)) continue;
+    for (let q = 0; q < rays.length; q += 2) {
+      const a = rays[q] * radians;
+      if (Math.cos(a - arm.angle) < 0.75 || Math.cos(a - prior) > 0.5) continue;
+      let count = 0,
+        total = 0,
+        agreement = 0,
+        before = false,
+        after = false;
+      for (let n = first; n <= last; n++) {
+        const lines = frames[n]?.weapon;
+        if (!validLines(lines)) continue;
+        let peak = 0;
+        for (let k = 0; k < lines.length; k += 2) {
+          const dot = Math.cos(lines[k] * radians - a);
+          if (dot > 0.9) peak = Math.max(peak, lines[k + 1] * dot);
+        }
+        if (!peak) continue;
+        count++;
+        total += peak;
+        if (n < i) before = true;
+        if (n > i) after = true;
+        const limb = arms[n - first];
+        if (limb && Math.cos(limb.angle - a) > 0.75) agreement++;
+      }
+      if (count < 4 || !before || !after || total < 0.19 * count || agreement < 2) continue;
+      const score = total + 0.1 * Math.cos(arm.angle - a) - 0.02 * Math.abs(i - j);
+      if (score > best) {
+        best = score;
+        heading = a;
+      }
+    }
+  }
+  return heading;
+}
+
 function fitShot(frames, positions, stride, start, end, rate, reverse, grip) {
   if (grip.single) {
     for (let i = start; i < end; i++) {
@@ -694,7 +838,10 @@ function fitShot(frames, positions, stride, start, end, rate, reverse, grip) {
     }
   let rows = [],
     matched = 0;
+  const checkCrossing = rate >= 12 && !grip.automatic && (grip.single || grip.paired);
+  const aligned = checkCrossing ? new Uint8Array(end - start) : null;
   function align(i, angle) {
+    if (aligned) aligned[i - start] = 1;
     const k = i * stride + 72;
     const z = clamp(positions[k + 2], -0.88, 0.88);
     const span = Math.sqrt(1 - z * z);
@@ -751,6 +898,19 @@ function fitShot(frames, positions, stride, start, end, rate, reverse, grip) {
     rows.push(row);
   }
   finish();
+  if (aligned) {
+    const sign = reverse ? -1 : 1;
+    for (let i = start; i < end; i++) {
+      if (aligned[i - start]) continue;
+      const k = i * stride + 72;
+      const prior = Math.atan2(sign * positions[k + 1], sign * positions[k]);
+      const heading = crossingPrior(frames, i, start, end, rate, grip.aspect, prior);
+      if (heading === undefined) continue;
+      const span = sign * Math.hypot(positions[k], positions[k + 1]);
+      positions[k] = span * Math.cos(heading);
+      positions[k + 1] = span * Math.sin(heading);
+    }
+  }
   return matched;
 }
 

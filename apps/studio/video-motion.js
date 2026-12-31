@@ -288,7 +288,7 @@ function staleStart(frames, start, end, aspect) {
 // sample despite negligible screen motion. Spread large angular jumps
 // over neighbouring samples on the unit sphere. Alternating order
 // avoids a causal delay and never changes a segment's length.
-function softenTurns(data, stride, start, end, rate, channels) {
+function softenTurns(data, stride, start, end, rate, channels, passes = 4) {
   const a = vec(),
     b = vec(),
     q = new Quaternion(),
@@ -297,7 +297,7 @@ function softenTurns(data, stride, start, end, rate, channels) {
     const limit = speed / rate;
     if (limit >= Math.PI) continue;
     const threshold = Math.cos(limit);
-    for (let pass = 0; pass < (toe ? 8 : 4); pass++) {
+    for (let pass = 0; pass < (toe ? 8 : passes); pass++) {
       let changed = false;
       for (let k = 1; k < end - start; k++) {
         const i = pass % 2 ? end - k : start + k;
@@ -789,13 +789,15 @@ function performerMotion(
       });
     if (rig.prop && smoothing > 0 && (grip === 'rig' || grip === 'hand' || grip === 'adaptive' || tracking)) {
       let from = start;
+      // A fast tracked reversal can need more sweeps for the angular
+      // correction to propagate to its neighbours. Only smooth free keys.
       // A manual correction must not be averaged away by the automatic filter.
       for (let i = start; i < end; i++)
         if (tracking && Number.isFinite(frames[i]?.weaponAngle)) {
-          softenTurns(positions, stride, from, i, rate, [[24, 16]]);
+          softenTurns(positions, stride, from, i, rate, [[24, 16]], 12);
           from = i + 1;
         }
-      softenTurns(positions, stride, from, end, rate, [[24, 16]]);
+      softenTurns(positions, stride, from, end, rate, [[24, 16]], tracking ? 12 : 4);
       if (tracking) softenWeaponMarks({ frames, positions, stride, start, end, rate });
     }
     // Follow measured crouch and tuck. Recover the centre of the arc from
