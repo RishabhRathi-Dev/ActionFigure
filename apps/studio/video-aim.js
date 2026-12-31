@@ -1,3 +1,54 @@
+import { swingLines } from './video-swing.js';
+
+// Damp changes in inferred depth on alternate samples. A sweep
+// reads its two neighbours from the opposite parity, so the result
+// does not depend on traversal direction. Keep the screen heading
+// and both angular budgets even near a foreshortened projection.
+export function easeSwingDepth({ frames, positions, stride, start, end, rate }, smoothing) {
+  if (stride !== 75 || rate < 15 || !(smoothing > 0)) return;
+  const threshold = Math.cos(16 / rate);
+  const weight = Math.min(0.7, 0.75 * smoothing);
+  for (let pass = 0; pass < 2; pass++)
+    for (let i = start + 1 + pass; i < end - 1; i += 2) {
+      if (
+        !swingLines(frames, i, start, end) ||
+        Number.isFinite(frames[i - 1]?.weaponAngle) ||
+        Number.isFinite(frames[i]?.weaponAngle) ||
+        Number.isFinite(frames[i + 1]?.weaponAngle)
+      )
+        continue;
+      const k = i * stride + 72;
+      const x = positions[k],
+        y = positions[k + 1],
+        z = positions[k + 2],
+        span = Math.hypot(x, y);
+      if (span < 1e-6) continue;
+      const dx = positions[k - stride] + positions[k + stride];
+      const dy = positions[k - stride + 1] + positions[k + stride + 1];
+      const dz = positions[k - stride + 2] + positions[k + stride + 2];
+      const norm = Math.hypot(dx, dy, dz);
+      if (norm < 1e-5) continue;
+      const blend = weight / norm;
+      const u = span * (1 - weight) + (blend * (x * dx + y * dy)) / span;
+      if (u < 1e-6) continue;
+      const v = z * (1 - weight) + blend * dz;
+      const length = Math.hypot(u, v);
+      if (length < 1e-6) continue;
+      const scale = u / (length * span),
+        nz = v / length;
+      const dot = (j) => scale * (positions[j] * x + positions[j + 1] * y) + nz * positions[j + 2];
+      if (
+        dot(k - stride) < threshold ||
+        dot(k + stride) < threshold ||
+        scale * (dx * x + dy * y) + nz * dz <= dx * x + dy * y + dz * z
+      )
+        continue;
+      positions[k] = x * scale;
+      positions[k + 1] = y * scale;
+      positions[k + 2] = nz;
+    }
+}
+
 // Restore as much inferred tilt as the turns on both sides allow.
 // For fixed neighbouring tilt, the feasible arc is given by
 // A cos(tilt) + B sin(tilt) >= cos(budget).

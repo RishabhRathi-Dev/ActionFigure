@@ -1,3 +1,4 @@
+import { recoverRearReach, aimRearReach } from './video-reach.js';
 import { detectJumps } from './recording.js';
 import { MathUtils, Quaternion, Vector3 } from 'three';
 import { landmark } from './retarget.js';
@@ -8,7 +9,7 @@ import { fresh } from './core.js';
 import { markerMotion } from './video-marker.js';
 import { elbowChains, refineElbows } from './video-elbows.js';
 import { repairBodyCrossings } from './video-sides.js';
-import { fitAimDepth } from './video-aim.js';
+import { easeSwingDepth, fitAimDepth } from './video-aim.js';
 import { cameraTravel } from './video-travel.js';
 import { recoverProfileWalk } from './video-profile.js';
 import { upperFrames } from './video-upper.js';
@@ -725,6 +726,8 @@ function performerMotion(
     if (rate >= 20 && smoothing > 0) rejectSpikes(axisData, stride, start, end, valid);
     fill(axisData, stride, start, end, valid);
     recovered += recoverOcclusion({ frames, axisData, stride, start, end, rate, valid, length });
+    const reaches = recoverRearReach({ valid, frames, aspect, rate, axisData, stride, start, end, length });
+    for (const arc of reaches) recovered += arc.b - arc.a - 1;
     if (profileWalk)
       recoverProfileWalk(
         {
@@ -751,7 +754,19 @@ function performerMotion(
         dir[j].toArray(positions, i * stride + 3 * j);
       }
     }
-    if (smoothing > 0) softenTurns(positions, stride, start, end, rate, turnLimits);
+    if (smoothing > 0) {
+      softenTurns(positions, stride, start, end, rate, turnLimits);
+      for (const first of new Set(reaches.map((r) => r.first)))
+        softenTurns(
+          positions,
+          stride,
+          start,
+          end,
+          rate,
+          turnLimits.filter(([j]) => j >= first && j <= first + 2),
+          true,
+        );
+    }
     const base = upper && !partialTravel ? positions.slice(start * stride, (start + 1) * stride) : null;
     for (let i = start; i < end; i++) {
       for (let j = 1; j < dir.length; j++) dir[j].fromArray(positions, i * stride + 3 * j);
@@ -801,6 +816,17 @@ function performerMotion(
         aspect,
         reverse: grip === 'track-reverse',
       });
+    if (rig.prop && tracking && reaches.length)
+      aimRearReach({
+        frames,
+        reaches,
+        positions,
+        stride,
+        start,
+        end,
+        rate,
+        reverse: grip === 'track-reverse',
+      });
     if (rig.prop && smoothing > 0 && (grip === 'rig' || grip === 'hand' || grip === 'adaptive' || tracking)) {
       let from = start;
       // A fast tracked reversal can need more sweeps for the angular
@@ -814,6 +840,7 @@ function performerMotion(
       softenTurns(positions, stride, from, end, rate, [[24, 16]], tracking);
       if (tracking) {
         const fit = { frames, positions, stride, start, end, rate, reverse: grip === 'track-reverse' };
+        easeSwingDepth(fit, smoothing);
         aimed += fitAimDepth(fit);
         softenWeaponMarks(fit);
       }

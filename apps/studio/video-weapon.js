@@ -1,3 +1,5 @@
+import { point, forearm, validLines, refineSwing } from './video-direction.js';
+import { swingTracker } from './video-swing.js';
 import { landmark } from './retarget.js';
 import { MathUtils, Quaternion, Vector3 } from 'three';
 
@@ -7,12 +9,6 @@ const directions = Array.from({ length: 180 }, (_, i) => [
   Math.sin((i * Math.PI) / 90),
 ]);
 const { clamp } = MathUtils;
-function point(image, id, w, h, threshold = 0.28) {
-  const p = landmark(image, id);
-  return p && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1 && (p.visibility ?? 1) > threshold
-    ? { x: p.x * w, y: p.y * h, visibility: p.visibility }
-    : null;
-}
 
 function ray(pixels, w, h, x, y, c, s, step, gap) {
   let light = 0,
@@ -119,8 +115,10 @@ function bandRay(pixels, w, h, cx, cy, torso, range, elbow, wrist, shoulder) {
 
 // Return a small set of candidate image directions. Store only the line
 // evidence, never retain pixels or media references in the tracking bank.
+const weaponRange = (profile) =>
+  profile === 'short' ? 0.55 : profile === 'long' ? 1.55 : profile === 'standard' ? 1 : 0;
 export function weaponEvidence(pixels, w, h, image, profile = 'standard') {
-  const range = profile === 'short' ? 0.55 : profile === 'long' ? 1.55 : profile === 'standard' ? 1 : 0;
+  const range = weaponRange(profile);
   if (!range) throw new Error('Choose a weapon size.');
   if (
     !image ||
@@ -199,29 +197,23 @@ export function weaponEvidence(pixels, w, h, image, profile = 'standard') {
   return candidates.length ? new Float32Array(candidates) : undefined;
 }
 
-export function weaponTracker(ctx, profile = 'standard') {
+export function weaponTracker(ctx, profile = 'standard', rate) {
   const { width: w, height: h } = ctx.canvas;
   const pixels = new Uint8Array(w * h);
-  return (image) => {
+  const sweep = swingTracker(w, h, weaponRange(profile), rate);
+  return (image, frame) => {
+    if (frame) delete frame.swing;
     if (!image) return;
     const rgba = ctx.getImageData(0, 0, w, h).data;
     for (let i = 0, k = 0; i < pixels.length; i++, k += 4)
       pixels[i] = (rgba[k] + 2 * rgba[k + 1] + rgba[k + 2]) >> 2;
+    sweep?.(frame, pixels);
     return weaponEvidence(pixels, w, h, image, profile);
   };
 }
 
 const radians = Math.PI / 180;
 const turn = (angle) => Math.atan2(Math.sin(angle), Math.cos(angle));
-function validLines(lines) {
-  return (
-    (Array.isArray(lines) || lines instanceof Float32Array) &&
-    lines.length > 0 &&
-    lines.length <= 6 &&
-    lines.length % 2 === 0 &&
-    lines.every(Number.isFinite)
-  );
-}
 function support(lines, angle, directed = false) {
   let best = 0;
   if (validLines(lines))
@@ -360,27 +352,6 @@ function shotGrip(frames, start, end, aspect) {
   // it is a useful guide over the whole shot, across gaps in detection.
   const paired = automatic || (seen >= 5 && aligned > seen * 0.4);
   return { automatic, paired, single: !paired && seen >= 5, aspect };
-}
-
-function forearm(frame, aspect) {
-  const wrist = point(frame?.image, 16, aspect, 1, 0.4),
-    elbow = point(frame?.image, 14, aspect, 1, 0.4);
-  if (!wrist || !elbow) return;
-  const x = wrist.x - elbow.x,
-    y = elbow.y - wrist.y;
-  // Coordinates are normalized by image height. An arm pointed at the
-  // camera has an unstable heading even when both detections are strong.
-  const span = Math.hypot(x, y);
-  if (span <= 0.035) return;
-  const shoulder = point(frame.image, 12, aspect, 1, 0.4);
-  let extension;
-  if (shoulder) {
-    const dx = elbow.x - shoulder.x,
-      dy = shoulder.y - elbow.y;
-    const upper = Math.hypot(dx, dy);
-    if (upper > 0.025) extension = (x * dx + y * dy) / (span * upper);
-  }
-  return { angle: Math.atan2(y, x), span, extension, wrist, shoulder };
 }
 
 // A sleeve or bare forearm can form a strong line back from the wrist.
@@ -911,6 +882,8 @@ function fitShot(frames, positions, stride, start, end, rate, reverse, grip) {
       positions[k + 1] = span * Math.sin(heading);
     }
   }
+  if (rate >= 12 && (grip.single || grip.paired))
+    refineSwing({ frames, positions, stride, start, end, rate, reverse }, grip);
   return matched;
 }
 
@@ -1083,7 +1056,10 @@ export function clearTrackedTip({ positions, rig, stride, start, end, rate = 30 
           if (priorCost[k] >= score) continue;
           const cosine = dot * r * priorRadius[k] + d * priorDepth[k];
           const excess = Math.max(0, threshold - cosine);
-          const next = priorCost[k] + 280 * excess * excess;
+          // Each squared chord between unit vectors costs at most 4.
+          // Any feasible path must beat even one forbidden transition.
+          const penalty = excess > 1e-6 ? (4 * n + 1) * (1 + excess * excess) : 0;
+          const next = priorCost[k] + penalty;
           if (next < score) {
             score = next;
             previous[t * m + j] = k;

@@ -129,6 +129,7 @@ function relabel(frame, sign, keepArms) {
   // A ray searched near the other wrist cannot confirm this grip.
   if (!keepArms) {
     delete out.weapon;
+    delete out.swing;
     delete out.weaponProfile;
   }
   return out;

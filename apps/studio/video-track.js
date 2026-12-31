@@ -95,7 +95,8 @@ export async function trackVideo({
   const detector = pair ? null : await openDetector(signal);
   const profile = weapon === true ? 'standard' : weapon;
   const pan = recording && detector ? panTracker() : null;
-  const trackWeapon = profile && recording && detector ? weaponTracker(ctx, profile) : null;
+  const trackWeapon =
+    profile && recording && detector ? weaponTracker(ctx, profile, (count - 1) / (end - start)) : null;
   let previous = start;
   for (let i = 0; i < count; i++) {
     const t = recording
@@ -129,7 +130,7 @@ export async function trackVideo({
       const drift = pan?.(source, sample.image);
       if (Number.isFinite(drift)) frame.pan = drift;
       if (trackWeapon) {
-        frame.weapon = trackWeapon(sample.image);
+        frame.weapon = trackWeapon(sample.image, frame);
         frame.weaponProfile = profile;
       }
       frames.push(frame);
@@ -148,7 +149,7 @@ export async function scanWeapon({ video, canvas, frames, profile, signal, progr
   temp.width = canvas.width;
   temp.height = canvas.height;
   const ctx = temp.getContext('2d', { willReadFrequently: true });
-  const scan = weaponTracker(ctx, profile);
+  const scan = weaponTracker(ctx, profile, (frames.length - 1) / (frames.at(-1).time - frames[0].time));
   const original = video.currentTime;
   try {
     for (const [i, frame] of frames.entries()) {
@@ -156,7 +157,7 @@ export async function scanWeapon({ video, canvas, frames, profile, signal, progr
       await seekVideo(video, frame.time, signal);
       signal.throwIfAborted();
       ctx.drawImage(video, 0, 0, temp.width, temp.height);
-      frame.weapon = scan(frame.image);
+      frame.weapon = scan(frame.image, frame);
       frame.weaponProfile = profile;
       progress(i);
     }
@@ -205,6 +206,7 @@ export function correctLandmark(frame, index, x, y, aspect) {
   // Moving the grip invalidates lines measured at the old position.
   if ([11, 12, 14, 16, 18, 20, 23, 24].includes(index)) {
     delete frame.weapon;
+    delete frame.swing;
     delete frame.weaponProfile;
   }
   return true;
