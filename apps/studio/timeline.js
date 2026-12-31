@@ -40,7 +40,7 @@ export function initializeTimeline(seek, finalStep = () => steps - 1) {
     const rect = scrub.getBoundingClientRect();
     const last = finalStep();
     // An authored loop wraps after step 119. Trial endpoints are inclusive.
-    const span = Math.max(last, steps);
+    const span = Number(scrub.dataset.clipSteps) || Math.max(last, steps);
     seek(Math.max(0, Math.min(last, Math.round(((e.clientX - rect.left) * span) / rect.width))));
   };
   scrub.onpointerdown = (e) => {

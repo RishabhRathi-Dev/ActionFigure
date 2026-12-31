@@ -1,0 +1,142 @@
+import { Euler, MathUtils, Quaternion, Vector3 } from 'three';
+import { maxRecordingSamples } from './recording-limits.js';
+import { trackedPose } from './tracked-preview.js';
+
+export const maxClipKeys = 1024;
+const inRange = (i, size) => Number.isInteger(i) && i >= 0 && i < size;
+
+export function validateClipKeys(keys, jointCount, count) {
+  if (!Array.isArray(keys) || keys.length > maxClipKeys)
+    throw new Error('Video motion supports up to ' + maxClipKeys + ' correction keys.');
+  if (!inRange(jointCount, 81) || jointCount < 1 || !inRange(count, maxRecordingSamples + 1) || count < 2)
+    throw new Error('Invalid video motion dimensions.');
+  const seen = new Set();
+  const result = [];
+  for (const key of keys) {
+    const { joint, step, degrees } = key ?? {};
+    if (
+      !inRange(joint, jointCount) ||
+      !inRange(step, count) ||
+      !Array.isArray(degrees) ||
+      degrees.length !== 3 ||
+      ![0, 1, 2].every((i) => Number.isFinite(degrees[i]) && Math.abs(degrees[i]) <= 180)
+    )
+      throw new Error('Invalid video motion correction key.');
+    const index = step * jointCount + joint;
+    if (seen.has(index)) throw new Error('This bone already has a correction key at this sample.');
+    seen.add(index);
+    result.push({ joint, step, degrees: [...degrees] });
+  }
+  return result;
+}
+
+// Implicit identity keys ease the outermost corrections back to the capture.
+// They never wrap across a cut, even if playback is set to repeat.
+function channel(keys, time) {
+  const points = keys
+    .sort((a, b) => a.step - b.step)
+    .map(({ step, degrees }) => ({
+      seconds: time(step),
+      degrees,
+      q: new Quaternion().setFromEuler(new Euler(...degrees.map(MathUtils.degToRad), 'ZYX')),
+    }));
+  points.unshift({ seconds: points[0].seconds - 0.25, q: new Quaternion() });
+  points.push({ seconds: points.at(-1).seconds + 0.25, q: new Quaternion() });
+  return (seconds, rotation) => {
+    if (seconds <= points[0].seconds || seconds >= points.at(-1).seconds) return;
+    let lo = 0,
+      hi = points.length - 1;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (points[mid].seconds > seconds) hi = mid;
+      else lo = mid;
+    }
+    const a = points[lo],
+      b = points[hi];
+    rotation.copy(a.q).slerp(b.q, MathUtils.smoothstep(seconds, a.seconds, b.seconds));
+    return a.seconds === seconds ? a.degrees : null;
+  };
+}
+
+// Keep authored offsets separate from the full-rate capture. The clip can
+// contain over 100,000 poses, so only export materializes a second pose bank.
+export function compileClipKeys(sequence, keys) {
+  const { rig, count, track } = sequence;
+  const { joints, prop, duration } = rig;
+  const stride = 3 * (joints.length + Number(!!prop));
+  if (
+    !sequence.sourceMotion ||
+    !(track.positions instanceof Float32Array) ||
+    track.positions.length !== count * stride ||
+    !Number.isFinite(duration) ||
+    duration <= 0
+  )
+    throw new Error('Expected a full video motion.');
+  const clean = validateClipKeys(keys, joints.length, count);
+  const groups = joints.map(() => []);
+  for (const key of clean) groups[key.joint].push(key);
+  const time = (step) => sequence.times?.[step] ?? (step * duration) / (count - 1);
+  const channels = groups.map((group) => (group.length ? channel(group, time) : null));
+  function angles(joint, step) {
+    if (!inRange(joint, joints.length) || !inRange(step, count))
+      throw new Error('Video correction sample or bone out of range.');
+    const q = new Quaternion();
+    const exact = channels[joint]?.(time(step), q);
+    if (exact === undefined) return [0, 0, 0];
+    if (exact) return [...exact];
+    const { x, y, z } = new Euler().setFromQuaternion(q, 'ZYX');
+    return [x, y, z].map(MathUtils.radToDeg);
+  }
+
+  const rotations = joints.map(() => new Quaternion());
+  const active = new Uint8Array(joints.length);
+  const points = joints.map(() => new Vector3());
+  const delta = new Vector3();
+  function apply(step, pose, output) {
+    const base = step * stride;
+    const seconds = time(step);
+    for (let i = 0; i < joints.length; ++i) {
+      const parent = joints[i].parent;
+      const p = points[i].fromArray(track.positions, base + 3 * i);
+      const q = rotations[i];
+      const local = channels[i]?.(seconds, q) !== undefined && (q.x !== 0 || q.y !== 0 || q.z !== 0);
+      const inherited = parent >= 0 && active[parent];
+      active[i] = Number(local || inherited);
+      if (!active[i]) continue;
+      // The model is X-forward, Y-left, Z-up. Map its rotation axis to
+      // Three's (x,z,-y) frame before composing parent * local.
+      if (local) q.set(q.x, q.z, -q.y, q.w);
+      else q.identity();
+      if (inherited) q.premultiply(rotations[parent]);
+      if (parent < 0) continue;
+      delta.fromArray(track.positions, base + 3 * parent);
+      p.sub(delta).applyQuaternion(q).add(points[parent]);
+      if (pose) pose.joints[i].p.copy(p);
+      else p.toArray(output, base + 3 * i);
+    }
+    if (prop && active[prop.joint]) {
+      const tip = base + stride - 3;
+      delta.fromArray(track.positions, tip).applyQuaternion(rotations[prop.joint]).normalize();
+      if (pose) pose.prop.axis.copy(delta);
+      else delta.toArray(output, tip);
+    }
+  }
+  return {
+    angles,
+    pose(step) {
+      const pose = trackedPose(sequence, step);
+      if (clean.length) apply(step, pose);
+      return pose;
+    },
+    bake() {
+      // Removing every key on a reopened clip must also drop the saved
+      // metadata. The original position bank is already the desired result.
+      if (!clean.length && !sequence.editorKeys) return sequence;
+      const { editorKeys, ...base } = sequence;
+      if (!clean.length) return base;
+      const positions = track.positions.slice();
+      for (let step = 0; step < count; ++step) apply(step, null, positions);
+      return { ...base, track: { ...track, positions } };
+    },
+  };
+}

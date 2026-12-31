@@ -1020,3 +1020,9 @@ The supplied design files were left unchanged. Generated packages and engine exp
 ### Verification for phases 153–156
 
 The full action recording produced 3,776 samples and the same 29 boundaries. The paired matrix passed 960 runs and 177,384 samples. Reopening and rebaking 1,320 automatic and 360 manually guided action recordings passed for every take, stock and custom rig, including both prop states in the automatic runs. The separate walk and fifteen other clips passed 384 browser runs. The equipment comparison retained 266 of 267 marks and reduced the count above 90° from 66 to 39. The three public movements passed 72 browser checks. The audit records the fixed exposure windows, annotation sensitivity and residual slides. The isolated native build passed all 53 CTest cases.
+
+## Recorded motion in the Studio timeline
+
+- **Edit in Studio** opens the preview at the displayed sample. The full clip stays separate from the 120-step walk. Switching back restores the draft, its playhead and undo history. A suspended local video retains the split list and settings for the next take.
+- Store sparse rotations over the incoming positions. Preserve props, landing level, comparison poses and timing. AFVM v2 adds correction keys and optional exact simulation times. Unedited uniform takes keep v1. GLB export bakes the corrections.
+- Tested all six rigs, stock and custom, with and without props. Verified a live split jump, raw targets, an in-place simulation, key dragging, undo and redo, edited save/reopen and GLB playback. The untouched jump GLB was byte-identical before and after handoff. The handoff test now runs in the Pages workflow.

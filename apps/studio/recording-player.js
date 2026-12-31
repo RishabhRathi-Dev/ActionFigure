@@ -1,12 +1,17 @@
 import { saveVideoMotion } from './video-file.js';
+import { compileClipKeys } from './clip-keys.js';
 import { Viewport } from './viewport.js';
 import { Core, rigs, restoreVectors } from './core.js';
 import { recordingPose, assess, recordingIndex } from './recording.js';
 import { bakeRecording, bakeTracked } from './glb.js';
 import { isTrackedPreview, recordingStem, trackedPose, trackedPreview } from './tracked-preview.js';
 
-export function runRecording(bytes, take, track, signal, onProgress) {
-  return runWorker({ bytes, take, track }, signal, onProgress);
+export async function runRecording(bytes, take, track, signal, onProgress) {
+  const result = await runWorker({ bytes, take, track }, signal, onProgress);
+  // Worker messages lose the Vector3 prototype. The editor also needs
+  // the rest pose for its independent link-length validation on Save.
+  restoreVectors({ frames: [result.rig] });
+  return result;
 }
 
 export async function reconstructVideo(bytes, take, frames, options, signal) {
@@ -64,13 +69,14 @@ function runWorker(request, signal, onProgress) {
   });
 }
 
-export function createPlayer(el, bytes, download, pauseEditor) {
+export function createPlayer(el, bytes, download, pauseEditor, edit) {
   const get = (key) => el('recording' + key);
   const dialog = get(''),
     video = get('Video'),
     slider = get('Scrub');
   let view,
     sequence,
+    corrections,
     track,
     stem,
     titleStem,
@@ -87,6 +93,7 @@ export function createPlayer(el, bytes, download, pauseEditor) {
     'Compare',
     'Save',
     'Export',
+    'Edit',
     'Scrub',
     'Back',
     'Ahead',
@@ -182,6 +189,7 @@ export function createPlayer(el, bytes, download, pauseEditor) {
     return sequence.mode === 'front' ? 'videoFront' : 'video';
   }
   function poseAt(i) {
+    if (corrections) return corrections.pose(i);
     return sequence.tracked ? trackedPose(sequence, i) : recordingPose(sequence, i);
   }
   let follow = false;
@@ -295,7 +303,7 @@ export function createPlayer(el, bytes, download, pauseEditor) {
     job = null;
     detachSource();
     cancelAnimationFrame(raf);
-    sequence = track = stem = titleStem = null;
+    corrections = sequence = track = stem = titleStem = null;
     playing = compare = follow = false;
     last = -1;
     view?.dispose();
@@ -363,11 +371,23 @@ export function createPlayer(el, bytes, download, pauseEditor) {
       ),
     );
   };
+  get('Edit').onclick = () => {
+    if (!sequence || !edit) return;
+    play(false);
+    try {
+      // Transfer the owned recording before close releases the preview.
+      // A failed handoff leaves all preview and download actions available.
+      if (edit(sequence, titleStem, slider.valueAsNumber, follow)) dialog.close();
+    } catch (error) {
+      get('Status').textContent = error.message;
+      get('Status').dataset.warning = true;
+    }
+  };
   get('Export').onclick = () => {
     if (!sequence) return;
     play(false);
     try {
-      const data = sequence.tracked ? bakeTracked(sequence) : bakeRecording(sequence);
+      const data = sequence.tracked ? bakeTracked(corrections?.bake() ?? sequence) : bakeRecording(sequence);
       download(stem + '.glb', new Blob([data], { type: 'model/gltf-binary' }));
     } catch (error) {
       get('Status').textContent = error.message;
@@ -387,6 +407,7 @@ export function createPlayer(el, bytes, download, pauseEditor) {
     job = new AbortController();
     const signal = job.signal;
     buttons.forEach((k) => (get(k).disabled = true));
+    get('Edit').hidden = !edit;
     get('Save').hidden = tracked && !motion;
     get('Save').textContent = motion ? 'Save video motion' : 'Save in-place test';
     get('Save').title = motion
@@ -428,6 +449,7 @@ export function createPlayer(el, bytes, download, pauseEditor) {
             })));
       if (signal.aborted || !dialog.open) return;
       sequence = result;
+      if (motion && sequence.editorKeys?.length) corrections = compileClipKeys(sequence, sequence.editorKeys);
       track = tracked ? null : input;
       const { rig, count, take: loaded } = sequence;
       titleStem = recordingStem(loaded.species, name, tracked && !motion);

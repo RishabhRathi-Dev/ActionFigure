@@ -257,7 +257,24 @@ try {
       const y = (i) => bytes.readFloatLE(pelvis + 12 * i + 4);
       assert.ok(y(sample) > y(0) + 0.08, 'Missing jump in exported video motion');
     }
-    await click('recordingClose');
+    // A live take should round-trip through the real editor without
+    // discarding its split, retracking the film or flattening a jump.
+    await click('recordingEdit');
+    assert.ok(await $('recording').isHidden(), await $('recordingStatus').textContent());
+    await $('clipExit').waitFor();
+    assert.ok(await $('capture').isHidden());
+    assert.equal(await $('scrub').getAttribute('aria-valuenow'), String(sample));
+    assert.equal(await $('scrub').getAttribute('aria-valuemax'), String(count - 1));
+    assert.equal(await $('clipName').textContent(), name);
+    if (!start) {
+      const [baked] = await Promise.all([page.waitForEvent('download'), click('export')]);
+      assert.deepEqual(await readFile(await baked.path()), await readFile('build/split.glb'));
+      await page.screenshot({ path: 'build/screens/jump-editor.png' });
+    }
+    await click('clipSource');
+    await $('capture').waitFor();
+    assert.equal(await $('captureName').inputValue(), name);
+    assert.equal(await page.locator('#captureTake option').count(), 2);
     await page.waitForFunction(() => !document.querySelector('#recordingVideo').hasAttribute('src'));
     assert.equal(await $('captureVideo').evaluate((v) => v.currentTime), cursor);
   }
@@ -317,7 +334,11 @@ try {
       (await validateBytes(new Uint8Array(await readFile(await file.path())))).issues.numErrors,
       0,
     );
-    await click('recordingClose');
+    await click('recordingEdit');
+    assert.ok(await $('recording').isHidden(), await $('recordingStatus').textContent());
+    await $('clipSource').waitFor();
+    assert.match(await $('clipSummary').textContent(), /1\.00 s/);
+    await click('clipSource');
     await $('captureTake').selectOption('0');
     assert.ok(await $('captureProfileWalk').isChecked());
     assert.ok(await $('captureCorrect').isChecked());
@@ -352,7 +373,13 @@ try {
     const [doc] = await Promise.all([page.waitForEvent('download'), click('recordingSave')]);
     assert.equal(doc.suggestedFilename(), 'First strike.afmotion.json');
     assert.equal(JSON.parse(await readFile(await doc.path())).track.seconds, 2.5);
-    await click('recordingClose');
+    await click('recordingEdit');
+    assert.ok(await $('recording').isHidden(), await $('recordingStatus').textContent());
+    await $('clipSource').waitFor();
+    assert.equal(await $('scrub').getAttribute('aria-valuemax'), '150');
+    const [converted] = await Promise.all([page.waitForEvent('download'), click('save')]);
+    assert.equal(converted.suggestedFilename(), 'First strike.afvideo');
+    await click('clipSource');
     await $('captureTake').selectOption('1');
     assert.ok(!(await $('captureProfileWalk').isChecked()));
     assert.equal(await $('captureCamera').inputValue(), 'fixed');

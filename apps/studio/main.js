@@ -1,6 +1,7 @@
 import { createDesigner } from './designer.js';
 import { createCapture } from './capture.js';
 import { openVideoMotion } from './video-file.js';
+import { createClipEditor } from './clip-editor.js';
 import { createPlayer } from './recording-player.js';
 import { sameSkeleton } from './rig.js';
 import { createComparison } from './comparison.js';
@@ -88,8 +89,9 @@ function start() {
   const ranges = {},
     rotation = [];
   const intervals = () => (trial ? trial.frames.length - 1 : steps);
-  const currentStep = () => (trial ? Math.round(phase * intervals()) : stepAt(phase));
-  const finalStep = () => (trial ? intervals() : steps - 1);
+  const currentStep = () =>
+    clip.active() ? clip.step() : trial ? Math.round(phase * intervals()) : stepAt(phase);
+  const finalStep = () => (clip.active() ? clip.end() : trial ? intervals() : steps - 1);
   const authoredStep = () => currentStep() % steps;
   const changed = (s) => s.saved !== JSON.stringify(s.take);
   const keyHere = (k) => k.joint === selected && k.step === authoredStep();
@@ -187,8 +189,14 @@ function start() {
     pose: (i) => setPanel(true, i),
   });
 
-  const showRecording = createPlayer(el, bytes, download, () => playback(false));
-  createCapture({
+  const showRecording = createPlayer(
+    el,
+    bytes,
+    download,
+    () => playback(false),
+    (...args) => clip.open(...args),
+  );
+  const capture = createCapture({
     download,
     showRecording,
     el,
@@ -201,6 +209,32 @@ function start() {
       seek(0);
       if (solved) playback(true);
       return true;
+    },
+  });
+
+  const clip = createClipEditor({
+    el,
+    view,
+    rotation,
+    capture,
+    download,
+    notify,
+    playback,
+    thin: () => thin,
+    enter() {
+      ++serial;
+      designer.close();
+      if (document.body.classList.contains('focus')) focus();
+      if (el('dataTab')?.getAttribute('aria-expanded') === 'true') el('dataTab').click();
+      if (physics && !trial) panel.cancel(false);
+      el('hover').hidden = true;
+      el('notice').hidden = true;
+    },
+    leave() {
+      ++serial;
+      el('scrub').setAttribute('aria-valuemax', finalStep());
+      refresh({ rebuild: true, fit: true });
+      if (physics && !trial) panel.run();
     },
   });
 
@@ -251,6 +285,7 @@ function start() {
   }
 
   function seek(step) {
+    if (clip.active()) return clip.seek(step);
     playback(false);
     const count = finalStep() + 1;
     phase = (((step % count) + count) % count) / intervals();
@@ -376,6 +411,7 @@ function start() {
   }
 
   function history(back) {
+    if (clip.active()) return clip.history(back);
     const from = back ? state.undo : state.redo;
     const to = back ? state.redo : state.undo;
     if (!from.length) return;
@@ -418,6 +454,7 @@ function start() {
     setPanel(false, selected, loaded ? editing || preview === 'physics' : physics, editing);
   }
   function key(change, grouped = false) {
+    if (clip.active()) return clip.key(change, grouped);
     if (!posing) setPanel(true);
     seek(currentStep());
     if (review.protectedAt(currentStep())) {
@@ -432,6 +469,7 @@ function start() {
     return commit({ ...t, keys }, grouped);
   }
   function removeKey() {
+    if (clip.active()) return clip.removeKey();
     if (!posing || !state.take.keys.some(keyHere)) return;
     seek(currentStep());
     commit({ ...state.take, keys: state.take.keys.filter((k) => !keyHere(k)) });
@@ -497,8 +535,10 @@ function start() {
 
   el('undo').onclick = () => history(true);
   el('redo').onclick = () => history(false);
-  el('motionTab').onclick = () => setPanel(false);
-  el('poseTab').onclick = () => setPanel(true);
+  el('motionTab').onclick = () => (clip.active() ? clip.exit() : setPanel(false));
+  el('poseTab').onclick = () => {
+    if (!clip.active()) setPanel(true);
+  };
   el('physicsTab').onclick = () => setPanel(false, selected, true);
   el('muscleTab').onclick = () => setPanel(false, selected, true, el('muscles').hidden);
   el('driveShortcut').onclick = () => {
@@ -508,7 +548,8 @@ function start() {
       el('driveMode').onchange();
     }
   };
-  el('joint').onchange = (e) => setPanel(true, Number(e.target.value));
+  el('joint').onchange = (e) =>
+    clip.active() ? clip.select(Number(e.target.value)) : setPanel(true, Number(e.target.value));
   el('reset').onclick = () => {
     if (!commit({ ...fresh(state.take.species), design: state.take.design, review: state.take.review }))
       return;
@@ -534,6 +575,7 @@ function start() {
   el('bones').onclick = () => {
     thin = !thin;
     press('bones', thin);
+    if (clip.active()) return clip.rebuild();
     refresh({ rebuild: true });
   };
   el('play').onclick = () => {
@@ -541,10 +583,13 @@ function start() {
       seek(currentStep());
       return;
     }
-    phase = trial ? (currentStep() === finalStep() ? 0 : phase) : startPhase(phase, looping);
+    if (clip.active()) {
+      if (currentStep() === finalStep()) seek(0);
+    } else phase = trial ? (currentStep() === finalStep() ? 0 : phase) : startPhase(phase, looping);
     playback(true);
   };
   el('loop').onclick = () => {
+    if (clip.active()) return clip.toggleLoop();
     looping = !looping;
     press('loop', looping);
   };
@@ -553,6 +598,7 @@ function start() {
   el('next').onclick = () => seek(currentStep() + 1);
   createBench(core, el, download, () => playback(false));
   const openHelp = createHelp(el, (target) => {
+    clip.exit();
     designer.close();
     if (document.body.classList.contains('focus')) focus();
     if (target === 'motionTab' && el('library').hidden) el('closeReview').click();
@@ -593,6 +639,7 @@ function start() {
     }
   };
   el('save').onclick = () => {
+    if (clip.active()) return clip.downloadClip(false);
     if (physics) {
       try {
         validateTiming(state.take);
@@ -609,6 +656,7 @@ function start() {
   };
   el('open').onclick = () => el('file').click();
   el('file').onchange = async (e) => {
+    if (e.target.files.length) clip.exit();
     const file = e.target.files[0];
     e.target.value = '';
     if (!file) return;
@@ -646,6 +694,7 @@ function start() {
     }
   };
   el('export').onclick = () => {
+    if (clip.active()) return clip.downloadClip(true);
     try {
       const bytes = bake(core, state.take, trial);
       const label = trial ? '-' + ['walk', 'jump', 'leap'][trial.movement] + '-physics' : '';
@@ -668,6 +717,7 @@ function start() {
   canvas.addEventListener(
     'pointerdown',
     (e) => {
+      if (clip.active()) return clip.pointerDown(e);
       el('hover').hidden = true;
       if (e.button !== 0 || !e.isPrimary || gesture || e.altKey) return;
       const index = view.pick(e.clientX, e.clientY);
@@ -690,10 +740,12 @@ function start() {
     true,
   );
   canvas.addEventListener('lostpointercapture', (e) => {
+    if (clip.active()) return clip.pointerEnd(e);
     if (gesture?.id !== e.pointerId) return;
     gesture = null;
   });
   canvas.addEventListener('pointermove', (e) => {
+    if (clip.active()) return clip.pointerMove(e);
     if (e.pointerId === gesture?.id) {
       if (
         serial !== gesture.serial ||
@@ -787,7 +839,7 @@ function start() {
     }
   });
   window.addEventListener('beforeunload', (e) => {
-    if (rigsState.some(changed)) {
+    if (clip.dirty() || rigsState.some(changed)) {
       e.preventDefault();
       e.returnValue = true;
     }
@@ -797,6 +849,7 @@ function start() {
       panel.cancel(false);
       el('recording').close();
       el('capture').close();
+      capture.discard();
       comparison.dispose();
       view.dispose();
     }
@@ -810,7 +863,9 @@ function start() {
   function animate(now) {
     // Freeze at the exact subframe. A trial that finishes under the dialog
     // still owns its normal pause and playhead reset.
-    if (playing && !el('guide').open && !el('newRig').open) {
+    if (clip.active()) {
+      if (playing && !el('guide').open) clip.advance((now - last) / 1000);
+    } else if (playing && !el('guide').open && !el('newRig').open) {
       const next = advancePhase(phase, (now - last) / 1000, seconds, looping);
       if (next.wrapped) walked = view.wrapGrid(walked + frames[0].travel);
       if (next.ended) playback(false);

@@ -528,3 +528,106 @@
     min-width: 24px;
   }
 }
+
+/* The recorded take shares Studio's viewport, transport and pose controls.
+   Walk-only settings remain attached to the parked authoring draft. */
+body:not([data-clip]) :is(#clipPanel, #clipHint),
+body[data-clip]
+  :is(
+    #library,
+    #reviewPane,
+    #reviewTab,
+    #motion,
+    #physics,
+    #muscles,
+    #lockNotice,
+    #motionTab,
+    #physicsTab,
+    #muscleTab,
+    #reset,
+    #dataTab,
+    #dataPanel,
+    #plantControl,
+    #plantNotice,
+    #readout,
+    #pose > p:last-child,
+    #flightSteps,
+    #changedSteps,
+    #lockedSteps
+  ) {
+  display: none !important;
+}
+#clipPanel {
+  border-right: 1px solid var(--edge);
+}
+#clipPanel h3 {
+  overflow-wrap: anywhere;
+}
+#clipPanel p,
+#clipHint {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+#clipPanel > button,
+#clipResume {
+  width: 100%;
+  margin: 4px 0;
+}
+#clipPanel section {
+  border-top: 1px solid var(--edge);
+  margin-top: 15px;
+  padding-top: 13px;
+}
+#clipPanel .row {
+  flex-wrap: wrap;
+}
+#clipPanel .row button {
+  flex: 1;
+  padding: 0 6px;
+}
+#clipHint {
+  border-left: 2px solid var(--violet);
+  padding-left: 10px;
+}
+body[data-clip] #inspector .tabs {
+  grid-template-columns: 1fr;
+}
+body[data-clip] #tracks .lane {
+  --lane: var(--violet);
+}
+#tracks .clipPoint {
+  position: absolute;
+  top: 1px;
+  width: 11px;
+  min-height: 11px;
+  height: 11px;
+  padding: 0;
+  border-radius: 2px;
+  border: 1px solid #272432;
+  z-index: 3;
+  background: #9683d0;
+  transform: translateX(-50%) rotate(45deg);
+  touch-action: none;
+  cursor: grab;
+}
+#tracks .clipPoint[aria-pressed='true'] {
+  background: var(--mint);
+}
+#recording .captureFooter {
+  flex-wrap: wrap;
+}
+@media (max-width: 920px) {
+  #recordingStatus {
+    min-width: 100%;
+  }
+  #clipPanel .switch {
+    font-size: 12px;
+  }
+}
+@media (max-width: 680px) {
+  #recording .captureFooter button {
+    font-size: 12px;
+    padding-inline: 7px;
+  }
+}

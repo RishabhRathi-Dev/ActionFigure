@@ -1319,14 +1319,26 @@ export function createCapture({ download, el, bytes, take, pause, apply, showRec
     if (apply({ ...source, ...candidate.take }, candidate.channels[0], solved)) dialog.close();
     else say('Cannot apply these keys. Check the current take and protected poses.', 'error');
   };
-  get('Close').onclick = () => dialog.close();
-  dialog.onclose = () => {
+  let suspended = null;
+  function discard() {
+    suspended = null;
     release();
     source = core = undefined;
+  }
+  get('Close').onclick = () => dialog.close();
+  dialog.onclose = () => {
+    if (!suspended && !dialog.open) discard();
   };
   el('videoCapture').onclick = () => {
     if (dialog.open) return;
     pause();
+    if (suspended && source === take()) {
+      suspended = null;
+      dialog.showModal();
+      render();
+      return;
+    }
+    if (source) discard();
     source = take();
     core = new Core(bytes);
     core.load(source);
@@ -1367,5 +1379,18 @@ export function createCapture({ download, el, bytes, take, pause, apply, showRec
     );
     sync();
     render();
+  };
+  return {
+    suspend() {
+      if (!dialog.open) return false;
+      // Keep the local movie, its split points and per-take adjustments
+      // available while editing. A changed rig requires a fresh capture.
+      stopVideo();
+      suspended = Symbol();
+      dialog.close();
+      return suspended;
+    },
+    canResume: (session) => session === suspended && source === take(),
+    discard,
   };
 }

@@ -10,6 +10,16 @@ Use [Studio](https://rishabhrathi-dev.github.io/ActionFigure/) or open `ActionFi
 4. Select a take and choose **Play video motion**. Pause and use **‹** and **›** to move by one sample. Start with the hips, then check the feet and finally the hands. Orbit to inspect depth. **Video view** returns to the camera angle.
 5. Choose **Show original** to overlay the reconstructed pose from before contact correction. Compare that overlay with the source video too. An incorrect wrist dot can affect both the overlay and the corrected pose.
 
+### Bring the take into the main editor
+
+From the preview, choose **Edit in Studio**. Studio opens the recording at the current sample, including the last frame, with the original timing, travel and prop. This also works after **Open** on an existing `.afvideo` or an in-place `.afmotion.json`. To preserve motion across the scene, start from **Play video motion**. A stationary test only contains in-place poses.
+
+- Scrub the main timeline or step with the arrow keys. Use **Follow rig** for long paths. This only changes the camera view.
+- Drag a bone or select it and adjust the rotation sliders. **K** adds a key and **Delete** removes the current key. Drag a diamond to move it, Ctrl-drag to copy it or Shift-drag to move all keys at that sample.
+- Edits blend between keys on the same bone and return to the capture over a quarter second at the ends. Add a zero-degree key to anchor an unchanged pose. **Before edits** shows the incoming recording. **Before physics** shows the original tracking when included. Manual rotations can change contact, so check the feet before export.
+- **Back to video** retains the split list and per-take settings. **Back to draft** restores the previous project and its undo history. **Resume motion** returns to the most recent clip. Opening a different motion replaces the parked one after a warning if there are unsaved edits.
+- **Save** writes an editable `.afvideo` with up to 1,024 correction keys. **Open → Edit in Studio** restores those keys. Files with edits or simulation timestamps require a version of Studio that reads AFVM v2. Ordinary unedited video files still use v1. **Export GLB** bakes the edits for Godot and Blender. Keep the source movie separately for tracking changes.
+
 ### Check a turn or jump after physics correction
 
 **Correct with physics** includes the following checks automatically on new solves. Open the source video again to update older baked motion. Opening an existing `.afvideo` plays its saved poses.

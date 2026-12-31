@@ -182,6 +182,33 @@
   <div class="captureFooter">
     <output role="status" id="recordingStatus"></output>
     <button id="recordingSave" class="secondary">Save motion</button>
-    <button id="recordingExport" class="primary">Export GLB</button>
+    <button id="recordingExport" class="secondary">Export GLB</button>
+    <button id="recordingEdit" class="primary" title="Bring every sample into the main timeline, starting here">Edit in Studio</button>
   </div>
 </dialog>
+<template id="clipControls">
+  <aside id="clipPanel">
+    <h2>Recorded motion</h2>
+    <h3 id="clipName"></h3>
+    <p id="clipSummary"></p>
+    <button class="secondary" id="clipExit">Back to draft</button>
+    <button class="secondary" id="clipSource">Back to video</button>
+    <section>
+      <h3>Compare</h3>
+      <label class="switch">Before edits<input type="checkbox" id="clipCompare"><span></span></label>
+      <label class="switch" id="clipBeforeRow">Before physics<input type="checkbox" id="clipBefore"><span></span></label>
+      <label class="switch">Follow rig<input type="checkbox" id="clipFollow"><span></span></label>
+    </section>
+    <section>
+      <h3>Pose adjustments</h3>
+      <p id="clipCount"></p>
+      <div class="row">
+        <button id="clipPrev" class="secondary" title="Previous key">‹ Prev</button>
+        <button id="clipNext" class="secondary" title="Next key">Next ›</button>
+      </div>
+      <p>Save keeps the recording and editable keys together. Export GLB bakes the result.</p>
+    </section>
+  </aside>
+  <button id="clipResume" class="secondary" hidden>Resume motion</button>
+  <p id="clipHint">Rotate a bone here or drag it in the viewport. Adjustments blend into the capture over 0.25 s. Drag a diamond to move its key. Ctrl-drag copies it.</p>
+</template>

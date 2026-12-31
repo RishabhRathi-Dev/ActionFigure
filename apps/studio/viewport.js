@@ -334,6 +334,12 @@ export class Viewport {
 
   landing(level, reach) {
     this.#landing?.dispose();
+    if (!level) {
+      this.#landing = null;
+      this.#shadow.material.uniforms.clip.value.set(0, 0);
+      this.#dirty = true;
+      return;
+    }
     this.#landing = landingSurface(level, reach);
     this.#scene.add(this.#landing.box, this.#landing.upper);
     this.#dirty = true;

@@ -54,6 +54,8 @@ jobs:
         run: npm run test:ui
       - name: Check video playback and exports on all stock and custom skeletons
         run: npm run test:video:rigs
+      - name: Check recording handoff, undo and edited GLB playback
+        run: node tests/clip-editor.mjs
       - name: Stage and test Pages routes, download and video capture
         env:
           PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
