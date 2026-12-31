@@ -21,6 +21,8 @@ import { cameraTravel } from './video-travel.js';
 import { recoverProfileWalk } from './video-profile.js';
 import { upperFrames } from './video-upper.js';
 import { transferPerformance } from './video-transfer.js';
+import { settleFlightAngle } from './video-air-spin.js';
+import { fitStanceHeight } from './video-stance-height.js';
 import { fitStance } from './video-stance-fit.js';
 import { fitSupport } from './video-support-fit.js';
 import { fitDepth } from './video-depth-fit.js';
@@ -734,8 +736,10 @@ function resolveShotBank(settings, frames, turns = [], originalBank) {
         camera !== 'follow' &&
         !travel[shot] &&
         measured.stationary?.has(start)
-      )
+      ) {
         correction.supportSamples += fitStance(fit);
+        correction.supportSamples += fitStanceHeight(fit);
+      }
       while (turns[nextTurn]?.shot === shot) {
         const i = nextTurn++;
         const turn = turns[i];
@@ -745,6 +749,7 @@ function resolveShotBank(settings, frames, turns = [], originalBank) {
         const high = next?.shot === shot ? Math.floor((turn.last + next.first) / 2) + 1 : end;
         const arc = fitInvertedFlight({ ...fit, start: low, end: high }, turn);
         if (!arc) return;
+        if (settleFlightAngle(fit, arc)) correction.spins++;
         if (turn.height && arc.first === turn.first && arc.last === turn.last)
           landing = fitLandingLevel(fit, arc, turn.height);
         if (arc.first !== turn.first || arc.last !== turn.last) correction.extended++;

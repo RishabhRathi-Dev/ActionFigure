@@ -5,7 +5,7 @@ import { massCenter } from './video-flight-fit.js';
 // sum(m * r[i] cross r[i+1]) / dt. Work in units of L * dt, so all
 // intervals share the same scale. Approximate each interval's inertia
 // at its midpoint. Use the actual midpoint particle of an attached prop.
-function measure(input, first, last, inertias) {
+export function measureMomentum(input, first, last, inertias, planar) {
   const { rig, stride, positions, masses } = input;
   const a = new Vector3(),
     b = new Vector3(),
@@ -30,7 +30,8 @@ function measure(input, first, last, inertias) {
     centres.push(new Vector3().fromArray(massCenter(input, i)));
     if (i === first) continue;
     const L = new Vector3();
-    let xx = 0,
+    let dot = 0,
+      xx = 0,
       yy = 0,
       zz = 0,
       xy = 0,
@@ -41,6 +42,7 @@ function measure(input, first, last, inertias) {
       relative(i, j, b);
       const m = masses[j];
       L.addScaledVector(cross.crossVectors(a, b), m);
+      if (planar) dot += m * (a.x * b.x + a.y * b.y);
       if (!inertias) continue;
       const { x, y, z } = a.add(b).multiplyScalar(0.5);
       xx += m * x * x;
@@ -50,6 +52,7 @@ function measure(input, first, last, inertias) {
       xz += m * x * z;
       yz += m * y * z;
     }
+    if (planar) planar.push(dot);
     if (inertias) {
       const I = new Matrix3().set(yy + zz, -xy, -xz, -xy, xx + zz, -yz, -xz, -yz, xx + yy);
       if (!(I.determinant() > 1e-6 * (xx + yy + zz) ** 3)) return;
@@ -73,7 +76,7 @@ export function settleSpin(input, first, last) {
   if (n < 4 || n > 60 || !(strength > 0) || !(rate > 0)) return false;
   for (let i = first + 1; i < last; i++) if (frames?.[i]?.poseEdited) return false;
   const inverse = [];
-  const initial = measure(input, first, last, inverse);
+  const initial = measureMomentum(input, first, last, inverse);
   if (!initial || !(initial.variance > 0)) return false;
   const { centres, intervals } = initial;
   const sum = new Matrix3().multiplyScalar(0),
@@ -165,7 +168,7 @@ export function settleSpin(input, first, last) {
     }
   }
   if (!(maximum <= 0.032 * span)) return false;
-  const fitted = measure({ ...input, positions: trial }, 0, n);
+  const fitted = measureMomentum({ ...input, positions: trial }, 0, n);
   if (!(fitted.variance < initial.variance * 0.995)) return false;
   original.set(trial);
   return true;

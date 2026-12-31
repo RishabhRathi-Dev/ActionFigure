@@ -1,3 +1,4 @@
+import { fitImpacts } from './video-impact-fit.js';
 import { landmark } from './retarget.js';
 import { massCenter } from './video-flight-fit.js';
 
@@ -118,6 +119,9 @@ export function fitLandingLevel(input, arc, height) {
   const count = p.length / stride;
   if (
     !Number.isInteger(count) ||
+    !(p instanceof Float32Array) ||
+    masses?.length * 3 !== stride ||
+    !masses.every((m) => m > 0 && Number.isFinite(m)) ||
     !Number.isInteger(first) ||
     !Number.isInteger(last) ||
     !(rate >= 15 && rate <= 36 && friction >= 0 && friction <= 2) ||
@@ -143,20 +147,49 @@ export function fitLandingLevel(input, arc, height) {
   if (!Number.isFinite(far - near) || far - near < 0.12) return;
   const lip = (near + far) / 2;
   const bank = p.slice();
+  for (let i = first + 1; i < count; i++) {
+    const lift = height * Math.min(1, (i - first) / (last - first));
+    for (let k = i * stride + 1; k < i * stride + rig.joints.length * 3; k += 3) bank[k] += lift;
+  }
+  const level = { first, last, height, edge: direction * lip, direction };
+  if (input.frames && input.mode === 'body') {
+    const start = stance(input.frames, input.aspect, 0, Math.round(0.23 * rate));
+    if (start) {
+      const adjusted = bank.slice();
+      if (
+        fitImpacts({ ...input, positions: adjusted }, level, 1.37 / start[0]) &&
+        clearLanding(input, adjusted, level)
+      ) {
+        p.set(adjusted);
+        return level;
+      }
+    }
+  }
+  if (!clearLanding(input, bank, level)) return;
+  p.set(bank);
+  return level;
+}
+
+function clearLanding(
+  { stride, rig, rate, friction, masses },
+  bank,
+  { first, last, height, edge, direction },
+) {
+  const lip = direction * edge,
+    count = bank.length / stride;
   const x = (i, j) => direction * bank[i * stride + 3 * j] - lip;
   const y = (i, j) => bank[i * stride + 3 * j + 1];
   function clear(a, h, b, k) {
-    if (!Number.isFinite(a + h + b + k)) return false;
+    if (!Number.isFinite(a + h + b + k) || Math.min(h, k) < -1e-6) return false;
     if ((a >= 0 && h < height - 1e-6) || (b >= 0 && k < height - 1e-6)) return false;
     if ((a < 0 && b < 0) || (a >= 0 && b >= 0)) return true;
     return h + ((k - h) * a) / (a - b) >= height - 1e-6;
   }
   for (let i = 0; i < count; i++) {
-    const lift = height * Math.max(0, Math.min(1, (i - first) / (last - first)));
     for (const [j, bone] of rig.joints.entries()) {
       const k = i * stride + 3 * j + 1;
-      bank[k] += lift;
       if (!(Math.abs(bank[k]) < 1000)) return;
+      if (i > first && i < last && !(bank[k] > 0.005)) return;
       const h = y(i, j),
         a = x(i, j);
       if (j && !clear(a, h, x(i, bone.parent), y(i, bone.parent))) return;
@@ -167,6 +200,7 @@ export function fitLandingLevel(input, arc, height) {
       const { joint, length } = rig.prop;
       const tipX = (t) => x(t, joint) + direction * length * bank[(t + 1) * stride - 3];
       const tipY = (t) => y(t, joint) + length * bank[(t + 1) * stride - 2];
+      if (i > first && i < last && !(tipY(i) > 0.005)) return;
       if (!clear(x(i, joint), y(i, joint), tipX(i), tipY(i))) return;
       if (i && !clear(tipX(i - 1), tipY(i - 1), tipX(i), tipY(i))) return;
     }
@@ -180,6 +214,5 @@ export function fitLandingLevel(input, arc, height) {
     const up = second(1) + 9.81 / (rate * rate);
     if (!(up >= 0 && up * rate <= 8 && Math.hypot(second(0), second(2)) <= friction * up + 1e-6)) return;
   }
-  p.set(bank);
-  return { first, last, height, edge: direction * lip, direction };
+  return true;
 }

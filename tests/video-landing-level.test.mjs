@@ -186,3 +186,20 @@ test('reject insufficient impulse, lip crossings and blocked branches without ch
     assert.deepEqual(p, original, why);
   }
 });
+
+test('below-floor toe, lower-side grip tip and missing mass cannot publish a raised bank', () => {
+  for (const change of [
+    (s) => (s.positions[s.stride + 7] = -0.001),
+    (s) => {
+      s.positions[s.stride + 10] = 0.08;
+      s.positions.set([0, -1, 0], s.stride + 15);
+    },
+    (s) => (s.masses[0] = NaN),
+  ]) {
+    const s = solved();
+    change(s);
+    const original = s.positions.slice();
+    assert.equal(fitLandingLevel(s, arc, height), undefined);
+    assert.deepEqual(s.positions, original);
+  }
+});
