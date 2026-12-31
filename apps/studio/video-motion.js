@@ -569,8 +569,8 @@ export function videoMotion(core, source, frames, options = {}) {
         markerHeight,
         landmarks: take.species >= 2 && forelegs === 'steps' ? [27, 28, 28, 27] : undefined,
       };
-      const { adjusted, plants, result, fallback } = correctVideoShot(core, input, before, dt);
-      if (fallback) ++fallbacks;
+      const { adjusted, plants, result, fallback, pivotFallback } = correctVideoShot(core, input, before, dt);
+      if (fallback || pivotFallback) ++fallbacks;
       correction.plants += plants;
       correction.ticks += result.ticks;
       correction.normalImpulse += result.normalImpulse;

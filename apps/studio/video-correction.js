@@ -1,6 +1,7 @@
 import { MocapCorrectionError } from './core.js';
 import { planTargetContacts } from './video-contacts.js';
 import { refinePawSupports } from './video-paw-support.js';
+import { settleTurnSupports } from './video-pivot.js';
 import { recoverTurnSteps } from './video-transfer.js';
 import { clearTrackedTip } from './video-weapon.js';
 
@@ -9,7 +10,7 @@ import { clearTrackedTip } from './video-weapon.js';
 export function correctVideoShot(core, input, before, dt) {
   const { positions, stride, start, end, rig, rate, mode, grip, landmarks } = input;
   const shot = positions.subarray(start * stride, end * stride);
-  function prepare(distal) {
+  function prepare(distal, pivot) {
     const adjusted =
       rig.prop && (grip.startsWith('track') || grip === 'marker') && clearTrackedTip(input, mode === 'front');
     const plantEdges =
@@ -18,24 +19,49 @@ export function correctVideoShot(core, input, before, dt) {
     const stepping = mode === 'body' && landmarks && recoverTurnSteps(input, contacts);
     let plants = 0;
     for (let i = 4; i < contacts.length; i += 5) if (contacts[i] === 1) ++plants;
+    const weights = pivot && stepping && contacts.slice();
     const refined =
       plantEdges && refinePawSupports(core, rig, rate, shot, contacts, plantEdges, stepping, distal);
-    return { contacts, plants, adjusted, refined };
+    return { contacts, plants, adjusted, refined, weights, stepping, plantEdges };
   }
 
-  let plan = prepare(true);
-  let result;
-  try {
-    result = core.correctMocap(shot, plan.contacts, dt);
-  } catch (error) {
-    // A geometrically valid distal adjustment can exhaust the native
-    // contact solver's substeps. Only retry this optional refinement.
-    // Each call starts a fresh native corrector. Preserve baseline errors.
-    if (!plan.refined || !(error instanceof MocapCorrectionError)) throw error;
-    shot.set(before.subarray(start * stride, end * stride));
-    plan = prepare(false);
-    result = core.correctMocap(shot, plan.contacts, dt);
-    return { result, plants: plan.plants, adjusted: plan.adjusted, fallback: true };
+  // The native corrector starts fresh each time. If a reachable pose
+  // exhausts its substeps, retry the previous fit from the original shot.
+  // Never suppress an unrelated error or retry a rejected baseline.
+  let distal = true,
+    pivot = true;
+  for (;;) {
+    const plan = prepare(distal, pivot);
+    let pivoted = !!plan.weights;
+    try {
+      // The optional second guide may itself reject a distal pose.
+      if (pivoted)
+        pivoted = settleTurnSupports(
+          core,
+          rig,
+          rate,
+          shot,
+          plan.contacts,
+          plan.weights,
+          plan.stepping,
+          plan.plantEdges,
+        );
+      const result = core.correctMocap(shot, plan.contacts, dt);
+      return {
+        result,
+        plants: plan.plants,
+        adjusted: plan.adjusted,
+        fallback: !distal,
+        pivotFallback: !pivot,
+      };
+    } catch (error) {
+      if (!(error instanceof MocapCorrectionError)) throw error;
+      if (pivoted) pivot = false;
+      else if (plan.refined && distal) {
+        distal = false;
+        pivot = false;
+      } else throw error;
+      shot.set(before.subarray(start * stride, end * stride));
+    }
   }
-  return { result, plants: plan.plants, adjusted: plan.adjusted, fallback: false };
 }

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { Vector3 } from 'three';
+import { settleTurnSupports } from '../apps/studio/video-pivot.js';
 import { correctVideoShot } from '../apps/studio/video-correction.js';
 import { Core, fresh, MocapCorrectionError } from '../apps/studio/core.js';
 import { newSkeleton } from '../apps/studio/designer.js';
@@ -541,7 +542,7 @@ function pivotShot(species, custom, acting, turn) {
   };
 }
 
-test('an infeasible paw fit retries one clean shot and keeps the native baseline result', () => {
+test('an infeasible paw fit retries from the clean shot and keeps the native baseline result', () => {
   for (const [species, custom, acting, turn] of [
     [2, false, true, 0.1],
     [2, true, false, 0.1],
@@ -588,8 +589,12 @@ test('shot retry requires an applied refinement and a native sample rejection', 
     };
     return correctVideoShot(mock, { ...shot, positions: before.slice() }, before, 1 / input.rate);
   }
-  assert.ok(run([sampleError]).fallback);
-  assert.equal(calls, 2);
+  // This stress case rejects the original distal fit as well. A pivot
+  // rejection must still allow that intermediate attempt, then restore
+  // every pose before trying the standard paw fit.
+  const retry = run([sampleError]);
+  assert.ok(retry.fallback && retry.pivotFallback);
+  assert.equal(calls, 3);
   assert.throws(
     () => run([otherError]),
     (e) => e === otherError,
@@ -597,14 +602,118 @@ test('shot retry requires an applied refinement and a native sample rejection', 
   assert.equal(calls, 1);
   const original = new MocapCorrectionError('original solve failed');
   assert.throws(
-    () => run([sampleError, original]),
+    () => run([sampleError, sampleError, original]),
     (e) => e === original,
   );
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
   const missing = { ...input, frames: input.frames.map(() => ({})) };
   assert.throws(
     () => run([sampleError], missing),
     (e) => e === sampleError,
   );
   assert.equal(calls, 1);
+});
+
+test('turn support preserves the guide outside inferred forelegs and bounds their acceleration', () => {
+  let improvements = 0;
+  for (const species of [2, 3, 4, 5])
+    for (const custom of [false, true])
+      for (const acting of [false, true]) {
+        const input = pivotShot(species, custom, acting, 0.13);
+        const { positions, rig, rate, start, end, stride } = input;
+        const n = end - start,
+          plantEdges = new Uint8Array(4 * n);
+        const pads = rig.joints.flatMap((b, j) => (b.foot ? [j] : []));
+        const contacts = planTargetContacts({ ...input, plantEdges });
+        const stepping = recoverTurnSteps(input, contacts);
+        const weights = contacts.slice(),
+          shot = positions.subarray(start * stride, end * stride);
+        refinePawSupports(core, rig, rate, shot, contacts, plantEdges, stepping, true);
+        const before = shot.slice(),
+          guide = core.guideMocap(shot, contacts);
+        assert.equal(
+          settleTurnSupports(core, rig, rate, shot, contacts, weights, undefined, plantEdges),
+          false,
+        );
+        assert.deepEqual(shot, before);
+        if (!settleTurnSupports(core, rig, rate, shot, contacts, weights, stepping, plantEdges)) continue;
+        const read = (p, i, j) => new Vector3().fromArray(p, i * stride + 3 * j);
+        for (let i = 0; i < n; i++) {
+          const flight = pads.every((p) => Math.min(read(guide, i, p).y, read(guide, i, p + 1).y) > 0.0005);
+          for (let j = 0; j < stride / 3; j++) {
+            if (!flight && [pads[1], pads[3]].some((p) => j >= p - 2 && j <= p + 1)) continue;
+            assert.deepEqual(read(shot, i, j), read(before, i, j));
+          }
+        }
+        let old = 0,
+          now = 0;
+        for (const slot of [1, 3]) {
+          const pad = pads[slot],
+            len = (j) => rig.joints[j].p.distanceTo(rig.joints[j - 1].p);
+          const span = len(pad - 1) + len(pad - 2);
+          let prev, velocity;
+          for (let i = 0; i < n; i++) {
+            const moved = read(shot, i, pad).distanceTo(read(before, i, pad)) > 0;
+            const source = moved ? shot : guide;
+            if (moved) {
+              assert.equal(contacts[20 * i + 5 * slot + 4], 0);
+              for (let j = pad - 2; j <= pad + 1; j++)
+                assert.ok(Math.abs(read(source, i, j).distanceTo(read(source, i, j - 1)) - len(j)) < 1e-5);
+              for (const j of [pad, pad + 1])
+                assert.ok(Math.abs(read(source, i, j).y - read(guide, i, j).y) < 1e-6);
+              const shin = (p) => read(p, i, pad - 1).sub(read(p, i, pad - 2));
+              const heel = (p) => read(p, i, pad).sub(read(p, i, pad - 1));
+              const bend = (p) => shin(p).cross(heel(p));
+              if (shin(guide).angleTo(heel(guide)) > 0.06)
+                assert.ok(bend(guide).angleTo(bend(source)) <= Math.PI / 2 + 1e-5);
+              const toe = (p) => read(p, i, pad + 1).sub(read(p, i, pad));
+              assert.ok(toe(guide).distanceTo(toe(source)) < 1e-5);
+            }
+            const delta = read(source, i, pad).sub(read(guide, i, pad));
+            if (prev) {
+              const v = delta.clone().sub(prev);
+              if (velocity) assert.ok(v.distanceTo(velocity) < 0.1001 * span);
+              velocity = v;
+              const a = read(guide, i, pad + 1),
+                b = read(guide, i - 1, pad + 1);
+              if (Math.max(a.y, b.y) <= 0.0005) {
+                old += a.distanceTo(b);
+                now += a.add(delta).distanceTo(b.add(prev));
+              }
+            }
+            prev = delta;
+          }
+        }
+        if (old - now > 0.001) improvements++;
+      }
+  assert.ok(improvements >= 8, 'reduced toe travel in ' + improvements + ' pivot fixtures');
+});
+
+test('a rejected second guide restores a clean shot and propagates unexpected errors', () => {
+  const input = pivotShot(2, false, true, 0.1);
+  const before = input.positions.slice();
+  function run(error) {
+    let calls = 0;
+    const mock = {
+      guideMocap(shot, contacts) {
+        if (++calls === 2) {
+          shot.fill(NaN);
+          contacts.fill(NaN);
+          throw error;
+        }
+        return core.guideMocap(shot, contacts);
+      },
+      correctMocap: core.correctMocap.bind(core),
+    };
+    const positions = before.slice();
+    const result = correctVideoShot(mock, { ...input, positions }, before, 1 / input.rate);
+    assert.ok(result.pivotFallback && calls >= 3);
+    assert.ok(positions.every(Number.isFinite));
+  }
+  run(new MocapCorrectionError('rejected guide'));
+  const other = new Error('unrelated');
+  assert.throws(
+    () => run(other),
+    (e) => e === other,
+  );
 });
