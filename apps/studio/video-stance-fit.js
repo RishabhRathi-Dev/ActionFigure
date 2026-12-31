@@ -1,6 +1,7 @@
 import { Vector3 } from 'three';
 import { massCenter } from './video-flight-fit.js';
 import { movePaw } from './video-transfer.js';
+import { fitToePivots } from './video-toe-pivot.js';
 
 // Five packed joints from hip to toe. Only the last four may move.
 const width = 15;
@@ -311,13 +312,14 @@ function fit(input, peaks, plants) {
       positions: original.slice(),
     };
     const changed = solve(shot, pads, total, peaks, plants, true);
-    if (!changed && plants) return 0;
+    if (!changed && plants) return fitToePivots(input, pads, plants);
     if (changed && rebalance(shot, original, pads)) {
       original.set(shot.positions);
-      return changed;
+      return changed + fitToePivots(input, pads, plants);
     }
   }
-  return solve(input, pads, total, peaks, plants, false);
+  const changed = solve(input, pads, total, peaks, plants, false);
+  return changed + fitToePivots(input, pads, plants);
 }
 
 function solve(input, pads, total, peaks, plants, provisional) {
