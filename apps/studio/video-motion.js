@@ -22,6 +22,7 @@ import { recoverProfileWalk } from './video-profile.js';
 import { upperFrames } from './video-upper.js';
 import { transferPerformance } from './video-transfer.js';
 import { fitSupport } from './video-support-fit.js';
+import { fitDepth } from './video-depth-fit.js';
 import { fitFlight } from './video-flight-fit.js';
 import { settleSpin } from './video-momentum.js';
 import { correctVideoShot } from './video-correction.js';
@@ -563,11 +564,16 @@ export function videoMotion(core, source, frames, options = {}) {
     maxCorrection: 0,
     plants: 0,
     supportSamples: 0,
+    depthPairs: 0,
     flights: 0,
     spins: 0,
   };
   if (physics) {
     const masses = core.mocapMasses();
+    let review;
+    const onDepthSlip = (index, distance) => {
+      if (!review || distance > review.distance) review = { index, distance };
+    };
     let fallbacks = 0;
     for (let shot = 1; shot < edges.length; ++shot) {
       const start = edges[shot - 1],
@@ -593,8 +599,19 @@ export function videoMotion(core, source, frames, options = {}) {
       // Work on one complete native solution at a time. The UI can
       // still overlay the untouched capture from the separate before bank.
       const friction = take.physics?.friction ?? 0.8;
-      const fit = { ...input, rate: 1 / dt, forelegs, loop, masses, friction, strength: 1 };
+      const fit = {
+        ...input,
+        rate: 1 / dt,
+        forelegs,
+        loop,
+        depth,
+        masses,
+        friction,
+        strength: 1,
+        onDepthSlip,
+      };
       const support = fitSupport({ ...fit, strength: Math.min(1, friction / 0.8) });
+      correction.depthPairs += fitDepth(fit, support);
       const flight = fitFlight({
         ...fit,
         onFlight(first, last) {
@@ -636,8 +653,12 @@ export function videoMotion(core, source, frames, options = {}) {
       }
     }
     quality.message += ' · Physics corrected';
-    if (correction.supportSamples) quality.message += ' · Contacts refined';
+    if (correction.supportSamples || correction.depthPairs) quality.message += ' · Contacts refined';
     if (correction.flights || correction.spins) quality.message += ' · Flight balanced';
+    if (review) {
+      quality.warning = true;
+      quality.message += ' · Check foot depth at ' + times[review.index].toFixed(2) + ' s';
+    }
     if (fallbacks)
       quality.message += ' · Standard paw fit on ' + fallbacks + (fallbacks === 1 ? ' shot' : ' shots');
   }

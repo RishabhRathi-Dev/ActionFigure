@@ -20,6 +20,8 @@ Use [Studio](https://rishabhrathi-dev.github.io/ActionFigure/) or open `ActionFi
 
 **Show original** overlays the pose before the entire physics pass. Use the video alongside it to judge whether the action still reads the same. Saved motion and GLB exports include the corrections you see in playback.
 
+**Check foot depth** gives a time within the take when a foot appears nearly still in the image but moves abruptly toward or away from the camera. Scrub to that time, orbit to a side view and step through the frames. Large apparent changes in body size can come from folding, camera zoom or genuine travel. When the same foot stays planted and the depth drift reverses, Studio can reduce the drift while keeping the screen pose. If the camera zooms, try the existing **Estimate travel in depth** setting off. A warning leaves preview and export available.
+
 ### When the performer enters late or leaves early
 
 After **Track movement**, look for **Trim to performer** under **Video motion**. It starts on for full-length body and upper-body takes with at least two consecutive missing samples spanning a quarter second at an end. Check the time range shown. If a cut leaves less than 0.2 s of an adjacent shot, Studio can also leave that fragment out to avoid blending across the cut. The hint identifies these cases.

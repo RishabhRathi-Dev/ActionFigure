@@ -2,6 +2,9 @@ import { Vector3 } from 'three';
 import { maxRecordingSamples } from './recording-limits.js';
 import { landmark } from './retarget.js';
 
+// Maximum excursion of one observed hold, in image heights.
+export const holdRadius = 0.023;
+
 // Reject extrapolated landmarks outside the camera frame.
 // Distances in both tracking modes are measured in image heights.
 function observed(frame, id, aspect) {
@@ -304,7 +307,7 @@ function planShot(input, supports, start, end, anchors) {
       const curr = visible(i);
       const step = prev && curr ? distance(prev, curr) : Infinity;
       steps[i - start] = step;
-      if (moving[i - start] || step * rate > 0.135 || distance(first, curr) > 0.023) {
+      if (moving[i - start] || step * rate > 0.135 || distance(first, curr) > holdRadius) {
         hold(i);
         begin = i;
         first = curr;

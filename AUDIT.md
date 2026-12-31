@@ -251,6 +251,18 @@ Use two physics-corrected, single-shot `.afvideo` recordings with identical pre-
 
 The expanded action export check covered 1,680 recording pairs, including fixed grips, arm-led forelegs and reviewed prop marks. All 211,456 poses reopened and rebaked identically. GLB validation had zero errors or warnings. All 112 jump variants improved, with mean RMS 149.53 → 87.64 mm. The maximum increase over 456,981 grounded edges was 0.384 mm. No support frames changed. These counts overlap the smaller experiment above.
 
+## Estimated depth on a returning motion after phase 146
+
+A serve in the independent tennis B video exposed a sudden change between two reconstructed foot holds. During a portion with very little visible shoe movement, the depth estimate moved the root about two metres. Joining the holds unconditionally reduced the largest single jump but moved sliding to neighbouring frames. A further knee adjustment changed the projected pose. Neither trial was adopted.
+
+When depth estimation is active, physics now looks for an outward and return movement with the same observed support throughout. The ankle and toe must each stay within the contact planner's 2.3% image-height radius of their starting position, including the frames between holds. This excludes a slow-motion airborne serve and an athlete travelling on a paddleboard that initially passed the velocity check. Cuts, manual edits, estimated camera travel and unsupported keys reject the pair.
+
+The adjustment is a common shift in depth. Opposite changes cancel over the interval. The limit at each step uses the root and all grounded endpoints. The fit rechecks the actual stored samples and requires a lower sum of squared depth accelerations for both the root and the centre of mass. A timestamp warning identifies a remaining large depth step between measured holds. It leaves the clip available to inspect and export.
+
+Compared with `0435bf7`, 19 of the 960 paired runs changed, all on tennis B. Across 468,475 grounded pad and toe intervals, travel changed from 8,137.52 to 8,130.59 m. No interval worsened by more than 0.5 mm. All 19 had lower root acceleration energy. Across the ten fresh public scans, the independent stillness check measured 385.093 → 381.592 m. The raw screen coordinates and tracked prop directions stayed unchanged. The action sequences already corrected in phase 145 did not trigger this adjustment.
+
+In tennis B, the stock Human toe travelled 2.236 → 1.890 m over frames 285–328. The single jump in depth at 9.70 seconds still measures about 504 mm, down from 526 mm. The edited giraffe still has a 1.276 m step. In tennis A the original automatic flight detector missed a slow-motion serve. Rejecting an incorrect depth adjustment does not recover that jump. These are residual errors, even when the geometry and export checks pass.
+
 ## Reproduce the checks
 
 With the dependencies described in README.md installed, build the native and Studio targets in a Windows x64 developer shell. Run each suite separately on a memory-constrained machine. The optional `AF_LOW_MEMORY=1` environment variable runs the browser checks at three quarters of the usual device pixel density while keeping viewport sizes and assertions unchanged.
