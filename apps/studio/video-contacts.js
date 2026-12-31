@@ -231,6 +231,42 @@ function planRanges(input, supports) {
 
 // Evidence lives on edges, so a two-sample pause constrains exactly
 // one interval. Never carry a lock across occlusion or actual flight.
+// Limit the leg straightening requested during a camera-assisted fade.
+// Native plant() scales the horizontal pull three times as quickly as
+// the vertical pull. A fading toe contact can otherwise hold the knee
+// straight while the heel lifts, then give up the entire bend in a frame.
+function fadeWeight(p, pad, x, z, strength, weight) {
+  const ux = p[pad - 6] - p[pad - 9];
+  const uy = p[pad - 5] - p[pad - 8];
+  const uz = p[pad - 4] - p[pad - 7];
+  const lx = p[pad - 3] - p[pad - 6];
+  const ly = p[pad - 2] - p[pad - 5];
+  const lz = p[pad - 1] - p[pad - 4];
+  const a = ux * ux + uy * uy + uz * uz;
+  const b = lx * lx + ly * ly + lz * lz;
+  const product = Math.sqrt(a * b);
+  if (!(product > 1e-10)) return 0;
+  const bend = Math.acos(Math.min(1, Math.max(-1, (ux * lx + uy * ly + uz * lz) / product)));
+  const minimum = Math.max(0, bend - 0.35 * strength);
+  const limit = a + b + 2 * product * Math.cos(minimum);
+  const height = Math.max(0, Math.min(p[pad + 1], p[pad - 2]));
+  function feasible(w) {
+    const horizontal = Math.min(1, 3 * w);
+    return (
+      (ux + lx + horizontal * x) ** 2 + (uy + ly - height * w) ** 2 + (uz + lz + horizontal * z) ** 2 <= limit
+    );
+  }
+  if (feasible(weight)) return weight;
+  let lo = 0,
+    hi = weight;
+  for (let k = 0; k < 8; k++) {
+    const mid = 0.5 * (lo + hi);
+    if (feasible(mid)) lo = mid;
+    else hi = mid;
+  }
+  return lo;
+}
+
 function planShot(input, supports, start, end, anchors) {
   const { frames, aspect, positions, stride, rate, marker, markerHeight } = input;
   const n = end - start;
@@ -277,6 +313,15 @@ function planShot(input, supports, start, end, anchors) {
       prev = curr;
     }
     hold(end);
+    const travel = input.travel;
+    if (travel?.steps && id >= 27) {
+      const movement = travel.steps[id - 27];
+      for (let i = 1; i < n; i++) {
+        const k = start - input.start + i;
+        if (!travel.speed[k]) continue;
+        locked[i] = movement[k] * travel.speed[k] > 0 && visible(i + start - 1) && visible(i + start) ? 1 : 0;
+      }
+    }
     if (!locked.some(Boolean)) continue;
     // Adjacent fully weighted samples may belong to distinct holds
     // separated by a real shuffle. Save the actual observed intervals.
@@ -322,7 +367,17 @@ function planShot(input, supports, start, end, anchors) {
       const sample = i + start;
       if (!grounded[i] || !hasHeading(at(sample))) continue;
       const clearance = low(sample, pad) / scale;
-      const w = strength[i] * Math.max(0, Math.min(1, (0.115 - clearance) / 0.05));
+      let w = strength[i] * Math.max(0, Math.min(1, (0.115 - clearance) / 0.05));
+      if (
+        w > 0 &&
+        w < 1 &&
+        travel?.speed?.[sample - input.start] &&
+        id >= 27 &&
+        i > 0 &&
+        strength[i - 1] > strength[i] &&
+        positions[at(sample) + 1] > (clearance + 0.01) * scale
+      )
+        w = fadeWeight(positions, at(sample), sx[i], sz[i], strength[i], w);
       if (!w) continue;
       // Stay in the measured hemisphere so fading the anchor can
       // never interpolate between opposite directions.

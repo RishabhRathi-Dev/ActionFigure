@@ -69,6 +69,7 @@ export function createTakePicker(get, video, read, activate, say) {
     current.markerRelative = get('MarkerRelative').checked;
     current.relative = get('Relative').checked;
     current.depth = get('Depth').checked;
+    current.camera = get('Camera').value;
     current.profileWalk = get('ProfileWalk').checked;
     current.correct = get('Correct').checked;
     current.auto = get('AutoTune').checked;
@@ -84,6 +85,7 @@ export function createTakePicker(get, video, read, activate, say) {
       get('MarkerRelative').checked = take.markerRelative;
       get('Relative').checked = take.relative;
       get('Depth').checked = take.depth;
+      get('Camera').value = take.camera ?? 'auto';
       get('ProfileWalk').checked = take.profileWalk ?? true;
       get('Correct').checked = take.correct;
       get('AutoTune').checked = take.auto;

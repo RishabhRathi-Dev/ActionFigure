@@ -2,6 +2,7 @@ import { captureStep, landmark, packLandmarks, setLandmark } from './retarget.js
 import { maxRecordingSeconds, maxRecordingSamples } from './recording-limits.js';
 import { followPatch, markPatch } from './point-track.js';
 import { openDetector } from './pose-detector.js';
+import { panTracker } from './video-pan.js';
 import { videoCuts } from './video-cuts.js';
 import { weaponTracker } from './video-weapon.js';
 
@@ -93,6 +94,7 @@ export async function trackVideo({
   let patches;
   const detector = pair ? null : await openDetector(signal);
   const profile = weapon === true ? 'standard' : weapon;
+  const pan = recording && detector ? panTracker() : null;
   const trackWeapon = profile && recording && detector ? weaponTracker(ctx, profile) : null;
   let previous = start;
   for (let i = 0; i < count; i++) {
@@ -124,6 +126,8 @@ export async function trackVideo({
     signal.throwIfAborted();
     if (recording && detector) {
       const frame = { image: packLandmarks(sample.image), world: packLandmarks(sample.world), time: t };
+      const drift = pan?.(source, sample.image);
+      if (Number.isFinite(drift)) frame.pan = drift;
       if (trackWeapon) {
         frame.weapon = trackWeapon(sample.image);
         frame.weaponProfile = profile;

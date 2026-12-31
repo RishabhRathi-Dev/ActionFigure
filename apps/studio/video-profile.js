@@ -172,6 +172,7 @@ export function recoverProfileWalk(input, assisted) {
   const armWeight = new Float32Array(n);
 
   function fit(first, last, facing) {
+    const legs = profileLegs(input, signals, first, last);
     const swing = oppositeSwing(input, first, last, facing);
     const step = Math.max(1, Math.round(rate * 0.5));
     // Use the entire stride on a short loop so the fit cannot
@@ -206,9 +207,11 @@ export function recoverProfileWalk(input, assisted) {
           const weight =
             blend * Math.min(1, first ? (i - first) / fade : 1, last < n ? (last - 1 - i) / fade : 1);
           if (weight <= 0) continue;
+          const lag = MathUtils.lerp(prev || next, next || prev, t);
+          legs(i, lag, weight);
           const arm = 0.85 * weight * armWeight[i];
           if (arm > 0) {
-            swing(i, MathUtils.lerp(prev || next, next || prev, t), arm);
+            swing(i, lag, arm);
             if (side) assisted.right++;
             else assisted.left++;
           }
@@ -227,4 +230,61 @@ export function recoverProfileWalk(input, assisted) {
     }
   }
   profileRuns(input, signals, minSamples, fit);
+}
+
+// Recovery requires adjacent strides to agree on the signed ankle spread.
+// A true pass-through (the feet close together every half-step) is left alone.
+function profileLegs(input, signals, first, last) {
+  const { axisData, stride, start, rate, valid } = input;
+  if (rate < 16) return () => {};
+  const { separation } = signals;
+  // The forward pass attenuates depth in-place. Save pristine directions
+  // for at most three half-strides each way, independent of clip length.
+  const radius = Math.ceil(0.85 * rate * 3),
+    size = 2 * radius + 1;
+  const snapshot = new Float32Array(size * stride);
+  let next = first;
+  const direction = new Vector3(),
+    donor = new Vector3(),
+    tmp = new Vector3();
+  return (i, lag, weight) => {
+    const until = Math.min(last, i + radius + 1);
+    for (; next < until; next++) {
+      const index = (start + next) * stride;
+      snapshot.set(axisData.subarray(index, index + stride), (next % size) * stride);
+    }
+    const actual = separation[i];
+    if (!Number.isFinite(actual) || Math.abs(actual) > 1.5) return;
+    const evidence = [];
+    for (let k = -3; k <= 3; k++) {
+      if (!k) continue;
+      const t = Math.round(i + k * lag),
+        odd = k % 2 !== 0;
+      if (t < first || t >= last || !Number.isFinite(separation[t]) || !valid[start + t]) continue;
+      evidence.push({ t, odd, value: odd ? -separation[t] : separation[t] });
+    }
+    if (evidence.length < 3) return;
+    evidence.sort((a, b) => a.value - b.value);
+    const expected =
+      (evidence[evidence.length >> 1].value + evidence[(evidence.length - 1) >> 1].value) * 0.5;
+    if (Math.abs(expected) < 0.2 || actual / expected > 0.68) return;
+    const reliable = evidence.filter((d) => Math.abs(expected - d.value) < 0.24 && d.value * expected > 0);
+    if (reliable.length < 3 || !reliable.some((d) => d.t < i) || !reliable.some((d) => d.t > i)) return;
+    const alpha = MathUtils.smoothstep(Math.abs(expected - actual), 0.22, 0.43) * weight;
+    if (alpha <= 0) return;
+
+    for (const j of [4, 5, 7, 13, 14, 16]) {
+      donor.set(0, 0, 0);
+      for (const { t, odd } of reliable) {
+        const ix = odd ? j + (j < 9 ? 9 : -9) : j;
+        tmp.fromArray(snapshot, (t % size) * stride + 3 * ix);
+        if (odd) tmp.z *= -1;
+        donor.add(tmp);
+      }
+      if (donor.lengthSq() < 1e-8) continue;
+      const offset = (i + start) * stride + 3 * j;
+      direction.fromArray(axisData, offset).lerp(donor.normalize(), alpha);
+      if (direction.lengthSq() > 1e-8) direction.normalize().toArray(axisData, offset);
+    }
+  };
 }

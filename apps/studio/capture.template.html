@@ -82,6 +82,14 @@
         <label class="switch">Estimate base travel<input type="checkbox" id="capturePartialTravel"><span></span></label>
         <small id="captureTravelHint" hidden>Estimated travel can slide the feet because the video does not provide full step timing.</small>
         <label class="switch">Estimate travel in depth<input type="checkbox" id="captureDepth" checked><span></span></label>
+        <div id="captureCameraRow" hidden>
+          <label>Camera motion<select id="captureCamera" aria-describedby="captureCameraHint">
+            <option value="auto">Auto · detect pan</option>
+            <option value="fixed">Keep video framing</option>
+            <option value="follow">Estimate from steps</option>
+          </select></label>
+          <small id="captureCameraHint">Auto restores sideways travel when the floor moves with planted feet. For a plain floor and a camera following a walk, try Estimate from steps. Auto keeps loops in place.</small>
+        </div>
         <div id="captureProfileWalkRow" hidden>
           <label class="switch">Recover side-view walk<input type="checkbox" id="captureProfileWalk" aria-describedby="captureProfileWalkHint" checked><span></span></label>
           <small id="captureProfileWalkHint">Use alternating steps to estimate arm swing when an arm is hidden. “Track bone” follows only the marked bone.</small>
@@ -157,6 +165,7 @@
     <select id="recordingJump" aria-label="Seek to a jump" hidden></select>
     <button id="recordingCompare" aria-pressed="false">Show target</button>
     <button id="recordingSource" aria-pressed="false" aria-controls="recordingReference" hidden>Show video</button>
+    <button id="recordingFollow" aria-pressed="false" title="Keep the rig centred while the ground moves. Export keeps the full path." hidden>Follow rig</button>
     <button id="recordingFit">Fit</button>
   </div>
   <div class="captureFooter">

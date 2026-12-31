@@ -147,6 +147,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
       'MotionSmooth',
       'Depth',
       'ProfileWalk',
+      'Camera',
       'Correct',
       'UndoAim',
       'Grip',
@@ -170,7 +171,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     get('PartialTravel').parentElement.hidden = mode() === 'body';
     get('TravelHint').hidden = mode() === 'body' || !get('PartialTravel').checked;
     get('Depth').parentElement.hidden = marker() || (mode() === 'upper' && !get('PartialTravel').checked);
-    get('ProfileWalkRow').hidden = mode() !== 'body';
+    get('CameraRow').hidden = get('ProfileWalkRow').hidden = mode() !== 'body';
     get('Forelegs').options[0].textContent = mode() === 'upper' ? 'Supported stance' : 'Opposite steps';
     get('SourcePanel').hidden = get('Motion').hidden = !following();
     get('TestPanel').hidden = get('Apply').hidden = get('Solve').hidden = following();
@@ -267,7 +268,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     if (timeline()) {
       if (mode() === 'body')
         get('Hint').textContent =
-          'Track one person with both feet in view. Use a fixed camera. Drag dots to correct a pose.';
+          'Track one person with both feet in view. A fixed camera works best. Drag dots to correct a pose.';
       get('Hint').textContent +=
         ' After tracking, scrub to each high point to add a jump. Select a mark to seek or × to remove.';
       if (jumps.length >= maxRecordingJumps)
@@ -1211,6 +1212,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
           grip: marker() ? (shaft() ? 'marker' : 'rig') : get('Grip').value,
           forelegs: get('Forelegs').value,
           depth: get('Depth').checked,
+          camera: get('Camera').value,
           profileWalk: mode() === 'body' && get('ProfileWalk').checked,
           physics: get('Correct').checked,
           jumps: manualJumps ? jumps : undefined,
@@ -1269,6 +1271,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     get('Mode').value = once() ? 'body' : source.species === 0 ? 'upper' : 'side';
     get('Workflow').value = 'video';
     get('Correct').checked = true;
+    get('Camera').value = 'auto';
     get('ProfileWalk').checked = true;
     get('MarkerRelative').checked = false;
     get('PartialTravel').checked = false;

@@ -217,3 +217,41 @@ test('a slow looping stride keeps one timing estimate across the entire trim', (
     !m.quality.message.includes('arm estimated') || m.quality.message.includes('estimated on 58 samples'),
   );
 });
+
+test('a short leg identity swap is repaired from neighbouring strides in either direction', () => {
+  for (const far of [0, 1]) {
+    const frames = walk({ far, samples: 181 });
+    const reference = capture(frames);
+    for (const i of [92, 93]) {
+      for (const group of [frames[i].image, frames[i].world]) {
+        for (const id of [25, 27, 29, 31]) {
+          const a = landmark(group, id),
+            b = landmark(group, id + 1);
+          setLandmark(group, id, b);
+          setLandmark(group, id + 1, a);
+        }
+      }
+    }
+    const snapshot = structuredClone(frames);
+    const off = capture(frames, { profileWalk: false }),
+      on = capture(frames);
+    const distance = (m) =>
+      [5, 14].reduce((error, j) => {
+        const at = 93 * 72 + 3 * j;
+        return error + Math.abs(m.before[at] - reference.before[at]);
+      }, 0);
+    assert.ok(distance(on) < distance(off) * 0.5, JSON.stringify({ off: distance(off), on: distance(on) }));
+    assert.deepEqual(frames, snapshot);
+  }
+});
+
+test('auto camera is inactive for loops and missing or stationary floor estimates', () => {
+  const frames = walk();
+  const fixed = capture(frames, { camera: 'fixed' });
+  for (const frame of frames) frame.pan = 0;
+  assert.deepEqual(capture(frames).track.positions, fixed.track.positions);
+  for (const frame of frames) frame.pan = -0.006;
+  const loop = capture(frames, { loop: true });
+  assert.deepEqual(loop.track.positions, capture(frames, { loop: true, camera: 'fixed' }).track.positions);
+  assert.throws(() => capture(frames, { camera: 'bad' }), /Invalid video/);
+});

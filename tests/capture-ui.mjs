@@ -155,6 +155,9 @@ try {
     return [box.x + (x / 640) * box.width, box.y + (y / 360) * box.height];
   }
   async function checkProfileWalk() {
+    const camera = $('captureCamera');
+    assert.equal(await camera.inputValue(), 'auto');
+    assert.ok(await camera.isVisible());
     const control = page.getByRole('checkbox', { name: 'Recover side-view walk' });
     assert.ok(await control.isChecked());
     assert.equal(await control.getAttribute('aria-describedby'), 'captureProfileWalkHint');
@@ -175,6 +178,7 @@ try {
     for (const method of ['upper', 'side', 'front']) {
       await $('captureMode').selectOption(method);
       assert.ok(await $('captureProfileWalkRow').isHidden());
+      assert.ok(await camera.isHidden());
       if (method === 'side') assert.match(await $('captureMethodInfo').textContent(), /one bone.*Full body/);
     }
     await $('captureMode').selectOption('body');
@@ -225,6 +229,12 @@ try {
     await aligned(sample);
     await click('recordingCompare');
     if (!start) {
+      const follow = $('recordingFollow');
+      assert.equal(await follow.getAttribute('aria-pressed'), 'false');
+      await follow.click();
+      assert.equal(await follow.getAttribute('aria-pressed'), 'true');
+      await aligned(sample);
+      await follow.click();
       await page.screenshot({ path: 'build/screens/jump-video-motion.png' });
       await click('recordingSource');
       assert.ok(await $('recordingVideo').isHidden());
@@ -273,8 +283,10 @@ try {
     assert.equal(await page.locator('#captureMarks span').count(), 0);
     await rename('Recovery');
     assert.ok(await $('captureProfileWalk').isChecked());
+    await $('captureCamera').selectOption('fixed');
     await $('captureProfileWalkRow').locator('label').click();
     assert.ok(!(await $('captureProfileWalk').isChecked()));
+    assert.equal(await $('captureCamera').inputValue(), 'fixed');
     await checkVideoMotion('Recovery', 2.5, 13, 5);
     await page
       .locator('label')
@@ -309,6 +321,7 @@ try {
     await $('captureTake').selectOption('0');
     assert.ok(await $('captureProfileWalk').isChecked());
     assert.ok(await $('captureCorrect').isChecked());
+    assert.equal(await $('captureCamera').inputValue(), 'auto');
     assert.ok(await $('captureAutoTune').isChecked());
     assert.match(await $('captureTuningInfo').textContent(), /Settings kept/);
     assert.equal(await $('captureName').inputValue(), 'First strike');
@@ -342,6 +355,7 @@ try {
     await click('recordingClose');
     await $('captureTake').selectOption('1');
     assert.ok(!(await $('captureProfileWalk').isChecked()));
+    assert.equal(await $('captureCamera').inputValue(), 'fixed');
     assert.ok(!(await $('captureCorrect').isChecked()));
     assert.equal(await $('captureBlend').inputValue(), '50');
     assert.ok(!(await $('captureAutoTune').isChecked()));

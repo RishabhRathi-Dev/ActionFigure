@@ -83,6 +83,7 @@ export function createPlayer(el, bytes, download, pauseEditor) {
   const buttons = [
     'Play',
     'Fit',
+    'Follow',
     'Compare',
     'Save',
     'Export',
@@ -183,6 +184,28 @@ export function createPlayer(el, bytes, download, pauseEditor) {
   function poseAt(i) {
     return sequence.tracked ? trackedPose(sequence, i) : recordingPose(sequence, i);
   }
+  let follow = false;
+  // trackedPose owns its vectors. Only move the preview, keeping the
+  // source, before/after separation and export in world coordinates.
+  function centre(pose, dx) {
+    for (const joint of pose.joints) joint.p.x -= dx;
+  }
+  function frameRoute(enabled) {
+    follow = enabled;
+    last = -1;
+    get('Follow').setAttribute('aria-pressed', String(enabled));
+    get('Follow').textContent = enabled ? 'Show path' : 'Follow rig';
+    const indices = new Set([sequence.count - 1]);
+    const step = Math.max(1, Math.floor(sequence.count / 240));
+    for (let i = 0; i < sequence.count; i += step) indices.add(i);
+    const bounds = [...indices].map(poseAt);
+    if (follow) for (const pose of bounds) centre(pose, pose.joints[0].p.x);
+    view.bounds(bounds, false);
+    view.fit(viewingAngle());
+  }
+  get('Follow').onclick = () => {
+    if (sequence?.sourceMotion) frameRoute(!follow);
+  };
   function draw(now) {
     if (!sequence || !dialog.open) return;
     if (playing && el('guide').open) play(false);
@@ -205,13 +228,15 @@ export function createPlayer(el, bytes, download, pauseEditor) {
     if (i !== last) {
       last = i;
       const pose = poseAt(i);
-      view.pose(pose, i / end, false, -1, 0, null);
+      const offset = follow ? pose.joints[0].p.x : 0;
+      if (follow) centre(pose, offset);
+      view.pose(pose, i / end, false, -1, offset, null);
       const reference = compare
         ? sequence.before
           ? trackedPose({ ...sequence, track: { positions: sequence.before } }, i)
           : recordingPose(sequence, i, true)
         : null;
-      view.compare(reference ? { pose: reference, x: 0 } : null);
+      view.compare(reference ? { pose: reference, x: -offset } : null);
       if (sequence.tracked) {
         get('Stats').textContent =
           (sequence.before ? 'Physics' : sequence.sourceMotion ? 'Rig' : 'Tracked poses') +
@@ -264,7 +289,7 @@ export function createPlayer(el, bytes, download, pauseEditor) {
     detachSource();
     cancelAnimationFrame(raf);
     sequence = track = stem = titleStem = null;
-    playing = compare = false;
+    playing = compare = follow = false;
     last = -1;
     view?.dispose();
     view = null;
@@ -364,6 +389,7 @@ export function createPlayer(el, bytes, download, pauseEditor) {
     get('Compare').textContent = motion ? 'Show original' : 'Show target';
     get('Compare').setAttribute('aria-pressed', 'false');
     get('Prev').hidden = get('Next').hidden = !motion;
+    get('Follow').hidden = !motion;
     get('Fit').textContent = motion ? 'Video view' : 'Fit';
     get('Export').textContent = motion ? 'Export motion GLB' : tracked ? 'Export raw GLB' : 'Export GLB';
     get('Canvas').setAttribute(
@@ -427,31 +453,44 @@ export function createPlayer(el, bytes, download, pauseEditor) {
         () => {},
       );
       view.rebuild(poseAt(0), loaded.species === 0, !!loaded.design, sequence.roles);
-      const stride = Math.max(1, Math.floor(count / 240));
-      const indices = new Set([count - 1]);
-      for (let i = 0; i < count; i += stride) indices.add(i);
-      // Sparse timeline samples can miss an entire jump. Include the
-      // highest planned and measured apex without building every pose.
-      for (const target of [false, true]) {
-        let highest = 0,
-          top = -Infinity;
-        for (const { apex } of jumps) {
-          const index = recordingIndex(sequence, apex);
-          const row = index * sequence.width + 8 + (target ? 3 : 0);
-          for (let j = 0; j < rig.joints.length; ++j) {
-            const height = sequence.samples[row + j * 7 + 1] + rig.joints[j].radius;
-            if (height > top) {
-              highest = index;
-              top = height;
+      if (motion) {
+        const stride = 3 * (rig.joints.length + Number(!!rig.prop));
+        const { positions } = sequence.track;
+        let lo = Infinity,
+          hi = -Infinity;
+        for (let k = 0; k < positions.length; k += stride) {
+          lo = Math.min(lo, positions[k]);
+          hi = Math.max(hi, positions[k]);
+        }
+        const height = Math.max(...rig.joints.map((j) => j.p.y + j.radius));
+        frameRoute(hi - lo > 2 * height);
+      } else {
+        const stride = Math.max(1, Math.floor(count / 240));
+        const indices = new Set([count - 1]);
+        for (let i = 0; i < count; i += stride) indices.add(i);
+        // Sparse timeline samples can miss an entire jump. Include the
+        // highest planned and measured apex without building every pose.
+        for (const target of [false, true]) {
+          let highest = 0,
+            top = -Infinity;
+          for (const { apex } of jumps) {
+            const index = recordingIndex(sequence, apex);
+            const row = index * sequence.width + 8 + (target ? 3 : 0);
+            for (let j = 0; j < rig.joints.length; ++j) {
+              const height = sequence.samples[row + j * 7 + 1] + rig.joints[j].radius;
+              if (height > top) {
+                highest = index;
+                top = height;
+              }
             }
           }
+          indices.add(highest);
         }
-        indices.add(highest);
+        const bounds = [...indices].map(poseAt);
+        if (!tracked) for (const i of indices) bounds.push(recordingPose(sequence, i, true));
+        view.bounds(bounds, false);
+        view.fit(viewingAngle());
       }
-      const bounds = [...indices].map(poseAt);
-      if (!tracked) for (const i of indices) bounds.push(recordingPose(sequence, i, true));
-      view.bounds(bounds, false);
-      view.fit(viewingAngle());
       slider.max = count - 1;
       slider.value = 0;
       buttons.forEach((k) => (get(k).disabled = get(k).hidden));

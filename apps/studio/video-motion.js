@@ -8,6 +8,7 @@ import { fresh } from './core.js';
 import { markerMotion } from './video-marker.js';
 import { elbowChains, refineElbows } from './video-elbows.js';
 import { repairBodyCrossings } from './video-sides.js';
+import { cameraTravel } from './video-travel.js';
 import { recoverProfileWalk } from './video-profile.js';
 import { upperFrames } from './video-upper.js';
 import { recoverTurnSteps, transferPerformance } from './video-transfer.js';
@@ -385,6 +386,7 @@ export function videoMotion(core, source, frames, options = {}) {
     loop = false,
     partialTravel = false,
     profileWalk = true,
+    camera = 'auto',
     forelegs = 'steps',
   } = options;
   const marker = mode === 'side' || mode === 'front';
@@ -394,6 +396,7 @@ export function videoMotion(core, source, frames, options = {}) {
     typeof loop !== 'boolean' ||
     typeof partialTravel !== 'boolean' ||
     typeof profileWalk !== 'boolean' ||
+    !['auto', 'fixed', 'follow'].includes(camera) ||
     !Array.isArray(frames) ||
     frames.length < 2 ||
     frames.length > maxRecordingSamples ||
@@ -514,6 +517,21 @@ export function videoMotion(core, source, frames, options = {}) {
     quality.warning = true;
   }
   if (!direct) quality.message = quality.message.replace('Median wrist offset', 'Source wrist offset');
+  const travel = [];
+  if (mode === 'body' && (camera === 'follow' || (!loop && camera === 'auto'))) {
+    for (let shot = 1; shot < edges.length; shot++) {
+      const start = edges[shot - 1],
+        end = edges[shot];
+      travel[shot] = cameraTravel({ frames, start, end, stride, positions, rig, rate: 1 / dt }, camera);
+    }
+    if (travel.some((v) => v?.limited)) {
+      quality.warning = true;
+      quality.message += ' · Trim the shot for safe camera travel';
+    }
+    if (travel.some((v) => v?.steps)) {
+      quality.message += ' · Camera travel estimated';
+    }
+  }
   const before = physics ? positions.slice() : undefined;
   const correction = { ticks: 0, normalImpulse: 0, maxCorrection: 0, plants: 0 };
   if (physics) {
@@ -531,6 +549,7 @@ export function videoMotion(core, source, frames, options = {}) {
       const contacts = planTargetContacts({
         ...input,
         plantEdges,
+        travel: travel[shot],
         marker: marker && grip !== 'marker' ? joint : undefined,
         markerHeight,
         landmarks: take.species >= 2 && forelegs === 'steps' ? [27, 28, 28, 27] : undefined,

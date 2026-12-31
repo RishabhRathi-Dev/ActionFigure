@@ -22,7 +22,17 @@ Use **Full body** with **Video motion · follow footage**. Keep both feet, the h
 
 Close playback, switch recovery off for that take and play again to compare. **Show original** compares the pose before physics with the corrected pose. Both include the selected recovery setting. To change an old recording, process the source video again.
 
-If the camera follows the walker, the hips can stay near the same spot in the frame. The recovered walk can look nearly in place and slide against a stationary grid. Use a fixed camera for travel distance. If the picture zooms, try turning off **Estimate travel in depth**.
+### When the camera follows the walker
+
+Use **Full body** at 30 samples per second with the floor visible on both sides. **Camera motion** is saved per take. You can change it after tracking and replay the same samples.
+
+- **Auto · detect pan** looks for a sustained horizontal shift in the floor texture that agrees with a low foot. Studio estimates distance from the target skeleton's measured steps. A larger rig can cover a longer distance. Auto skips loops, shots shorter than 0.6 seconds and rates below 8 Hz.
+- **Keep video framing** leaves the root path as seen by the camera. Use this if the floor is moving independently, as on a treadmill.
+- **Estimate from steps** trusts low feet without confirming the background. Use this only for a camera following the performer across a plain floor. It can introduce false travel on a fixed shot or a shuffle.
+
+The solve restarts at a cut. It estimates lateral motion, with no camera calibration, zoom or 3D camera reconstruction. If the picture zooms, try disabling **Estimate travel in depth**. Trim very long continuous paths if Studio warns that travel would exceed the recording limit.
+
+Choose **Show path** to see the whole route or **Follow rig** to check each plant against the moving grid. This changes the preview only. Reopen the exported GLB in Godot or Blender to see the same world path. On repeated side-view strides, **Recover side-view walk** also checks for legs that briefly exchange identities near toe-off. Check any deliberately irregular footwork with recovery disabled.
 
 ## Check left and right on a turn
 
