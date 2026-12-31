@@ -1,3 +1,4 @@
+import { recoverHandSweep } from './video-hand-sweep.js';
 import { point, forearm, validLines, refineSwing } from './video-direction.js';
 import { swingTracker } from './video-swing.js';
 import { landmark } from './retarget.js';
@@ -882,8 +883,11 @@ function fitShot(frames, positions, stride, start, end, rate, reverse, grip) {
       positions[k + 1] = span * Math.sin(heading);
     }
   }
-  if (rate >= 12 && (grip.single || grip.paired))
-    refineSwing({ frames, positions, stride, start, end, rate, reverse }, grip);
+  if (rate >= 12 && (grip.single || grip.paired)) {
+    const fit = { frames, positions, stride, start, end, rate, reverse };
+    refineSwing(fit, grip);
+    recoverHandSweep(fit, grip);
+  }
   return matched;
 }
 
