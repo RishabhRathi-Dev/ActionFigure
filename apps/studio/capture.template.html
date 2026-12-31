@@ -99,6 +99,9 @@
         <div id="captureAim" hidden>
           <label>Weapon size<select id="captureWeapon"><option value="standard">Medium · sword</option><option value="short">Short · knife or hatchet</option><option value="long">Long · spear or staff</option></select></label>
           <small>Shift-click the tip in the video to aim from the performer’s right wrist. The rig keeps its own prop and attachment.</small>
+          <div><button id="captureLoadAim">Load marks</button> <button id="captureSaveAim">Save marks</button> <button id="captureNextAim">Next mark</button></div>
+          <input type="file" id="captureAimFile" hidden accept=".json">
+          <small>Reuse marked directions on another rig with the same video and sample times. Loading keeps your existing marks.</small>
           <button id="captureUndoAim" hidden>Clear direction here</button>
         </div>
         <small id="capturePropHint">Enable a prop in Motion before opening capture to track a weapon.</small>

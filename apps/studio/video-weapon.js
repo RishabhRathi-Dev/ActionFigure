@@ -995,9 +995,9 @@ export function clearTrackedTip({ positions, rig, stride, start, end, rate = 30 
   const height = (i) => positions[i * stride + 3 * joint + 1];
   const n = end - start;
   let count = 0;
-  // Allow a half turn at the solver's angular budget, plus a sample
+  // Allow a turn into depth and back at the angular budget, plus a sample
   // to reconnect to the unchanged axis outside the clearance window.
-  const margin = Math.max(3, Math.ceil((rate * Math.PI) / 16) + 1);
+  const margin = Math.max(3, Math.ceil((rate * 2 * Math.PI) / 16) + 1);
   const near = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
     if (height(start + i) + length * positions[axis(start + i) + 1] >= 0) continue;
@@ -1083,7 +1083,7 @@ export function clearTrackedTip({ positions, rig, stride, start, end, rate = 30 
           if (priorCost[k] >= score) continue;
           const cosine = dot * r * priorRadius[k] + d * priorDepth[k];
           const excess = Math.max(0, threshold - cosine);
-          const next = priorCost[k] + 140 * excess * excess;
+          const next = priorCost[k] + 280 * excess * excess;
           if (next < score) {
             score = next;
             previous[t * m + j] = k;

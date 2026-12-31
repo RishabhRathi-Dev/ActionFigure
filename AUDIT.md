@@ -98,6 +98,25 @@ These are synthetic tests of a point-mass and constrained-link model. The anatom
 - Godot retains keyed walks across projects describing the same rig, remembers the in-place export preference in custom takes, fits long branches in both viewports and agrees with Studio and Lab at cycle boundaries. The rig editor rejects unavailable grip points and preserves full precision when browsing joints.
 - Blender custom rigs have separate named slots. An 80-joint rig with a prop, an overflow attempt, a grip trace and a saved project round trip exercise the upper bound.
 
+## Camera travel and weapon tracking review
+
+An offline regression used the original 358-sample side walk and the 3,776-sample, 30-take action video. No private frames or shot-specific directions are included in Studio. These measurements test motion preservation and physical consistency. No paired output from a commercial animation editor was available to establish equivalence.
+
+| Human measurement | Previous | Automatic | With reviewed direction marks |
+| --- | ---: | ---: | ---: |
+| Mean horizontal foot speed across 349 walking stance intervals | 1.56 m/s | 0.055 m/s | — |
+| Mean absolute weapon heading error at 320 visible labels | 19.42° | 18.43° | 10.47° |
+| Projected errors over 90° | 22 | 19 | 2 |
+| Projected errors within 20° | 245 | 244 | 265 |
+
+The stance intervals came from the original landmarks, independent of the new lock decisions. Contact can roll between the heel and toe, so these intervals include motion even with the sole grounded. The tracking shot covered about 18.08 target metres. This uses rig scale and estimates lateral travel only. All 120 runs of five public controls (four kick views and an outdoor clip) retained their original joint positions in the camera-motion check. The side-walk comparison covers six templates and six edited variants, with and without props.
+
+The 67 optional marks include measurements from the scored footage and additional directions in surrounding frames. This column describes an artist-assisted correction on the same material. The two remaining disagreements at 108.967 and 113.333 seconds involve an obscured right-hand weapon and a visible second weapon. Both labels remain in the score. A matching projected angle cannot verify wrist position, depth, release timing or grip. The wrist remains low during part of the behind-the-back movement in take 18. In take 16 the rear knee is hidden and the ankle leaves the picture.
+
+Across 720 tracked-weapon playbacks with and without the reviewed marks, 89,904 within-shot angular steps stayed within 16.0001 rad/s before floor correction. The final clearance solve trades angular speed against avoiding ground penetration. The worst post-contact step was 39.59° on the stock crocodile. Three downward marks at its ground-level socket lost their visible projection. Retargeted distance and the velocity of a long limb can be much greater than those of the human performer. The angular target does not limit socket velocity.
+
+Focused regressions are in `tests/video-travel.test.mjs`, `tests/video-profile.test.mjs`, `tests/video-weapon-crossing.test.mjs`, `tests/video-aim.test.mjs`, `tests/video-motion.test.mjs` and `tests/capture-ui.mjs`. The last suite covers take settings, following the rig, saving, clearing and loading directions.
+
 ## Reproduce the checks
 
 With the dependencies described in README.md installed, build the native and Studio targets in a Windows x64 developer shell. Run each suite separately on a memory-constrained machine. The optional `AF_LOW_MEMORY=1` environment variable runs the browser checks at three quarters of the usual device pixel density while keeping viewport sizes and assertions unchanged.

@@ -63,6 +63,12 @@ The full-body correction shares small horizontal adjustments across adjacent hol
 - **The whole take points backwards** — Try **Track weapon · reverse grip**. Check both ends of the swing before saving. Explicit tip marks keep their direction.
 - **The hand changes grip** — Try **Two hands with release**, **Along both hands**, **Along forearm** or **From hand**. For a visible prop on a different subject use a **Track bone** view with **Weapon · grip to tip** and mark the two points in that order.
 
+**Next mark** visits the next marked frame, wrapping at the end. **Save marks** writes the current take's directions to `Weapon.afaim.json`. The file stores media times, projected angles, duration, dimensions and source byte count. It contains no video or detector data. **Save video motion** keeps a solved result for playback.
+
+To reuse the corrections, enable a prop on another stock or custom rig. Select the same video, range and sample rate. Choose **Track movement**, then **Track weapon from video → Load marks**. For a full set of takes, load the marks on the complete recording before **Split at cuts**. An existing mark wins over an imported one. Studio skips times outside the take and rejects an incompatible time grid. File checks catch common mistakes, but different videos could share the same metadata. Check the footage before applying marks. Each file holds up to 20,000 marks.
+
+**Watch a fast reversal from two views.** A weapon pointing towards the camera can look short and then switch sides of the hand. With motion smoothing enabled, Studio estimates depth between close, conflicting marks and warns when it changed the apparent length. Orbit the preview and check the turn from above. Reduce smoothing to zero to inspect the inferred grip without this fit. Floor clearance may still turn a downward weapon into depth, especially at ground-level sockets. A mark controls the projected angle. Drag the wrist separately if the hand itself is misplaced.
+
 For some covered swings, the tracker uses compatible sightings up to 0.85 seconds apart to correct the direction while keeping variation in the inferred swing. It looks for relatively quiet wrists and avoids extending this estimate through a cut, a hand-marked endpoint or evidence of a fast reversal. Two weapons, a shaft aimed at the camera or long periods with no clear view can still give the wrong end. The weapon percentage counts observed or marked directions. It does not measure accuracy.
 
 ## Save each take

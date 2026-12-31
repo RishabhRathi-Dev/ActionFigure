@@ -637,10 +637,18 @@ try {
         .click();
     await $('captureCanvas').click({ modifiers: ['Shift'], position: { x: 95, y: 60 } });
     assert.ok(await $('captureUndoAim').isVisible(), await status());
+    const [savedAim] = await Promise.all([page.waitForEvent('download'), click('captureSaveAim')]);
+    assert.equal(savedAim.suggestedFilename(), 'Weapon.afaim.json');
+    const aim = await savedAim.path();
     await click('captureMotion');
     await $('recording').waitFor();
     assert.match(await $('recordingStatus').textContent(), /Physics corrected.*Weapon tracked/);
     await click('recordingClose');
+    await click('captureUndoAim');
+    assert.ok(await $('captureUndoAim').isHidden());
+    await $('captureAimFile').setInputFiles(aim);
+    await $('captureUndoAim').waitFor();
+    await click('captureNextAim');
     await click('captureUndoAim');
     assert.ok(await $('captureUndoAim').isHidden());
     await $('captureGrip').selectOption('track-reverse');

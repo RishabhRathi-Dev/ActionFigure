@@ -189,6 +189,7 @@ function start() {
 
   const showRecording = createPlayer(el, bytes, download, () => playback(false));
   createCapture({
+    download,
     showRecording,
     el,
     bytes,

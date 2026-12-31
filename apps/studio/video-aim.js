@@ -1,0 +1,117 @@
+// Restore as much inferred tilt as the turns on both sides allow.
+// For fixed neighbouring tilt, the feasible arc is given by
+// A cos(tilt) + B sin(tilt) >= cos(budget).
+function permitted(key, other, limit, target) {
+  if (!other) return target;
+  const budget = limit * Math.abs(key.i - other.i);
+  if (budget >= Math.PI) return target;
+  const a = (key.x * other.x + key.y * other.y) * Math.cos(other.tilt);
+  const b = Math.sin(other.tilt);
+  const r = Math.hypot(a, b),
+    threshold = Math.cos(budget);
+  if (r < 1e-10 || threshold <= -r) return target;
+  const tau = Math.PI * 2;
+  const centre = Math.atan2(b, a);
+  const anchor = centre + tau * Math.round((key.tilt - centre) / tau);
+  const radius = Math.acos(Math.min(1, threshold / r));
+  return target > key.tilt
+    ? Math.max(key.tilt, Math.min(target, anchor + radius))
+    : Math.min(key.tilt, Math.max(target, anchor - radius));
+}
+
+// A clicked tip determines a projected heading, not its depth. A fast
+// pass towards the lens can reverse that heading while turning only a
+// little in 3D. Only fit depth if the original marks exceed the turn
+// budget. Each group shares one tilt and retains the marked headings.
+export function fitAimDepth({ frames, positions, start, end, stride, rate, reverse }) {
+  const limit = 16 / rate;
+  if (stride !== 75 || !(limit > 0 && limit < Math.PI)) return 0;
+  let count = 0;
+  const groups = [],
+    keys = [];
+  function flush() {
+    let changed = false;
+    for (const g of groups) {
+      if (g.n === 1) continue;
+      const tilt = Math.atan2(g.z, g.span);
+      for (let j = g.first.index; j <= g.last.index; j++) keys[j].tilt = tilt;
+      changed = true;
+    }
+    if (changed) {
+      // One reversal must not tilt a whole sequence of dense marks.
+      for (let pass = 0; pass < 4; pass++)
+        for (let n = 0; n < keys.length; n++) {
+          const j = pass % 2 ? keys.length - 1 - n : n,
+            key = keys[j];
+          if (Math.abs(key.tilt - key.original) < 1e-7) continue;
+          const target = permitted(key, keys[j - 1], limit, key.original);
+          key.tilt = permitted(key, keys[j + 1], limit, target);
+        }
+      for (const { i, original, tilt, x, y } of keys) {
+        if (Math.abs(original - tilt) < 1e-7) continue;
+        const k = (i + 1) * stride - 3;
+        const span = Math.cos(tilt);
+        positions[k] = span * x;
+        positions[k + 1] = span * y;
+        positions[k + 2] = Math.sin(tilt);
+        count++;
+      }
+    }
+    groups.length = keys.length = 0;
+  }
+  for (let i = start; i < end; i++) {
+    if (frames[i]?.cut) flush();
+    if (!Number.isFinite(frames[i]?.weaponAngle)) continue;
+    const k = (i + 1) * stride - 3;
+    const span = Math.hypot(positions[k], positions[k + 1]),
+      z = positions[k + 2];
+    if (!(Number.isFinite(span) && span > 1e-6 && Number.isFinite(z))) {
+      flush();
+      continue;
+    }
+
+    if (groups.length && (i - groups.at(-1).last.i) * limit >= Math.PI) flush();
+    const tilt = Math.atan2(z, span);
+    const key = {
+      i,
+      x: positions[k] / span,
+      y: positions[k + 1] / span,
+      tilt,
+      original: tilt,
+      index: keys.length,
+    };
+    keys.push(key);
+    let row = { first: key, last: key, span, z, maxSpan: 1, n: 1, sum: z };
+    // Merging can make the preceding edge too fast. Check it again.
+    // Each mark is pushed and popped once, including long dense edits.
+    while (groups.length) {
+      const prev = groups.at(-1);
+      const step = (row.first.i - prev.last.i) * limit;
+      const dot = Math.max(-1, Math.min(1, prev.last.x * row.first.x + prev.last.y * row.first.y));
+      if (prev.z * row.z + prev.span * row.span * dot >= Math.cos(step) - 1e-7) break;
+      // With equal depth, sin(half the 3D turn) = projected span
+      // times sin(half the screen turn). Choose the closest allowed
+      // common unit direction to the inferred axes in least squares.
+      const sine = Math.sqrt((1 - dot) * 0.5);
+      const maxSpan = Math.min(prev.maxSpan, row.maxSpan, sine > 0 ? Math.sin(step * 0.5) / sine : 1);
+      const sum = prev.sum + row.sum;
+      const projected = (prev.projected ?? prev.span) + (row.projected ?? row.span);
+      const radius = Math.min(maxSpan, projected / Math.hypot(projected, sum));
+      const depth = (Math.sign(sum) || (reverse ? -1 : 1)) * Math.sqrt(Math.max(0, 1 - radius * radius));
+      row = {
+        first: prev.first,
+        last: row.last,
+        n: prev.n + row.n,
+        z: depth,
+        span: radius,
+        maxSpan,
+        sum,
+        projected,
+      };
+      groups.pop();
+    }
+    groups.push(row);
+  }
+  flush();
+  return count;
+}

@@ -8,6 +8,7 @@ import { fresh } from './core.js';
 import { markerMotion } from './video-marker.js';
 import { elbowChains, refineElbows } from './video-elbows.js';
 import { repairBodyCrossings } from './video-sides.js';
+import { fitAimDepth } from './video-aim.js';
 import { cameraTravel } from './video-travel.js';
 import { recoverProfileWalk } from './video-profile.js';
 import { upperFrames } from './video-upper.js';
@@ -288,7 +289,7 @@ function staleStart(frames, start, end, aspect) {
 // sample despite negligible screen motion. Spread large angular jumps
 // over neighbouring samples on the unit sphere. Alternating order
 // avoids a causal delay and never changes a segment's length.
-function softenTurns(data, stride, start, end, rate, channels, passes = 4) {
+function softenTurns(data, stride, start, end, rate, channels, tracked = false) {
   const a = vec(),
     b = vec(),
     q = new Quaternion(),
@@ -297,7 +298,8 @@ function softenTurns(data, stride, start, end, rate, channels, passes = 4) {
     const limit = speed / rate;
     if (limit >= Math.PI) continue;
     const threshold = Math.cos(limit);
-    for (let pass = 0; pass < (toe ? 8 : passes); pass++) {
+    const passes = toe ? 8 : tracked ? 13 : 4;
+    for (let pass = 0; pass < passes; pass++) {
       let changed = false;
       for (let k = 1; k < end - start; k++) {
         const i = pass % 2 ? end - k : start + k;
@@ -319,6 +321,14 @@ function softenTurns(data, stride, start, end, rate, channels, passes = 4) {
         const dot = a.dot(b);
         if (dot >= threshold) continue;
         const turn = Math.acos(clamp(dot, -1, 1));
+        // Alternating corrections can leave a small residual on the
+        // preceding edge. Finish free weapon runs in time order while
+        // keeping each already-limited direction fixed.
+        if (tracked && pass === passes - 1) {
+          q.setFromUnitVectors(a.normalize(), b.normalize()).slerp(identity, 1 - limit / turn);
+          a.applyQuaternion(q).toArray(data, offset);
+          continue;
+        }
         q.setFromUnitVectors(a.normalize(), b.normalize()).slerp(identity, 0.5 + (0.5 * limit) / turn);
         a.applyQuaternion(q).toArray(data, offset - stride);
         b.applyQuaternion(q.invert()).toArray(data, offset);
@@ -651,6 +661,7 @@ function performerMotion(
   const errors = [];
   const assisted = { count: 0, left: 0, right: 0 };
   let recovered = 0,
+    aimed = 0,
     weaponFrames = 0;
   const tracking = grip.startsWith('track');
   const sigma = rate * smoothing * 0.105;
@@ -794,11 +805,15 @@ function performerMotion(
       // A manual correction must not be averaged away by the automatic filter.
       for (let i = start; i < end; i++)
         if (tracking && Number.isFinite(frames[i]?.weaponAngle)) {
-          softenTurns(positions, stride, from, i, rate, [[24, 16]], 12);
+          softenTurns(positions, stride, from, i, rate, [[24, 16]], true);
           from = i + 1;
         }
-      softenTurns(positions, stride, from, end, rate, [[24, 16]], tracking ? 12 : 4);
-      if (tracking) softenWeaponMarks({ frames, positions, stride, start, end, rate });
+      softenTurns(positions, stride, from, end, rate, [[24, 16]], tracking);
+      if (tracking) {
+        const fit = { frames, positions, stride, start, end, rate, reverse: grip === 'track-reverse' };
+        aimed += fitAimDepth(fit);
+        softenWeaponMarks(fit);
+      }
     }
     // Follow measured crouch and tuck. Recover the centre of the arc from
     // vertical pelvis displacement between the two surrounding supports.
@@ -854,6 +869,10 @@ function performerMotion(
   if (missed) {
     const change = frames.findIndex((frame, i) => !frame?.image && possibleSubjectChange(frames, i));
     if (change >= 0) quality.message += ' · Check performer at ' + times[change].toFixed(2) + ' s';
+  }
+  if (aimed) {
+    quality.warning = true;
+    quality.message += ' · Check estimated depth on ' + aimed + ' fast weapon marks';
   }
   if (assisted.count) {
     quality.message += ' · Side-view walk';

@@ -12,6 +12,7 @@ import {
 import { reconstructVideo, runRecording } from './recording-player.js';
 import { createTakePicker } from './take-picker.js';
 import { possibleSubjectChange } from './video-cuts.js';
+import { readAim, saveAim } from './video-aim-file.js';
 import { trackedRange } from './video-takes.js';
 import { tuneTake, tuningSummary } from './take-tuning.js';
 import { until, trackVideo, scanWeapon, correctLandmark, recordingSampling } from './video-track.js';
@@ -42,7 +43,7 @@ function preview(canvas, poses, front) {
   }
 }
 
-export function createCapture({ el, bytes, take, pause, apply, showRecording }) {
+export function createCapture({ download, el, bytes, take, pause, apply, showRecording }) {
   const get = (id) => el('capture' + id);
   const dialog = get(''),
     video = get('Video'),
@@ -67,6 +68,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
   let core,
     source,
     sourceUrl,
+    videoBytes,
     job,
     frames = [],
     cycleFrames = [],
@@ -181,6 +183,8 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     get('GripRow').hidden = marker() || !source?.acting;
     get('ForelegsRow').hidden = marker() || !(source?.species >= 2);
     get('Aim').hidden = !tracksWeapon();
+    for (const key of ['SaveAim', 'LoadAim', 'NextAim']) get(key).disabled = busy || !frames.length;
+
     get('Motion').disabled = busy || !frames.length || !following();
     get('PreviewTake').textContent = 'Preview targets';
     get('Solve').textContent = once() ? 'Test in place' : 'Test physics';
@@ -526,6 +530,7 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
     release();
     run(async (signal) => {
       say('Opening local video…');
+      videoBytes = file.size;
       sourceUrl = URL.createObjectURL(file);
       try {
         await until(video, 'loadeddata', signal, () => {
@@ -1173,6 +1178,45 @@ export function createCapture({ el, bytes, take, pause, apply, showRecording }) 
   get('Grip').onchange = () => {
     sync();
     render();
+  };
+  get('LoadAim').onclick = () => get('AimFile').click();
+  get('AimFile').onchange = () => {
+    const file = get('AimFile').files[0];
+    get('AimFile').value = '';
+    if (job || !file || !tracksWeapon() || !frames.length) return;
+    run(async (signal) => {
+      const takeFrames = frames;
+      const changes = await readAim(file, takeFrames, video, videoBytes);
+      signal.throwIfAborted();
+      if (frames !== takeFrames || !tracksWeapon()) return;
+      if (!changes.length) return say('No new marks in this take. Existing directions were kept.');
+      for (const [i, angle] of changes) {
+        if (once()) frames[i] = picker.edit(frames[i]);
+        frames[i].weaponAngle = angle;
+      }
+      video.currentTime = frames[changes[0][0]].time;
+      say('Loaded ' + changes.length + ' weapon marks. Use Next mark to review.', 'ok');
+    });
+  };
+  get('SaveAim').onclick = () => {
+    if (job || !tracksWeapon()) return;
+    try {
+      download('Weapon.afaim.json', saveAim(frames, video, videoBytes));
+    } catch (error) {
+      say(error.message, 'warn');
+    }
+  };
+  get('NextAim').onclick = () => {
+    if (job || !tracksWeapon()) return;
+    stopVideo();
+    for (let step = 1; step <= frames.length; step++) {
+      const f = frames[(index + step) % frames.length];
+      if (Number.isFinite(f?.weaponAngle)) {
+        video.currentTime = f.time;
+        return;
+      }
+    }
+    say('No weapon marks in this take. Shift-click a tip to add one.');
   };
   get('UndoAim').onclick = () => {
     if (job || !frames[index] || !tracksWeapon()) return;

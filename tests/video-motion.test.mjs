@@ -470,3 +470,23 @@ test('A visible swing follows the image through a misleading forearm depth estim
     assert.ok(errors[30] < 0.04, 'Median projected error ' + errors[30] + ' peak ' + errors[60]);
   }
 });
+
+test('unmarked rapid reversals are limited before clearance without changing the pose', () => {
+  const frames = clip((time, i) => ({ ...actor(), weapon: [i % 10 < 5 ? 75 : -62, 0.95] }));
+  const solve = (smoothing) => capture(frames, true, { grip: 'track', smoothing });
+  const free = solve(0),
+    smoothed = solve(0.35);
+  function peak(seq) {
+    let high = 0,
+      prev;
+    for (let i = 0; i < seq.count; i++) {
+      const axis = new Vector3().fromArray(seq.before, i * 75 + 72);
+      if (prev) high = Math.max(high, axis.angleTo(prev) * rate);
+      prev = axis;
+    }
+    return high;
+  }
+  assert.ok(peak(free) > 16);
+  assert.ok(peak(smoothed) <= 16.00001);
+  checkBones(smoothed);
+});
