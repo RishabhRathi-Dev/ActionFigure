@@ -12,12 +12,23 @@ export function createRecordingTools({ el, bytes, seek, pause, invalidate, apply
   const get = (id) => (id === 'view' ? canvas : el(idFor(id)));
   const guides = createMotionGuides(get, seek, invalidate, idFor);
   let core, view, preview, drag;
-  function open(viewport, source, poseAt) {
+  get('autoPhysics').onclick = () => {
+    if (!preview || drag) return;
+    pause();
+    const { source, step, follow } = preview;
+    try {
+      apply({ source, step, follow, autoPhysics: !source.resolved?.autoPhysics });
+    } catch (error) {
+      warn(error.message);
+    }
+  };
+  function open(viewport, source, poseAt, authored) {
     core ??= new Core(bytes);
     core.load(source.take);
     view = viewport;
     preview = {
       source,
+      authored,
       joint: -1,
       step: 0,
       follow: false,

@@ -5,6 +5,7 @@ Use the figure and the timeline as the primary controls. Keep the same tool orde
 | Control | Behaviour |
 | --- | --- |
 | Auto pose | Drag a mint hand, foot, paw or eligible custom tip. The gold point tracks the loaded centre of mass. Mint shows the support area. A dashed line marks an unreachable target. |
+| Auto physics | Apply momentum, weight transfer, foot planting and flight correction between poses. Choose Weight to compare the gold path with the dashed path before correction. The toggle belongs to the clip. |
 | From above | A selected ring gets an overhead grid in the Pose inspector. Drag in the ground plane or use the arrow keys. The camera stays put. |
 | Paths | Click a bone to trace it in a trial. Drag a visible path in 3D to scrub. |
 | Weight | Project the centre of mass onto the ground. Use contact bars to inspect a plant. |
@@ -14,9 +15,10 @@ Use the figure and the timeline as the primary controls. Keep the same tool orde
 ## Adding another motion source
 
 - Reuse [beginBodyDrag](auto-pose.js) for the body response. The authored walk uses cyclic keys. [Sampled clips](custom-motion.js) use the source clock and immutable world positions. A blank clip starts from a neutral stance.
+- Run [solveEditedClip](clip-solve.js) on the original sample bank with `settings.autoPhysics` enabled. Pass existing authored keys and review locks as sorted `pinSteps`. The worker combines passing-key tangents, muscles, contact IK, a time-weighted centre-of-mass fit and bounded ballistic flight. AFVM v4 stores protected sample indices or the Auto physics setting alongside the original inputs. Clips without those fields retain versions 1–3.
 - Resolve controller roles from the rig template. Custom rig display names can change. Keep viewport offsets in metres, ordered forward, up, right.
 - Keep a recording or a solved trial intact. The first drag opens an editable copy at the selected sample. Group all corrections from one drag into one undo entry. Keep solved force data on the original trial.
 - In 2D capture, dragging a source marker is a tracking correction. Show the shared guides on the rig preview and use 3D playback for pose adjustments.
 - Use [clip-editor.js](clip-editor.js) for the main timeline and [recording-tools.js](recording-tools.js) for playback. Save raw samples with separate editable keys. Bake evaluated samples for GLB.
 
-After `npm run build`, run `npm run test:motion`, `npm run test:autopose`, `npm run test:custom-motion`, `npm run test:video` and `node tests/clip-editor.mjs`. These cover the trial handoff, a renamed custom rig, contact and weight changes, grouped undo, preview settings, small screens and saved motion playback.
+After `npm run build`, run `npm run test:motion`, `npm run test:autopose`, `npm run test:auto-physics`, `npm run test:custom-motion`, `npm run test:video` and `node tests/clip-editor.mjs`. These cover the trial handoff, a renamed custom rig, contact and weight changes, grouped undo, preview settings, small screens and saved motion playback.

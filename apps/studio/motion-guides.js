@@ -114,6 +114,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   el('view').after(layer);
   const previous = stroke(layer, 'previousPose');
   const next = stroke(layer, 'nextPose');
+  const beforeWeight = stroke(layer, 'weightBefore');
   const traces = svg('g');
   layer.append(traces);
   const support = stroke(layer, 'weightSupport');
@@ -150,7 +151,8 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       if (id === 'autoPose' || id === 'reach')
         el(id === 'reach' ? 'autoPose' : 'reach').setAttribute('aria-pressed', 'false');
       for (const tool of tools.children)
-        preferences.set(tool.dataset.tool, tool.getAttribute('aria-pressed'));
+        if (tool.dataset.tool !== 'autoPhysics')
+          preferences.set(tool.dataset.tool, tool.getAttribute('aria-pressed'));
       rebuild();
       if (clipView) clipView.show();
       else redraw();
@@ -167,6 +169,13 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     'M15 4a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M3 7l9 2 8-4 M12 9l-2 6-5 6 M10 15l6 1 3 5',
     true,
   );
+  toggle(
+    'autoPhysics',
+    'Auto physics',
+    'Ease momentum, shift weight and plant feet between key poses on an editable copy.',
+    'M2 17Q8 -6 15 17Q19 7 22 17M2 21h20M11 8a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+    false,
+  );
   const showPaths = toggle(
     'paths',
     'Paths',
@@ -177,7 +186,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   const showWeight = toggle(
     'weight',
     'Weight',
-    'Show the centre of mass, its path and its projection on the floor.',
+    'Show the centre of mass in gold. With Auto physics, the dashed path shows the previous motion.',
     'M12 2v4m0 12v4M2 12h4m12 0h4M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0M13 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0',
     false,
   );
@@ -312,12 +321,27 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       refresh(core, samples, { ...source.take, keys: local }, joint, source.roles);
       clipView = { evaluator, follow, first, show: render };
     }
+    // Compare both mass paths in the same camera frame. Keep only the
+    // visible neighborhood even when the capture contains hours of samples.
+    if (weight && !clipView.before && clip.authored && (clip.resolved ?? source.resolved)?.autoPhysics) {
+      clipView.before = bank.map((_, n) => {
+        const index = clipView.first + n;
+        const point = mass.sample(clip.authored.pose(index), 0);
+        if (follow) point.x -= evaluator.pose(index).joints[0].p.x;
+        return point;
+      });
+      projectedWidth = 0;
+    }
     clipView.dx = dx;
     clipView.region = source.track?.positions
       ? clipSupportHull(contactSource(clip), i, frame)
       : supportHull(frame);
     if (follow) for (const j of frame.joints) j.p.x -= dx;
     show(frame, i / (source.count - 1), i - clipView.first, false, false);
+    const auto = clip.model
+      ? clip.model.solve && clip.model.settings.autoPhysics
+      : source.resolved?.autoPhysics;
+    el('autoPhysics').setAttribute('aria-pressed', !!auto);
   }
 
   function show(frame, position, i, editing, physics) {
@@ -337,17 +361,21 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
         : drag
           ? (drag.limited ? 'Reach limit  ·  ' : '') +
             (drag.supported ? 'Gold shows weight shift  ·  Mint shows support' : 'No other planted support')
-          : autoPose()
-            ? 'Drag a hand or foot ring to shift weight  ·  Drag empty space to orbit'
-            : reach()
-              ? 'Drag a ring to reach  ·  Shift-drag a diamond to move the paired keys'
-              : 'Drag a bone to pose  ·  Drag empty space to orbit  ·  Scroll to zoom';
+          : weight && clipView?.before
+            ? 'Gold shows weight after Auto physics  ·  The dashed line shows the original path'
+            : autoPose()
+              ? 'Drag a hand or foot ring to shift weight  ·  Drag empty space to orbit'
+              : reach()
+                ? 'Drag a ring to reach  ·  Shift-drag a diamond to move the paired keys'
+                : 'Drag a bone to pose  ·  Drag empty space to orbit  ·  Scroll to zoom';
       if (hint.textContent !== message) hint.textContent = message;
     }
     tools.hidden = !enabled;
     moments.hidden = !enabled || !moments.childElementCount;
     el('reach').disabled = waiting || !free;
     el('autoPose').disabled = waiting;
+    el('autoPhysics').disabled = waiting;
+    if (!clipView) el('autoPhysics').setAttribute('aria-pressed', 'false');
     handles.toggleAttribute('hidden', waiting || (!autoPose() && !reach()));
     if (plan) {
       const joint = !physics && !el('pose').hidden && auto(focus) ? focus : -1;
@@ -399,6 +427,15 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     if (projectedWidth !== width || projectedHeight !== height || !projected.equals(projection)) {
       for (const path of paths) path.draw(project);
+      let d = '',
+        pen = 'M';
+      if (weight && clipView?.before)
+        for (const sample of clipView.before) {
+          const p = project(sample);
+          if (p) d += pen + coords(p);
+          pen = p ? 'L' : 'M';
+        }
+      beforeWeight(d);
       projectedWidth = width;
       projectedHeight = height;
       projected.copy(projection);

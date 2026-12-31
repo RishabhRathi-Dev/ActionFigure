@@ -44,7 +44,7 @@ export function supportHull(pose, released = -1) {
 }
 
 // Closest admissible pressure point, returned at the requested COM height.
-function project(region, p) {
+export function project(region, p) {
   const n = region.length;
   if (n === 1) return region[0].clone().setY(p.y);
   let inside = n > 2,

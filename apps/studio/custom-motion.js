@@ -1,5 +1,5 @@
 import { Vector3 } from 'three';
-import { defaults } from './core.js';
+import { defaults, steps } from './core.js';
 import { beginBodyDrag } from './auto-pose.js';
 import { compileClipKeys, maxClipKeys } from './clip-keys.js';
 import { clipFloor } from './clip-placement.js';
@@ -46,8 +46,18 @@ export function newMotion(core, draft, seconds = 2) {
 // Solved trials already include playback speed, key corrections and muscle
 // drive. Preserve their world-space contacts, aligning an in-place view
 // with the selected frame so the picked ring stays under the pointer.
-export function trialMotion(core, { take, frames }, step) {
-  const source = motionBank(core, take, frames[0].duration, frames.length);
+export function trialMotion(core, { take, frames, movement }, step, protectedAt) {
+  const authored = !frames[0].stats;
+  const seconds = frames[0].duration / (authored ? take.speed : 1);
+  const source = motionBank(core, take, seconds, frames.length);
+  if (authored) source.loop = true;
+  if (authored || !movement) {
+    const keyed = new Set(take.keys.map((k) => k.step));
+    const pins = [];
+    for (let i = 0; i < frames.length; ++i)
+      if (keyed.has(i % steps) || protectedAt?.(i % steps)) pins.push(i);
+    if (pins.length) source.pinSteps = pins;
+  }
   const { positions } = source.track;
   const anchor = take.travel ? 0 : step;
   let cursor = 0;

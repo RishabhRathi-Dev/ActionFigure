@@ -93,6 +93,26 @@ test('AFVM v3 appends editor physics without changing the source, comparison, ke
         }
 });
 
+test('AFVM v4 validates Auto physics settings and full-pose protection, even after toggling off', async () => {
+  const clip = fixture();
+  clip.pinSteps = [0, 1, 3, 8];
+  clip.resolved.autoPhysics = true;
+  const file = save(clip);
+  const { header, replace } = await unpack(file);
+  assert.equal(header.version, 4);
+  assert.deepEqual((await open(file)).resolved, clip.resolved);
+  assert.deepEqual((await open(save({ ...clip, resolved: undefined }))).pinSteps, clip.pinSteps);
+  for (const pinSteps of [[], [3, 3], [2], [4, 1], [-1], [0, 2.5], [clip.count], {}, null]) {
+    assert.throws(() => save({ ...clip, pinSteps }));
+    await assert.rejects(open(replace({ pinSteps })));
+  }
+  for (const autoPhysics of [false, 0, 1, null, 'true']) {
+    assert.throws(() => save({ ...clip, resolved: { ...clip.resolved, autoPhysics } }));
+    await assert.rejects(open(replace({ resolved: { ...settings, autoPhysics } })));
+  }
+  await assert.rejects(open(replace({ version: 3 })));
+});
+
 test('AFVM enforces the version, layout and bounded physics controls on save and reopen', async () => {
   const clip = fixture();
   const file = save(clip);

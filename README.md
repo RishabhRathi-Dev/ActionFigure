@@ -180,6 +180,12 @@ Use **←** and **→** to step, **Home** for the beginning, **K** to key a sele
 
 ### Shape the pose and timing
 
+Turn on **Auto physics** beside **Auto pose** to carry momentum through passing keys, shift body weight onto supporting feet and steady planted soles. On a walk, trial or recording, this opens an editable copy at the current sample. On a custom motion, keep posing with Auto physics on to update the transitions after each edit. The source, timing, keyed poses, protected samples and endpoints stay intact.
+
+Use **Weight** to compare the gold centre-of-mass path with the dashed path before correction. Choose **Before correction** to overlay both poses. Tune strength and floor friction in **Physics**, or open **Data** for measurements. Undo or switch Auto physics off to check the original transitions. Save the editable result as `.afvideo` or export the displayed motion as GLB.
+
+Auto physics uses the rig and prop masses, the measured contact area and the clip clock. It adjusts identifiable flights toward a gravity arc and leaves uncertain contacts, deliberate slides and pivots alone. An unreachable leg or a foot pinned below the floor can limit the correction. Move the offending key to change that pose.
+
 Choose **New motion** with any stock or custom rig to animate from a stationary stance. The duration selector offers 1–60 seconds at 60 samples per second. Move the playhead and drag the rings to set poses. The tip of a custom branch with at least two added links gets a ring too. Use **Back to draft** and **Resume motion** to switch between the walk and the clip.
 
 The same **Auto pose**, **Reach**, **Paths**, **Weight** and **Onion skin** tools work on recorded motion. Pause in playback and drag a ring to open the result in Studio. Undo restores the original. Recorded edits ease back into the source around the edited sample. **Save** keeps the original performance, timing and editable keys together in an `.afvideo` file. GLB bakes the displayed poses. Contact bars for recordings estimate support from foot height and movement. Long clips show a local path and a sampled timeline overview.

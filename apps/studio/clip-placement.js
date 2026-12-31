@@ -1,6 +1,7 @@
 import { Euler, MathUtils, Quaternion, Vector3 } from 'three';
 import { PoseFitError } from './core.js';
 import { fitClipSupports } from './clip-support.js';
+import { compileMomentum } from './clip-momentum.js';
 import { trackedPose } from './tracked-preview.js';
 
 export function clipFloor({ landing }, p) {
@@ -9,13 +10,16 @@ export function clipFloor({ landing }, p) {
 
 // Use the same actual sample clock and eased boundaries as FK. Zero-valued
 // keys keep a return to the original performance local to the edited range.
-function curve(keys, time, spans) {
+function curve(keys, time, spans, windows) {
   const points = keys.map((k) => ({
+    step: k.step,
     t: time(k.step),
+    placed: !!k.offset,
     p: new Vector3().fromArray(k.offset ?? [0, 0, 0]),
     rotationOnly: k.offset ? undefined : k.step,
     active: k.offset && (k.degrees.some(Boolean) || k.offset.some(Boolean)),
   }));
+  const adjust = compileMomentum(points, windows);
   points.unshift({ t: points[0].t - 0.25, p: new Vector3() });
   points.push({ t: points.at(-1).t + 0.25, p: new Vector3() });
   for (let i = 1; i < points.length - 1; i++)
@@ -33,8 +37,10 @@ function curve(keys, time, spans) {
       b = points[hi];
     if (!a.active && (!b.active || t === a.t)) return;
     const u = MathUtils.smoothstep(t, a.t, b.t);
+    const offset = a.p.clone().lerp(b.p, u);
+    adjust?.(a, b, t, offset);
     return {
-      offset: a.p.clone().lerp(b.p, u),
+      offset,
       guard: a.rotationOnly ?? b.rotationOnly,
       fade: a.rotationOnly !== undefined ? u : 1 - u,
     };
@@ -61,10 +67,12 @@ function fadeStance(joints, pad, groups, rotations, { guard, fade }) {
   }
 }
 
-export function compilePlacement(sequence, groups, rotations, time) {
+export function compilePlacement(sequence, groups, rotations, time, windows) {
   const { rig, count, track } = sequence;
   const spans = [];
-  const curves = groups.map((keys) => (keys.some((k) => k.offset) ? curve(keys, time, spans) : null));
+  const curves = groups.map((keys) =>
+    keys.some((k) => k.offset) ? curve(keys, time, spans, windows) : null,
+  );
   const hasFreeRoot = groups[0].some((k) => !k.offset);
   const released = new Set();
   const pads = [];

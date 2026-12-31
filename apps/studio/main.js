@@ -274,6 +274,26 @@ function start() {
     },
   });
 
+  el('autoPhysics').onclick = () => {
+    if (clip.active()) return clip.togglePhysics();
+    if (physics && !trial) return;
+    try {
+      const step = currentStep();
+      const source = trialMotion(
+        motionCore(),
+        trial ?? { take: state.take, frames },
+        step,
+        review.protectedAt,
+      );
+      const name = source.take.design?.name ?? rigs[source.take.species][0];
+      clip.open(source, name + ' ' + (trial ? movements[trial.movement] : 'Walk'), step, false, {
+        autoPhysics: true,
+        keepCamera: true,
+      });
+    } catch (error) {
+      notify(error.message);
+    }
+  };
   el('newMotion').onclick = () => {
     try {
       const source = newMotion(motionCore(), state.take, Number(el('motionDuration').value));
@@ -943,7 +963,7 @@ function start() {
         gesture = null;
         if (trial !== start.trial) return;
         try {
-          const source = trialMotion(motionCore(), trial, start.step);
+          const source = trialMotion(motionCore(), trial, start.step, review.protectedAt);
           const name =
             (source.take.design?.name ?? rigs[source.take.species][0]) + ' ' + movements[trial.movement];
           if (clip.open(source, name, start.step, false, start)) clip.pointerMove(e);

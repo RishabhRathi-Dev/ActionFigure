@@ -160,8 +160,8 @@ export function createPlayer(el, bytes, download, pauseEditor, edit) {
         get('Status').textContent = message;
         get('Status').dataset.warning = true;
       },
-      apply({ source, step, follow, joint, keys }) {
-        if (edit(source, titleStem, step, follow, { joint, keys })) dialog.close();
+      apply({ source, step, follow, joint, keys, autoPhysics }) {
+        if (edit(source, titleStem, step, follow, { joint, keys, autoPhysics })) dialog.close();
       },
     });
   function viewingAngle() {
@@ -452,12 +452,10 @@ export function createPlayer(el, bytes, download, pauseEditor, edit) {
             })));
       if (signal.aborted || !dialog.open) return;
       sequence = result;
+      let authored;
       if (motion && (sequence.resolved || sequence.editorKeys?.length)) {
-        corrections = withCorrection(
-          sequence,
-          compileClipKeys(sequence, sequence.editorKeys ?? []),
-          sequence.resolved,
-        );
+        authored = compileClipKeys(sequence, sequence.editorKeys ?? []);
+        corrections = withCorrection(sequence, authored, sequence.resolved);
         corrections.validate?.();
       }
       track = tracked ? null : input;
@@ -496,7 +494,7 @@ export function createPlayer(el, bytes, download, pauseEditor, edit) {
         () => {},
         tools?.draw,
       );
-      tools?.open(view, sequence, poseAt);
+      tools?.open(view, sequence, poseAt, authored);
       view.rebuild(poseAt(0), loaded.species === 0, !!loaded.design, sequence.roles);
       if (motion) {
         const stride = 3 * (rig.joints.length + Number(!!rig.prop));

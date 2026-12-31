@@ -147,6 +147,12 @@ body:not([data-clip]) #clipReport,
 .weightLine {
   stroke: var(--weight);
 }
+.weightBefore {
+  stroke: #fff2d6;
+  opacity: 0.78;
+  stroke-width: 1.5;
+  stroke-dasharray: 4 5;
+}
 .weightLine {
   stroke-dasharray: 3 5;
   stroke-width: 1.8;
@@ -227,7 +233,8 @@ body:not([data-clip]) #clipReport,
   stroke-linejoin: round;
   fill: none;
 }
-.motionTools :is([data-tool='autoPose'], [data-tool='paths'])[aria-pressed='true'] {
+.motionTools
+  :is([data-tool='autoPose'], [data-tool='autoPhysics'], [data-tool='paths'])[aria-pressed='true'] {
   background: #223e3f;
   color: var(--mint);
 }
@@ -375,5 +382,18 @@ body:not([data-clip]) #clipReport,
   }
   #flightSteps {
     bottom: 5px;
+  }
+}
+@media (max-height: 535px) {
+  #motionTools {
+    display: grid;
+    grid-template-columns: repeat(2, auto);
+  }
+  #flightSteps {
+    bottom: 5px;
+  }
+  #flightSteps button {
+    padding: 0 6px;
+    min-height: 26px;
   }
 }

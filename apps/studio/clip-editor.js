@@ -1,6 +1,6 @@
 import { plantedJoint, rigs } from './core.js';
 import { beginClipAutoPose } from './custom-motion.js';
-import { clipModel, createClipTools } from './clip-tools.js';
+import { clipModel, createClipTools, withAutoPhysics } from './clip-tools.js';
 import { withCorrection } from './clip-results.js';
 import { compileClipKeys } from './clip-keys.js';
 import { editableRecording, clipBounds } from './clip-source.js';
@@ -112,7 +112,11 @@ export function createClipEditor({
     el('undo').disabled = !clip.undo.length;
     el('redo').disabled = !clip.redo.length;
     el('draft').textContent = dirty() ? 'Unsaved edits' : '';
-    el('clipCount').textContent = keys.length + (keys.length === 1 ? ' pose key' : ' pose keys');
+    const protectedCount = source.pinSteps?.length;
+    el('clipCount').textContent =
+      keys.length +
+      (keys.length === 1 ? ' pose key' : ' pose keys') +
+      (protectedCount ? ' · ' + protectedCount + ' protected' : '');
     el('clipNext').disabled = el('clipPrev').disabled = !keys.length;
     timeline.draw(keys, joints, joint);
     if (clip.drawn !== clip.evaluator) {
@@ -330,7 +334,12 @@ export function createClipEditor({
     const incoming = editableRecording(sequence);
     const { resolved: openingCorrection, editorKeys, ...source } = incoming;
     const saved = clipModel(incoming);
-    const model = gesture?.keys ? { ...saved, keys: gesture.keys } : saved;
+    const model =
+      gesture?.autoPhysics !== undefined
+        ? withAutoPhysics(saved, gesture.autoPhysics)
+        : gesture?.keys
+          ? { ...saved, keys: gesture.keys }
+          : saved;
     const { keys } = model;
     const authored = compileClipKeys(source, keys);
     authored.validate?.();
@@ -356,7 +365,7 @@ export function createClipEditor({
       speed: 1,
       keys,
       saved,
-      undo: gesture?.keys ? [saved] : [],
+      undo: model === saved ? [] : [saved],
       redo: [],
       fromCapture,
       joint: gesture?.joint ?? 1,
@@ -365,7 +374,7 @@ export function createClipEditor({
       loop: !!source.loop,
       follow,
     };
-    resume(!!gesture?.move);
+    resume(!!gesture?.move || !!gesture?.keepCamera);
     // A drag from the main trial viewport is already pointer-captured.
     // Continue on the same canvas and start history at the first edit.
     if (gesture?.move) drag = { ...gesture, index: gesture.joint, evaluator, grouped: false };
@@ -414,6 +423,7 @@ export function createClipEditor({
     active,
     show,
     panel: tools.panel,
+    togglePhysics: () => change(withAutoPhysics(clip.model, !clip.model.settings.autoPhysics)),
     measurements: tools.measurements,
     compare: tools.compare,
     take: () => clip.model.take,

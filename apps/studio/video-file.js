@@ -9,6 +9,7 @@ import { maxRecordingSamples } from './recording-limits.js';
 // Version 2 stores sparse editor keys in the header and/or exact simulation
 // times as count little-endian float64 values just before the first pose.
 // Version 3 appends the editor physics result after all existing banks.
+// Version 4 records Auto physics or protected samples on draft copies.
 // Both input banks stay untouched. Older readers reject clips with new data.
 // No video, media URLs, decoder state or externally supplied hierarchy.
 const magic = 0x4d564641;
@@ -46,7 +47,21 @@ function resolutionSettings(value) {
   const { strength, friction, influence } = value;
   const bounded = (x, max) => Number.isFinite(x) && x >= 0 && x <= max;
   requireValid(bounded(strength, 1) && bounded(friction, 2) && bounded(influence, 1));
-  return { strength, friction, influence };
+  requireValid(value.autoPhysics === undefined || value.autoPhysics === true);
+  return { strength, friction, influence, ...(value.autoPhysics && { autoPhysics: true }) };
+}
+
+function checkedPins(pins, count) {
+  if (pins === undefined) return;
+  requireValid(
+    Array.isArray(pins) &&
+      pins.length > 0 &&
+      pins.length <= count &&
+      pins.every(
+        (step, i) => Number.isInteger(step) && step >= 0 && step < count && (!i || step > pins[i - 1]),
+      ),
+  );
+  return pins;
 }
 
 // Check whole authored poses, including inherited rotations and placement
@@ -54,7 +69,12 @@ function resolutionSettings(value) {
 function validatePinnedSteps(sequence, keys, positions) {
   const authored = compileClipKeys(sequence, keys);
   const stride = 3 * (sequence.rig.joints.length + Number(!!sequence.rig.prop));
-  for (const step of new Set([0, sequence.count - 1, ...keys.map((key) => key.step)])) {
+  for (const step of new Set([
+    0,
+    sequence.count - 1,
+    ...(sequence.pinSteps ?? []),
+    ...keys.map((key) => key.step),
+  ])) {
     const { joints, prop } = authored.pose(step, true);
     let cursor = step * stride;
     const check = ({ x, y, z }) => {
@@ -75,6 +95,7 @@ export function saveVideoMotion(sequence, name) {
   const editorKeys = validateClipKeys(keys, rig.joints.length, count, rig.joints);
   const { resolved } = sequence;
   const settings = resolved === undefined ? undefined : resolutionSettings(resolved);
+  const pinSteps = checkedPins(sequence.pinSteps, count);
   const landing = checkedLanding(sequence.landing, count);
   requireValid(rig.duration >= 0.2 && !take.keys.length);
   const size = count * (rig.joints.length + Number(!!rig.prop)) * 3;
@@ -92,14 +113,16 @@ export function saveVideoMotion(sequence, name) {
     requireValid(valid(resolved.positions));
     validatePoses(resolved.positions, rig, count);
     validatePinnedSteps(
-      { sourceMotion: true, rig, track, count, times, landing },
+      { sourceMotion: true, rig, track, count, times, landing, pinSteps },
       editorKeys,
       resolved.positions,
     );
   }
   const header = new TextEncoder().encode(
     JSON.stringify({
-      version: settings ? 3 : editorKeys.length || variableTime ? 2 : 1,
+      version:
+        settings?.autoPhysics || pinSteps ? 4 : settings ? 3 : editorKeys.length || variableTime ? 2 : 1,
+      pinSteps,
       name: recordingStem(take.species, name),
       ...(sequence.selfAnimated === true && { selfAnimated: true }),
       take,
@@ -161,10 +184,9 @@ export async function openVideoMotion(core, file) {
   const header = JSON.parse(
     new TextDecoder('utf-8', { fatal: true }).decode(await file.slice(8, 8 + length).arrayBuffer()),
   );
-  requireValid([1, 2, 3].includes(header?.version) && typeof header.corrected === 'boolean');
-  requireValid((header.version === 3) === (header.resolved !== undefined));
-  const settings = header.version === 3 ? resolutionSettings(header.resolved) : undefined;
-  if (settings) requireValid(Object.keys(header.resolved).length === 3);
+  requireValid([1, 2, 3, 4].includes(header?.version) && typeof header.corrected === 'boolean');
+  const settings = header.resolved === undefined ? undefined : resolutionSettings(header.resolved);
+  if (settings) requireValid(Object.keys(header.resolved).length === Object.keys(settings).length);
   const { count, seconds, corrected, mode = 'body', loop = false, variableTime = false } = header;
   requireValid(['body', 'upper', 'side', 'front'].includes(mode) && typeof loop === 'boolean');
   requireValid(header.variableTime === undefined || variableTime === true);
@@ -184,7 +206,10 @@ export async function openVideoMotion(core, file) {
       ? []
       : validateClipKeys(header.editorKeys, rig.joints.length, count, rig.joints);
   requireValid(header.editorKeys === undefined || editorKeys.length > 0);
-  if (!settings) requireValid((header.version === 2) === (editorKeys.length > 0 || variableTime));
+  const pinSteps = checkedPins(header.pinSteps, count);
+  const version =
+    settings?.autoPhysics || pinSteps ? 4 : settings ? 3 : editorKeys.length || variableTime ? 2 : 1;
+  requireValid(header.version === version);
   const size = count * (rig.joints.length + Number(!!rig.prop)) * 3 * 4;
   const firstPose = start + (variableTime ? 8 * count : 0);
   const afterInputs = firstPose + size * (corrected ? 2 : 1);
@@ -205,7 +230,7 @@ export async function openVideoMotion(core, file) {
   const resolved = settings && { ...settings, positions: await read(afterInputs) };
   if (resolved)
     validatePinnedSteps(
-      { sourceMotion: true, rig, track: { positions }, count, times, landing },
+      { sourceMotion: true, rig, track: { positions }, count, times, landing, pinSteps },
       editorKeys,
       resolved.positions,
     );
@@ -216,7 +241,9 @@ export async function openVideoMotion(core, file) {
     details.push(editorKeys.length + ' editor key' + (editorKeys.length === 1 ? '' : 's'));
   if (landing) details.push('Estimated landing level +' + Math.round(landing.height * 1000) + ' mm');
   if (resolved || corrected) {
-    details.push(resolved ? 'Editor physics applied' : 'Physics corrected');
+    details.push(
+      resolved?.autoPhysics ? 'Auto physics' : resolved ? 'Editor physics applied' : 'Physics corrected',
+    );
     if (corrected) details.push('Show original to compare.');
   } else if (!header.selfAnimated)
     details.push(variableTime ? 'Simulation timing preserved.' : 'Physics correction off.');
@@ -237,6 +264,7 @@ export async function openVideoMotion(core, file) {
       roles,
       track: { positions },
       ...(editorKeys.length && { editorKeys }),
+      ...(pinSteps && { pinSteps }),
       ...(resolved && { resolved }),
       ...(landing && { landing }),
       before,

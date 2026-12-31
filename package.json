@@ -12,6 +12,7 @@
     "test:ui": "node tests/browser.mjs",
     "test:motion": "node tests/motion-window.mjs",
     "test:autopose": "node tests/auto-pose-ui.mjs",
+    "test:auto-physics": "node tests/auto-physics-ui.mjs",
     "test:custom-motion": "node tests/custom-motion-ui.mjs",
     "test:pages": "node --test tests/pages-build.test.mjs && npm run build:pages && node tests/pages.mjs",
     "test:pages:live": "node tests/pages.mjs --live",

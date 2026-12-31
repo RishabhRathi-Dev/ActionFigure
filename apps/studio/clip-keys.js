@@ -2,6 +2,7 @@ import { Euler, MathUtils, Quaternion, Vector3 } from 'three';
 import { maxRecordingSamples } from './recording-limits.js';
 import { trackedPose } from './tracked-preview.js';
 import { compilePlacement } from './clip-placement.js';
+import { compileMomentum, momentumWindows } from './clip-momentum.js';
 
 export const maxClipKeys = 1024;
 const inRange = (i, size) => Number.isInteger(i) && i >= 0 && i < size;
@@ -48,35 +49,39 @@ export function validateClipKeys(keys, jointCount, count, joints) {
 
 // Implicit identity keys ease the outermost corrections back to the capture.
 // They never wrap across a cut, even if playback is set to repeat.
-function channel(keys, time) {
+function channel(keys, time, windows) {
   const points = keys
     .sort((a, b) => a.step - b.step)
-    .map(({ step, degrees }) => ({
-      seconds: time(step),
+    .map(({ step, degrees, offset }) => ({
+      step,
+      t: time(step),
+      placed: !!offset,
       degrees,
       q: new Quaternion().setFromEuler(new Euler(...degrees.map(MathUtils.degToRad), 'ZYX')),
     }));
-  points.unshift({ seconds: points[0].seconds - 0.25, q: new Quaternion() });
-  points.push({ seconds: points.at(-1).seconds + 0.25, q: new Quaternion() });
+  const adjust = compileMomentum(points, windows);
+  points.unshift({ t: points[0].t - 0.25, q: new Quaternion() });
+  points.push({ t: points.at(-1).t + 0.25, q: new Quaternion() });
   return (seconds, rotation) => {
-    if (seconds <= points[0].seconds || seconds >= points.at(-1).seconds) return;
+    if (seconds <= points[0].t || seconds >= points.at(-1).t) return;
     let lo = 0,
       hi = points.length - 1;
     while (lo + 1 < hi) {
       const mid = (lo + hi) >> 1;
-      if (points[mid].seconds > seconds) hi = mid;
+      if (points[mid].t > seconds) hi = mid;
       else lo = mid;
     }
     const a = points[lo],
       b = points[hi];
-    rotation.copy(a.q).slerp(b.q, MathUtils.smoothstep(seconds, a.seconds, b.seconds));
-    return a.seconds === seconds ? a.degrees : null;
+    rotation.copy(a.q).slerp(b.q, MathUtils.smoothstep(seconds, a.t, b.t));
+    adjust?.(a, b, seconds, rotation);
+    return a.t === seconds ? a.degrees : null;
   };
 }
 
 // Keep authored offsets separate from the full-rate capture. The clip can
 // contain over 100,000 poses, so only export materializes a second pose bank.
-export function compileClipKeys(sequence, keys) {
+export function compileClipKeys(sequence, keys, { momentum = false, strength = 1 } = {}) {
   // A saved result belongs to the previous set of edits. It is only
   // restored explicitly by withCorrection, never inherited by a new bake.
   if (sequence.resolved) {
@@ -98,7 +103,8 @@ export function compileClipKeys(sequence, keys) {
   const groups = joints.map(() => []);
   for (const key of clean) groups[key.joint].push(key);
   const time = (step) => sequence.times?.[step] ?? (step * duration) / (count - 1);
-  const channels = groups.map((group) => (group.length ? channel(group, time) : null));
+  const windows = momentum ? momentumWindows(clean, time, sequence.pinSteps, strength) : undefined;
+  const channels = groups.map((group) => (group.length ? channel(group, time, windows) : null));
   function angles(joint, step) {
     if (!inRange(joint, joints.length) || !inRange(step, count))
       throw new Error('Video correction sample or bone out of range.');
@@ -162,6 +168,6 @@ export function compileClipKeys(sequence, keys) {
     },
   };
   return clean.some((k) => k.offset)
-    ? compilePlacement(sequence, groups, rotationsOnly, time)
+    ? compilePlacement(sequence, groups, rotationsOnly, time, windows)
     : rotationsOnly;
 }

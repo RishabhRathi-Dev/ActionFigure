@@ -1,0 +1,309 @@
+import { MathUtils, Vector3 } from 'three';
+import { clipFloor } from './clip-placement.js';
+import { fitClipSupports } from './clip-support.js';
+import { contactHull, project } from './pose-balance.js';
+import { massCenter } from './video-flight-fit.js';
+
+const continuous = (dt) => dt >= 0.001 - 1e-10 && dt <= 0.15 + 1e-10;
+
+// Each observation touches at most three consecutive samples. Accumulate
+// the normal equations in three diagonals, then solve with band Cholesky.
+// A protected sample has zero displacement, but its velocity can still
+// couple the two neighboring intervals through an acceleration row.
+function trajectory(count, pin) {
+  const diagonal = new Float64Array(count);
+  const first = new Float64Array(count);
+  const second = new Float64Array(count);
+  const rhs = new Float64Array(count);
+  function row(i, a, b, c, target, weight) {
+    if (pin[i - 1]) a = 0;
+    if (pin[i]) b = 0;
+    if (pin[i + 1]) c = 0;
+    diagonal[i - 1] += weight * a * a;
+    diagonal[i] += weight * b * b;
+    diagonal[i + 1] += weight * c * c;
+    first[i] += weight * a * b;
+    first[i + 1] += weight * b * c;
+    second[i + 1] += weight * a * c;
+    rhs[i - 1] += weight * a * target;
+    rhs[i] += weight * b * target;
+    rhs[i + 1] += weight * c * target;
+  }
+  function solve() {
+    for (let i = 0; i < count; i++) {
+      if (pin[i]) diagonal[i] = 1;
+      if (i >= 2) {
+        second[i] /= diagonal[i - 2];
+        first[i] -= second[i] * first[i - 1];
+        rhs[i] -= second[i] * rhs[i - 2];
+      }
+      if (i) {
+        first[i] /= diagonal[i - 1];
+        rhs[i] -= first[i] * rhs[i - 1];
+      }
+      diagonal[i] = Math.sqrt(diagonal[i] - first[i] ** 2 - second[i] ** 2);
+      rhs[i] /= diagonal[i];
+    }
+    for (let i = count - 1; i >= 0; i--) {
+      if (i + 2 < count) rhs[i] -= second[i + 2] * rhs[i + 2];
+      if (i + 1 < count) rhs[i] -= first[i + 1] * rhs[i + 1];
+      rhs[i] /= diagonal[i];
+    }
+    return rhs;
+  }
+  return { row, solve };
+}
+
+function support(s, i) {
+  const sites = [],
+    p = new Vector3();
+  let grounded = false,
+    buried = false;
+  for (const [slot, pad] of s.pads.entries()) {
+    for (const j of [pad, pad + 1]) {
+      p.fromArray(s.positions, i * s.stride + 3 * j);
+      const clearance = p.y - s.floor(p);
+      if (clearance < -0.0005) buried = true;
+      if (Math.abs(clearance) > 0.0005) continue;
+      grounded = true;
+      if (s.stance[i] & (1 << slot)) sites.push(p.clone());
+    }
+  }
+  if (!grounded) s.air[i] = 1;
+  // A free torso rotation can put a paw below the floor. The remaining
+  // visible paws alone are not a reliable estimate of the pressure area.
+  if (buried || !sites.length) return;
+  const center = new Vector3().fromArray(s.centers, i * 3);
+  const hull = contactHull(sites);
+  const target = project(hull, center);
+  const floor = sites.reduce((sum, p) => sum + p.y, 0) / sites.length;
+  s.height[i] = Math.max(0, center.y - floor);
+  s.shift[2 * i] = target.x - center.x;
+  s.shift[2 * i + 1] = target.z - center.z;
+  if (!i || i === s.count - 1 || !s.gravity) return;
+  const l = s.times[i] - s.times[i - 1],
+    r = s.times[i + 1] - s.times[i];
+  const arm = Math.min(0.25, s.height[i] / s.gravity);
+  const pressure = center.clone();
+  for (const axis of [0, 2]) {
+    const k = i * 3 + axis;
+    const accel =
+      (2 * ((s.centers[k - 3] - s.centers[k]) / l + (s.centers[k + 3] - s.centers[k]) / r)) / (l + r);
+    pressure.setComponent(axis, center.getComponent(axis) - arm * accel);
+  }
+  const desired = project(hull, pressure).sub(center);
+  s.pressure[2 * i] = desired.x;
+  s.pressure[2 * i + 1] = desired.z;
+}
+
+// Fit the actual loaded centre of mass in seconds. Penalize acceleration
+// and displacement, with a support term for the horizontal axes. For a
+// pendulum of height h, pressure = COM - h/g * horizontal acceleration.
+// Solving both directions in time lets weight move before a foot lifts.
+function solveAxis(s, axis) {
+  const { centers, count, pin, times, gravity, friction } = s;
+  const { row, solve } = trajectory(count, pin);
+  const horizontal = axis !== 1;
+  const tau = horizontal ? 0.105 : 0.034;
+  for (let i = 1; i < count - 1; i++) {
+    const l = times[i] - times[i - 1],
+      r = times[i + 1] - times[i];
+    if (!continuous(l) || !continuous(r)) continue;
+    const dt = (l + r) / 2;
+    row(i, 0, 1, 0, 0, dt);
+    const a = 1 / (l * dt),
+      c = 1 / (r * dt),
+      b = -a - c;
+    if (s.air[i - 1] || s.air[i] || s.air[i + 1]) {
+      // Dampen the added velocity at launch and touchdown. Do not
+      // smooth the impact or the acceleration of the airborne body.
+      row(i, a, b, c, 0, dt * 0.1 ** 4);
+      continue;
+    }
+    const k = i * 3 + axis;
+    const accel = a * (centers[k - 3] - centers[k]) + c * (centers[k + 3] - centers[k]);
+    row(i, a, b, c, -accel, dt * tau ** 4);
+    if (!horizontal || !s.height[i] || !gravity || !friction) continue;
+    const h = s.height[i];
+    const arm = Math.min(0.25, h / gravity);
+    const target = s.shift[2 * i + (axis === 2 ? 1 : 0)];
+    const traction = Math.min(1, friction / 0.8);
+    const limit = Math.min(h * friction, 0.15 * s.scale);
+    const shift = Math.max(-limit, Math.min(limit, target));
+    const pressure = s.pressure[2 * i + (axis === 2 ? 1 : 0)];
+    // Do not force a walking figure into static equilibrium. The pressure
+    // term permits the body to travel beyond the planted foot.
+    row(i, -arm * a, 1 - arm * b, -arm * c, pressure + arm * accel, dt * 0.005 * traction);
+    row(i, 0, 1, 0, shift, dt * 0.22 * traction);
+  }
+  return solve();
+}
+
+function loadPose(rig) {
+  return { joints: rig.joints.map((j) => ({ ...j, p: new Vector3() })) };
+}
+
+// Keep the entire foot path, including the heel and toe during roll and
+// swing. A small crouch can recover reach when a leg is already straight.
+function fit(s, i, shift, gain, apply) {
+  const { base, pose, pads, floor, positions, stride } = s;
+  const row = i * stride;
+  for (const [j, joint] of base.joints.entries()) joint.p.fromArray(positions, row + 3 * j);
+  const delta = shift.clone().multiplyScalar(gain);
+  for (const { ankle, bend, mount } of s.legs) {
+    const a = base.joints[ankle].p,
+      b = base.joints[bend].p,
+      m = base.joints[mount].p;
+    const span = a.distanceTo(b) + m.distanceTo(b);
+    const rise = span ** 2 - (m.x + delta.x - a.x) ** 2 - (m.z + delta.z - a.z) ** 2;
+    if (rise > 0) delta.y = Math.min(delta.y, Math.sqrt(rise) + a.y - m.y);
+  }
+  if (delta.y < -0.04 * s.scale * s.strength) return false;
+  for (const [j, joint] of pose.joints.entries()) joint.p.copy(base.joints[j].p).add(delta);
+  if (!fitClipSupports(base, pose, [], floor)) return false;
+  const budget = Math.min(0.04 * s.scale * s.strength, 3 * delta.length() + 0.001 * s.scale);
+  if (s.legs.some(({ bend }) => pose.joints[bend].p.distanceTo(base.joints[bend].p) > budget)) return false;
+  const clears = (p, q) => q.y - floor(q) >= Math.min(0, p.y - floor(p)) - 1e-6;
+  if (
+    !pose.joints.every(
+      ({ p }, j) =>
+        clears(base.joints[j].p, p) && Math.max(Math.abs(p.x), Math.abs(p.y), Math.abs(p.z)) <= 1000,
+    )
+  )
+    return false;
+  const prop = s.rig.prop;
+  if (prop) {
+    const tip = new Vector3().fromArray(positions, row + stride - 3).multiplyScalar(prop.length);
+    if (!clears(tip.clone().add(base.joints[prop.joint].p), tip.add(pose.joints[prop.joint].p))) return false;
+  }
+  if (apply) for (const [j, joint] of pose.joints.entries()) joint.p.toArray(positions, row + 3 * j);
+  return true;
+}
+
+// Near a straight limb the derivative of the knee position is unbounded.
+// Taper the requested translation there, then measure the actual IK result
+// and find a safe fraction before committing any sample.
+function capacity(s, i, shift) {
+  const point = (j) => new Vector3().fromArray(s.positions, i * s.stride + 3 * j);
+  let hi = 1,
+    lo = 0;
+  for (const { ankle, bend, mount } of s.legs) {
+    const a = point(ankle),
+      b = point(bend),
+      m = point(mount);
+    const length = a.distanceTo(b) + m.distanceTo(b);
+    hi = Math.min(hi, MathUtils.smoothstep(1 - a.distanceTo(m) / length, 0, 0.008));
+  }
+  if (!hi || fit(s, i, shift, hi, false)) return hi;
+  for (let n = 0; n < 10; n++) {
+    const mid = (lo + hi) / 2;
+    if (fit(s, i, shift, mid, false)) lo = mid;
+    else hi = mid;
+  }
+  return lo;
+}
+
+export function balanceMotion(
+  source,
+  positions,
+  { masses, times, stance, pin: protectedSteps, strength, gravity, friction },
+) {
+  const { rig, count } = source;
+  const pads = rig.joints.flatMap((j, i) => (j.foot ? [i] : []));
+  const stride = positions.length / count;
+  const centers = new Float64Array(3 * count);
+  const pin = protectedSteps.slice();
+  const air = new Uint8Array(count);
+  const legs = pads.map((pad) => {
+    const ankle = rig.joints[pad].parent,
+      bend = rig.joints[ankle].parent;
+    return { ankle, bend, mount: rig.joints[bend].parent };
+  });
+  const s = {
+    rig,
+    count,
+    stride,
+    positions,
+    masses,
+    times,
+    pads,
+    stance,
+    pin,
+    air,
+    gravity,
+    friction,
+    centers,
+    legs,
+    strength,
+    floor: (p) => clipFloor(source, p),
+    height: new Float64Array(count),
+    shift: new Float64Array(2 * count),
+    pressure: new Float64Array(2 * count),
+    base: loadPose(rig),
+    pose: loadPose(rig),
+  };
+  pin[0] = pin[count - 1] = 1;
+  if (source.loop && count > 2) pin[1] = pin[count - 2] = 1;
+  for (let i = 0; i < count; i++) {
+    massCenter(s, i, centers.subarray(i * 3, i * 3 + 3));
+  }
+  for (let i = 0; i < count; i++) {
+    support(s, i);
+    if (air[i]) pin.fill(1, Math.max(0, i - 1), i + 2);
+    if (i && !continuous(times[i] - times[i - 1])) pin[i] = pin[i - 1] = 1;
+  }
+  const rest = (j) => new Vector3().copy(rig.joints[j].p);
+  s.scale = Math.max(
+    0.25,
+    Math.min(
+      2,
+      ...legs.map(({ ankle, bend, mount }) => {
+        return (rest(ankle).distanceTo(rest(bend)) + rest(bend).distanceTo(rest(mount))) / 0.927;
+      }),
+    ),
+  );
+  // An intentional still pose must not drift toward a new equilibrium.
+  for (let i = 1; i < count - 1; i++) {
+    const k = 3 * i;
+    if (
+      stance[i] === stance[i - 1] &&
+      stance[i] === stance[i + 1] &&
+      [k, k + 1, k + 2].every((j) => centers[j] === centers[j - 3] && centers[j] === centers[j + 3])
+    )
+      pin[i] = 1;
+  }
+  const stats = { balanced: 0, weightShift: 0 };
+  if (!strength || pin.every(Boolean)) return stats;
+  const x = solveAxis(s, 0),
+    y = solveAxis(s, 1),
+    z = solveAxis(s, 2);
+  const v = new Vector3(),
+    com = new Vector3();
+  const shift = (i) =>
+    v
+      .set(x[i], Math.max(-0.035 * s.scale, Math.min(0.035 * s.scale, y[i])), z[i])
+      .clampLength(0, 0.075 * s.scale)
+      .multiplyScalar(strength);
+  // Bound each end of a time cell by every reach limit within the cell.
+  // The eased interpolation therefore cannot exceed any sample's limit.
+  const width = 0.22;
+  const cap = new Map();
+  const limit = (i) => cap.get(i) ?? 1;
+  for (let i = 1; i < count - 1; i++) {
+    if (pin[i] || shift(i).lengthSq() <= 1e-12) continue;
+    const gain = capacity(s, i, v);
+    if (gain >= 1) continue;
+    const cell = Math.floor(times[i] / width);
+    for (const j of [cell, cell + 1]) cap.set(j, Math.min(gain, limit(j)));
+  }
+  for (let i = 1; i < count - 1; i++) {
+    const u = times[i] / width,
+      cell = Math.floor(u);
+    const gain = MathUtils.lerp(limit(cell), limit(cell + 1), MathUtils.smoothstep(u - cell, 0, 1));
+    if (pin[i] || !(shift(i).lengthSq() * gain * gain > 1e-12) || !fit(s, i, v, gain, true)) continue;
+    com.fromArray(centers, i * 3).sub(v.fromArray(massCenter(s, i)));
+    stats.weightShift = Math.max(stats.weightShift, com.length());
+    stats.balanced++;
+  }
+  return stats;
+}
