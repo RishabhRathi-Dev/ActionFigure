@@ -137,3 +137,95 @@ test('An antipodal approach to a fixed direction respects the speed budget in ei
   assert.notDeepEqual(axis(positions, 12), axis(before, 12));
   checkMotion(frames, 0);
 });
+
+test('An intermittent background yields only sustained off-axis motion, away from a lens crossing', () => {
+  for (const roll of [0, 180]) {
+    const frames = court(roll);
+    frames.forEach((f, i) => {
+      if (i % 3) delete f.weapon;
+    });
+    const { positions, before } = fit(frames);
+    assert.notDeepEqual(positions, before);
+    checkMotion(frames);
+    const pole = fit(frames, { depth: 0.97 });
+    assert.deepEqual(pole.positions, pole.before);
+    const paired = fit(frames, { single: false });
+    assert.deepEqual(paired.positions, paired.before);
+    // Two observations between dropouts cannot direct a sustained swing.
+    frames.forEach((f, i) => {
+      if (i % 3 === 1) delete f.image;
+    });
+    assert.deepEqual(fit(frames).positions, before);
+  }
+});
+
+test('Sparse, contradictory or oblique background sightings cannot override an existing swing', () => {
+  for (const change of [
+    (f, i) => {
+      if (i % 8) delete f.weapon;
+    },
+    (f, i) => {
+      if (i % 3) delete f.weapon;
+      else if (i % 2) f.weapon[0] += 50;
+    },
+    (f, i) => {
+      if (i % 3) delete f.weapon;
+      else f.weapon[0] += 90;
+    },
+  ]) {
+    const frames = court();
+    frames.forEach(change);
+    const { before, positions } = fit(frames);
+    assert.deepEqual(positions, before);
+  }
+});
+
+function crossingLine(sense = 1) {
+  return court().map((f, i) => {
+    const a = 180 + sense * (i - 30) * 0.5,
+      c = Math.cos(a * rad),
+      s = Math.sin(a * rad);
+    const x = 0.5 + 0.15 * Math.sin(i / 10),
+      y = 0.45 + 0.1 * Math.cos(i / 10);
+    const mark = (span) => ({ x: x + c * span, y: y - s * span });
+    f.image = { 14: mark(-0.1), 16: mark(0), 18: mark(0.015), 20: mark(0.035), 15: mark(0.14) };
+    f.swing.lines[0].angle = a;
+    f.reference = a;
+    return f;
+  });
+}
+test('A moving grip can distinguish the two ends of a shaft crossing a repeating line', () => {
+  for (const sense of [-1, 1]) {
+    const frames = crossingLine(sense);
+    const { positions } = fit(frames);
+    checkMotion(frames);
+    for (const [i, frame] of frames.entries()) {
+      const [x, y] = axis(positions, i);
+      const h = frame.reference * rad;
+      assert.ok(x * Math.cos(h) + y * Math.sin(h) > 0.799);
+    }
+  }
+});
+test('Aligned hands alone cannot reverse a fixed prop, cross a long dropout, or change a manual pin', () => {
+  for (const change of [
+    (f) => f.forEach((p) => (p.swing.lines[0].angle = 180)),
+    (f) => f.forEach((p) => (p.image[18] = p.image[15])),
+    (f) => f.forEach((p) => (p.image[14] = p.image[15])),
+    (f) => f.forEach((p) => (p.swing.lines[0].angle += 180)),
+    (f) => f.forEach((p) => (p.image = f[0].image)),
+    (f) => (f[25].weaponAngle = 0),
+    (f) => (f[24].poseEdited = true),
+    (f) => (f[20].cut = true),
+  ]) {
+    const frames = crossingLine();
+    change(frames);
+    const { positions, before } = fit(frames);
+    assert.deepEqual(positions, before);
+  }
+  const frames = crossingLine();
+  for (let i = 18; i <= 42; i++) delete frames[i].swing;
+  const { positions, before } = fit(frames);
+  assert.notDeepEqual(positions, before);
+  assert.deepEqual(axis(positions, 30), axis(before, 30));
+  checkMotion(frames);
+});

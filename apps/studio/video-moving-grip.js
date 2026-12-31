@@ -1,5 +1,6 @@
 import { followAccent } from './video-accent.js';
 import { commitGrip } from './video-grip-path.js';
+import { settleAlignedGrip } from './video-grip-sign.js';
 import { point, validLines } from './video-direction.js';
 import { swingLines } from './video-swing.js';
 const rad = Math.PI / 180;
@@ -30,6 +31,7 @@ export function recoverMovingGrip({ frames, start, end, rate, positions, stride,
   const votes = new Uint32Array(30),
     xx = new Float64Array(30),
     yy = new Float64Array(30);
+  let visible = 0;
   for (let i = start; i < end; i++) {
     const f = frames[i],
       w = f?.weapon,
@@ -46,6 +48,7 @@ export function recoverMovingGrip({ frames, start, end, rate, positions, stride,
     )
       return;
     if (!validLines(w) || w[1] < 0.24) continue;
+    visible++;
     const bin = ((Math.floor(w[0] / 6) % 30) + 30) % 30;
     for (const b of [bin, (bin + 1) % 30]) {
       votes[b]++;
@@ -54,12 +57,18 @@ export function recoverMovingGrip({ frames, start, end, rate, positions, stride,
     }
   }
   const count = Math.max(...votes);
-  if (count * 2 < end - start) return;
+  // Partial netting or a fence may cover just part of the frame.
+  // Colour alone cannot settle these intermittent sightings.
+  const partial = count * 2 < end - start;
+  if (partial && (!grip.single || count < Math.max(rate / 2, (end - start) / 5, visible / 2))) return;
   const winner = votes.indexOf(count),
     backdrop = 0.5 * Math.atan2(yy[winner], xx[winner]);
   const fit = { frames, start, end, rate, positions, stride, reverse, aspect: grip.aspect };
   if (!grip.single) return followAccent(fit);
   const common = (a) => Math.abs(Math.cos(a - backdrop)) > 0.94;
+  if (count >= rate && end - start >= 2 * rate) settleAlignedGrip(fit, common);
+  // Replacing the axis as well as its polarity takes stronger evidence.
+  if (partial && count * 3 < 2 * visible) return;
   let n = 0,
     support = 0,
     biasX = 0,
@@ -120,7 +129,7 @@ export function recoverMovingGrip({ frames, start, end, rate, positions, stride,
     Math.hypot(cx, cy) > 0.87 * n ||
     support > n / 2
   )
-    return followAccent(fit);
+    return partial ? undefined : followAccent(fit);
   const bias = Math.atan2(biasY, biasX);
   const radius = Math.ceil(rate * 0.35);
   // Use only neighbouring directions with a consistent hand pose.
@@ -151,8 +160,29 @@ export function recoverMovingGrip({ frames, start, end, rate, positions, stride,
     rec.angle = rec.hand + Math.atan2(y + 0.25 * Math.sin(bias), x + 0.25 * Math.cos(bias));
   }
   recoverFoldedGrip({ observations, frames, start, end, rate, aspect: grip.aspect, common });
+  if (partial) {
+    // Keep only sustained departures from a solved background line.
+    // At the pole a small change in depth can reverse the projection.
+    const supported = (i) => {
+      const a = observations[i]?.angle,
+        k = (start + i) * stride + 72;
+      return (
+        a !== undefined &&
+        !common(a) &&
+        Math.abs(positions[k + 2]) <= 0.95 &&
+        common(Math.atan2(positions[k + 1], positions[k]))
+      );
+    };
+    let first = 0;
+    for (let i = 0; i <= observations.length; i++) {
+      if (i < observations.length && supported(i)) continue;
+      if (i - first < 0.12 * rate) observations.fill(undefined, first, i);
+      if (i < observations.length) observations[i] = undefined;
+      first = i + 1;
+    }
+  }
   commitGrip(fit, observations);
-  followAccent(fit);
+  if (!partial) followAccent(fit);
 }
 
 // When the wrist folds back, the line from wrist to fingertip turns

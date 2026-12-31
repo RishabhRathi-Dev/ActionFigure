@@ -171,6 +171,7 @@ export function unwind(frames, aspect, turn) {
     frames[i] = {
       ...frame,
       weapon,
+      otherPalm: undefined,
       swing: undefined,
       accent: undefined,
       image: rotate(frame.image, hip.x, hip.y, aspect),

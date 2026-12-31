@@ -1,4 +1,6 @@
 import { recoverClub } from './video-club.js';
+import { settleGripSign } from './video-grip-sign.js';
+import { recoverSecondaryGrip, secondaryVisible } from './video-secondary-grip.js';
 import { accents } from './video-accent.js';
 import { recoverMovingGrip } from './video-moving-grip.js';
 import { recoverHandSweep } from './video-hand-sweep.js';
@@ -121,7 +123,7 @@ function bandRay(pixels, w, h, cx, cy, torso, range, elbow, wrist, shoulder) {
 // evidence, never retain pixels or media references in the tracking bank.
 const weaponRange = (profile) =>
   profile === 'short' ? 0.55 : profile === 'long' ? 1.55 : profile === 'standard' ? 1 : 0;
-export function weaponEvidence(pixels, w, h, image, profile = 'standard') {
+export function weaponEvidence(pixels, w, h, image, profile = 'standard', secondary = false) {
   const range = weaponRange(profile);
   if (!range) throw new Error('Choose a weapon size.');
   if (
@@ -135,10 +137,11 @@ export function weaponEvidence(pixels, w, h, image, profile = 'standard') {
   )
     return;
   const get = (i) => point(image, i, w, h);
-  const wrist = get(16),
-    finger = get(20),
-    little = get(18),
-    elbow = get(14);
+  const hand = secondary ? 15 : 16;
+  const wrist = get(hand),
+    finger = get(hand + 4),
+    little = get(hand + 2),
+    elbow = get(hand - 2);
   if (!wrist) return;
   const left = get(11),
     right = get(12),
@@ -188,7 +191,7 @@ export function weaponEvidence(pixels, w, h, image, profile = 'standard') {
     for (let j = -6; j <= 6; j++) scores[(best + j + 180) % 180] = 0;
   }
   if (!candidates.length || candidates[1] < 0.22) {
-    const angle = bandRay(pixels, w, h, cx, cy, torso, range, elbow, wrist, right);
+    const angle = bandRay(pixels, w, h, cx, cy, torso, range, elbow, wrist, secondary ? left : right);
     if (angle !== undefined) {
       // Under 0.25 to leave hand order unchanged. Consistent rays at
       // adjacent samples can still pass the 0.315 observation test.
@@ -209,6 +212,7 @@ export function weaponTracker(ctx, profile = 'standard', rate) {
     if (frame) {
       delete frame.swing;
       delete frame.accent;
+      delete frame.otherPalm;
     }
     if (!image) return;
     const rgba = ctx.getImageData(0, 0, w, h).data;
@@ -216,6 +220,10 @@ export function weaponTracker(ctx, profile = 'standard', rate) {
       pixels[i] = (rgba[k] + 2 * rgba[k + 1] + rgba[k + 2]) >> 2;
     if (frame && rate >= 15) frame.accent = accents(image, rgba, w, h);
     sweep?.(frame, pixels);
+    // Keep the secondary search separate from primary sightings. Its
+    // direction is ambiguous until a visible grip confirms the same end.
+    if (frame && rate >= 15 && secondaryVisible(image))
+      frame.otherPalm = weaponEvidence(pixels, w, h, image, profile, true);
     return weaponEvidence(pixels, w, h, image, profile);
   };
 }
@@ -896,6 +904,8 @@ function fitShot(frames, positions, stride, start, end, rate, reverse, grip) {
     recoverHandSweep(fit, grip);
     recoverMovingGrip(fit, grip);
     recoverClub(fit, grip);
+    settleGripSign(fit, grip);
+    matched += recoverSecondaryGrip(fit);
   }
   return matched;
 }

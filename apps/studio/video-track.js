@@ -230,6 +230,7 @@ export function correctLandmark(frame, index, x, y, aspect) {
   setLandmark(frame.world, index, v);
   // Protect the adjustment and its smoothing neighbourhood during gait recovery.
   frame.poseEdited = true;
+  delete frame.otherPalm;
   // Moving the grip invalidates lines measured at the old position.
   if ([11, 12, 14, 16, 18, 20, 23, 24].includes(index)) {
     delete frame.weapon;

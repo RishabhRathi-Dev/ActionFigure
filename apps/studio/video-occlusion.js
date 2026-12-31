@@ -54,6 +54,7 @@ function exchangeArms(frame) {
   // Automatic line evidence was sampled around the wrong wrist. Preserve
   // explicit tip marks and let nearby rays bridge this short interval.
   delete result.weapon;
+  delete result.otherPalm;
   delete result.swing;
   delete result.accent;
   delete result.weaponProfile;
