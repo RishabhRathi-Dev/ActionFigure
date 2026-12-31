@@ -14,16 +14,30 @@ function createTrace(el, seek) {
   roomy.onchange = () => {
     if (!roomy.matches) trace.open = false;
   };
-  slider.oninput = () => seek(slider.valueAsNumber);
+  let clock;
+  slider.oninput = () => {
+    if (!clock) return seek(slider.valueAsNumber);
+    const phase = slider.valueAsNumber / clock.last;
+    let lo = 0,
+      hi = clock.last;
+    while (lo + 1 < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (clock.phase(mid) < phase) lo = mid;
+      else hi = mid;
+    }
+    seek(phase - clock.phase(lo) <= clock.phase(hi) - phase ? lo : hi);
+  };
   let highest = 0;
   peak.onclick = () => seek(highest);
   const px = (x) => Number(x.toFixed(3));
 
-  function bind(muscle, frames, index) {
+  function bind(muscle, frames, index, recorded) {
+    clock = recorded;
+    if (clock) frames = clock.frames;
     trace.hidden = !muscle || !frames.at(-1)?.muscles?.[index];
     if (trace.hidden) return;
     const last = frames.length - 1;
-    const cycles = last / steps;
+    const cycles = clock ? 1 : last / steps;
     const width = 240 / cycles;
     let ticks = 'M0 38H240M0 78H240';
     let command = '';
@@ -41,7 +55,7 @@ function createTrace(el, seek) {
       const value = frames[i].muscles[index].tension;
       if (value > max) {
         max = value;
-        highest = i;
+        highest = clock ? clock.steps[i] : i;
       }
     }
     // Sample zero is the initial state. It has no measured tick.
@@ -49,15 +63,15 @@ function createTrace(el, seek) {
     let force = '';
     for (let i = 1; i <= last; i++) {
       const sample = frames[i].muscles[index];
-      const x = px((240 * i) / last);
+      const x = px(240 * (clock ? clock.phase(clock.steps[i]) : i / last));
       response += 'L' + x + ' ' + px(38 - 35 * sample.activation);
       force += (i === 1 ? 'M' : 'L') + x + ' ' + px(78 - 33 * (sample.tension / (max || 1)));
     }
     el('traceResponse').setAttribute('d', response);
     el('traceForce').setAttribute('d', force);
     el('traceMuscleName').textContent = muscle.name;
-    el('traceEnd').textContent = last;
-    slider.max = last;
+    el('traceEnd').textContent = clock ? clock.last + 1 : last;
+    slider.max = clock?.last ?? last;
     peak.disabled = max === 0;
     peak.textContent = max > 0 ? 'Peak ' + formatForce(max) + ' ↗' : 'No tension';
   }
@@ -66,9 +80,9 @@ function createTrace(el, seek) {
     if (trace.hidden) return;
     const force = sample ? formatForce(sample.tension) : 'Initial';
     el('traceMuscleForce').textContent = force;
-    slider.value = step;
-    slider.setAttribute('aria-valuetext', 'Sample ' + step + ' · ' + force);
-    const x = px((240 * step) / slider.max);
+    slider.value = clock ? clock.phase(step) * clock.last : step;
+    slider.setAttribute('aria-valuetext', 'Sample ' + (clock ? step + 1 : step) + ' · ' + force);
+    const x = px(240 * (clock ? clock.phase(step) : step / slider.max));
     el('traceCursor').setAttribute('x1', x);
     el('traceCursor').setAttribute('x2', x);
   }
@@ -84,7 +98,9 @@ function showEffect(el, muscle, sample) {
   const hint = el('muscleInterpretation');
   if (!sample) {
     effect.textContent = 'No force sample';
-    hint.textContent = 'Scrub a completed trial past its first frame to see the response.';
+    hint.textContent = document.body.hasAttribute('data-clip')
+      ? 'Scrub the take to inspect this pull.'
+      : 'Scrub a completed trial past its first frame to see the response.';
   } else if (!sample.tension) {
     effect.textContent = 'No pull at this sample';
     hint.textContent = !muscle.capacity
@@ -110,7 +126,20 @@ function showEffect(el, muscle, sample) {
 
 // Edit immutable take data through the same commit and history path as pose keys.
 // Only the selected slot and uncommitted form values live in this inspector.
-export function createMuscles({ el, core, take, commit, redraw, notify, frames, pause, seek, onSelect }) {
+export function createMuscles({
+  el,
+  core,
+  getCore = () => core,
+  take,
+  commit,
+  redraw,
+  notify,
+  frames,
+  recording = () => undefined,
+  pause,
+  seek,
+  onSelect,
+}) {
   const fields = [
     ['muscleOnset', 'onset', 100],
     ['muscleRelease', 'release', 100],
@@ -136,7 +165,7 @@ export function createMuscles({ el, core, take, commit, redraw, notify, frames, 
     </marker>
   </defs>`,
   );
-  const estimator = createEstimator({ el, core, apply: (capacity) => edit({ capacity }) });
+  const estimator = createEstimator({ el, getCore, apply: (capacity) => edit({ capacity }) });
   const routes = () => take().muscles ?? [];
   let index = 0;
   let species = -1;
@@ -149,7 +178,7 @@ export function createMuscles({ el, core, take, commit, redraw, notify, frames, 
   function presets() {
     if (!library) {
       try {
-        library = core.musclePresets(species);
+        library = getCore().musclePresets(species);
       } catch (error) {
         if (!design) throw error;
         // A valid hand-built rig can lack one of the anatomical landmarks.
@@ -185,7 +214,7 @@ export function createMuscles({ el, core, take, commit, redraw, notify, frames, 
     }
     if (fit) {
       try {
-        muscle.restLength = core.fitMuscle(species, muscle);
+        muscle.restLength = getCore().fitMuscle(species, muscle);
       } catch (error) {
         notify(error.message);
         refresh(joints);
@@ -280,7 +309,7 @@ export function createMuscles({ el, core, take, commit, redraw, notify, frames, 
         damping: 0,
       };
       try {
-        muscle.restLength = core.fitMuscle(species, muscle);
+        muscle.restLength = getCore().fitMuscle(species, muscle);
       } catch (error) {
         notify(error.message);
         picker.value = '';
@@ -303,11 +332,13 @@ export function createMuscles({ el, core, take, commit, redraw, notify, frames, 
     const pct = (v) => Number((100 * v).toFixed(2)) + '%';
     el('muscleWindow').textContent =
       input.valueAsNumber !== Math.round(muscle.excitation * 100)
-        ? 'Release to rerun the simulation'
+        ? document.body.hasAttribute('data-clip')
+          ? 'Release to update the correction'
+          : 'Release to rerun the simulation'
         : pct(muscle.onset) +
           ' – ' +
           pct(muscle.release) +
-          ' of each cycle · ' +
+          (document.body.hasAttribute('data-clip') ? ' of this take · ' : ' of each cycle · ') +
           formatForce(muscle.capacity) +
           ' capacity';
   }
@@ -355,12 +386,12 @@ export function createMuscles({ el, core, take, commit, redraw, notify, frames, 
     number(position, (n) => edit({ [key]: { ...routes()[index][key], fraction: n / 100 } }, true));
   }
 
-  function toggle(open) {
+  function toggle(open, skeleton = joints, slot) {
     el('muscleTab').setAttribute('aria-pressed', open);
     el('trialHeading').textContent = open ? 'Custom pulls' : 'Body trial';
     el('trialSetup').hidden = el('trialReport').hidden = open;
     el('muscles').hidden = el('driveShortcut').hidden = !open;
-    refresh(joints);
+    refresh(skeleton, slot);
   }
   el('muscleChoice').onchange = (event) => {
     index = Number(event.target.value);
@@ -401,11 +432,11 @@ export function createMuscles({ el, core, take, commit, redraw, notify, frames, 
     if (event.key === 'Enter' || event.key === 'Escape') event.target.blur();
   };
 
-  function refresh(skeleton) {
+  function refresh(skeleton, slot) {
     joints = skeleton;
-    if (species !== take().species || design !== core.activeDesign) {
+    if (species !== take().species || design !== getCore().activeDesign) {
       species = take().species;
-      design = core.activeDesign;
+      design = getCore().activeDesign;
       library = undefined;
       index = 0;
       const choices = () => joints.slice(1).map((j, i) => new Option(j.name, i + 1));
@@ -418,11 +449,12 @@ export function createMuscles({ el, core, take, commit, redraw, notify, frames, 
         el(key + 'Joint').replaceChildren(...options);
       }
     }
+    if (slot >= 0) index = slot;
     if (pending && (!visible() || pending.take !== take() || pending.index !== index)) pending = undefined;
     displayPicker();
     const list = routes();
     index = Math.min(index, Math.max(list.length - 1, 0));
-    trace.bind(visible() && list[index], frames(), index);
+    trace.bind(visible() && list[index], frames(), index, visible() ? recording() : undefined);
     if (!visible()) return;
     const drive = take().physics;
     const mode = drive?.muscleOnly
@@ -430,7 +462,13 @@ export function createMuscles({ el, core, take, commit, redraw, notify, frames, 
       : drive?.assisted === false
         ? 'Motors'
         : 'Motors + stance guide';
-    el('muscleMode').textContent = 'Active drive · ' + mode;
+    const clip = document.body.hasAttribute('data-clip');
+    el('muscleMode').textContent = clip
+      ? 'Recorded motion · pulls follow the full take'
+      : 'Active drive · ' + mode;
+    el('muscleProperties').querySelector('p').textContent = clip
+      ? 'Start and release are percentages of the full take. Activation rises and fades with the response time.'
+      : 'Excitation runs between these points in each cycle. Activation rises and fades with the response time.';
     el('muscleEmpty').hidden = list.length > 0;
     el('muscleEditor').hidden = !list.length;
     el('muscleDraw').disabled = list.length >= 32;
@@ -500,6 +538,8 @@ export function createMuscles({ el, core, take, commit, redraw, notify, frames, 
     show,
     toggle,
     selectedIndex,
+    currentSlot: () => index,
+    setWindow: (onset, release) => edit({ onset, release }),
     pick,
     cancelPick,
     picking: () => !!pending,

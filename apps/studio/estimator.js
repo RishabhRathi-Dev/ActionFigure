@@ -2,7 +2,7 @@
 const example = { massKg: 0.106, fibreM: 0.1, pennationDeg: 0, stressPa: 300000 };
 const display = (value) => (value > 0 && value < 0.01 ? value.toExponential(2) : value.toFixed(2));
 
-export function createEstimator({ el, core, apply }) {
+export function createEstimator({ el, getCore, apply }) {
   const fields = [
     ['estimateMass', 'massKg', 1],
     ['estimateFibre', 'fibreM', 1000],
@@ -15,20 +15,20 @@ export function createEstimator({ el, core, apply }) {
   function profile(species) {
     // A rebuild can change the available landmarks without changing species.
     // Retain only the current design, including a missing example set.
-    if (cached?.species !== species || cached.design !== core.activeDesign) {
+    if (cached?.species !== species || cached.design !== getCore().activeDesign) {
       let data;
       try {
-        data = core.anatomy(species);
+        data = getCore().anatomy(species);
       } catch (error) {
-        if (!core.activeDesign) throw error;
+        if (!getCore().activeDesign) throw error;
       }
-      cached = { species, design: core.activeDesign, data };
+      cached = { species, design: getCore().activeDesign, data };
     }
     return cached.data;
   }
 
   function evaluate() {
-    const result = core.estimateMuscle(draft);
+    const result = getCore().estimateMuscle(draft);
     el('estimateArea').textContent = result ? display(result.areaM2 * 1e4) + ' cm²' : '—';
     el('estimateForce').textContent = result ? display(result.forceN) + ' N' : '—';
     el('estimateApply').disabled = !result;

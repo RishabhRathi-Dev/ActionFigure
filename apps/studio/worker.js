@@ -1,9 +1,16 @@
-import { Core, RecordingError } from './core.js';
+import { solveEditedClip } from './clip-solve.js';
+import { Core, RecordingError, restoreVectors } from './core.js';
 import { videoMotion } from './video-motion.js';
 
 self.onmessage = ({ data }) => {
   try {
     const core = new Core(data.bytes);
+    if (data.clip) {
+      restoreVectors({ frames: [data.clip.source.rig] });
+      const recording = solveEditedClip(core, data.clip);
+      self.postMessage({ recording }, [recording.positions.buffer]);
+      return;
+    }
     if (Object.hasOwn(data, 'frames')) {
       const recording = videoMotion(core, data.take, data.frames, data.options);
       const buffers = [recording.track.positions.buffer, recording.times.buffer];
