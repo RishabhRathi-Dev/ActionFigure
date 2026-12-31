@@ -1,0 +1,77 @@
+<dialog id="stateGraph" aria-label="Animation library and state graph">
+  <div class="graphTop">
+    <strong>Animation library</strong>
+    <input id="graphName" aria-label="Graph name" maxlength="80" value="Motion study">
+    <button id="graphNew">New</button>
+    <button id="graphOpen" data-i="folder">Open</button>
+    <input hidden type="file" id="graphFile" accept=".afgraph">
+    <button class="secondary" id="graphSave" data-i="save">Save graph</button>
+    <button id="graphClose" aria-label="Close animation library" title="Back to Studio">×</button>
+  </div>
+  <div class="graphShelf">
+    <button class="primary" id="graphAdd">＋ Add current</button>
+    <div class="graphPresets">
+      <button id="graphIdle" title="Add a neutral hold">Idle</button>
+      <button id="graphWalk" title="Add a walk cycle">Walk</button>
+      <button id="graphJump" title="Add a physical jump">Jump</button>
+    </div>
+    <div class="graphRow"><h3>Clips <span id="graphCount"></span></h3><button id="graphImport" title="Import .afvideo clips">Import</button></div>
+    <input hidden type="file" id="graphMotions" accept=".afvideo" multiple>
+    <div id="graphCards"></div>
+  </div>
+  <div class="graphViewer">
+    <canvas id="graphView" aria-label="Orbit animation preview"></canvas>
+    <div id="graphMotionTools" hidden></div>
+    <div id="graphViewfoot" hidden><span>Drag a ring to pose</span></div>
+    <span id="graphMassHeight" hidden></span>
+    <div id="graphBranches" aria-label="Choose the next state"></div>
+    <div id="graphNow"></div>
+    <div class="graphTransport">
+      <button id="graphPreview" aria-label="Play path" aria-pressed="false" title="Preview active path"></button>
+      <input type="range" id="graphScrub" min="0" max="1" step="1" value="0" aria-label="Scrub animation">
+      <span id="graphTime"></span>
+    </div>
+  </div>
+  <div class="graphInspector">
+    <div id="graphIntro">
+      <h3>Build a path</h3>
+      <p>Add the current motion or a starter. Click its clip to reuse it.</p>
+      <p>Connect a state’s <b>＋</b> to another state to add a branch. Drag the cards to lay them out.</p>
+      <p>Click a transition to adjust its duration or make it the active branch.</p>
+    </div>
+    <div id="graphState" hidden>
+      <h3>Animation state</h3>
+      <input id="graphClipName" aria-label="Library clip name" maxlength="80">
+      <label class="range"><span class="rangeHead">In<output for="graphFirst"></output></span><input id="graphFirst" type="range" min="0" step="1"></label>
+      <label class="range"><span class="rangeHead">Out<output for="graphLast"></output></span><input id="graphLast" type="range" min="1" step="1"></label>
+      <button class="secondary" id="graphStart">Set as start</button>
+      <div class="graphRow">
+        <button id="graphEdit" title="Edit this animation in Studio">Edit clip</button>
+        <button id="graphUpdate" title="Replace this clip in every linked state with the current Studio motion">Update clip</button>
+      </div>
+      <button id="graphRemove">Remove state</button>
+    </div>
+    <div id="graphTransition" hidden>
+      <h3>Transition</h3>
+      <strong id="graphPair"></strong>
+      <label class="range"><span class="rangeHead">Blend time<output for="graphSeconds"></output></span><input aria-label="Blend time" type="range" id="graphSeconds" min="0.1" max="1.5" step="0.05"></label>
+      <button class="secondary" id="graphPrimary">Make active</button>
+      <button id="graphUnlink">Disconnect</button>
+    </div>
+    <label class="switch">Auto physics<input type="checkbox" checked id="graphAuto"><span></span></label>
+  </div>
+  <div class="graphBoard">
+    <div class="graphRow">
+      <h3>State graph</h3>
+      <span id="graphTip">Click ＋ on a state to connect it</span>
+      <button id="graphUndo" data-i="undo" title="Undo graph change"></button>
+      <button id="graphRedo" data-i="redo" title="Redo graph change"></button>
+      <button id="graphArrange" title="Arrange states">Arrange</button>
+    </div>
+    <div id="graphScroll"><div id="graphCanvas"></div></div>
+  </div>
+  <div class="graphBottom">
+    <span role="status" id="graphStatus"></span>
+    <button class="primary" id="graphBuild">Edit path in Studio →</button>
+  </div>
+</dialog>

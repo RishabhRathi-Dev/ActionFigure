@@ -97,9 +97,10 @@ const assets = await captureAssets();
 const html = read('apps/studio/studio.template.html')
   .replace('/*REVISION*/', revision)
   .replace('<!--CAPTURE-->', () => read('apps/studio/capture.template.html'))
+  .replace('<!--GRAPH-->', () => read('apps/studio/graph.template.html'))
   .replace('/*POSE_ASSETS*/', () => assets)
   .replace('/*STYLES*/', () =>
-    ['styles', 'comparison', 'muscles', 'designer', 'capture', 'motion-guides']
+    ['styles', 'comparison', 'muscles', 'designer', 'capture', 'motion-guides', 'animation-graph']
       .map((name) => read('apps/studio/' + name + '.css'))
       .join('\n'),
   )

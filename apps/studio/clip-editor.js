@@ -3,7 +3,7 @@ import { beginClipAutoPose } from './custom-motion.js';
 import { clipModel, createClipTools, withAutoPhysics } from './clip-tools.js';
 import { withCorrection } from './clip-results.js';
 import { compileClipKeys } from './clip-keys.js';
-import { editableRecording, clipBounds } from './clip-source.js';
+import { editableRecording, clipBounds, stageLanding } from './clip-source.js';
 import { createClipTimeline } from './clip-timeline.js';
 import { trackedPose } from './tracked-preview.js';
 import { saveVideoMotion } from './video-file.js';
@@ -173,7 +173,7 @@ export function createClipEditor({
       authored,
       keys: model.keys,
       resolved,
-      stats: undefined,
+      stats: model === clip.initial ? clip.openingStats : undefined,
       evaluator: withCorrection(source, authored, resolved),
     });
     tools.refresh();
@@ -235,7 +235,7 @@ export function createClipEditor({
     enter(keepCamera);
     const { source, name } = clip;
     motionCore().load(source.take);
-    const { rig, take, count, landing } = source;
+    const { rig, take, count } = source;
     prior = {
       poseHidden: el('pose').hidden,
       poseTab: el('poseTab').getAttribute('aria-pressed'),
@@ -286,16 +286,7 @@ export function createClipEditor({
     timeline.open(count - 1);
     view.rebuild(rig, take.species === 0, thin(), source.roles);
     tools.enter();
-    if (landing) {
-      const stride = 3 * (rig.joints.length + Number(!!rig.prop));
-      const { positions } = source.track;
-      let reach = 0;
-      for (let k = 0; k < positions.length; k += stride)
-        for (let j = k; j < k + 3 * rig.joints.length; j += 3)
-          if (positions[j + 1] <= landing.height + 0.05)
-            reach = Math.max(reach, landing.direction * (positions[j] - landing.edge));
-      view.landing(landing, reach);
-    }
+    stageLanding(view, { ...source, resolved: clip.resolved });
     fit(keepCamera);
     update();
     el('inspector').scrollTop = 0;
@@ -348,6 +339,7 @@ export function createClipEditor({
     // Resolve the incoming pose before parking either editor.
     evaluator.pose(step);
     if (
+      !gesture?.replace &&
       dirty() &&
       !confirm('Replace unsaved edits to “' + clip.name + '”? Cancel to keep the current motion.')
     )
@@ -361,10 +353,12 @@ export function createClipEditor({
       model,
       resolved,
       openingCorrection,
+      openingStats: gesture?.stats,
+      stats: gesture?.stats,
       initial: saved,
       speed: 1,
       keys,
-      saved,
+      saved: gesture?.generated ? null : saved,
       undo: model === saved ? [] : [saved],
       redo: [],
       fromCapture,
@@ -419,6 +413,16 @@ export function createClipEditor({
   };
   return {
     open,
+    snapshot() {
+      if (tools.busy()) throw new Error('Wait for the motion correction to finish.');
+      return { name: clip.name, source: { ...clip.source, editorKeys: clip.keys, resolved: clip.resolved } };
+    },
+    fromGraph(source, name, step, gesture = { generated: true }) {
+      if (dirty() && !confirm('Replace unsaved edits to “' + clip.name + '” with “' + name + '”?'))
+        return false;
+      exit();
+      return open(source, name, step, true, { ...gesture, replace: true });
+    },
     exit,
     active,
     show,

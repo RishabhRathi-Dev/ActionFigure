@@ -7,6 +7,7 @@ import { createCapture } from './capture.js';
 import { openVideoMotion } from './video-file.js';
 import { createClipEditor } from './clip-editor.js';
 import { newMotion, trialMotion } from './custom-motion.js';
+import { createAnimationGraph } from './animation-graph.js';
 import { createPlayer } from './recording-player.js';
 import { sameSkeleton } from './rig.js';
 import { createComparison } from './comparison.js';
@@ -237,7 +238,7 @@ function start() {
   const motionCore = () => (clipCore ??= new Core(bytes));
   // A preview may close without opening a clip. Apply guide changes on
   // return too, without replacing the current take or resetting its clock.
-  for (const dialog of [el('recording'), el('capture')])
+  for (const dialog of [el('recording'), el('capture'), el('stateGraph')])
     dialog.addEventListener('close', () => {
       if (clip.active() || el('capture').open || el('recording').open) return;
       refreshTracks();
@@ -274,6 +275,28 @@ function start() {
     },
   });
 
+  const graph = createAnimationGraph({
+    el,
+    bytes,
+    download,
+    pause: () => playback(false),
+    current(graphCore) {
+      if (clip.active()) return clip.snapshot();
+      if (physics && !trial) throw new Error('Wait for the trial to finish.');
+      const source = trialMotion(
+        graphCore,
+        trial ?? { take: state.take, frames },
+        currentStep(),
+        review.protectedAt,
+      );
+      const name = source.take.design?.name ?? rigs[source.take.species][0];
+      return {
+        name: name + ' ' + (trial ? movements[trial.movement] : state.take.acting ? 'Action' : 'Walk'),
+        source,
+      };
+    },
+    edit: clip.fromGraph,
+  });
   el('autoPhysics').onclick = () => {
     if (clip.active()) return clip.togglePhysics();
     if (physics && !trial) return;
@@ -776,10 +799,11 @@ function start() {
   };
   el('open').onclick = () => el('file').click();
   el('file').onchange = async (e) => {
-    if (e.target.files.length) clip.exit();
     const file = e.target.files[0];
     e.target.value = '';
     if (!file) return;
+    if (file.name.toLowerCase().endsWith('.afgraph')) return graph.open(file);
+    clip.exit();
     const revision = ++serial;
     try {
       if (file.name.toLowerCase().endsWith('.afvideo')) {
@@ -1037,7 +1061,7 @@ function start() {
     el('hover').hidden = true;
   });
   window.addEventListener('keydown', (e) => {
-    if (e.altKey) return;
+    if (e.altKey || el('stateGraph').open) return;
     if (
       !e.ctrlKey &&
       !e.metaKey &&
@@ -1106,7 +1130,7 @@ function start() {
     }
   });
   window.addEventListener('beforeunload', (e) => {
-    if (clip.dirty() || rigsState.some(changed)) {
+    if (graph.dirty() || clip.dirty() || rigsState.some(changed)) {
       e.preventDefault();
       e.returnValue = true;
     }

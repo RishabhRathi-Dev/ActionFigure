@@ -22,6 +22,7 @@ Each editor includes **Help**. For a first exercise, play the human walk, add th
 | --- | --- | --- |
 | Editable rig, keys, muscles and physics settings | **Save** a physical project as `.af.json` | Studio, Lab, Godot or Blender. Keep a separate Studio copy for reviews and protected poses. |
 | A travelling performance to replay or export | **Save video motion** as `.afvideo` | Studio **Open** restores the rig, full poses and timing. Corrected takes also include the original pose overlay. |
+| A reusable animation library and state graph | **Animations → Save graph** as `.afgraph` | Studio **Open** restores the clips, trims, branches, layout, timing and Auto physics choice. |
 | A stationary physics test to simulate again | **Save in-place test** as `.afmotion.json` in the recording player | Studio or Windows Lab. Keep the original video to correct tracking or jump marks. |
 | A finished animation | **Export GLB** from the player showing the desired result | Godot’s **Open baked GLB** or Blender’s ActionFigure add-on. |
 | Live impulses, release and playhead | Godot’s **Save take** as `.aftake.json` | The matching Godot player. |
@@ -177,6 +178,18 @@ All four editors can edit the same keyed walk and change its speed and gravity. 
 | Elephant | Quadruped | Tree lift | Trunk tip |
 
 Use **←** and **→** to step, **Home** for the beginning, **K** to key a selected bone, **Delete** to remove its current key, **Ctrl+Z** and **Ctrl+Y** for history, and **V** to focus the viewport. Use **?** for help.
+
+### Build an animation from reusable states
+
+1. Open **Animations** and choose **Try Idle → Walk → Jump** for a working graph on the current rig. To build your own, use **Add current** for a walk, trial or edited clip. **Import** adds one or more `.afvideo` clips to the library. Click a library thumbnail to use the same animation again.
+2. Drag states to arrange them. Select a state to set its start and end samples with **In** and **Out**. **Set as start** chooses the entry point. Click **＋** on a state, then its destination, to add a branch or a return.
+3. Click a transition time to preview the handoff and change its blend time. **Make active** chooses the next state. Press Play to follow the highlighted path. At a fork, the destination buttons in the viewport can change the next state during playback. A return ends at the repeated entry. Playback loops automatically only when the pose and world position match.
+4. **Edit clip** opens a reusable animation in Studio. Return to **Animations** and choose **Update clip** to apply the current Studio version to every state using that animation. Graph undo restores the previous version. Each instance keeps its own trim.
+5. **Save graph** keeps the whole library in a portable file. **Edit path in Studio** opens the active route at the first transition. Use **Weight** to compare the paths, adjust a pose, save the resulting motion or export its GLB.
+
+Each handoff inserts time between the last sample of one state and the first sample of the next. Studio aligns the incoming motion to the outgoing figure, checks planted feet and blends root, joint and prop motion. Connect clips with matching skeletons, bone lengths and prop sockets. Different rigs can share a library and use separate paths. Align or retarget incompatible clips on the intended rig before connecting them.
+
+A path can include one raised landing. Keep takeoff and touchdown inside the trim. Studio places the approach on the lower floor and the following motion on the higher floor. A path that crosses the platform edge without clearance needs a different trim or approach.
 
 ### Shape the pose and timing
 

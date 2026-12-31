@@ -36,6 +36,19 @@ export function editableRecording(sequence) {
   };
 }
 
+// Extend the landing plane under paws that reach beyond the root route.
+export function stageLanding(view, { rig, landing, track, resolved }) {
+  if (!landing?.height) return view.landing(null);
+  const stride = 3 * (rig.joints.length + Number(!!rig.prop));
+  const positions = resolved?.positions ?? track.positions;
+  let reach = 0;
+  for (let k = 0; k < positions.length; k += stride)
+    for (let j = k; j < k + 3 * rig.joints.length; j += 3)
+      if (positions[j + 1] <= landing.height + 0.05)
+        reach = Math.max(reach, landing.direction * (positions[j] - landing.edge));
+  view.landing(landing, reach);
+}
+
 // Fit a bounded set of samples even on a day-long recording. Include the
 // current pose, edited extrema and short raised landings at full height.
 export function clipBounds(source, poseAt, step, keys, follow) {

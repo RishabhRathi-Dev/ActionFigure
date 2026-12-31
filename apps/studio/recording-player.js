@@ -3,6 +3,7 @@ import { saveVideoMotion } from './video-file.js';
 import { withCorrection } from './clip-results.js';
 import { compileClipKeys } from './clip-keys.js';
 import { createRecordingTools } from './recording-tools.js';
+import { stageLanding } from './clip-source.js';
 import { setupPreviewData } from './capture-guides.js';
 import { Viewport } from './viewport.js';
 import { Core, rigs, restoreVectors } from './core.js';
@@ -499,21 +500,14 @@ export function createPlayer(el, bytes, download, pauseEditor, edit) {
       if (motion) {
         const stride = 3 * (rig.joints.length + Number(!!rig.prop));
         const { positions } = sequence.track;
-        const { landing } = sequence;
         let lo = Infinity,
-          hi = -Infinity,
-          reach = 0;
+          hi = -Infinity;
         for (let k = 0; k < positions.length; k += stride) {
           lo = Math.min(lo, positions[k]);
           hi = Math.max(hi, positions[k]);
-          // A long rig's forward paws can land well beyond its root path.
-          if (landing)
-            for (let j = k; j < k + 3 * rig.joints.length; j += 3)
-              if (positions[j + 1] <= landing.height + 0.05)
-                reach = Math.max(reach, landing.direction * (positions[j] - landing.edge));
         }
         const height = Math.max(...rig.joints.map((j) => j.p.y + j.radius));
-        if (landing?.height) view.landing(landing, reach);
+        stageLanding(view, sequence);
         frameRoute(hi - lo > 2 * height);
       } else {
         const stride = Math.max(1, Math.floor(count / 240));

@@ -6,9 +6,18 @@ import { createMotionGuides } from './motion-guides.js';
 
 // A preview stays a read-only source. Preview one gesture on a detached
 // evaluator, then enter Studio with the original keys as its first Undo.
-export function createRecordingTools({ el, bytes, seek, pause, invalidate, apply, warn }) {
-  const idFor = (id) => 'recording' + id[0].toUpperCase() + id.slice(1);
-  const canvas = el('recordingCanvas');
+export function createRecordingTools({
+  el,
+  bytes,
+  seek,
+  pause,
+  invalidate,
+  apply,
+  warn,
+  prefix = 'recording',
+  canvas = el('recordingCanvas'),
+}) {
+  const idFor = (id) => prefix + id[0].toUpperCase() + id.slice(1);
   const get = (id) => (id === 'view' ? canvas : el(idFor(id)));
   const guides = createMotionGuides(get, seek, invalidate, idFor);
   let core, view, preview, drag;
@@ -23,6 +32,8 @@ export function createRecordingTools({ el, bytes, seek, pause, invalidate, apply
     }
   };
   function open(viewport, source, poseAt, authored) {
+    if (drag) guides.dragging(null);
+    drag = null;
     core ??= new Core(bytes);
     core.load(source.take);
     view = viewport;
