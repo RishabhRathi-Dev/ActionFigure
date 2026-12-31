@@ -48,15 +48,67 @@ function shadow() {
   const mat = new T.ShaderMaterial({
     transparent: true,
     depthWrite: false,
+    uniforms: { clip: { value: new T.Vector2() } },
     vertexShader: `varying vec2 v;
-      void main(){v=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+      varying float side;
+      uniform vec2 clip;
+      void main(){
+        v=uv;
+        side=clip.x*((modelMatrix*vec4(position,1.)).x-clip.y);
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+      }`,
     fragmentShader: `varying vec2 v;
-      void main(){float d = length(v-.5);gl_FragColor=vec4(.018,.02,.04,.66*(1.-smoothstep(0.,.5,d)));}`,
+      varying float side;
+      void main(){
+        if(side<0.)discard;
+        float d = length(v-.5);
+        gl_FragColor=vec4(.018,.02,.04,.66*(1.-smoothstep(0.,.5,d)));
+      }`,
   });
   const mesh = new T.Mesh(new T.PlaneGeometry(1, 1), mat);
   mesh.rotation.x = -Math.PI / 2;
   mesh.renderOrder = -1;
   return mesh;
+}
+
+// Draw just the part of the landing plane under the recorded route. The
+// local origin remains on the measured edge for either travel direction.
+export function landingSurface({ height, edge, direction }, reach) {
+  const geometry = new T.BoxGeometry().translate(direction / 2, 0.5, 0);
+  const box = new T.Mesh(
+    geometry,
+    new T.MeshBasicMaterial({ color: '#93a6e2', transparent: true, opacity: 0.22, depthWrite: false }),
+  );
+  const outline = new T.LineSegments(
+    new T.EdgesGeometry(geometry),
+    new T.LineBasicMaterial({ color: '#a9bdfd', transparent: true, opacity: 0.55, depthWrite: false }),
+  );
+  box.add(outline);
+  box.renderOrder = -2;
+  outline.renderOrder = -1;
+  box.scale.set(Math.max(1, reach + 0.5), height, 1);
+  const upper = shadow();
+  return {
+    box,
+    upper,
+    update(offset, lower) {
+      const x = edge - offset;
+      box.position.x = x;
+      // Split the contact shadow at the riser instead of abruptly lifting
+      // the entire shadow as the body centre crosses it.
+      lower.material.uniforms.clip.value.set(-direction, x);
+      upper.material.uniforms.clip.value.set(direction, x);
+      upper.scale.copy(lower.scale);
+      upper.position.set(lower.position.x, height, lower.position.z);
+    },
+    dispose() {
+      for (const mesh of [box, outline, upper]) {
+        mesh.removeFromParent();
+        mesh.material.dispose();
+        mesh.geometry.dispose();
+      }
+    },
+  };
 }
 
 function bone(shapes, joint, human, thin, index) {
@@ -175,6 +227,7 @@ export class Viewport {
   #shapes = new Shapes();
   #grid = floorGrid();
   #shadow = shadow();
+  #landing;
   #figure = new T.Group();
   #nodes = [];
   #pickable = [];
@@ -279,6 +332,13 @@ export class Viewport {
     }
   }
 
+  landing(level, reach) {
+    this.#landing?.dispose();
+    this.#landing = landingSurface(level, reach);
+    this.#scene.add(this.#landing.box, this.#landing.upper);
+    this.#dirty = true;
+  }
+
   bounds(poses, travel, reference) {
     const box = new T.Box3();
     const expand = (frames, root) =>
@@ -312,6 +372,10 @@ export class Viewport {
       box.getSize(this.#size);
     }
     box.getCenter(this.#center);
+    if (this.#landing) {
+      this.#landing.box.position.z = this.#center.z;
+      this.#landing.box.scale.z = Math.max(0.8, this.#size.z + 0.3);
+    }
   }
 
   fit(mode = this.#view) {
@@ -418,6 +482,7 @@ export class Viewport {
     this.#grid.material.uniforms.shift.value = travel ? 0 : dx + walked;
     this.#shadow.position.x = this.#figure.position.x + (joints[0].p.x + joints[2].p.x) * 0.5;
     this.#shadow.position.z = (joints[0].p.z + joints[2].p.z) * 0.5;
+    this.#landing?.update(walked, this.#shadow);
     joints.forEach((j, i) => this.#nodes[i].update(j, joints[j.parent], selected === i, joints[this.#look]));
     if (prop) {
       this.#item.position.copy(joints[prop.joint].p);
@@ -479,6 +544,7 @@ export class Viewport {
     this.#resize.disconnect();
     this.#controls.dispose();
     this.#shapes.dispose();
+    this.#landing?.dispose();
     for (const mesh of [this.#shadow, this.#grid]) {
       mesh.material.dispose();
       mesh.geometry.dispose();

@@ -196,6 +196,13 @@ export function createPlayer(el, bytes, download, pauseEditor) {
     get('Follow').setAttribute('aria-pressed', String(enabled));
     get('Follow').textContent = enabled ? 'Show path' : 'Follow rig';
     const indices = new Set([sequence.count - 1]);
+    if (sequence.landing) {
+      const { first, last } = sequence.landing;
+      indices
+        .add(first)
+        .add(last)
+        .add(Math.round((first + last) / 2));
+    }
     const step = Math.max(1, Math.floor(sequence.count / 240));
     for (let i = 0; i < sequence.count; i += step) indices.add(i);
     const bounds = [...indices].map(poseAt);
@@ -392,6 +399,10 @@ export function createPlayer(el, bytes, download, pauseEditor) {
     get('Follow').hidden = !motion;
     get('Fit').textContent = motion ? 'Video view' : 'Fit';
     get('Export').textContent = motion ? 'Export motion GLB' : tracked ? 'Export raw GLB' : 'Export GLB';
+    get('Export').title =
+      motion && reference.sequence.landing
+        ? 'GLB preserves the landing height in world coordinates. Add the platform separately in your scene.'
+        : '';
     get('Canvas').setAttribute(
       'aria-label',
       (tracked ? mode : 'Physics recording') + '. Drag to orbit and scroll to zoom.',
@@ -456,13 +467,21 @@ export function createPlayer(el, bytes, download, pauseEditor) {
       if (motion) {
         const stride = 3 * (rig.joints.length + Number(!!rig.prop));
         const { positions } = sequence.track;
+        const { landing } = sequence;
         let lo = Infinity,
-          hi = -Infinity;
+          hi = -Infinity,
+          reach = 0;
         for (let k = 0; k < positions.length; k += stride) {
           lo = Math.min(lo, positions[k]);
           hi = Math.max(hi, positions[k]);
+          // A long rig's forward paws can land well beyond its root path.
+          if (landing)
+            for (let j = k; j < k + 3 * rig.joints.length; j += 3)
+              if (positions[j + 1] <= landing.height + 0.05)
+                reach = Math.max(reach, landing.direction * (positions[j] - landing.edge));
         }
         const height = Math.max(...rig.joints.map((j) => j.p.y + j.radius));
+        if (landing?.height) view.landing(landing, reach);
         frameRoute(hi - lo > 2 * height);
       } else {
         const stride = Math.max(1, Math.floor(count / 240));

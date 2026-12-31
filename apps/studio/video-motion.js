@@ -24,6 +24,8 @@ import { transferPerformance } from './video-transfer.js';
 import { fitSupport } from './video-support-fit.js';
 import { fitDepth } from './video-depth-fit.js';
 import { inversion, inversionWindows, unwind } from './video-inversion.js';
+import { fixedStanceScale } from './video-balance-scale.js';
+import { landingRise, fitLandingLevel } from './video-landing-level.js';
 import { fitInvertedFlight } from './video-inverted-flight.js';
 import { fitSlowFlight } from './video-slow-flight.js';
 import { fitFlight } from './video-flight-fit.js';
@@ -491,6 +493,10 @@ export function videoMotion(core, source, frames, options = {}) {
       // rig has its own lengths, contacts, accessories and masses.
       const local = frames.slice();
       for (const turn of turns) unwind(local, aspect, turn);
+      if (turns.length === 1 && edges.length === 2 && camera !== 'follow') {
+        const turn = turns[0];
+        turn.height = landingRise(frames, aspect, rate, turn.first, turn.last);
+      }
       const raw = resolveShotBank({ ...settings, physics: false }, frames);
       const balanced = resolveShotBank(settings, local, turns, raw.track.positions);
       if (balanced) return balanced;
@@ -644,7 +650,8 @@ function resolveShotBank(settings, frames, turns = [], originalBank) {
   }
   const working = physics ? positions.slice() : undefined;
   const before = originalBank ?? working;
-  let nextTurn = 0;
+  let nextTurn = 0,
+    landing;
   const correction = {
     ticks: 0,
     normalImpulse: 0,
@@ -729,6 +736,8 @@ function resolveShotBank(settings, frames, turns = [], originalBank) {
         const high = next?.shot === shot ? Math.floor((turn.last + next.first) / 2) + 1 : end;
         const arc = fitInvertedFlight({ ...fit, start: low, end: high }, turn);
         if (!arc) return;
+        if (turn.height && arc.first === turn.first && arc.last === turn.last)
+          landing = fitLandingLevel(fit, arc, turn.height);
         if (arc.first !== turn.first || arc.last !== turn.last) correction.extended++;
         correction.inversions++;
       }
@@ -770,6 +779,10 @@ function resolveShotBank(settings, frames, turns = [], originalBank) {
     if (correction.flights || correction.spins) quality.message += ' · Flight balanced';
     if (correction.slowFlights) quality.message += ' · Estimated slow-motion flight';
     if (correction.inversions) quality.message += ' · Aerial rotation';
+    if (landing) {
+      quality.warning = true;
+      quality.message += ' · Estimated landing level +' + Math.round(landing.height * 1000) + ' mm';
+    }
     if (correction.extended) {
       quality.warning = true;
       quality.message += ' · Extended flight for rig clearance';
@@ -788,6 +801,7 @@ function resolveShotBank(settings, frames, turns = [], originalBank) {
   if (!positions.every(Number.isFinite)) throw new Error('Invalid video poses. Check tracking and trim.');
   return {
     roles,
+    landing,
     mode,
     loop,
     sourceMotion: true,
@@ -885,12 +899,14 @@ function performerMotion(
     if (scales.length < Math.max(2, 0.45 * (end - start)))
       throw new Error('Too many missing poses. Choose a shorter range with one visible person.');
     fill(centres, 3, start, end, valid);
+    const fixed =
+      depth && !upper && !loop && !bySample.size && fixedStanceScale(frames, aspect, start, end, rate);
     const reference = scales.sort((a, b) => a - b)[Math.floor(scales.length / 2)];
     for (let i = start; i < end; i++) {
       // A broad scale window prevents wrist turns or a single false
       // shoulder from becoming a sudden camera movement.
       const raw = average(centres, 3, 2, i, start, end, rate * 0.19);
-      const scale = depth ? clamp(raw, reference * 0.68, reference * 1.48) : reference;
+      const scale = depth && !fixed ? clamp(raw, reference * 0.68, reference * 1.48) : reference;
       anchors[3 * i] = average(centres, 3, 0, i, start, end, Math.max(sigma, rate * 0.04)) / scale;
       anchors[3 * i + 1] = average(centres, 3, 1, i, start, end, Math.max(sigma, rate * 0.04)) / scale;
       anchors[3 * i + 2] = scale;

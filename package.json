@@ -12,6 +12,7 @@
     "test:ui": "node tests/browser.mjs",
     "test:pages": "node --test tests/pages-build.test.mjs && npm run build:pages && node tests/pages.mjs",
     "test:pages:live": "node tests/pages.mjs --live",
+    "test:video:examples": "node scripts/test-video-corpus.mjs --examples",
     "test:video:corpus": "node scripts/test-video-corpus.mjs",
     "test:video": "node tests/capture-ui.mjs",
     "test:video:rigs": "node tests/capture-ui.mjs --rigs",

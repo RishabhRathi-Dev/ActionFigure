@@ -1,5 +1,6 @@
 // Opt-in real footage regression. All inputs stay on this machine.
 // The browser is offline and the report contains only aggregate metrics.
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -13,7 +14,8 @@ import { bakeTracked } from '../apps/studio/glb.js';
 import { recordingSampling } from '../apps/studio/video-track.js';
 import { referenceFor, scoreBearings } from './video-bearings.mjs';
 
-const sources = process.argv.slice(2);
+const examples = process.argv[2] === '--examples';
+const sources = examples ? ['build/demo-dance.mp4', 'build/demo-flip.mp4'] : process.argv.slice(2);
 if (!sources.length) throw Error('Supply at least one local video after npm run test:video:corpus --');
 const core = new Core(await readFile('build/studio.wasm'));
 const browser = await chromium.launch({
@@ -52,9 +54,9 @@ async function scan(source) {
       };
     });
     await page.goto(pathToFileURL(resolve('ActionFigure.html')).href);
-    await page.locator('#act').click();
+    if (!examples) await page.locator('#act').click();
     await page.locator('#videoCapture').click();
-    await page.locator('#captureGrip').selectOption('track');
+    if (!examples) await page.locator('#captureGrip').selectOption('track');
     await page.locator('#captureFile').setInputFiles(resolve(source));
     await page.locator('#captureRate').selectOption('30');
     await page.locator('#captureTrack').click();
@@ -83,7 +85,7 @@ async function scan(source) {
         : value,
     );
     assert.equal(options.physics, true);
-    assert.equal(options.grip, 'track');
+    assert.equal(options.grip, examples ? 'rig' : 'track');
     assert.equal(options.mode, 'body');
     const first = Math.round((frames[0].time * (samples - 1)) / duration);
     for (const [i, f] of frames.entries())
@@ -147,6 +149,17 @@ function verify(sequence, length, seconds, acting) {
 }
 
 async function run(index, source) {
+  if (examples) {
+    const hashes = JSON.parse(await readFile('build/demo-hashes.json', 'utf8'));
+    const expected = index === 1 ? hashes.dance : hashes.flip;
+    assert.equal(
+      createHash('sha256')
+        .update(await readFile(source))
+        .digest('hex'),
+      expected,
+      'Changed demonstration crop. Run scripts/prepare-cascadeur.py again.',
+    );
+  }
   const reference = await referenceFor(source);
   const { frames: shot, options, first, duration, samples, browserMotion } = await scan(source);
   const last = first + shot.length - 1;
@@ -154,6 +167,20 @@ async function run(index, source) {
   assert.ok(first >= 0 && last < samples && last > first);
   assert.equal(seconds, options.seconds);
   assert.equal(browserMotion.count, shot.length);
+  if (examples) {
+    const tag = index === 1 ? 'dance' : 'flip';
+    assert.equal(first, 0);
+    assert.equal(shot.length, tag === 'dance' ? 67 : 59);
+    assert(
+      shot.every((f) => f.image && f.world),
+      'Missing a public example exposure',
+    );
+    const { scoreDemonstration } = await import('./score-demonstration.mjs');
+    const metrics = scoreDemonstration(tag, browserMotion);
+    console.log(JSON.stringify({ tag, ...metrics }));
+    for (const m of ['pose', 'angle', 'global', 'travel', 'change', ...(tag === 'dance' ? ['plant'] : [])])
+      assert.ok(metrics.studio[m] <= metrics.cascadeur[m], tag + ' regression in ' + m);
+  }
   if (reference) {
     assert.equal(samples, reference.samples);
     assert.ok(Math.abs(duration - reference.seconds) < 1e-6, 'Reference clock changed');
@@ -206,7 +233,21 @@ async function run(index, source) {
             grip: acting ? 'track' : 'rig',
           });
           result.peakLinkError = Math.max(result.peakLinkError, verify(s, shot.length, seconds, acting));
-          if (!species && !custom && acting) result.browserPeak = compareBrowser(browserMotion, s);
+          if (examples && index === 2) {
+            assert.equal(s.correction.inversions, 1, 'Expected one airborne turn');
+            if (!species) {
+              assert.equal(s.correction.extended, 0);
+              assert(
+                s.landing &&
+                  s.landing.first === 17 &&
+                  s.landing.last === 34 &&
+                  s.landing.height > 0.1 &&
+                  s.landing.height < 0.25,
+              );
+            }
+          }
+          if (!species && !custom && acting !== examples)
+            result.browserPeak = compareBrowser(browserMotion, s);
           const file = saveVideoMotion(s, 'Control');
           const { sequence } = await openVideoMotion(core, file);
           sameMotion(sequence, s);

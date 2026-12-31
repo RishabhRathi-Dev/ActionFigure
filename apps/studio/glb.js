@@ -67,6 +67,26 @@ export function checkRecording({ take, rig, count, times }) {
   }
 }
 
+// Both AFVM and GLB keep the same bounded, zero-based support keys. World
+// coordinates are metres. Only the five measured fields may leave Studio.
+export function checkedLanding(value, count) {
+  if (value === undefined) return;
+  const { first, last, height, edge, direction } = value ?? {};
+  if (
+    !Number.isInteger(first) ||
+    !Number.isInteger(last) ||
+    !(first >= 0 && first < last && last < count) ||
+    !Number.isFinite(height) ||
+    height < 0 ||
+    height > 0.4 ||
+    !Number.isFinite(edge) ||
+    Math.abs(edge) > 1000 ||
+    (direction !== 1 && direction !== -1)
+  )
+    throw new Error('Invalid video landing level.');
+  return { first, last, height, edge, direction };
+}
+
 export function bakeRecording(sequence) {
   checkRecording(sequence);
   const { take, rig, count, width, samples, times } = sequence;
@@ -98,6 +118,7 @@ export function bakeTracked(sequence) {
   if (!sequence?.tracked) throw new Error('Expected tracked poses.');
   checkRecording(sequence);
   const { take, rig, count, times } = sequence;
+  const landing = sequence.sourceMotion ? checkedLanding(sequence.landing, count) : undefined;
   let pose,
     last = -1;
   return encode(
@@ -115,7 +136,7 @@ export function bakeTracked(sequence) {
       if (parent >= 0) v.sub(pose.joints[parent].p);
       return v;
     },
-    { times, tracked: true, sourceMotion: sequence.sourceMotion },
+    { times, tracked: true, sourceMotion: sequence.sourceMotion, landing },
   );
 }
 
@@ -253,6 +274,9 @@ function encode(take, rig, count, trial, offset, recording = null) {
     };
   }
   if (recording) (json.asset.extras ??= {}).actionFigureCapture = { version: 1, loop: false };
+  // Godot and Blender require exactly two fields on the capture marker.
+  // The baked root already includes the world height, so export no mesh.
+  if (recording?.landing) json.asset.extras.actionFigureLanding = recording.landing;
   const encoded = new TextEncoder().encode(JSON.stringify(json));
   const padded = Math.ceil(encoded.length / 4) * 4;
   const result = new Uint8Array(28 + padded + byteLength);

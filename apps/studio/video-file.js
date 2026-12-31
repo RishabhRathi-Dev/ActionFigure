@@ -1,4 +1,4 @@
-import { checkRecording } from './glb.js';
+import { checkRecording, checkedLanding } from './glb.js';
 import { recordingStem } from './tracked-preview.js';
 import { maxRecordingSamples } from './recording-limits.js';
 
@@ -27,6 +27,7 @@ export function saveVideoMotion(sequence, name) {
   requireValid(sequence?.sourceMotion === true);
   checkRecording(sequence);
   const { take, count, rig, track, before } = sequence;
+  const landing = checkedLanding(sequence.landing, count);
   requireValid(rig.duration >= 0.2 && !take.keys.length);
   const size = count * (rig.joints.length + Number(!!rig.prop)) * 3;
   const valid = (v) => v instanceof Float32Array && v.length === size;
@@ -45,6 +46,7 @@ export function saveVideoMotion(sequence, name) {
       corrected: !!before,
       mode: sequence.mode ?? 'body',
       loop: sequence.loop ?? false,
+      landing,
     }),
   );
   requireValid(header.length <= maxHeader);
@@ -113,6 +115,7 @@ export async function openVideoMotion(core, file) {
   rig.travel = 0;
   for (const joint of rig.joints) joint.planted = false;
   requireValid(Number.isInteger(count) && count >= 2 && count <= maxRecordingSamples);
+  const landing = checkedLanding(header.landing, count);
   const size = count * (rig.joints.length + Number(!!rig.prop)) * 3 * 4;
   requireValid(file.size === start + size * (corrected ? 2 : 1));
   const dt = seconds / (count - 1);
@@ -123,10 +126,12 @@ export async function openVideoMotion(core, file) {
   const before = corrected ? await read(start + size) : undefined;
   const template = take.design && core.rigTemplate(take.species);
   const roles = take.design?.bones.map((b) => template.bones[b.source]?.name ?? 'Custom');
+  const level = landing ? ' · Estimated landing level +' + Math.round(landing.height * 1000) + ' mm' : '';
   const quality = {
-    message: corrected
-      ? 'Saved video motion · Physics corrected · Show original to compare.'
-      : 'Saved video motion · Physics correction off.',
+    message:
+      'Saved video motion' +
+      level +
+      (corrected ? ' · Physics corrected · Show original to compare.' : ' · Physics correction off.'),
     warning: false,
   };
   return {
@@ -142,6 +147,7 @@ export async function openVideoMotion(core, file) {
       times,
       roles,
       track: { positions },
+      ...(landing && { landing }),
       before,
       quality,
     },

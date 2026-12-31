@@ -12,6 +12,34 @@ Slip measures horizontal speed of the fastest loaded pad at that step. It exclud
 
 The [video motion guide](docs/video-mocap.md) explains how to reproduce a turn or grip check in Studio. The measurements below compare the turn and occlusion changes with revision 85ba2c5. They use 30 takes from one private performance at 30 Hz. Results describe these takes and camera angles. They do not establish accuracy on other footage.
 
+### Public Cascadeur comparisons
+
+Two published examples show the actor and the output together. We measured the original screen coordinates by hand and tracked the performer side of each example through the offline Studio browser. The rig on the other side was never an input to the pose fit. A sliver of an adjacent limb occasionally enters the crop edge. The original clocks and duplicate exposures stay in the test. No alignment in time, per-frame rescaling or joint-specific translation is allowed.
+
+- [Mocap Alpha](https://cascadeur.com/help/category/203) gives a [dance sequence](https://cascadeur.com/images/category/2023/05/18/35a1d0e1dd06007e98edb0217da2a956.gif) with both wrists and both ankles visible. Use zero-based frames 55–85, each 70 ms. Select the nearest 30 Hz sample to the centre of each exposure. The guide rig's pelvis is hidden on frame 64, so all methods omit that one pelvis-dependent measurement.
+- [AutoPhysics](https://cascadeur.com/storage/main/videos/autophysics_side_convert.mp4) shows the actor beside the green suggestion. Use frames 384–441 at 30 Hz. Measure the near-side shoulder, wrist, knee and ankle against the hip. The final extra playback sample is excluded.
+
+Each column is an average error relative to the visible performer. Distances are percentages of a fixed projected body length for each subject. For the dance, use the median shoulder-midpoint to pelvis length plus the longer projected pelvis-to-ankle reach, taken together per frame. For the flip, sum shoulder to hip, hip to knee and knee to ankle before taking the median. Align starting hips once for overall position and travel. Hip-relative pose removes translation every frame. Frame change compares displacement vectors over one exposure. Angles use the shortest directed-vector difference in the plane. Ankle spread is the mean of the two within-hold RMS distances from each ankle's centre, right frames 55–74 and left 73–85. Smaller spread alone can also mean lost movement.
+
+| Measure | Dance published | Dance Studio | Flip published | Flip Studio |
+| --- | ---: | ---: | ---: | ---: |
+| Hip-relative pose | 9.08% | 5.63% | 8.64% | 4.62% |
+| Overall position | 8.40% | 5.62% | 12.84% | 7.10% |
+| Hip travel | 2.97% | 2.83% | 11.39% | 6.89% |
+| Frame change | 4.23% | 2.30% | 3.73% | 2.90% |
+| Limb direction for dance, torso for flip | 13.58° | 7.33° | 10.33° | 4.36° |
+| Planted ankle spread | 2.34% | 1.22% | — | — |
+
+All eleven primary checks passed on these examples after development. They serve as regression cases. Accuracy on unseen footage needs separate evaluation. The dance hip difference is within manual labelling uncertainty. Using only projected torso length as the denominator reverses the small hip-travel advantage, 7.89% for Studio versus 7.75% for the published rig. Folded or overlapping limbs in the flip can be uncertain by 10–15 pixels. The actor lands on a raised mat while the green figure reaches a flat floor. The shot-wide average hides the shallower tuck at frame 412. A separate five-point check including the hip measured 13.7% overall position error during flight alone versus 10.1% for the green figure. No direct 3D joint tracks, ground reaction forces, raw solver settings or matched armed examples are available. The figures describe these particular published frames.
+
+To reproduce in a source checkout, obtain both original public files linked above, use Python 3.11+ with Pillow, OpenCV and imageio-ffmpeg, and run the following after installing Studio's build dependencies. The crop tool verifies both original SHA-256 hashes before scoring. Keep the local media under build. The scorer uses the saved unarmed Human browser result. All 24 stock, edited and prop variants per clip must also pass the geometry and file checks. No public example video is redistributed.
+
+```powershell
+python scripts/prepare-cascadeur.py build/reference.gif build/autophysics.mp4
+npm run build
+npm run test:video:examples
+```
+
 ### Two independent serve failures
 
 Compared with fd6f3d1 on 30 action takes and ten unrelated recordings, all six stock skeletons and six edited variants with and without props, 960 pairs and 177,384 poses. Only two tennis clips changed. All 1,680 private action exports passed replay checks.
