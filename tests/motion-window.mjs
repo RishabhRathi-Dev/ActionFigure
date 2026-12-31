@@ -357,6 +357,17 @@ try {
   await click('redo');
   await click('redo');
   assert.ok(Math.abs((await metres(peak)) - height - 0.05) < 0.002);
+  // The original clip bounds would crop this high jump. Reframe from
+  // the current keys without changing the active sample or undo stack.
+  await peak.press('End');
+  assert.ok((await metres(peak)) > 1.9);
+  await page.keyboard.press('f');
+  await render();
+  const stage = await control('view').boundingBox();
+  const pelvis = await page.locator('#motionGuides .bodyHandle').boundingBox();
+  assert.ok(pelvis.y > stage.y + stage.height * 0.12, 'Fit cropped the raised pose');
+  await click('undo');
+  assert.ok(Math.abs((await metres(peak)) - height - 0.05) < 0.002);
   await click('clipExit');
   await ready();
   assert.ok(await pressed('physicsTab'));

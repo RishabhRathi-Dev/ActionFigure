@@ -507,6 +507,7 @@ export function createClipEditor({
   };
   return {
     open,
+    fit,
     resize(count) {
       if (drag) throw new Error('Finish the drag before changing the timeline.');
       if (count === clip.source.count) return true;

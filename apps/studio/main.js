@@ -877,8 +877,10 @@ function start() {
   el('walk').onclick = () => act(false);
   el('act').onclick = () => act(true);
   el('acting').onchange = (e) => act(e.target.checked);
-  el('camera').onchange = (e) => view.fit(e.target.value);
-  el('fit').onclick = () => view.fit();
+  // Recompute clip bounds only when reframing. While dragging, keep the
+  // projection fixed so the selected ring stays under the pointer.
+  el('camera').onchange = (e) => (clip.active() ? clip.fit() : view.fit(e.target.value));
+  el('fit').onclick = () => (clip.active() ? clip.fit() : view.fit());
   el('expand').onclick = focus;
   el('grid').onclick = () => {
     const enabled = el('grid').getAttribute('aria-pressed') !== 'true';
