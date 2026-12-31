@@ -43,7 +43,7 @@ test('New motion snapshots a loaded neutral stance and leaves the walking draft 
     keys: [{ joint: 19, step: 12, degrees: [5, 0, 0] }],
   };
   const prior = structuredClone(draft);
-  for (const seconds of [0, 1.5, 61, NaN]) assert.throws(() => newMotion(core, draft, seconds), /duration/);
+  for (const seconds of [0, 1.5, 1801, NaN]) assert.throws(() => newMotion(core, draft, seconds), /duration/);
   for (const seconds of [1, 60]) {
     const source = newMotion(core, draft, seconds);
     assert.equal(source.selfAnimated, true);

@@ -48,8 +48,10 @@
       <div id="blankMotion">
         <button id="newMotion" class="secondary" data-i="plus" title="Start with this rig standing still. Keep the current draft.">New motion</button>
         <select id="motionDuration" aria-label="New motion duration" title="New motion duration">
-          <option value="1">1 s</option><option value="2" selected>2 s</option><option value="4">4 s</option>
-          <option value="8">8 s</option><option value="15">15 s</option><option value="30">30 s</option><option value="60">60 s</option>
+          <option value="1">1 s</option><option value="2">2 s</option><option value="4">4 s</option>
+          <option value="8">8 s</option><option value="10" selected>10 s</option><option value="15">15 s</option><option value="30">30 s</option>
+          <option value="60">1 min</option><option value="120">2 min</option><option value="300">5 min</option>
+          <option value="600">10 min</option><option value="1800">30 min</option>
         </select>
       </div>
     </section>
@@ -262,6 +264,13 @@
     <section id="pose" hidden>
       <h3 id="boneHeading">Selected bone</h3>
       <select id="joint" aria-label="Select bone"></select>
+        <div id="poseClipboard" role="group" aria-label="Copy and paste pose keys">
+          <button id="copyKeys" title="Copy selected bone keys here (Ctrl+C)">Copy keys</button>
+          <button id="copyPose" title="Copy all keys at this frame (Ctrl+Shift+C)">Copy pose</button>
+          <button id="pasteKeys" title="Paste copied keys at this frame (Ctrl+V)" disabled>Paste</button>
+          <button id="mirrorPose" title="Reflect all keys at this frame, swapping left and right (Shift+M)">Mirror pose</button>
+          <button id="pasteMirrored" title="Reflect copied keys as you paste (Ctrl+Shift+V)" disabled>Paste mirrored</button>
+        </div>
       <label class="switch" id="plantControl" title="Hold unkeyed feet on the walk. Auto pose targets stay active. Leg rotation keys release that leg.">Plant feet<input type="checkbox" id="plantFeet"><span></span></label>
       <p id="plantNotice" hidden></p>
       <p id="pivot"></p>
@@ -286,7 +295,7 @@
       <div class="row"><button class="secondary" id="addKey" data-i="key">Add key</button>
         <button id="removeKey" title="Remove key at this step" data-i="trash"></button>
       </div>
-      <p>Drag a diamond to retime the selected bones. Shift-drag moves the whole pose. Undo reverses the last drag.</p>
+        <p>Drag a diamond to retime it. Ctrl-drag copies keys. Shift includes the whole pose. Undo reverses the edit.</p>
     </section>
     <section id="physics" hidden>
       <div class="trialHeader">
@@ -515,7 +524,13 @@
       <button id="next" data-i="next" title="Next step (→)"></button>
       <button id="loop" aria-pressed="true" data-i="loop" title="Loop playback"></button>
     </div>
-    <div id="counter"><strong id="step"></strong> / <span id="intervalCount">120</span></div>
+    <div id="counter">
+      <button id="step" aria-label="Go to frame" title="Go to frame"></button>
+      <span>/</span>
+      <button id="intervalCount" aria-label="Set timeline length in frames" title="Set timeline length in frames">120</button>
+      <button id="extendFrames" title="Add 600 frames" aria-label="Add 600 frames">+</button>
+      <label id="frameEntry" hidden><span></span><input id="frameValue" type="number" inputmode="numeric" step="1"></label>
+    </div>
     <small id="time"></small>
   </div>
   <div id="timeline">
@@ -687,6 +702,8 @@
       </ol>
       <p>For a walk, keys use the 120-step cycle. Check Review if a step is protected. Root rotation at the pelvis moves the whole rig.</p>
       <p>To start from rest, select a rig and a duration, then choose <strong>New motion</strong>. Pose at different times to animate it. <strong>Back to draft</strong> restores your walk. <strong>Resume motion</strong> brings your clip back.</p>
+      <p><strong>Make room for more poses.</strong> Click the frame total next to playback to set the length, up to 108,001 frames. The plus button adds 600 frames. Extending a walk or trial opens a sampled copy and holds its final source pose. The original keys stay in the draft. Click the current frame to go to an exact position. Scroll over a long timeline to zoom, or use the fit button to see it all.</p>
+      <p><strong>Reuse pose keys.</strong> Ctrl+C copies selected keys at the playhead. Ctrl+Shift+C copies every key at that frame. Move to a new frame and press Ctrl+V to paste or Ctrl+Shift+V to paste mirrored. Shift+M mirrors this frame’s keys in place. Mirroring swaps left and right edits while keeping the underlying walk, recording and unpaired custom bones intact. Use Cmd on Mac.</p>
       <p>Drag a ring in recording playback or a completed Physics or Muscles trial to edit a copy at the current frame. A click in a trial still traces the selected bone. <strong>Undo</strong> restores the original pose. <strong>Back to draft</strong> returns to the trial. Use <strong>Save</strong> for a motion with editable keys or <strong>Export GLB</strong> for playback.</p>
       <p>Open <strong>Animations</strong> to build a path. Add the current motion or try Idle, Walk and Jump. Drag the states to arrange them. Click <strong>＋</strong> and a destination to branch. Click the transition time to change the blend or make a branch active. Play the path and choose a destination in the preview. Save the reusable library as an <strong>.afgraph</strong> file or choose <strong>Edit path in Studio</strong> to pose and export the result.</p>
       <p><strong>Auto pose</strong> starts on. Drag a mint hand, foot or paw ring. The hips, spine and limbs follow the drag. The gold line shows the shift in weight and mint marks the remaining support. A dashed coral line shows the reach limit. Orbit first to change the direction of the drag.</p>

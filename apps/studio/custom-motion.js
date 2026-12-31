@@ -6,6 +6,7 @@ import { clipFloor } from './clip-placement.js';
 import { contactSource, createClipBalance, markClipContacts } from './clip-contacts.js';
 import { recordingIndex } from './recording.js';
 import { trackedPose } from './tracked-preview.js';
+import { maxRecordingSamples } from './recording-limits.js';
 
 export function motionRig(core, draft) {
   const take = core.load({ ...draft, keys: [], speed: 1, travel: false, plantFeet: false });
@@ -38,9 +39,16 @@ function motionBank(core, draft, seconds, count) {
 
 // Start from the compiled neutral stance, never from a frozen walking step.
 export function newMotion(core, draft, seconds = 2) {
-  if (!Number.isInteger(seconds) || seconds < 1 || seconds > 60)
-    throw new Error('Choose a duration between 1 and 60 seconds.');
-  const source = motionBank(core, draft, seconds, seconds * 60 + 1);
+  const maxSeconds = Math.floor((maxRecordingSamples - 1) / 60);
+  if (!Number.isInteger(seconds) || seconds < 1 || seconds > maxSeconds)
+    throw new Error('Choose a duration between 1 and ' + maxSeconds + ' seconds.');
+  return newMotionFrames(core, draft, seconds * 60 + 1);
+}
+
+export function newMotionFrames(core, draft, count) {
+  if (!Number.isInteger(count) || count < 13 || count > maxRecordingSamples)
+    throw new Error('Choose between 13 and ' + maxRecordingSamples.toLocaleString() + ' frames.');
+  const source = motionBank(core, draft, (count - 1) / 60, count);
   const row = source.rig.joints.flatMap((j) => j.p.toArray());
   if (source.rig.prop) row.push(...source.rig.prop.axis.toArray());
   for (let i = 0; i < source.count; ++i) source.track.positions.set(row, i * row.length);

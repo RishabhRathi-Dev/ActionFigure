@@ -1,0 +1,86 @@
+#counter,
+#frameEntry,
+#poseClipboard {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+#counter:has(#frameEntry:not([hidden])) > :not(#frameEntry) {
+  display: none;
+}
+#transport #counter button {
+  color: var(--bright);
+  min-height: 28px;
+  width: auto;
+  margin: 0;
+  padding: 0 5px;
+  font-variant-numeric: tabular-nums;
+}
+#counter #intervalCount,
+#frameValue {
+  background: #292b36;
+  border-radius: 5px;
+  font-size: 13px;
+}
+#transport #counter #extendFrames {
+  font-size: 20px;
+  color: var(--mint);
+  min-width: 25px;
+}
+#transport #counter button:hover {
+  background: #393050;
+}
+#frameValue {
+  color: var(--bright);
+  border: 1px solid var(--violet);
+  padding: 4px;
+  width: 92px;
+  height: 28px;
+}
+#poseClipboard {
+  margin-top: 6px;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+#poseClipboard button {
+  font-size: 11px;
+  min-width: 0;
+  white-space: normal;
+  grid-column: span 2;
+  padding: 0 2px;
+  background: #292b34;
+  min-height: 30px;
+}
+@media (max-width: 374px) {
+  #poseClipboard {
+    gap: 2px;
+  }
+  #poseClipboard button {
+    font-size: 10px;
+  }
+}
+#poseClipboard :is(#mirrorPose, #pasteMirrored) {
+  grid-column: span 3;
+  color: var(--mint);
+}
+#poseClipboard button:hover:enabled {
+  background: #393050;
+}
+@media (max-width: 1100px) {
+  #counter {
+    gap: 2px;
+  }
+  #transport #counter button {
+    padding: 0 3px;
+    font-size: 13px;
+  }
+}
+@media (max-width: 370px) {
+  #transport {
+    gap: 3px;
+  }
+  #transport #counter button {
+    font-size: 11px;
+    padding: 0 1px;
+  }
+}

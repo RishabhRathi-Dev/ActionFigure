@@ -8,6 +8,8 @@ import { createWorkspace } from './workspace.js';
 import { createCapture } from './capture.js';
 import { openVideoMotion } from './video-file.js';
 import { createClipEditor } from './clip-editor.js';
+import { maxClipKeys } from './clip-keys.js';
+import { bindFrameControls } from './frame-controls.js';
 import { newMotion, trialMotion } from './custom-motion.js';
 import { createAnimationGraph } from './animation-graph.js';
 import { createPlayer } from './recording-player.js';
@@ -341,6 +343,64 @@ function start() {
       notify(error.message);
     }
   };
+
+  const frameShortcut = bindFrameControls(el, {
+    pause: () => playback(false),
+    seek,
+    range: () => (clip.active() ? { first: 1, last: clip.end() + 1 } : { first: 0, last: finalStep() }),
+    notify,
+    resize(count) {
+      playback(false);
+      try {
+        if (!clip.active()) {
+          if (designer.open()) throw new Error('Finish the rig before editing the timeline.');
+          if (physics && !trial) throw new Error('Wait for the trial to finish.');
+          const step = currentStep();
+          const source = trialMotion(
+            motionCore(),
+            trial ?? { take: state.take, frames },
+            step,
+            review.protectedAt,
+          );
+          if (count < source.count) throw new Error('Extend past the current cycle to edit a longer copy.');
+          const name = source.take.design?.name ?? rigs[source.take.species][0];
+          if (
+            !clip.open(source, name + ' motion', step, false, {
+              generated: true,
+              keepCamera: true,
+              selection: (posing ? selection : traces).indices,
+            })
+          )
+            return;
+        }
+        if (clip.resize(count)) notify(count.toLocaleString() + ' frames · Timing preserved');
+      } catch (error) {
+        notify(error.message);
+      }
+    },
+    context() {
+      if (clip.active()) return { ...clip.keyContext(), capacity: maxClipKeys };
+      if (physics || designer.open()) throw new Error('Open Pose to copy or paste pose keys.');
+      const step = authoredStep();
+      return {
+        keys: state.take.keys,
+        step,
+        selected: posing ? selection.indices : [],
+        joints: frames[0].joints,
+        roles,
+        bones: state.take.design?.bones,
+        capacity: 256,
+        commit(keys) {
+          if (review.protectedAt(step)) throw new Error('Choose an unlocked step to paste keys.');
+          return commit({
+            ...state.take,
+            keys,
+            plantFeet: state.take.plantFeet || keys.some((k) => k.offset),
+          });
+        },
+      };
+    },
+  });
 
   function updateHistory() {
     el('undo').disabled = state.undo.length === 0;
@@ -1206,6 +1266,7 @@ function start() {
       return;
     }
     if (e.target.matches('input[type=text],input[type=number]')) return;
+    if (frameShortcut(e)) return;
     const k = e.key.toLowerCase();
     if (k === 'escape' && guides.toolbar.dismiss()) return e.preventDefault();
     if (designer.open()) {

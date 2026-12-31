@@ -346,6 +346,7 @@ try {
   await el('boneName').fill('Glove');
   await el('boneName').press('Tab');
   await click('finishRig');
+  await el('motionDuration').selectOption('2');
   await click('newMotion');
   await el('clipExit').waitFor();
   for (const [step, angle] of [

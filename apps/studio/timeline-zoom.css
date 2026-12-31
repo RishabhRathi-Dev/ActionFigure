@@ -1,0 +1,38 @@
+#timelineZoom {
+  gap: 2px;
+  padding-right: 6px;
+}
+#timelineZoom button {
+  width: min(27px, calc((var(--label) - 10px) / 3));
+  height: 26px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 5px;
+  color: var(--bright);
+  background: var(--raised);
+}
+#timelineZoom button:hover {
+  background: #403857;
+  color: var(--violet);
+}
+#timelineZoom svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#timelineZoom:not([hidden]) ~ #ticks {
+  background-image: linear-gradient(to right, #585b68 1px, transparent 1px);
+  background-size: calc(100% / var(--timeline-marks)) 4px;
+  background-repeat: repeat-x;
+}
+/* Keep six-digit frame labels inside the focus outline of the slider. */
+#timelineZoom:not([hidden]) ~ #ticks span:first-child {
+  transform: none;
+}
+#timelineZoom:not([hidden]) ~ #ticks span:last-child {
+  transform: translateX(-100%);
+}

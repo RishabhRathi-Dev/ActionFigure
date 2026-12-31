@@ -40,8 +40,10 @@ export function initializeTimeline(seek, finalStep = () => steps - 1, edits) {
     const rect = scrub.getBoundingClientRect();
     const last = finalStep();
     // An authored loop wraps after step 119. Trial endpoints are inclusive.
-    const span = Number(scrub.dataset.clipSteps) || Math.max(last, steps);
-    seek(Math.max(0, Math.min(last, Math.round(((e.clientX - rect.left) * span) / rect.width))));
+    const first = Number(scrub.dataset.clipStart) || 0;
+    const span = Number(scrub.dataset.clipSpan) || Math.max(last, steps);
+    const fraction = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    seek(Math.min(last, first + Math.round(fraction * span)));
   };
   scrub.onpointerdown = (e) => {
     if (!e.isPrimary || e.button !== 0) return;
@@ -220,8 +222,8 @@ export function drawTracks(frames, keys, selected, roles, mass, selection) {
   }
 }
 
-export function showTime(phase, seconds, step = stepAt(phase)) {
-  el('cursor').style.left = 100 * phase + '%';
+export function showTime(phase, seconds, step = stepAt(phase), cursor = phase) {
+  el('cursor').style.left = 100 * cursor + '%';
   el('scrub').setAttribute('aria-valuenow', step);
   el('step').textContent = String(step).padStart(3, '0');
   el('time').textContent = (phase * seconds).toFixed(2) + ' s / ' + seconds.toFixed(2) + ' s';

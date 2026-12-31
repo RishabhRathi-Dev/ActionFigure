@@ -100,7 +100,17 @@ const html = read('apps/studio/studio.template.html')
   .replace('<!--GRAPH-->', () => read('apps/studio/graph.template.html'))
   .replace('/*POSE_ASSETS*/', () => assets)
   .replace('/*STYLES*/', () =>
-    ['styles', 'comparison', 'muscles', 'designer', 'capture', 'motion-guides', 'animation-graph']
+    [
+      'styles',
+      'comparison',
+      'muscles',
+      'designer',
+      'capture',
+      'motion-guides',
+      'animation-graph',
+      'frame-controls',
+      'timeline-zoom',
+    ]
       .map((name) => read('apps/studio/' + name + '.css'))
       .join('\n'),
   )

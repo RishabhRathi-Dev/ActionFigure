@@ -21,6 +21,7 @@ import { massPath } from './motion-path.js';
 import { contactSource, markClipContacts } from './clip-contacts.js';
 import { createBoneSelection, modifiesSelection } from './bone-selection.js';
 import { boneKeyState, editBoneKeys } from './bone-keys.js';
+import { resizeMotion, resizeMuscles } from './motion-length.js';
 
 // One parked clip, independent of the procedural draft. The immutable
 // recording is shared with the player. Undo stores only immutable editing inputs.
@@ -101,7 +102,7 @@ export function createClipEditor({
     view.compare(ghost ? { pose: ghost, x: -dx } : null);
     const phase = step / (source.count - 1);
     view.pose(frame, phase, false, joint, dx, tools.route(frame, step));
-    showTime(phase, source.rig.duration, step);
+    showTime(phase, source.rig.duration, step, timeline.follow(step));
     // Match the preview counter while keeping stored indices zero-based.
     el('step').textContent = String(step + 1).padStart(3, '0');
     el('scrub').setAttribute('aria-valuetext', 'Sample ' + (step + 1) + ' of ' + source.count);
@@ -159,11 +160,11 @@ export function createClipEditor({
       (keys.length === 1 ? ' pose key' : ' pose keys') +
       (protectedCount ? ' · ' + protectedCount + ' protected' : '');
     el('clipNext').disabled = el('clipPrev').disabled = !keys.length;
-    timeline.draw(keys, joints, clip.selection.active, clip.selection);
-    if (clip.drawn !== clip.evaluator) {
-      // Keep overview cost bounded even for recordings with hours of motion.
-      const span = Math.min(240, source.count - 1);
-      const at = (n) => Math.round((n * (source.count - 1)) / span);
+    timeline.draw(keys, joints, clip.selection.active, clip.selection, (first, visible) => {
+      if (clip.drawn === clip.evaluator && first === clip.drawnFirst && visible === clip.drawnSpan) return;
+      // Keep overview cost bounded. At close zoom sample every visible pose.
+      const span = Math.min(240, visible);
+      const at = (n) => first + Math.round((n * visible) / span);
       const contacts = contactSource(clip);
       const samples = Array.from({ length: span + 1 }, (_, n) => {
         const i = at(n);
@@ -173,11 +174,17 @@ export function createClipEditor({
       drawSupportTracks(rows, samples, source.roles, massPath(motionCore(), samples, false)?.points, at);
       const tracks = el('tracks');
       tracks.replaceChildren(rows, tracks.lastElementChild);
-      const distance = samples[0].joints[0].p.distanceTo(samples.at(-1).joints[0].p);
-      el('distance').textContent = distance.toFixed(2) + ' m';
-      el('keyCount').textContent = keys.length;
+      if (clip.drawn !== clip.evaluator) {
+        const start = first ? clip.evaluator.pose(0) : samples[0];
+        const end =
+          first + visible === source.count - 1 ? samples.at(-1) : clip.evaluator.pose(source.count - 1);
+        el('distance').textContent = start.joints[0].p.distanceTo(end.joints[0].p).toFixed(2) + ' m';
+        el('keyCount').textContent = keys.length;
+      }
       clip.drawn = clip.evaluator;
-    }
+      clip.drawnFirst = first;
+      clip.drawnSpan = visible;
+    });
     show();
   }
   function select(joint, step = clip.step, event, retain = false) {
@@ -190,9 +197,22 @@ export function createClipEditor({
   }
   function change(model, grouped = false, history = false) {
     playback(false);
-    const source = { ...clip.source, take: model.take };
-    let authored;
+    const count = model.count ?? clip.original.count;
+    const resized = count !== clip.source.count;
+    let authored, source;
     try {
+      if (resized && model.keys.some((k) => k.step >= count))
+        throw new Error('Move or remove later pose keys before shortening the motion.');
+      // History keeps a count and the editing inputs. Rebuild from the
+      // immutable source on Undo instead of retaining a bank per resize.
+      source = resized
+        ? count === clip.original.count
+          ? clip.original
+          : resizeMotion(clip.original, count)
+        : clip.source;
+      if (resized && !history && model !== clip.initial)
+        model = { ...model, take: resizeMuscles(model.take, clip.source.rig.duration, source.rig.duration) };
+      source = { ...source, take: model.take };
       authored = compileClipKeys(source, model.keys);
       authored.validate?.();
       if (source.take !== clip.source.take) motionCore().load(source.take);
@@ -220,6 +240,12 @@ export function createClipEditor({
       stats: model === clip.initial ? clip.openingStats : undefined,
       evaluator: withCorrection(source, authored, resolved),
     });
+    if (resized) {
+      clip.step = Math.min(clip.step, count - 1);
+      clip.time = source.times[clip.step];
+      openTimeline();
+      stageLanding(view, { ...source, resolved });
+    }
     tools.refresh();
     update();
     return true;
@@ -283,13 +309,27 @@ export function createClipEditor({
     view.rebuild(rig, take.species === 0, thin(), roles);
     show();
   }
+  function openTimeline() {
+    const { count, rig, take } = clip.source;
+    const [species, prop] = rigs[take.species];
+    el('duration').textContent = rig.duration.toFixed(2) + ' s';
+    el('clipSummary').textContent =
+      (take.design?.name || species) +
+      (rig.prop ? ' · ' + prop : '') +
+      ' · ' +
+      count +
+      ' samples · ' +
+      rig.duration.toFixed(2) +
+      ' s';
+    timeline.open(count - 1);
+  }
   function resume(keepCamera = false) {
     if (active() || !clip) return;
     playback(false);
     enter(keepCamera);
     const { source, name } = clip;
     motionCore().load(source.take);
-    const { rig, take, count } = source;
+    const { rig, take } = source;
     prior = {
       poseHidden: el('pose').hidden,
       poseTab: el('poseTab').getAttribute('aria-pressed'),
@@ -308,22 +348,12 @@ export function createClipEditor({
     el('clipPanel').querySelector('h2').textContent = kind;
     el('takeName').textContent = name + ' / ' + kind;
     el('clipName').textContent = name;
-    el('duration').textContent = rig.duration.toFixed(2) + ' s';
     el('rigInfo').textContent =
       (rig.joints.filter((j) => j.foot).length === 2 ? 'Biped' : 'Quadruped') +
       ' · ' +
       rig.joints.length +
       ' joints';
     clip.drawn = null;
-    const [species, prop] = rigs[take.species];
-    el('clipSummary').textContent =
-      (take.design?.name || species) +
-      (rig.prop ? ' · ' + prop : '') +
-      ' · ' +
-      count +
-      ' samples · ' +
-      rig.duration.toFixed(2) +
-      ' s';
     el('clipBeforeRow').hidden = !source.before;
     el('clipSource').hidden = !clip.fromCapture || !capture.canResume(clip.fromCapture);
     el('clipBefore').checked = el('clipCompare').checked = false;
@@ -337,7 +367,7 @@ export function createClipEditor({
     video.id = 'clipCamera';
     el('camera').add(video);
     el('camera').value = keepCamera ? prior.camera : source.selfAnimated ? 'orbit' : video.value;
-    timeline.open(count - 1);
+    openTimeline();
     view.rebuild(rig, take.species === 0, thin(), source.roles);
     tools.enter();
     stageLanding(view, { ...source, resolved: clip.resolved });
@@ -408,6 +438,7 @@ export function createClipEditor({
     if (!selection.size) selection.reset(gesture?.joint ?? 1);
     clip = {
       source,
+      original: source,
       name,
       evaluator,
       authored,
@@ -476,6 +507,23 @@ export function createClipEditor({
   };
   return {
     open,
+    resize(count) {
+      if (drag) throw new Error('Finish the drag before changing the timeline.');
+      if (count === clip.source.count) return true;
+      return change({ ...clip.model, count });
+    },
+    keyContext() {
+      if (drag) throw new Error('Finish the drag before copying or pasting keys.');
+      return {
+        keys: clip.keys,
+        step: clip.step,
+        joints: clip.source.rig.joints,
+        roles: clip.source.roles,
+        bones: clip.source.take.design?.bones,
+        selected: clip.selection.indices,
+        commit,
+      };
+    },
     snapshot() {
       if (tools.busy()) throw new Error('Wait for the motion correction to finish.');
       return { name: clip.name, source: { ...clip.source, editorKeys: clip.keys, resolved: clip.resolved } };

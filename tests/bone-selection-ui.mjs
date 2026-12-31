@@ -233,6 +233,32 @@ async function keyGroup(clip) {
   await studio.pick(11);
   await studio.pick(20, ['Shift']);
   await studio.selected([11, 20]);
+  async function frame(i) {
+    await click('step');
+    await el('frameValue').fill(String(clip ? i + 1 : i));
+    await el('frameValue').press('Enter');
+    assert.equal(await el('scrub').getAttribute('aria-valuenow'), String(i));
+  }
+  async function at(i) {
+    const file = await save();
+    const keys = clip ? (await readClip(file)).editorKeys : JSON.parse(file.buffer).keys;
+    return sorted(keys.filter((k) => k.step === i).map((k) => k.joint));
+  }
+  await key('Control+c');
+  assert.ok(await el('pasteKeys').isEnabled());
+  await frame(30);
+  await key('Control+v');
+  assert.deepEqual(await at(30), [11, 20]);
+  await frame(0);
+  await click('copyPose');
+  await frame(30);
+  await click('pasteKeys');
+  assert.deepEqual(await at(30), sorted(arms));
+  await key('Control+z');
+  assert.deepEqual(await at(30), [11, 20]);
+  await key('Control+z');
+  await frame(0);
+  await verify(arms);
   // Retime just the two selected keys from a stack of nine.
   const marks = el('tracks').locator(
     clip ? '.clipPoint[aria-pressed=true]' : '.diamond.selected,.diamond.member',
@@ -272,6 +298,24 @@ async function keyGroup(clip) {
   const keys = await verify([11, 20]);
   assert.equal(keys.find((k) => k.joint === 11).degrees[1], 18);
   assert.equal(keys.find((k) => k.joint === 20).degrees[1], 5);
+  await click('copyKeys');
+  await click('mirrorPose');
+  const mirrored = await verify([11, 20]);
+  assert.equal(mirrored.find((k) => k.joint === 11).degrees[1], 5);
+  assert.equal(mirrored.find((k) => k.joint === 20).degrees[1], 18);
+  await key('Control+z');
+  assert.deepEqual(await verify([11, 20]), keys);
+  await frame(50);
+  await key('Control+Shift+v');
+  const pasted = await save();
+  const result = clip ? (await readClip(pasted)).editorKeys : JSON.parse(pasted.buffer).keys;
+  assert.deepEqual(
+    result.filter((k) => k.step === 50),
+    mirrored.map((k) => ({ ...k, step: 50 })),
+  );
+  await key('Control+z');
+  await frame(0);
+  assert.deepEqual(await verify([11, 20]), keys);
   await key('Control+z');
   await verify([11]);
   await key('Control+Shift+z');
@@ -702,6 +746,7 @@ try {
   await jumpGestures(false);
   await trial();
 
+  await el('motionDuration').selectOption('2');
   await click('newMotion');
   await ready();
   await click('home');

@@ -7,6 +7,8 @@ Use the figure and the timeline as the primary controls. Keep the same tool orde
 | Bone selection | Shift-click toggles a member. Ctrl-click follows the connected path and Ctrl+Shift-click adds it. Ctrl + wheel extends or shortens the chain. After a pick, the plus and linked dots buttons provide the same modes on touch. |
 | Auto pose | Shift-click several mint rings and drag any of them to move the group. The gold point tracks the loaded centre of mass. Mint shows the support area. Dashed lines show unreachable goals. |
 | Jump | Lift the gold pelvis ring or all feet together. Click the jump poses below the figure to check the crouch, takeoff, tuck, landing and recovery. Pull the pelvis down on the ground to crouch. |
+| Timeline | Click the current frame to seek or the total to resize. **+** adds 600 frames. Zoom with the wheel over the ruler, or use the zoom and fit buttons. |
+| Copy and mirror | Ctrl+C copies selected keys. Ctrl+Shift+C copies all keys here. Ctrl+V pastes and Ctrl+Shift+V pastes mirrored. Shift+M mirrors this frame’s keys in place. |
 | Auto physics | Apply momentum, weight transfer, foot planting and flight correction between poses. Choose Weight to compare the gold path with the dashed path before correction. The toggle belongs to the clip. |
 | Secondary | Pick a projected appendage joint. Hard keeps the authored bend. Soft adds follow-through. Chain applies the choice to its branch. Amount and Damping apply across the rig. |
 | From above | A selected ring gets an overhead grid in the Pose inspector. Drag in the ground plane or use the arrow keys. The camera stays put. |

@@ -329,6 +329,7 @@ try {
     timeout: 60000,
   });
   await el('rig5').waitFor({ timeout: 30000 });
+  await el('motionDuration').selectOption('2');
   for (const custom of [false, true]) {
     if (custom) {
       await click('createRig');
