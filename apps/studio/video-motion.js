@@ -22,6 +22,8 @@ import { recoverProfileWalk } from './video-profile.js';
 import { upperFrames } from './video-upper.js';
 import { transferPerformance } from './video-transfer.js';
 import { settleFlightAngle } from './video-air-spin.js';
+import { supportExchange } from './video-transfer-flight.js';
+import { fitExchange } from './video-exchange-fit.js';
 import { fitStanceHeight } from './video-stance-height.js';
 import { fitStance } from './video-stance-fit.js';
 import { fitSupport } from './video-support-fit.js';
@@ -730,6 +732,19 @@ function resolveShotBank(settings, frames, turns = [], originalBank) {
       correction.supportSamples += support.corrected;
       correction.flights += flight.corrected;
       if (jumps === undefined) correction.slowFlights += fitSlowFlight(fit);
+      if (
+        !turns.length &&
+        jumps === undefined &&
+        !loop &&
+        mode === 'body' &&
+        camera !== 'follow' &&
+        !travel[shot] &&
+        !flight.corrected &&
+        !measured.stationary?.has(start)
+      ) {
+        const exchange = supportExchange(fit);
+        if (exchange && fitExchange(fit, exchange)) correction.flights++;
+      }
       if (
         !turns.length &&
         jumps === undefined &&

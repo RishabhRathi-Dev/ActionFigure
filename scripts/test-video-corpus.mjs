@@ -15,7 +15,8 @@ import { recordingSampling } from '../apps/studio/video-track.js';
 import { referenceFor, scoreBearings } from './video-bearings.mjs';
 
 const examples = process.argv[2] === '--examples';
-const sources = examples ? ['build/demo-dance.mp4', 'build/demo-flip.mp4'] : process.argv.slice(2);
+const movements = ['dance', 'flip', 'transfer'];
+const sources = examples ? movements.map((name) => 'build/demo-' + name + '.mp4') : process.argv.slice(2);
 if (!sources.length) throw Error('Supply at least one local video after npm run test:video:corpus --');
 const core = new Core(await readFile('build/studio.wasm'));
 const browser = await chromium.launch({
@@ -151,7 +152,7 @@ function verify(sequence, length, seconds, acting) {
 async function run(index, source) {
   if (examples) {
     const hashes = JSON.parse(await readFile('build/demo-hashes.json', 'utf8'));
-    const expected = index === 1 ? hashes.dance : hashes.flip;
+    const expected = hashes[movements[index - 1]];
     assert.equal(
       createHash('sha256')
         .update(await readFile(source))
@@ -168,18 +169,39 @@ async function run(index, source) {
   assert.equal(seconds, options.seconds);
   assert.equal(browserMotion.count, shot.length);
   if (examples) {
-    const tag = index === 1 ? 'dance' : 'flip';
+    const tag = movements[index - 1];
     assert.equal(first, 0);
-    assert.equal(shot.length, tag === 'dance' ? 67 : 59);
+    assert.equal(shot.length, { dance: 67, flip: 59, transfer: 44 }[tag]);
     assert(
       shot.every((f) => f.image && f.world),
       'Missing a public example exposure',
     );
-    const { scoreDemonstration } = await import('./score-demonstration.mjs');
-    const metrics = scoreDemonstration(tag, browserMotion);
-    console.log(JSON.stringify({ tag, ...metrics }));
-    for (const m of ['pose', 'angle', 'global', 'travel', 'change', ...(tag === 'dance' ? ['plant'] : [])])
-      assert.ok(metrics.studio[m] <= metrics.cascadeur[m], tag + ' regression in ' + m);
+    if (tag === 'transfer') {
+      const { scoreTransfer } = await import('./score-transfer.mjs');
+      const metrics = scoreTransfer(browserMotion);
+      console.log(JSON.stringify({ tag, ...metrics }));
+      const { source, studio, cascadeur } = metrics;
+      assert.equal(studio.air.length, 1, 'Expected one continuous transfer');
+      for (const side of [0, 1])
+        assert.ok(Math.abs(studio.air[0][side] - source.air[0][side]) <= 1, 'Missed transfer contact');
+      const closer = (metric) =>
+        assert.ok(
+          Math.abs(metric(studio) - metric(source)) <= Math.abs(metric(cascadeur) - metric(source)),
+          'Transfer regression in ' + metric,
+        );
+      closer((m) => m.clearance);
+      closer((m) => m.torso.atExchange);
+      for (const leg of ['right', 'left']) {
+        closer((m) => m[leg].apex);
+        closer((m) => m[leg].height);
+      }
+    } else {
+      const { scoreDemonstration } = await import('./score-demonstration.mjs');
+      const metrics = scoreDemonstration(tag, browserMotion);
+      console.log(JSON.stringify({ tag, ...metrics }));
+      for (const m of ['pose', 'angle', 'global', 'travel', 'change', ...(tag === 'dance' ? ['plant'] : [])])
+        assert.ok(metrics.studio[m] <= metrics.cascadeur[m], tag + ' regression in ' + m);
+    }
   }
   if (reference) {
     assert.equal(samples, reference.samples);
@@ -233,6 +255,19 @@ async function run(index, source) {
             grip: acting ? 'track' : 'rig',
           });
           result.peakLinkError = Math.max(result.peakLinkError, verify(s, shot.length, seconds, acting));
+          if (examples && index === 3) {
+            const pads = s.rig.joints.flatMap((j, k) => (j.foot ? [3 * k + 1, 3 * k + 4] : []));
+            const p = s.track.positions,
+              stride = p.length / s.count;
+            const air = Array.from(s.times, (_, i) => i).filter((i) =>
+              pads.every((j) => p[i * stride + j] > 0.0005),
+            );
+            assert.ok(
+              air.length >= 6 && air.length <= 8 && air.at(-1) - air[0] + 1 === air.length,
+              'Broken transfer',
+            );
+            assert.ok(Math.abs(air[0] - 24) <= 1 && Math.abs(air.at(-1) - 30) <= 1, 'Transfer timing');
+          }
           if (examples && index === 2) {
             assert.equal(s.correction.inversions, 1, 'Expected one airborne turn');
             if (!species) {

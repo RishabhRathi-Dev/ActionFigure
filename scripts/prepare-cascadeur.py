@@ -1,4 +1,4 @@
-"""Make local, silent test crops of two hash-pinned public demonstrations."""
+"""Make local, silent test crops of three movements from two public demonstrations."""
 import argparse
 import hashlib
 import json
@@ -58,6 +58,20 @@ def flip(path):
         cap.release()
 
 
+def transfer(path):
+    # The crossing green arm briefly overlaps the grey torso. Both grey
+    # shoes are visible throughout. Stop before the cut to the next scene.
+    exposures = check(path, "transfer")
+    filters = (f"trim=start_frame={exposures.start}:end_frame={exposures.stop},"
+               "setpts=PTS-STARTPTS,crop=400:640:160:40")
+    subprocess.run([
+        imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-y",
+        "-i", str(path), "-vf", filters, "-an", "-c:v", "libx264",
+        "-threads", "1", "-preset", "fast", "-crf", "10", "-pix_fmt", "yuv420p",
+        str(OUTPUT / "demo-transfer.mp4"),
+    ], check=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dance_gif", type=Path)
@@ -66,8 +80,9 @@ if __name__ == "__main__":
     OUTPUT.mkdir(exist_ok=True)
     dance(args.dance_gif)
     flip(args.autophysics_mp4)
+    transfer(args.autophysics_mp4)
     hashes = {}
-    for tag in ("dance", "flip"):
+    for tag in ("dance", "flip", "transfer"):
         with (OUTPUT / ("demo-" + tag + ".mp4")).open("rb") as stream:
             hashes[tag] = hashlib.file_digest(stream, "sha256").hexdigest()
     (OUTPUT / "demo-hashes.json").write_text(json.dumps(hashes))

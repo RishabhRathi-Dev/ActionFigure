@@ -14,10 +14,11 @@ The [video motion guide](docs/video-mocap.md) explains how to reproduce a turn o
 
 ### Public Cascadeur comparisons
 
-Two published examples show the actor and the output together. We measured the original screen coordinates by hand and tracked the performer side of each example through the offline Studio browser. The rig on the other side was never an input to the pose fit. A sliver of an adjacent limb occasionally enters the crop edge. The original clocks and duplicate exposures stay in the test. No alignment in time, per-frame rescaling or joint-specific translation is allowed.
+Two published demonstrations show three movements with the input and the output together. We measured the original screen coordinates by hand and tracked the performer side of each example through the offline Studio browser. The rig on the other side was never an input to the pose fit. A sliver of an adjacent limb occasionally enters the crop edge. The original clocks and duplicate exposures stay in the test. No alignment in time, per-frame rescaling or joint-specific translation is allowed.
 
 - [Mocap Alpha](https://cascadeur.com/help/category/203) gives a [dance sequence](https://cascadeur.com/images/category/2023/05/18/35a1d0e1dd06007e98edb0217da2a956.gif) with both wrists and both ankles visible. Use zero-based frames 55–85, each 70 ms. Select the nearest 30 Hz sample to the centre of each exposure. The guide rig's pelvis is hidden on frame 64, so all methods omit that one pelvis-dependent measurement.
 - [AutoPhysics](https://cascadeur.com/storage/main/videos/autophysics_side_convert.mp4) shows the actor beside the green suggestion. Use frames 384–441 at 30 Hz. Measure the near-side shoulder, wrist, knee and ankle against the hip. The final extra playback sample is excluded.
+- The same AutoPhysics video at frames 50–92 shows a quick change of support on a rendered mannequin. Studio sees the grey input. A green arm briefly enters the crop. This separate movement was held out until the dance and flip corrections were implemented.
 
 Each column is an average error relative to the visible performer. Distances are percentages of a fixed projected body length for each subject. For the dance, use the median shoulder-midpoint to pelvis length plus the longer projected pelvis-to-ankle reach, taken together per frame. For the flip, sum shoulder to hip, hip to knee and knee to ankle before taking the median. Align starting hips once for overall position and travel. Hip-relative pose removes translation every frame. Frame change compares displacement vectors over one exposure. Angles use the shortest directed-vector difference in the plane. Ankle spread is the mean of the two within-hold RMS distances from each ankle's centre, right frames 55–74 and left 73–85. Smaller spread alone can also mean lost movement.
 
@@ -36,7 +37,25 @@ We also tested a mirrored re-encode and an 80% resize of each crop. The mat esti
 
 The angular correction lowered mean squared changes of 3D angular momentum by 16.3% for the accepted rotations in a separate 72-case check. The simulation still follows the measured tuck and does not conserve angular momentum exactly. After a raised landing is detected the solver checks three neighbouring contact frames on each side. In the twelve raised trials the number of nearby support samples outside the impulse cone fell from 40 to 23. The other targets used more time and a flat landing. The measured impulses are finite differences of the loaded centre of mass, not measured forces from the filmed actor.
 
-To reproduce in a source checkout, obtain both original public files linked above, use Python 3.11+ with Pillow, OpenCV and imageio-ffmpeg, and run the following after installing Studio's build dependencies. The crop tool verifies both original SHA-256 hashes before scoring. Keep the local media under build. The scorer uses the saved unarmed Human browser result. All 24 stock, edited and prop variants per clip must also pass the geometry and file checks. No public example video is redistributed.
+#### Quick change of support
+
+The first pass missed the hop completely. Studio now detects a change of support even when the torso barely rises. The table uses 43 exposures at 30 Hz. Each subject has its own fixed opening shoulder-to-floor scale and a baseline for each foot. In the images the lower silhouette approximates the sole. In Studio the lower of the pad and toe represents it. The threshold is 2.2% of the scale, about ten pixels on the source. Shoulder rise is measured at the source's peak simultaneous clearance. The automated test compares timing within one sample, peak clearance, torso movement, the height and time of both foot peaks, and the continuity of the flight.
+
+| Observed movement | Grey input | Green suggestion | Studio |
+| --- | ---: | ---: | ---: |
+| Both feet above threshold | 74–80 | 73–82 | 75–80 |
+| Peak simultaneous clearance | 8.86% | 22.08% | 12.23% |
+| Shoulder rise at frame 77 | 2.33% | 14.86% | 3.30% |
+| Right / left foot peak frames | 71 / 83 | 74 / 80 | 72 / 84 |
+| Right / left foot peak heights | 19.81% / 25.41% | 25.48% / 30.36% | 23.24% / 22.35% |
+
+At thresholds of 1% and 4%, grey spans 73–82 and 75–79. Studio spans 75–80 and 76–80. These projected measurements cannot establish actual floor contact. The original movement and its suggestion differ. This is a source fidelity check on an animated mannequin. After the fix it also serves as a regression case.
+
+All 24 target variants cleared the ground. The two longest animals needed a one-sample extension to satisfy friction. The solver translates the loaded body without changing its internal pose. Peak gravity residual was under 0.0002 m/s². The summed squared foot and knee accelerations dropped about 49% and 53% respectively. Some individual arrival accelerations increased, including the sword tip.
+
+#### Reproduce the comparison
+
+To reproduce in a source checkout, obtain both original public files linked above, use Python 3.11+ with Pillow, OpenCV and imageio-ffmpeg, and run the following after installing Studio's build dependencies. The crop tool verifies both original SHA-256 hashes before scoring. Keep the local media under build. The scorer uses the saved unarmed Human browser result. All 24 stock, edited and prop variants per movement must also pass the geometry and file checks. No public example video is redistributed.
 
 ```powershell
 python scripts/prepare-cascadeur.py build/reference.gif build/autophysics.mp4
