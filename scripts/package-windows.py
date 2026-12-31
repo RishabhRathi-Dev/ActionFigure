@@ -20,6 +20,8 @@ def contents(godot):
         yield ROOT / name, name
     for guide in ("docs/github-pages.md", "docs/video-mocap.md"):
         yield ROOT / guide, guide
+    # The audit links to the public reference measurements. Never include source footage.
+    yield ROOT / "fixtures/video/bearings.json", "fixtures/video/bearings.json"
     for extension in (".webm", ".af.json", ".glb"):
         sample = "fixtures/video/ArmRaise" + extension
         yield ROOT / sample, sample

@@ -937,3 +937,7 @@ The supplied design files were left unchanged. Generated packages and engine exp
 
 - Added the ten public source fingerprints and 267 visual bearings. Only the test uses the labels. Missing samples remain visible, wrapped angles use the shortest directed difference, and weak projections count in the score. Added unit tests for the seam, thresholds, corrupt axes, trim offsets, coverage and regression warnings.
 - The offline corpus test now waits for the actual Studio worker and a saved browser recording. Checked the source at both endpoints, shot duration, every sample time, physics ticks, prop presence, original and corrected pose banks, GLB validation and identical local rebakes. Replayed all ten clips on six stock and six edited rigs with and without props. All 240 cases passed the mechanical checks. The fresh scans gave 66 angular discrepancies above 90° across 266 scored marks. Tennis A and B each raised review warnings. See AUDIT.md for the source links, uncertainty and comparison with earlier observations.
+
+## 144. Check the distributed audit
+
+- The package verifier caught a missing local link from the audit to the public benchmark. Include the reference measurements in the Windows archive alongside the two example animations. Keep source videos and user recordings out of the distribution. All 655 tests passed, including the timing and direction checks.
