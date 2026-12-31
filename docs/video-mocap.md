@@ -54,6 +54,12 @@ Pause on the last frame before a foot plant. Follow one foot against the grid un
 
 The full-body correction shares small horizontal adjustments across adjacent holds. It checks leg reach and how fast both joints bend. The fitter can give up some grip to preserve a measured step or avoid crowding the other elbow. Flight, missing detections and visible swings do not provide measured plants. A single camera cannot establish exact floor forces, depth or balance.
 
+### Check fast turns on long rigs
+
+A human can rotate quickly while keeping a hand near the body. A long snout, tail or trunk sweeps farther during that same turn. On transferred body motion, **Ease fast body turns** uses the rig's horizontal reach to distribute the fastest turns before solving the feet. This includes custom proportions. Motion smoothing below 35% reduces the effect. Short rigs, still poses and normal turns can look the same with the setting on or off.
+
+After a tight turn, check the front paws, the planted hind foot and the timing of a reach. If the paw slips or the reach starts too soon, switch this option off on that take and replay. Changing this setting leaves the tracked weapon direction and other smoothing controls in place. Motion from a human actor can still be too fast for the target animal. For game use, check the retimed performance in Godot before attaching gameplay collisions.
+
 ## Correct one weapon swing
 
 **Prop direction** starts at **Rig grip · tracking off**. For automatic aiming choose **Track weapon from video** and set **Weapon size** to the length you see. Size changes the search distance. The rig keeps its own prop geometry and socket.

@@ -1,3 +1,4 @@
+import { planBodyTurns } from './video-turn.js';
 import { MathUtils, Quaternion, Vector3 } from 'three';
 import { planTargetContacts } from './video-contacts.js';
 
@@ -405,6 +406,7 @@ export function transferPerformance({
   grip,
   forelegs,
   fixedBase = false,
+  smoothing = 0,
   rate,
   frames,
   aspect,
@@ -444,36 +446,33 @@ export function transferPerformance({
     out = rest.map(vector),
     rotations = rest.map(quaternion);
   const direct = take.species === 0;
-  const across = vector(),
-    line = vector(),
+  const line = vector(),
     liftAxis = vector(),
     aim = vector();
-  const yaw = quaternion(),
-    chest = quaternion(),
-    twist = quaternion(),
+  const twist = quaternion(),
     target = quaternion(),
     identity = quaternion();
+  // The same angular velocity sweeps a long tail or trunk over a much
+  // larger distance. Use the target's horizontal reach, not its species
+  // or prop, to ease turns before fitting the legs. The nominal 18 m/s
+  // tangential budget is a retargeting heuristic, not a speed guarantee.
+  // Allow at least two thirds of the original turn rate to retain quick spins.
+  const radius =
+    direct || fixedBase
+      ? 0
+      : Math.max(...rest.map(({ p }) => Math.hypot(p.x - rest[0].p.x, p.z - rest[0].p.z)));
+  const budget = MathUtils.lerp(
+    12,
+    Math.max(8, Math.min(12, 18 / Math.max(0.01, radius))),
+    Math.min(1, smoothing / 0.35),
+  );
   for (let shot = 1; shot < edges.length; shot++) {
     const anchors = fixedBase ? legs.map(() => ({})) : null;
-    yaw.identity();
-    chest.identity();
+    const { yaw, chest, step } = planBodyTurns(measured, from, edges[shot - 1], edges[shot], rate, budget);
     for (let i = edges[shot - 1]; i < edges[shot]; ++i) {
       for (let j = 0; j < human.length; ++j) actor[j].fromArray(measured, i * from + 3 * j);
       const flight = Math.max(0, Math.min(actor[6].y, actor[7].y, actor[15].y, actor[16].y));
-      across.subVectors(actor[3], actor[12]).setY(0);
-      const turn = i === edges[shot - 1] ? Math.PI : 12 / rate;
-      if (across.lengthSq() > 1e-6)
-        yaw.rotateTowards(target.setFromAxisAngle(up, Math.atan2(-across.x, -across.z)), turn);
-      across.subVectors(actor[8], actor[17]).setY(0);
-      target.copy(yaw);
-      // At exactly ±90° the two limits are antipodal. Keep a small
-      // margin so interpolation consistently takes the arc through zero.
-      if (across.lengthSq() > 1e-6)
-        target.rotateTowards(
-          twist.setFromAxisAngle(up, Math.atan2(-across.x, -across.z)),
-          Math.PI / 2 - 1e-4,
-        );
-      chest.rotateTowards(target, turn);
+      step(i);
       // A vertical actor spine controls lean, not the resting slope of
       // the animal's spine. Limit the pitch on four-legged bodies.
       liftAxis.subVectors(actor[2], actor[0]).normalize();

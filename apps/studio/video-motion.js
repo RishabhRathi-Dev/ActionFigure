@@ -397,6 +397,7 @@ export function videoMotion(core, source, frames, options = {}) {
     partialTravel = false,
     profileWalk = true,
     camera = 'auto',
+    easeTurns = true,
     forelegs = 'steps',
   } = options;
   const marker = mode === 'side' || mode === 'front';
@@ -406,6 +407,7 @@ export function videoMotion(core, source, frames, options = {}) {
     typeof loop !== 'boolean' ||
     typeof partialTravel !== 'boolean' ||
     typeof profileWalk !== 'boolean' ||
+    typeof easeTurns !== 'boolean' ||
     !['auto', 'fixed', 'follow'].includes(camera) ||
     !Array.isArray(frames) ||
     frames.length < 2 ||
@@ -497,6 +499,7 @@ export function videoMotion(core, source, frames, options = {}) {
         edges,
         grip,
         forelegs,
+        smoothing: easeTurns ? smoothing : 0,
         fixedBase: mode === 'upper' && !partialTravel,
         rate,
       });

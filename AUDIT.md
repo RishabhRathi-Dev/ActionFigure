@@ -117,6 +117,12 @@ Across 720 tracked-weapon playbacks with and without the reviewed marks, 89,904 
 
 Focused regressions are in `tests/video-travel.test.mjs`, `tests/video-profile.test.mjs`, `tests/video-weapon-crossing.test.mjs`, `tests/video-aim.test.mjs`, `tests/video-motion.test.mjs` and `tests/capture-ui.mjs`. The last suite covers take settings, following the rig, saving, clearing and loading directions.
 
+## Long-rig body turns
+
+The moving-camera control check above isolates camera recovery. In a separate pass, the reach-aware turn fit changed 16 of 24 outdoor sports runs, with maximum RMS rotation change 0.95°. None of the 24 walk runs or 96 kick runs changed. The turn fit does not use the weapon labels.
+
+On the 360 tracked action transfers, peak elephant grip speed fell from 56.24 to 40.43 m/s and the giraffe from 40.74 to 32.37 m/s. The stock elephant's peak chest deviation was 26.6°, with 1.06° at the 95th percentile. The largest change at a long endpoint was 2.20 m. Grounded contact decisions were preserved, but 11 measured intervals rose above 1% of leg height. The 95th percentile of front-foot slip rose from 1.343 to 1.353 m/s on the elephant and from 0.661 to 0.712 m/s on the giraffe. Root differences were below 4.5 micrometres. This limits retargeting artifacts, with no guarantee of biomechanically realistic speed. Compare the same take with **Ease fast body turns** off. Regressions cover unwrapped full turns, shot-local headings, sparse footage and crossed shoulder labels in `tests/video-turn.test.mjs`.
+
 ## Reproduce the checks
 
 With the dependencies described in README.md installed, build the native and Studio targets in a Windows x64 developer shell. Run each suite separately on a memory-constrained machine. The optional `AF_LOW_MEMORY=1` environment variable runs the browser checks at three quarters of the usual device pixel density while keeping viewport sizes and assertions unchanged.

@@ -82,6 +82,10 @@
         <label class="switch">Estimate base travel<input type="checkbox" id="capturePartialTravel"><span></span></label>
         <small id="captureTravelHint" hidden>Estimated travel can slide the feet because the video does not provide full step timing.</small>
         <label class="switch">Estimate travel in depth<input type="checkbox" id="captureDepth" checked><span></span></label>
+        <div id="captureTurnsRow" hidden>
+          <label class="switch">Ease fast body turns<input type="checkbox" id="captureEaseTurns" aria-describedby="captureTurnsHint" checked><span></span></label>
+          <small id="captureTurnsHint">Spread quick turns across nearby frames on long rigs. If a planted paw moves, switch this off and compare. Motion smoothing sets the strength.</small>
+        </div>
         <div id="captureCameraRow" hidden>
           <label>Camera motion<select id="captureCamera" aria-describedby="captureCameraHint">
             <option value="auto">Auto · detect pan</option>

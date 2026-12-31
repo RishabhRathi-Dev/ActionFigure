@@ -422,6 +422,8 @@ try {
             'Track bone · side view',
             'Track bone · front view',
           ]);
+          assert.equal(await $('captureTurnsRow').isVisible(), species > 0);
+          assert.ok(await $('captureEaseTurns').isChecked());
           assert.equal(await $('captureForelegsRow').isVisible(), species >= 2);
           assert.equal(await $('captureGripRow').isVisible(), acting);
           assert.equal(await $('captureGrip').inputValue(), 'rig');

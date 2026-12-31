@@ -150,6 +150,7 @@ export function createCapture({ download, el, bytes, take, pause, apply, showRec
       'Depth',
       'ProfileWalk',
       'Camera',
+      'EaseTurns',
       'Correct',
       'UndoAim',
       'Grip',
@@ -173,6 +174,8 @@ export function createCapture({ download, el, bytes, take, pause, apply, showRec
     get('PartialTravel').parentElement.hidden = mode() === 'body';
     get('TravelHint').hidden = mode() === 'body' || !get('PartialTravel').checked;
     get('Depth').parentElement.hidden = marker() || (mode() === 'upper' && !get('PartialTravel').checked);
+    get('TurnsRow').hidden =
+      marker() || !source?.species || (mode() === 'upper' && !get('PartialTravel').checked);
     get('CameraRow').hidden = get('ProfileWalkRow').hidden = mode() !== 'body';
     get('Forelegs').options[0].textContent = mode() === 'upper' ? 'Supported stance' : 'Opposite steps';
     get('SourcePanel').hidden = get('Motion').hidden = !following();
@@ -1257,6 +1260,7 @@ export function createCapture({ download, el, bytes, take, pause, apply, showRec
           forelegs: get('Forelegs').value,
           depth: get('Depth').checked,
           camera: get('Camera').value,
+          easeTurns: get('EaseTurns').checked,
           profileWalk: mode() === 'body' && get('ProfileWalk').checked,
           physics: get('Correct').checked,
           jumps: manualJumps ? jumps : undefined,
@@ -1316,6 +1320,7 @@ export function createCapture({ download, el, bytes, take, pause, apply, showRec
     get('Workflow').value = 'video';
     get('Correct').checked = true;
     get('Camera').value = 'auto';
+    get('EaseTurns').checked = true;
     get('ProfileWalk').checked = true;
     get('MarkerRelative').checked = false;
     get('PartialTravel').checked = false;
