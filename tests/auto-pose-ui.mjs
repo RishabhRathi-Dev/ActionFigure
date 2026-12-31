@@ -182,9 +182,13 @@ try {
   checkGait(false);
   await click('undo');
   assert.deepEqual(await take(), reach.data);
-  // A rotation edit to an auto-keyed pelvis must retain its translation.
-  await control('joint').selectOption({ label: 'Pelvis' });
+  // Only end controllers and the new pelvis handle have a placement grid.
+  await control('joint').selectOption({ label: 'Right elbow' });
   assert.ok(await control('placement').isHidden());
+  await control('joint').selectOption({ label: 'Pelvis' });
+  assert.ok(await control('placement').isVisible());
+  assert.ok(await ring(0).isVisible());
+  // A rotation edit to an auto-keyed pelvis must retain its translation.
   await control('axis2').fill('2');
   const pelvis = (data) => data.keys.find((key) => key.joint === 0 && key.step === 0);
   const rotated = pelvis(await take());

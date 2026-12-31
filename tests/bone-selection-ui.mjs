@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
-import { Core } from '../apps/studio/core.js';
+import { Core, steps } from '../apps/studio/core.js';
+import { compileClipKeys } from '../apps/studio/clip-keys.js';
 import { openVideoMotion, saveVideoMotion } from '../apps/studio/video-file.js';
 
 const core = new Core(await readFile('build/studio.wasm'));
@@ -322,7 +323,7 @@ async function dragGroup(clip) {
   await el('camera').selectOption(camera);
 }
 
-async function dragRecordingGroup(file) {
+async function openFrontRecording(file) {
   // Reuse the saved, unkeyed bank as a front-facing recording. Self-authored
   // files otherwise open in the orbit camera regardless of their view tag.
   const source = await readClip(file);
@@ -334,6 +335,11 @@ async function dragRecordingGroup(file) {
   });
   await el('recordingEdit').waitFor();
   await el('recordingScrub').fill('45');
+  return source;
+}
+
+async function dragRecordingGroup(file) {
+  const source = await openFrontRecording(file);
   const left = await recording.center(11);
   const right = await recording.center(20);
   await click('recordingAutoPose');
@@ -366,6 +372,138 @@ async function dragRecordingGroup(file) {
   assert.ok(await el('undo').isDisabled(), 'Preview drag created multiple undo entries');
   if ((await el('autoPose').getAttribute('aria-pressed')) !== 'true') await click('autoPose');
   await click('clipExit');
+}
+
+async function dragAutoGroup({ connected = false, file } = {}) {
+  const source = file && (await openFrontRecording(file));
+  const tools = source ? recording : studio;
+  const canvas = el(source ? 'recordingCanvas' : 'view');
+  const camera = await el('camera').inputValue();
+  if (!source) await el('camera').selectOption('front');
+  const group = connected ? arms : [11, 20];
+  const selectBoth = async () => {
+    await tools.pick(20, [connected ? 'Control' : 'Shift']);
+    await tools.selected(group);
+  };
+  await tools.pick(11);
+  await selectBoth();
+  // A click on an existing member only collapses the selection.
+  await tools.pick(11);
+  await tools.selected([11]);
+  if (source) assert.ok(await el('recording').isVisible());
+  else assert.equal(await el('keyCount').textContent(), '0');
+  await selectBoth();
+
+  // Even on the entire hand-to-hand path, only the two rings should
+  // behave as IK targets. Measure the actual projected motion of each.
+  const hands = () => Promise.all([tools.center(11), tools.center(20)]);
+  const before = await hands();
+  const box = await canvas.boundingBox();
+  const x = box.x + before[0].x,
+    y = box.y + before[0].y;
+  const dx = 5,
+    dy = -21;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + dx, y + dy, { steps: 5 });
+  if (source) assert.ok(await el('recording').isVisible(), 'Preview closed before release');
+  const live = await hands();
+  await page.mouse.up();
+  if (source) {
+    await el('recording').waitFor({ state: 'hidden' });
+    await ready();
+    assert.equal(await el('scrub').getAttribute('aria-valuenow'), '45');
+  }
+  await studio.selected([...group.slice(1), 11]);
+  assert.equal(await el('joint').inputValue(), '11');
+  const after = source ? live : await hands();
+  const moves = after.map((p, i) => ({ x: p.x - before[i].x, y: p.y - before[i].y }));
+  for (const [index, move] of moves.entries())
+    assert.ok(
+      Math.hypot(move.x - dx, move.y - dy) < 9,
+      'Missed hand ' + [11, 20][index] + ' ' + JSON.stringify(move),
+    );
+  assert.ok(Math.hypot(moves[0].x - moves[1].x, moves[0].y - moves[1].y) < 7, 'Hands did not move together');
+  assert.ok(Number(await el('keyCount').textContent()) > 1);
+  const draft = (await el('clipExit').isHidden()) ? JSON.parse((await save()).buffer) : null;
+  await key('Control+z');
+  assert.equal(await el('keyCount').textContent(), '0', 'The group drag should undo in one step');
+  if (source) {
+    const restored = await readClip(await save());
+    assert.deepEqual(restored.track.positions, source.track.positions);
+    assert.equal(restored.editorKeys?.length ?? 0, 0);
+    await click('clipExit');
+  } else {
+    for (const [i, p] of (await hands()).entries())
+      assert.ok(Math.hypot(p.x - before[i].x, p.y - before[i].y) < 1, 'Undo left a hand displaced');
+    await el('camera').selectOption(camera);
+  }
+  return draft && sorted(new Set(draft.keys.map((k) => k.joint)));
+}
+
+async function jumpGestures(clip) {
+  const camera = await el('camera').inputValue();
+  await el('camera').selectOption('front');
+  await click('scrub');
+  const step = Number(await el('scrub').getAttribute('aria-valuenow'));
+  assert.ok(step > 0 && step < steps);
+  // Check the saved pose in world space so a camera change can't pass for a jump.
+  async function pose() {
+    assert.equal(Number(await el('scrub').getAttribute('aria-valuenow')), step);
+    const file = await save();
+    if (clip) {
+      const source = await readClip(file);
+      return compileClipKeys(source, source.editorKeys ?? []).pose(step, true).joints;
+    }
+    core.load(JSON.parse(file.buffer));
+    return core.sample(step / steps).joints;
+  }
+  const start = await pose();
+  const handles = [0, 6, 15, 11, 20];
+  const rings = () => Promise.all(handles.map(studio.center));
+  for (const group of [[0], [15, 6]]) {
+    await studio.pick(group[0]);
+    if (group.length > 1) await studio.pick(group[1], ['Shift']);
+    await studio.selected(group);
+    const before = await rings();
+    const target = before[handles.indexOf(group.at(-1))];
+    const box = await el('view').boundingBox();
+    const x = box.x + target.x,
+      y = box.y + target.y;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y - 34, { steps: 5 });
+    await page.mouse.up();
+    await studio.selected(group);
+    const lifted = await pose();
+    for (const joint of [...handles, 7, 16]) {
+      const dy = lifted[joint].p.y - start[joint].p.y;
+      assert.ok(dy > 0.02, 'Jump via ' + group + ' moved ' + start[joint].name + ' by ' + dy + ' m');
+    }
+    await key('Control+z');
+    assert.equal(await el('keyCount').textContent(), '0', 'One undo must remove the entire jump');
+    for (const [i, p] of (await rings()).entries())
+      assert.ok(Math.hypot(p.x - before[i].x, p.y - before[i].y) < 1, 'Undo left a jump handle displaced');
+  }
+
+  // The From Above pad moves both hands in depth in the front camera.
+  await studio.pick(11);
+  await studio.pick(20, ['Shift']);
+  await studio.selected([11, 20]);
+  await el('posePad').scrollIntoViewIfNeeded();
+  assert.ok(await el('planPeers').getAttribute('d'));
+  const dx = clip ? -0.01 : 0.01;
+  await el('posePad').press(clip ? 'ArrowLeft' : 'ArrowRight');
+  await studio.selected([11, 20]);
+  const shifted = await pose();
+  for (const joint of [11, 20]) {
+    const move = shifted[joint].p.x - start[joint].p.x;
+    assert.ok(Math.abs(move - dx) < 0.004, 'From Above moved ' + start[joint].name + ' by ' + move + ' m');
+  }
+  await key('Control+z');
+  assert.equal(await el('keyCount').textContent(), '0');
+  await click('home');
+  await el('camera').selectOption(camera);
 }
 
 async function trial() {
@@ -480,6 +618,10 @@ try {
   assert.equal((await el('keyCount').textContent()).trim(), '0');
   await keyGroup(false);
   await dragGroup(false);
+  const hands = await dragAutoGroup();
+  const connected = await dragAutoGroup({ connected: true });
+  assert.deepEqual(connected, hands, 'Selecting the path added extra Auto Pose targets');
+  await jumpGestures(false);
   await trial();
 
   await click('newMotion');
@@ -489,6 +631,8 @@ try {
   assert.ok(await el('undo').isDisabled(), 'Selecting bones created undo history');
   await keyGroup(true);
   await dragGroup(true);
+  await dragAutoGroup();
+  await jumpGestures(true);
   const file = await save();
   await click('clipExit');
 
@@ -514,6 +658,7 @@ try {
   assert.deepEqual(sorted(eligible), [10, 11, 19, 20]);
   await click('clipExit');
   await dragRecordingGroup(file);
+  await dragAutoGroup({ file });
 
   await click('animationLibrary');
   await click('graphIdle');

@@ -83,7 +83,7 @@ export function trialMotion(core, { take, frames, movement }, step, protectedAt)
 
 // Corrections use real sample times. An edit at either edge stays on that
 // side of the clip, including on variable-rate solves and looped playback.
-export function beginClipAutoPose(core, clip, index) {
+export function beginClipAutoPose(core, clip, index, selected) {
   const { source, keys: initial, evaluator, step, model } = clip;
   const contacts = contactSource(clip);
   const { times, roles } = source;
@@ -96,23 +96,37 @@ export function beginClipAutoPose(core, clip, index) {
   const first = nearby(-0.32),
     last = nearby(0.32);
   let candidate;
-  function prepare(indices, foot) {
+  function prepare(indices, feet, liftSeconds) {
     const keys = initial.filter((k) => k.step !== step || !indices.has(k.joint));
     const angles = [],
       offsets = [],
-      midpoints = [];
+      midpoints = new Map();
     let seconds = 0.32;
+    // Use the same surrounding samples for the entire stance, even with
+    // irregular recording times or an existing nearby position key.
+    const bounds = new Map();
+    if (liftSeconds)
+      for (const sign of [-1, 1]) {
+        const limit = sign < 0 ? 0 : source.count - 1;
+        let at = nearby(sign * liftSeconds);
+        if (at === step && step !== limit) at += sign;
+        for (const k of keys)
+          if (indices.has(k.joint) && sign * (k.step - step) > 0 && sign * (at - k.step) > 0) at = k.step;
+        bounds.set(sign, at);
+      }
     for (const joint of indices) {
-      const translated = joint === 0 || joint === foot;
+      const pad = feet.has(joint);
+      const translated = joint === 0 || pad;
       const offset = (i) => evaluator.offset?.(joint, i) ?? [0, 0, 0];
       angles[joint] = evaluator.angles(joint, step);
       if (translated) offsets[joint] = new Vector3().fromArray(offset(step));
-      if (joint === foot) {
+      if (pad || liftSeconds) {
         // The drag starts at the displayed sole. A pelvis turn may have
         // moved it since capture, but placement keys use the raw world path.
-        const raw = trackedPose(source, step).joints[foot].p;
-        const displayed = start.joints[foot].p.clone().sub(raw);
-        if (displayed.distanceTo(offsets[foot]) > 1e-6) offsets[foot] = displayed;
+        const raw = trackedPose(source, step).joints[joint].p;
+        const displayed = start.joints[joint].p.clone().sub(raw);
+        if (displayed.distanceTo(offsets[joint]) > 1e-6) offsets[joint] = displayed;
+        midpoints.set(joint, []);
       }
       // Adding a new outermost point replaces the old implicit fade.
       // Preserve that edge explicitly so two distant fixes do not blend
@@ -124,7 +138,11 @@ export function beginClipAutoPose(core, clip, index) {
         if (sign && (edge.degrees.some(Boolean) || edge.offset?.some(Boolean))) {
           const time = times[edge.step] + sign * 0.25;
           const at = recordingIndex(source, time);
-          if (sign * (times[step] - time) > 0.32 && at !== edge.step && at !== step) {
+          if (
+            sign * (times[step] - time) > Math.max(0.32, liftSeconds ?? 0) &&
+            at !== edge.step &&
+            at !== step
+          ) {
             const guard = { joint, step: at, degrees: [0, 0, 0] };
             if (translated) guard.offset = [0, 0, 0];
             keys.push(guard);
@@ -134,13 +152,13 @@ export function beginClipAutoPose(core, clip, index) {
       // On a blank timeline successive poses are the artist's keyframes.
       // Recorded clips return to the original performance on either side.
       for (const sign of [-1, 1]) {
-        const at = nearby(sign * (joint === foot ? 0.16 : 0.32));
+        const at = bounds.get(sign) ?? nearby(sign * (pad ? 0.16 : 0.32));
         if (step === at) continue;
-        if (joint === foot && Math.abs(at - step) > 1) {
+        if (pad && !liftSeconds && Math.abs(at - step) > 1) {
           const mid = recordingIndex(source, (times[step] + times[at]) / 2);
-          midpoints.push(Math.max(Math.min(step, at) + 1, Math.min(Math.max(step, at) - 1, mid)));
+          midpoints.get(joint).push(Math.max(Math.min(step, at) + 1, Math.min(Math.max(step, at) - 1, mid)));
         }
-        if (source.selfAnimated && joint !== foot) continue;
+        if (source.selfAnimated && !pad && !liftSeconds) continue;
         if (keys.some((k) => k.joint === joint && sign * (k.step - step) > 0 && sign * (at - k.step) >= 0))
           continue;
         const guard = { joint, step: at, degrees: evaluator.angles(joint, at) };
@@ -154,20 +172,28 @@ export function beginClipAutoPose(core, clip, index) {
       if (key.joint === 0) seconds = Math.min(seconds, Math.abs(times[key.step] - times[step]));
     return { angles, offsets, keys, midpoints, seconds, capacity: maxClipKeys };
   }
-  return beginBodyDrag(take, step, index, roles, {
-    start,
-    prepare,
-    ground: clipFloor(source, start.joints[index].p),
-    balance: (foot) => createClipBalance(core, contacts, step, start, foot),
-    probe(proposal) {
-      candidate = compileClipKeys(source, proposal.keys);
-      return candidate.pose(step, true);
+  return beginBodyDrag(
+    take,
+    step,
+    index,
+    roles,
+    {
+      start,
+      prepare,
+      ground: (p) => clipFloor(source, p),
+      balance: (feet) => createClipBalance(core, contacts, step, start, feet),
+      probe(proposal) {
+        candidate = compileClipKeys(source, proposal.keys);
+        return candidate.pose(step, true);
+      },
+      angles: (j) => candidate.angles(j, step),
+      check(proposal, lift) {
+        if (lift) return candidate.validate?.();
+        // The last probe has the final arm and torso. Include all samples
+        // between the two guard poses, including the source's terminal row.
+        for (let i = first; i <= last; ++i) if (i !== step) candidate.pose(i, true);
+      },
     },
-    angles: (j) => candidate.angles(j, step),
-    check() {
-      // The last probe has the final arm and torso. Include all samples
-      // between the two guard poses, including the source's terminal row.
-      for (let i = first; i <= last; ++i) if (i !== step) candidate.pose(i, true);
-    },
-  });
+    selected,
+  );
 }

@@ -123,13 +123,17 @@ export function createClipEditor({
     el('removeKey').disabled = !keyed;
     el('clipHint').textContent = !clip.selection.size
       ? 'Select a bone on the figure.'
-      : clip.selection.size > 1
-        ? 'Use the sliders to rotate the selection. K adds keys. Planted joints keep their pose.'
-        : guides.auto(joint)
-          ? 'Drag the ring to shift weight. Shift-drag a key to move the whole pose.'
-          : locked
-            ? 'Use the foot ring to move this leg. Remove foot position keys to rotate it directly.'
-            : 'Drag a bone to rotate it or a mint ring to pose the whole body.';
+      : joint === 0 && guides.auto(joint)
+        ? 'Lift the pelvis to jump. Pull down to crouch. Drag the keys to change timing.'
+        : clip.selection.size > 1
+          ? guides.autoGroup().length > 1
+            ? 'Drag a selected ring to move the group. Auto pose shifts weight and keeps the other feet planted.'
+            : 'Use the sliders to rotate the selection. K adds keys. Planted joints keep their pose.'
+          : guides.auto(joint)
+            ? 'Drag the ring to shift weight. Shift-drag a key to move the whole pose.'
+            : locked
+              ? 'Use the foot ring to move this leg. Remove foot position keys to rotate it directly.'
+              : 'Drag a bone to rotate it or a mint ring to pose the whole body.';
   }
   function seek(step) {
     playback(false);
@@ -556,11 +560,9 @@ export function createClipEditor({
       const modifiers = guides.toolbar.modifiers(e);
       const groupDrag =
         !modifiesSelection(modifiers) &&
-        !auto &&
-        handle === undefined &&
+        (auto || (handle === undefined && !pinned(index))) &&
         clip.selection.size > 1 &&
-        clip.selection.has(index) &&
-        !pinned(index);
+        clip.selection.has(index);
       select(index, clip.step, modifiers, groupDrag);
       if (modifiesSelection(modifiers)) return;
       if (!auto && pinned()) return;
@@ -615,7 +617,7 @@ export function createClipEditor({
       const move = drag.move(e.clientX, e.clientY);
       if (drag.auto) {
         try {
-          drag.solve ??= beginClipAutoPose(motionCore(), clip, drag.index);
+          drag.solve ??= beginClipAutoPose(motionCore(), clip, drag.index, clip.selection.indices);
           const { take, guide } = drag.solve(move);
           if (take.keys === clip.keys) return;
           guides.dragging(guide);

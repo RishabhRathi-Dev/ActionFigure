@@ -202,6 +202,23 @@ body:not([data-clip]) #clipReport,
   stroke: white;
   fill: #5ce6c975;
 }
+.autoHandle.member {
+  stroke-width: 3;
+  fill: #5ce6c99c;
+}
+.autoHandle.member.active {
+  stroke: #ded2ff;
+  fill: #9f80ffbb;
+}
+.autoHandle.bodyHandle {
+  stroke: var(--gold);
+  fill: #f8bf4240;
+  stroke-dasharray: 11 3;
+}
+.autoHandle.bodyHandle.active {
+  fill: #ffc458a6;
+  stroke: white;
+}
 .reachHandle.active {
   stroke: var(--mint);
   fill: #14494166;

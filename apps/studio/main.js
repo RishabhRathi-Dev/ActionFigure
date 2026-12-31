@@ -476,7 +476,7 @@ function start() {
     el('pivot').textContent = !selection.size
       ? 'Select a bone on the figure.'
       : selection.size > 1
-        ? 'Use the sliders to rotate the selection. K adds keys. Planted joints keep their pose.'
+        ? 'Drag selected Auto pose rings together or use the sliders to rotate the group. K adds keys.'
         : hand
           ? 'Auto pose keys the arm. These sliders rotate the hand at the wrist.'
           : controlled
@@ -484,7 +484,7 @@ function start() {
             : constrained()
               ? 'Turn off Plant feet to pose this joint.'
               : parent < 0
-                ? 'Rotate the whole rig about the pelvis.'
+                ? 'With Auto pose on, lift the gold ring to jump or pull down to crouch. The sliders turn the body.'
                 : 'Pivot at ' + joints[parent].name + ' · Followers rotate with the bone.';
   }
   function pickPose(index, event) {
@@ -989,11 +989,9 @@ function start() {
       const picked = trial ? traces : selection;
       const groupDrag =
         (posing || !!trial) &&
-        !auto &&
-        handle === undefined &&
+        (auto || (handle === undefined && (!!trial || !constrained(index)))) &&
         picked.size > 1 &&
-        picked.has(index) &&
-        (!!trial || !constrained(index));
+        picked.has(index);
       if (auto) el('notice').hidden = true;
       canvas.setPointerCapture(e.pointerId);
       if (trial) playback(false);
@@ -1127,6 +1125,7 @@ function start() {
             gesture.step,
             selected,
             roles,
+            selection.indices,
           );
           const { take, guide } = gesture.solve(move);
           if (take === state.take) return;
@@ -1160,8 +1159,13 @@ function start() {
             ? 'pointer'
             : 'move';
     if (tag.hidden) return;
+    const group = guides.autoGroup();
     const action = guides.auto(index)
-      ? ' · Drag to auto pose'
+      ? index === 0
+        ? ' · Lift to jump or pull down to crouch'
+        : group.length > 1 && group.includes(index)
+          ? ' · Drag the selected rings together'
+          : ' · Drag to auto pose'
       : handle !== undefined
         ? ' · Drag to reach'
         : physics && !muscles.picking()

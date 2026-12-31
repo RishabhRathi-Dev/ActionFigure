@@ -4,19 +4,29 @@ const finite = (v) => Number.isFinite(v?.x) && Number.isFinite(v.y) && Number.is
 const grounded = (p) => finite(p) && Math.abs(p.y) <= 1e-6;
 const cross = (a, b, p) => (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x);
 
+// Existing single-controller callers use -1 for an upper-body reach.
+export function releasedPads(released) {
+  return released instanceof Set ? released : new Set(released === -1 ? [] : [released]);
+}
+
 // Pad flags describe the authored stance. As in the walk planner, a raised
 // toe cannot carry pressure. Never use a display radius as a contact patch.
 function contacts({ joints }, released) {
   const pads = [];
   const sites = [];
+  const loaded = [];
   joints.forEach((j, i) => {
-    if (i === released || !j.foot || !j.planted || !grounded(j.p)) return;
+    if (!j.foot || !j.planted || !grounded(j.p)) return;
+    if (released.has(i)) {
+      loaded.push(i);
+      return;
+    }
     pads.push(i);
     sites.push(new Vector3(j.p.x, 0, j.p.z));
     const toe = joints[i + 1];
     if (toe?.parent === i && grounded(toe.p)) sites.push(new Vector3(toe.p.x, 0, toe.p.z));
   });
-  return { pads, sites };
+  return { pads, sites, loaded };
 }
 
 // Monotone chain in the ground plane. A single point and a line segment
@@ -40,7 +50,7 @@ export function contactHull(sites) {
 }
 
 export function supportHull(pose, released = -1) {
-  return contactHull(contacts(pose, released).sites);
+  return contactHull(contacts(pose, releasedPads(released)).sites);
 }
 
 // Closest admissible pressure point, returned at the requested COM height.
@@ -78,11 +88,12 @@ export function createPoseBalance(core, pose, released = -1, support) {
     return null;
   }
   const { joints, prop } = pose ?? {};
+  const moving = releasedPads(released);
   if (
     !joints?.length ||
     masses?.length !== joints.length + Number(!!prop) ||
     !masses.every((m) => m > 0 && Number.isFinite(m)) ||
-    (released !== -1 && !joints[released]?.foot)
+    [...moving].some((i) => !Number.isInteger(i) || !joints[i]?.foot)
   )
     return null;
   const total = masses.reduce((a, b) => a + b);
@@ -114,19 +125,23 @@ export function createPoseBalance(core, pose, released = -1, support) {
   }
   const center = measure(pose);
   if (!center) return null;
-  const { pads, sites } = support ?? contacts(pose, released);
+  const { pads, sites, loaded } = support ?? contacts(pose, moving);
   const region = contactHull(sites);
   if (!region.length) return { center, pads, measure, target: () => null };
-  const foot = joints[released] ?? joints[pads[0]];
-  const ankle = joints[foot.parent],
-    bend = joints[ankle?.parent],
-    mount = joints[bend?.parent];
-  if (!mount) return null;
-  const span = ankle.p.distanceTo(bend.p) + bend.p.distanceTo(mount.p);
+  // The shortest leg giving up weight bounds a shared transfer. A foot
+  // already in swing carries no load, even when it started the gesture.
+  let span = Infinity;
+  for (const pad of loaded.length ? loaded : [pads[0]]) {
+    const ankle = joints[joints[pad].parent],
+      bend = joints[ankle?.parent],
+      mount = joints[bend?.parent];
+    if (!mount) return null;
+    span = Math.min(span, ankle.p.distanceTo(bend.p) + bend.p.distanceTo(mount.p));
+  }
   if (!(span > 1e-6 && Number.isFinite(span))) return null;
   const closest = project(region, center);
   const margin = closest.distanceTo(center);
-  if (released !== -1) {
+  if (moving.size) {
     // Redistribute a little pressure to every remaining site. This pulls
     // away from the edge even when the projection already lies on a paw.
     const mean = sites.reduce((sum, p) => sum.add(p), new Vector3()).divideScalar(sites.length);
@@ -134,8 +149,7 @@ export function createPoseBalance(core, pose, released = -1, support) {
       .lerp(mean.setY(center.y), 0.2)
       .sub(center)
       .clampLength(0, 0.3 * span);
-    const loaded = support?.loaded ?? (foot.planted && grounded(foot.p));
-    if (!loaded) transfer.set(0, 0, 0);
+    if (!loaded.length) transfer.set(0, 0, 0);
     function target(delta) {
       if (!finite(delta)) return null;
       const t = Math.min(1, Math.hypot(delta.x, Math.max(0, delta.y), delta.z) / (0.1 * span));

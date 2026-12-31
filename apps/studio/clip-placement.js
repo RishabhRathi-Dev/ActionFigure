@@ -8,9 +8,41 @@ export function clipFloor({ landing }, p) {
   return landing && (p.x - landing.edge) * landing.direction >= 0 ? landing.height : 0;
 }
 
+// A launch or landing is a shared vertical translation of the root and
+// every pad. Ordinary foot targets and crouches keep their existing ease.
+// Match the cyclic Take evaluator, without crossing a recording boundary.
+function flightSegments(groups, joints) {
+  const edge = (a, b) => (Math.abs(a) <= 1e-6 && b > 0.001) || (Math.abs(b) <= 1e-6 && a > 0.001);
+  const flights = new Set();
+  const root = groups[0];
+  if (root.length < 2) return flights;
+  const pads = joints.flatMap((j, i) => (j.foot ? [groups[i]] : []));
+  if (!pads.length || pads.some((track) => track.length < 2)) return flights;
+  const lookups = pads.map((track) => new Map(track.map((key, n) => [key.step, n])));
+  for (let i = 1; i < root.length; i++) {
+    const a = root[i - 1],
+      b = root[i];
+    if (!a.offset || !b.offset) continue;
+    const from = a.offset[1],
+      to = b.offset[1];
+    if (!edge(from, to)) continue;
+    if (
+      pads.every((track, n) => {
+        const k = lookups[n].get(a.step);
+        if (k === undefined || track[k + 1]?.step !== b.step) return false;
+        const start = track[k].offset?.[1],
+          end = track[k + 1].offset?.[1];
+        return edge(start, end) && Math.abs(start - from) <= 1e-6 && Math.abs(end - to) <= 1e-6;
+      })
+    )
+      flights.add(a.step);
+  }
+  return flights;
+}
+
 // Use the same actual sample clock and eased boundaries as FK. Zero-valued
 // keys keep a return to the original performance local to the edited range.
-function curve(keys, time, spans, windows) {
+function curve(keys, time, spans, windows, flights) {
   const points = keys.map((k) => ({
     step: k.step,
     t: time(k.step),
@@ -39,6 +71,11 @@ function curve(keys, time, spans, windows) {
     const u = MathUtils.smoothstep(t, a.t, b.t);
     const offset = a.p.clone().lerp(b.p, u);
     adjust?.(a, b, t, offset);
+    if (flights.has(a.step)) {
+      const elapsed = (t - a.t) / (b.t - a.t);
+      const height = b.p.y > a.p.y ? elapsed * (2 - elapsed) : elapsed ** 2;
+      offset.y = a.p.y + (b.p.y - a.p.y) * height;
+    }
     return {
       offset,
       guard: a.rotationOnly ?? b.rotationOnly,
@@ -70,8 +107,9 @@ function fadeStance(joints, pad, groups, rotations, { guard, fade }) {
 export function compilePlacement(sequence, groups, rotations, time, windows) {
   const { rig, count, track } = sequence;
   const spans = [];
+  const flights = flightSegments(groups, rig.joints);
   const curves = groups.map((keys) =>
-    keys.some((k) => k.offset) ? curve(keys, time, spans, windows) : null,
+    keys.some((k) => k.offset) ? curve(keys, time, spans, windows, flights) : null,
   );
   const hasFreeRoot = groups[0].some((k) => !k.offset);
   const released = new Set();

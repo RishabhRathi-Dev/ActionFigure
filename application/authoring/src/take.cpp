@@ -38,6 +38,28 @@ double spacing(const Key& a, const Key& b) noexcept {
     return b.step - a.step + (b.step < a.step ? steps : 0);
 }
 
+// Recognize only an explicit, synchronized takeoff or landing. An intervening
+// key on any pad, even a zero guard, breaks that side of the flight.
+bool flightEdge(const Key& a, const Key& b) noexcept {
+    if (!a.offset || !b.offset) return false;
+    const double x = a.offset->z, y = b.offset->z;
+    return (std::abs(x) <= 1e-6 && y > .001) || (std::abs(y) <= 1e-6 && x > .001);
+}
+
+bool padsMatch(std::span<const Key> keys, const Pose& rig, const Key& a, const Key& b) noexcept {
+    for (std::size_t i = 0; i < rig.count; ++i) {
+        if (!rig.joints[i].foot) continue;
+        const auto pad = std::ranges::equal_range(keys, static_cast<int>(i), {}, &Key::joint);
+        const auto start = std::ranges::lower_bound(pad, a.step, {}, &Key::step);
+        if (start == pad.end() || start->step != a.step) return false;
+        const auto end = start + 1 == pad.end() ? pad.begin() : start + 1;
+        if (end->step != b.step || !flightEdge(*start, *end) ||
+            std::abs(start->offset->z - a.offset->z) > 1e-6 ||
+            std::abs(end->offset->z - b.offset->z) > 1e-6) return false;
+    }
+    return true;
+}
+
 // A periodic shape-preserving cubic (PCHIP). Use the same velocity
 // on both sides of a passing pose, including the seam. An axis only comes
 // to rest at a reversal or hold. Angles are authored offsets, so keep
@@ -192,16 +214,27 @@ bool Take::replace(Controls settings, std::span<const Key> keys) noexcept {
     padTargets_ = targets;
     // Group the private copy once so sampling can find adjacent keys
     // without rescanning every channel for each joint in every frame.
-    std::ranges::sort(std::span(keys_).first(count_), {}, [](const Key& k) {
+    const auto sorted = std::span(keys_).first(count_);
+    std::ranges::sort(sorted, {}, [](const Key& k) {
         return std::pair{k.joint, k.step};
     });
+    flightFrom_.fill(false);
+    if (padTargets_) {
+        const auto root = std::ranges::equal_range(sorted, 0, {}, &Key::joint);
+        for (auto a = root.begin(); a != root.end(); ++a) {
+            const auto b = a + 1 == root.end() ? root.begin() : a + 1;
+            if (flightEdge(*a, *b) && padsMatch(sorted, probe, *a, *b))
+                flightFrom_[static_cast<std::size_t>(a->step)] = true;
+        }
+    }
     settings_ = settings;
     return true;
 }
 
 namespace {
 template<class Value>
-Vec3 curve(std::span<const Key> keys, int joint, double phase, Value value) noexcept {
+Vec3 curve(std::span<const Key> keys, int joint, double phase, Value value,
+           std::span<const bool> flightFrom = {}) noexcept {
     if (!(phase >= 0 && phase <= 1)) return {};
     const auto track = std::ranges::equal_range(keys, joint, {}, &Key::joint);
     if (track.empty()) return {};
@@ -217,13 +250,22 @@ Vec3 curve(std::span<const Key> keys, int joint, double phase, Value value) noex
     if (width - elapsed < 1e-9) return value(*b);
     const double t = elapsed / width;
     const double blend = t * t * (3 - 2 * t);
-    const auto eased = value(*a) + blend * (value(*b) - value(*a));
-    if (track.size() == 2) return eased;
-    const auto before = (a == track.begin() ? track.end() : a) - 1;
-    const auto after = b + 1 == track.end() ? track.begin() : b + 1;
-    const auto start = tangent(*before, *a, *b, value);
-    const auto end = tangent(*a, *b, *after, value);
-    return eased + (width * t * (1 - t)) * ((1 - t) * start - t * end);
+    auto result = value(*a) + blend * (value(*b) - value(*a));
+    if (track.size() > 2) {
+        const auto before = (a == track.begin() ? track.end() : a) - 1;
+        const auto after = b + 1 == track.end() ? track.begin() : b + 1;
+        const auto start = tangent(*before, *a, *b, value);
+        const auto end = tangent(*a, *b, *after, value);
+        result = result + (width * t * (1 - t)) * ((1 - t) * start - t * end);
+    }
+    // Preserve horizontal travel and every angle. Only the common vertical
+    // displacement has constant acceleration and zero velocity at the apex.
+    if (!flightFrom.empty() && flightFrom[static_cast<std::size_t>(a->step)] && a->offset && b->offset) {
+        const auto change = b->offset->z - a->offset->z;
+        const auto fraction = change > 0 ? t * (2 - t) : t * t;
+        result.z = a->offset->z + fraction * change;
+    }
+    return result;
 }
 } // namespace
 
@@ -233,7 +275,7 @@ Vec3 Take::angles(int joint, double phase) const noexcept {
 
 Vec3 Take::offset(int joint, double phase) const noexcept {
     return curve(std::span(keys_).first(count_), joint, phase,
-                 [](const Key& k) { return k.offset.value_or(Vec3{}); });
+                 [](const Key& k) { return k.offset.value_or(Vec3{}); }, flightFrom_);
 }
 
 bool Take::evaluate(double phase, Pose& out, FootPlacement feet) const noexcept {

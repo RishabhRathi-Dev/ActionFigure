@@ -2,6 +2,7 @@ import { MathUtils, Vector3 } from 'three';
 import { defaults, PoseFitError, steps } from './core.js';
 import { reachHand } from './drag.js';
 import { createPoseBalance } from './pose-balance.js';
+import { beginBodyLift } from './body-lift.js';
 
 const clamp = MathUtils.clamp;
 const wrap = (step) => (step + steps) % steps;
@@ -24,20 +25,20 @@ export function autoController(joints, roles, i) {
 // Snapshot every participating channel before the first pointer event.
 // Sample the incoming curves for the ease in and out. Closer existing keys
 // already bound this edit and must never be replaced by a return key.
-function channels(core, take, step, indices, foot, padSpans) {
+function channels(core, take, step, indices, padSpans) {
   const angles = [],
     offsets = [],
     keys = take.keys.filter((k) => k.step !== step || !indices.has(k.joint));
-  const span = foot < 0 ? 30 : 36;
+  const span = padSpans.size ? 36 : 30;
   let duration = span;
   for (const k of keys)
     if (k.joint === 0) duration = Math.min(duration, wrap(k.step - step), wrap(step - k.step));
   for (const joint of indices) {
-    const translated = joint === 0 || joint === foot;
+    const translated = joint === 0 || padSpans.has(joint);
     angles[joint] = core.angles(joint, step / steps);
     if (translated) offsets[joint] = new Vector3().fromArray(core.offset(joint, step / steps));
     // Start loading the stance before lifting a foot.
-    for (const width of joint === foot ? padSpans : [-span, span]) {
+    for (const width of padSpans.get(joint) ?? [-span, span]) {
       const before = width < 0;
       const distance = (k) => wrap(before ? step - k.step : k.step - step);
       if (keys.some((k) => k.joint === joint && distance(k) <= Math.abs(width))) continue;
@@ -55,13 +56,13 @@ function channels(core, take, step, indices, foot, padSpans) {
 // Return a lifted pad to the walk before it becomes the only support.
 // At a contact boundary allow a brief flight instead of a one-frame jump.
 // Downward edits in swing must finish before the pad touches the ground.
-function padWindow(core, step, foot, descending) {
+function padWindow(core, step, foot, descending, feet) {
   return [-1, 1].map((sign) => {
     for (let n = 1; n < 14; ++n) {
       const { joints } = core.sample(wrap(step + n * sign) / steps);
       if (descending) {
         if (joints[foot].p.y < 0.001) return sign * Math.max(1, n - 1);
-      } else if (joints[foot].planted && !joints.some((j, i) => i !== foot && j.foot && j.planted))
+      } else if (joints[foot].planted && !joints.some((j, i) => !feet.has(i) && j.foot && j.planted))
         return sign * Math.max(6, n - 1);
     }
     return sign * 14;
@@ -75,7 +76,7 @@ function legLength(joints, pad) {
 
 // Estimate how much the pelvis must descend to stay inside each leg's
 // reach sphere. The native pass checks the actual rotated hip positions.
-function crouch(joints, foot, delta, shift) {
+function crouch(joints, feet, delta, shift) {
   let drop = 0;
   for (let i = 0; i < joints.length; ++i) {
     if (!joints[i].foot) continue;
@@ -83,7 +84,7 @@ function crouch(joints, foot, delta, shift) {
       .clone()
       .sub(joints[i - 1].p)
       .add(shift);
-    if (i === foot) d.sub(delta);
+    if (feet.has(i)) d.sub(delta);
     const length = legLength(joints, i);
     drop = Math.max(drop, d.y - Math.sqrt(Math.max(0, length ** 2 - d.x ** 2 - d.z ** 2)));
   }
@@ -93,66 +94,155 @@ function crouch(joints, foot, delta, shift) {
 // Work in metres in the viewport frame. Only authoring rotations use the
 // model axes (forward, left, up). The scratch reactor is isolated from undo,
 // the active clip and the saved review reference.
-export function beginAutoPose(core, scratch, take, step, index, roles) {
+export function beginAutoPose(core, scratch, take, step, index, roles, selected) {
   const phase = step / steps;
   const start = core.sample(phase);
-  function prepare(indices, foot) {
-    const padSpans = foot >= 0 ? padWindow(core, step, foot, false) : [];
-    const entry = channels(core, take, step, indices, foot, padSpans);
-    const downKeys =
-      foot >= 0 && start.joints[foot].p.y > 0.001
-        ? channels(core, take, step, indices, foot, padWindow(core, step, foot, true)).keys
-        : entry.keys;
+  function prepare(indices, feet, liftSeconds) {
+    if (liftSeconds) {
+      // The live core already contains the previous pointer move. Read the
+      // original curves for this height's takeoff and landing instead.
+      scratch.probe(take, phase);
+      const width = clamp(Math.round((liftSeconds * steps * take.speed) / start.duration), 1, steps / 2 - 1);
+      const times = [-1, 1].map((sign) => {
+        let distance = width;
+        for (const k of take.keys)
+          if (k.step !== step && indices.has(k.joint))
+            distance = Math.min(distance, wrap(sign * (k.step - step)));
+        return sign * distance;
+      });
+      return channels(scratch, take, step, indices, new Map([...indices].map((i) => [i, times])));
+    }
+    const spans = new Map(),
+      down = new Map(),
+      midpoints = new Map();
+    for (const foot of feet) {
+      const widths = padWindow(core, step, foot, false, feet);
+      spans.set(foot, widths);
+      down.set(foot, start.joints[foot].p.y > 0.001 ? padWindow(core, step, foot, true, feet) : widths);
+      midpoints.set(
+        foot,
+        widths.map((span) => wrap(step + Math.round(span / 2))),
+      );
+    }
+    const entry = channels(core, take, step, indices, spans);
+    const downKeys = [...feet].some((i) => spans.get(i) !== down.get(i))
+      ? channels(core, take, step, indices, down).keys
+      : entry.keys;
     return {
       ...entry,
       downKeys,
       seconds: (entry.duration * start.duration) / (steps * take.speed),
-      midpoints: padSpans.map((span) => wrap(step + Math.round(span / 2))),
+      midpoints,
       capacity: 256,
     };
   }
-  return beginBodyDrag(take, step, index, roles, {
-    start,
-    balance: (foot) => createPoseBalance(core, start, foot),
-    prepare,
-    probe: (proposal) => scratch.probe(proposal, phase),
-    angles: (i) => scratch.angles(i, phase),
-    check: (proposal) => scratch.checkAutoPose(proposal),
+  return beginBodyDrag(
+    take,
+    step,
+    index,
+    roles,
+    {
+      start,
+      balance: (feet) => createPoseBalance(core, start, feet),
+      prepare,
+      probe: (proposal) => scratch.probe(proposal, phase),
+      angles: (i) => scratch.angles(i, phase),
+      check: (proposal) => scratch.checkAutoPose(proposal),
+    },
+    selected,
+  );
+}
+
+// Only Auto Pose handles become targets. A connected selection can include
+// elbows, spine and hips that must remain free to solve the pose.
+function dragTargets(joints, roles, index, selected) {
+  if (!autoController(joints, roles, index)) throw new Error('Choose a hand, foot or paw.');
+  const group = selected?.includes(index) ? selected : [index];
+  const ids = [...new Set(group)].filter((i) => autoController(joints, roles, i)).sort((a, b) => a - b);
+  const hinges = new Set();
+  return ids.map((i) => {
+    const end = joints[i];
+    const custom = roles[i] === 'Custom';
+    const side = custom ? (end.p.z < joints[0].p.z ? -1 : 1) : roles[i].startsWith('Left') ? -1 : 1;
+    if (end.foot) return { i, end, side, reach: legLength(joints, i) };
+    const wrist = custom ? i : end.parent;
+    const bend = joints[wrist].parent;
+    const mount = joints[bend].parent;
+    if (hinges.has(bend)) throw new Error('These tips share a hinge. Select tips on separate branches.');
+    hinges.add(bend);
+    const reach = joints[mount].p.distanceTo(joints[bend].p) + joints[bend].p.distanceTo(end.p);
+    return { i, end, side, reach, custom, wrist, bend, mount };
   });
 }
 
 // Authored walks and sampled performances have different clocks and
 // interpolation rules. Both use this body solve in the same world frame.
-export function beginBodyDrag(take, step, index, roles, solver) {
+export function beginBodyDrag(take, step, index, roles, solver, selected) {
   const { start } = solver;
   const { joints } = start;
-  if (!autoController(joints, roles, index)) throw new Error('Choose a hand, foot or paw.');
-  const end = joints[index];
-  const foot = end.foot ? index : -1;
-  if (foot >= 0 && take.keys.some((k) => !k.offset && k.joint >= foot - 2 && k.joint <= foot))
-    throw new Error('This leg has rotation keys. Remove them to steer the foot with Auto pose.');
-  const balance = solver.balance(foot);
-  if (!balance) throw new Error('Auto pose needs a rig with valid body masses.');
   const labels = roles ?? joints.map((j) => j.name);
-  const custom = labels[index] === 'Custom';
-  const side = custom ? (end.p.z < joints[0].p.z ? -1 : 1) : labels[index].startsWith('Left') ? -1 : 1;
+  const pads = joints.flatMap((j, i) => (j.foot ? [i] : []));
+  const rotated = (foot) => take.keys.some((k) => !k.offset && k.joint >= foot - 2 && k.joint <= foot);
+  if (index === 0)
+    return beginBodyLift(
+      take,
+      step,
+      index,
+      solver,
+      pads.filter((i) => !rotated(i)),
+      [0],
+    );
+  const targets = dragTargets(joints, labels, index, selected);
+  const arms = targets.filter((t) => !t.end.foot);
+  const feet = new Set(targets.filter((t) => t.end.foot).map((t) => t.i));
+  for (const foot of feet)
+    if (rotated(foot))
+      throw new Error('This leg has rotation keys. Remove them to steer the foot with Auto pose.');
+  if (feet.size && feet.size === pads.length)
+    return beginBodyLift(
+      take,
+      step,
+      index,
+      solver,
+      pads,
+      targets.map((t) => t.i),
+    );
+  const balance = solver.balance(feet);
+  if (!balance) throw new Error('Auto pose needs a rig with valid body masses.');
   const spine = labels.indexOf('Spine'),
     chest = labels.indexOf('Chest'),
     neck = labels.indexOf('Neck');
   const tail = labels.indexOf('Tail 1');
-  const wrist = custom ? index : end.parent,
-    bend = joints[wrist].parent,
-    mount = joints[bend].parent;
-  const leg = legLength(joints, foot >= 0 ? foot : joints.findIndex((j) => j.foot));
-  const upper = joints[mount].p.distanceTo(joints[bend].p);
-  const lower = joints[bend].p.distanceTo(end.p);
-  const reach = end.foot ? leg : upper + lower;
+  const leg = feet.size
+    ? Math.min(...[...feet].map((i) => legLength(joints, i)))
+    : legLength(
+        joints,
+        joints.findIndex((j) => j.foot),
+      );
+  const reach = Math.min(...targets.map((t) => t.reach));
   const jointsToKey = new Set([0, spine, chest, neck, tail].filter((i) => i >= 0));
-  if (end.foot) jointsToKey.add(foot);
-  else for (const i of custom ? [bend, wrist] : [mount, bend, wrist]) jointsToKey.add(i);
+  for (const foot of feet) jointsToKey.add(foot);
+  // Joint order is parent first. An extra tip attached to a driven hand
+  // needs its updated mount, while independent limbs share a single probe.
+  const pending = new Set();
+  for (const arm of arms) {
+    const { custom, bend, wrist, mount } = arm;
+    for (let ancestor = mount; ancestor >= 0; ancestor = joints[ancestor].parent) {
+      if (!pending.has(ancestor)) continue;
+      arm.refreshMount = true;
+      pending.clear();
+      break;
+    }
+    pending.add(bend);
+    pending.add(wrist);
+    if (!custom) jointsToKey.add(mount);
+    jointsToKey.add(bend);
+    jointsToKey.add(wrist);
+  }
   const freeArms = [];
   for (const [i, j] of joints.entries()) {
-    if (j.foot || labels[i] === 'Custom' || !autoController(joints, roles, i) || i === index) continue;
+    if (j.foot || labels[i] === 'Custom' || !autoController(joints, roles, i) || arms.some((t) => t.i === i))
+      continue;
     const elbow = joints[j.parent].parent;
     if (take.keys.some((k) => k.joint === elbow)) continue;
     jointsToKey.add(elbow);
@@ -166,14 +256,13 @@ export function beginBodyDrag(take, step, index, roles, solver) {
     downKeys = keys,
     midpoints,
     capacity,
-  } = solver.prepare(jointsToKey, foot);
+  } = solver.prepare(jointsToKey, feet);
   // A cubic ease covering d metres in T seconds has peak acceleration
   // 6d/T². Use available friction to budget the additional horizontal shift.
   const { friction = defaults.friction, gravity = defaults.gravity } = take.physics ?? {};
   const transferLimit = (friction * gravity * seconds ** 2) / 6;
 
   function fit(delta, extra) {
-    const goal = end.p.clone().add(delta);
     const shift = (balance.target(delta) ?? balance.center.clone())
       .sub(balance.center)
       .setY(0)
@@ -181,27 +270,42 @@ export function beginBodyDrag(take, step, index, roles, solver) {
     const target = balance.center.clone().add(shift);
     const load = shift.clone().divideScalar(leg);
     const amount = delta.length() / reach;
-    const { x, y, z } = delta.clone().divideScalar(reach);
-    const pitch = end.foot ? 35 * load.x - 6 * x : 25 * x - 9 * y;
-    const roll = end.foot ? 33 * load.z + 6 * z - side * 14 * y : 26 * z - 8 * side * y;
-    const twist = side * (end.foot ? -15 : 36) * x;
+    // Blend postural requests, never the hand targets. Opposite hands
+    // cancel each other's twist and share one traction and COM budget.
+    let pitch = 0,
+      roll = 0,
+      twist = 0,
+      rootTwist = 0,
+      swingArm = 0,
+      swingLeg = 0;
+    for (const { side, end, reach: span } of targets) {
+      const { x, y, z } = delta.clone().divideScalar(span);
+      const turn = side * (end.foot ? -15 : 36) * x;
+      pitch += (end.foot ? 35 * load.x - 6 * x : 25 * x - 9 * y) / targets.length;
+      roll += (end.foot ? 33 * load.z + 6 * z - side * 14 * y : 26 * z - 8 * side * y) / targets.length;
+      twist += turn / targets.length;
+      rootTwist += ((end.foot ? -0.5 : 0.18) * turn) / targets.length;
+      if (end.foot) swingLeg += (side * x) / targets.length;
+      else swingArm += x / targets.length;
+    }
     const active = new Map();
     for (const i of jointsToKey) active.set(i, { joint: i, step, degrees: angles[i] });
     function rotate(i, rx, ry, rz) {
       if (i < 0) return;
       active.get(i).degrees = [rx, ry, rz].map((d, axis) => clamp(angles[i][axis] + d, -180, 180));
     }
-    rotate(0, 0.18 * roll, 0.14 * pitch, (end.foot ? -0.5 : 0.18) * twist);
+    rotate(0, 0.18 * roll, 0.14 * pitch, rootTwist);
     rotate(spine, 0.45 * roll, 0.48 * pitch, 0.4 * twist);
     rotate(chest, 0.37 * roll, 0.38 * pitch, 0.42 * twist);
     rotate(neck, -0.68 * roll, -0.7 * pitch, -0.45 * twist);
     rotate(tail, 0, -0.5 * pitch, -0.6 * twist - 18 * load.z);
     for (const { elbow, sign } of freeArms) {
-      const swing = end.foot ? side * sign * x : x;
+      const swing = swingArm + sign * swingLeg;
       rotate(elbow, -sign * 18 * amount, 21 * swing + 0.4 * pitch, 0);
     }
-    if (end.foot) active.get(foot).offset = offsets[foot].clone().add(delta).toArray();
-    else if (!custom) rotate(mount, -side * 28 * y, 0, side * 28 * x);
+    for (const foot of feet) active.get(foot).offset = offsets[foot].clone().add(delta).toArray();
+    for (const { custom, mount, side, reach: span } of arms)
+      if (!custom) rotate(mount, -side * 28 * (delta.y / span), 0, side * 28 * (delta.x / span));
     const proposal = {
       ...take,
       plantFeet: true,
@@ -209,21 +313,19 @@ export function beginBodyDrag(take, step, index, roles, solver) {
     };
     // A low sideways step should clear the ground on the way out and
     // back. Keep the requested endpoint and leave existing foot curves alone.
-    if (
-      end.planted &&
-      !take.keys.some((k) => k.joint === foot) &&
-      proposal.keys.length + midpoints.length <= capacity
-    ) {
+    for (const foot of feet) {
+      const mids = midpoints.get(foot);
+      if (
+        !joints[foot].planted ||
+        take.keys.some((k) => k.joint === foot) ||
+        proposal.keys.length + mids.length > capacity
+      )
+        continue;
       const lift = Math.min(0.045 * leg, 0.25 * Math.hypot(delta.x, delta.z));
       if (lift > delta.y && lift > 0.002) {
-        for (const midpoint of midpoints) {
+        for (const midpoint of mids) {
           const offset = delta.clone().multiplyScalar(0.5).setY(lift).toArray();
-          proposal.keys.push({
-            joint: foot,
-            step: midpoint,
-            degrees: [0, 0, 0],
-            offset,
-          });
+          proposal.keys.push({ joint: foot, step: midpoint, degrees: [0, 0, 0], offset });
         }
       }
     }
@@ -233,7 +335,7 @@ export function beginBodyDrag(take, step, index, roles, solver) {
     // A planted lower leg follows the floor, not the translation of the
     // trunk. Remeasure after each solve, including the moving prop midpoint.
     for (let pass = 0; pass < 4; ++pass) {
-      const needed = crouch(joints, foot, delta, shift);
+      const needed = crouch(joints, feet, delta, shift);
       drop = Math.max(drop, needed + Math.min(needed, leg * 0.012));
       if (drop > 0.3 * leg) return null;
       root.offset = offsets[0]
@@ -241,29 +343,42 @@ export function beginBodyDrag(take, step, index, roles, solver) {
         .add(shift)
         .setY(offsets[0].y - drop)
         .toArray();
-      if (!end.foot) {
+      for (const { bend, wrist } of arms) {
         active.get(bend).degrees = angles[bend];
         active.get(wrist).degrees = angles[wrist];
       }
       pose = solver.probe(proposal);
-      if (!end.foot) {
-        // Lower the shoulder if the reaching hand would otherwise stop
-        // short below it. Solve again on the new trunk, never on the last
-        // pointer event's arm rotations.
+      // Solve the limbs against the same torso and original bend planes.
+      // Refit the pelvis by the largest shortfall, never their sum.
+      let lowering = 0;
+      for (const { i, end, bend, wrist, mount, reach: span, refreshMount } of arms) {
+        if (refreshMount) pose = solver.probe(proposal);
+        const goal = end.p.clone().add(delta);
         const aim = pose.joints[mount].p.clone().sub(goal);
-        const missing = aim.y - Math.sqrt(Math.max(0, reach ** 2 - aim.x ** 2 - aim.z ** 2));
-        if (missing > 0 && pass < 3) drop = Math.min(0.27 * leg, drop + missing);
-        const arm = reachHand(pose, index, solver.angles, goal, wrist);
+        const missing = aim.y - Math.sqrt(Math.max(0, span ** 2 - aim.x ** 2 - aim.z ** 2));
+        lowering = Math.max(lowering, missing);
+        const arm = reachHand(pose, i, solver.angles, goal, wrist);
         active.get(bend).degrees = arm.bend;
         active.get(wrist).degrees = arm.degrees;
-        pose = solver.probe(proposal);
       }
+      if (lowering > 0 && pass < 3) drop = Math.min(0.27 * leg, drop + lowering);
+      if (arms.length) pose = solver.probe(proposal);
       const center = balance.measure(pose);
       if (!center) return null;
       const error = target.clone().sub(center).setY(0);
       if (error.length() < 0.0005 && Math.abs(root.offset[1] - offsets[0].y + drop) < 1e-6) break;
       shift.add(error).clampLength(0, 0.42 * leg);
     }
+    // Two independent reach clamps would let a held object stretch.
+    // Retry the entire translation at a smaller scale if any target misses.
+    if (
+      targets.length > 1 &&
+      targets.some(
+        ({ i, end, reach }) =>
+          pose.joints[i].p.clone().sub(end.p).distanceTo(delta) > Math.max(0.00025, 0.00045 * reach),
+      )
+    )
+      return null;
     solver.check(proposal);
     return { take: proposal, pose };
   }
@@ -313,25 +428,49 @@ export function beginBodyDrag(take, step, index, roles, solver) {
   return (motion) => {
     if (!Number.isFinite(motion.length())) throw new Error('Invalid drag.');
     const delta = motion.clone().clampLength(0, 0.82 * reach);
-    if (end.foot) {
-      const clearance = Math.min(end.p.y, joints[foot + 1].p.y) - (solver.ground ?? 0);
+    for (const foot of feet) {
+      const clearance = Math.min(
+        ...[foot, foot + 1].map((i) => {
+          const p = joints[i].p;
+          return p.y - (solver.ground?.(p) ?? 0);
+        }),
+      );
       delta.y = Math.max(delta.y, clearance > 0.001 ? -clearance : 0);
     }
     if (delta.lengthSq() < 1e-12) return { take };
-    const goal = end.p.clone().add(motion);
+    const goals = targets.map(({ i, end }) => ({ i, goal: end.p.clone().add(motion) }));
     // A neighboring frame can need more knee flexion than this frame.
     // Try a lower stance before attenuating the requested displacement.
-    for (const scale of [1, 0.8, 0.6, 0.4, 0.2, 0.1]) {
-      const solution = solve(delta.clone().multiplyScalar(scale));
-      if (!solution) continue;
-      const miss = solution.pose.joints[index].p.distanceTo(goal);
+    let high = 1;
+    const scales = [1, 0.8, 0.6, 0.4, 0.2, 0.1];
+    if (targets.length > 1) scales.push(0.05, 0.025, 0.0125);
+    for (const scale of scales) {
+      let solution = solve(delta.clone().multiplyScalar(scale));
+      if (!solution) {
+        high = scale;
+        continue;
+      }
+      // Keep both hands together at the boundary of the shorter reach.
+      let low = scale;
+      if (targets.length > 1 && scale < 1)
+        for (let n = 0; n < 5; n++) {
+          const mid = (high + low) / 2;
+          const next = solve(delta.clone().multiplyScalar(mid));
+          if (next) {
+            solution = next;
+            low = mid;
+          } else high = mid;
+        }
       return {
         take: solution.take,
         guide: {
-          goal,
+          goal: goals.find((t) => t.i === index).goal,
+          goals,
           start: balance.center,
           supported: balance.pads.length > 0,
-          limited: miss > 0.012 * reach,
+          limited: goals.some(
+            ({ i, goal }, n) => solution.pose.joints[i].p.distanceTo(goal) > 0.012 * targets[n].reach,
+          ),
         },
       };
     }

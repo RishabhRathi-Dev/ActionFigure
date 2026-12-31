@@ -109,7 +109,9 @@ export function createRecordingTools({
     if (!drag)
       get('viewfoot').firstElementChild.textContent = guides.secondary.active()
         ? 'Choose a bone  ·  Mint bends with momentum  ·  Grey stays rigid'
-        : 'Drag a ring to edit in Studio  ·  Drag a path to scrub';
+        : guides.autoGroup().length > 1
+          ? 'Drag a selected ring to move the group in Studio'
+          : 'Drag a ring to edit in Studio  ·  Drag a path to scrub';
   }
   function reset() {
     selection.reset();
@@ -139,8 +141,7 @@ export function createRecordingTools({
       const groupDrag =
         !modifiesSelection(modifiers) &&
         !pinned &&
-        !auto &&
-        handle === undefined &&
+        (auto || handle === undefined) &&
         selection.size > 1 &&
         selection.has(joint);
       preview.joint = groupDrag ? selection.promote(joint) : selection.pick(joints, joint, modifiers);
@@ -199,7 +200,7 @@ export function createRecordingTools({
         move = drag.move(e.clientX, e.clientY);
       let keys;
       if (auto) {
-        drag.solve ??= beginClipAutoPose(core, clip, joint);
+        drag.solve ??= beginClipAutoPose(core, clip, joint, selection.indices);
         const solution = drag.solve(move);
         keys = solution.take.keys;
         guides.dragging(solution.guide);

@@ -79,7 +79,7 @@ export function beginDrag(camera, rect, pose, dx, joint, start, angles, reach = 
   const parent = node.parent;
   const offset = new Vector3(dx, 0, 0);
   const original = angles(joint);
-  if (parent < 0) {
+  if (parent < 0 && reach !== 'auto') {
     return (x, y) => [
       original[0],
       MathUtils.clamp(original[1] + (y - start.y) * 0.5, -180, 180),

@@ -38,6 +38,8 @@ public:
 private:
     Controls settings_{};
     std::array<Key, max_keys> keys_{};
+    // All pad and pelvis tracks share the same marked flight intervals.
+    std::array<bool, steps> flightFrom_{};
     std::size_t count_{};
     bool padTargets_{};
 };

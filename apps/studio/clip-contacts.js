@@ -1,6 +1,6 @@
 import { Vector3 } from 'three';
 import { clipFloor } from './clip-placement.js';
-import { contactHull, createPoseBalance } from './pose-balance.js';
+import { contactHull, createPoseBalance, releasedPads } from './pose-balance.js';
 
 // A clip stores world positions without contact flags. Distinguish a quiet
 // plant from a foot passing the floor, including a roll about just the toe.
@@ -12,12 +12,12 @@ export function contactSource({ source, resolved }) {
   return resolved ? { ...source, resolved } : source;
 }
 
-function clipContacts(sequence, step, pose, released = -1) {
+function clipContacts(sequence, step, pose, released) {
   const { rig, count, times, landing, track } = sequence;
   const original = track?.positions;
   const bank = sequence.resolved?.positions ?? original;
   const stride = 3 * (rig.joints.length + Number(!!rig.prop));
-  const result = { pads: [], sites: [], loaded: false };
+  const result = { pads: [], sites: [], loaded: [] };
   if (
     !Number.isInteger(step) ||
     step < 0 ||
@@ -75,8 +75,8 @@ function clipContacts(sequence, step, pose, released = -1) {
     const pad = site(i, scale);
     const toe = rig.joints[i + 1]?.parent === i && site(i + 1, scale);
     if (!pad && !toe) continue;
-    if (i === released) {
-      result.loaded = true;
+    if (released?.has(i)) {
+      result.loaded.push(i);
       continue;
     }
     result.pads.push(i);
@@ -102,9 +102,10 @@ export function markClipContacts(sequence, step, pose) {
 }
 
 export function createClipBalance(core, sequence, step, pose, released = -1) {
-  return createPoseBalance(core, pose, released, clipContacts(sequence, step, pose, released));
+  const moving = releasedPads(released);
+  return createPoseBalance(core, pose, moving, clipContacts(sequence, step, pose, moving));
 }
 
-export function clipSupportHull(sequence, step, pose) {
-  return contactHull(clipContacts(sequence, step, pose).sites);
+export function clipSupportHull(sequence, step, pose, released = -1) {
+  return contactHull(clipContacts(sequence, step, pose, releasedPads(released)).sites);
 }

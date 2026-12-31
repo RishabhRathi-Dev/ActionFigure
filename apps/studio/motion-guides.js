@@ -70,13 +70,14 @@ function createPlan(el) {
   if (!panel) return;
   const pad = el('posePad');
   let x, z, scale;
-  return (pose, index, mass, region, dx) => {
+  return (pose, index, mass, region, dx, selected) => {
     panel.hidden = index < 0;
     if (panel.hidden) return;
     const target = pose.joints[index].p;
+    const peers = selected.filter((i) => i !== index).map((i) => pose.joints[i].p);
     const feet = pose.joints.flatMap((j, i) => (j.foot ? [[j.p, pose.joints[i + 1].p]] : []));
     if (!pad.hasAttribute('data-drag')) {
-      const points = [pose.joints[0].p, target, ...feet.flat()];
+      const points = [pose.joints[0].p, target, ...peers, ...feet.flat()];
       const range = (axis) => {
         const v = points.map((p) => p[axis]);
         const low = Math.min(...v),
@@ -99,6 +100,7 @@ function createPlan(el) {
       polygon.length ? 'M' + polygon.join('L') + (polygon.length === 1 ? 'h0' : 'Z') : '',
     );
     el('planWeight').setAttribute('d', mass ? point(project(mass)) : '');
+    el('planPeers').setAttribute('d', peers.map((p) => point(project(p))).join(''));
     const dot = project(target);
     el('planTarget').setAttribute('cx', dot.x);
     el('planTarget').setAttribute('cy', dot.y);
@@ -184,7 +186,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   const autoPose = toggle(
     'autoPose',
     'Auto pose',
-    'Drag a hand, foot or paw to shift the whole body. Other supports follow the walk.',
+    'Drag selected rings together. Lift the gold pelvis ring or all feet to jump. Pull the pelvis down to crouch.',
     'M15 4a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M3 7l9 2 8-4 M12 9l-2 6-5 6 M10 15l6 1 3 5',
     true,
   );
@@ -261,11 +263,12 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
         (chain === 'shoulder elbow wrist' || chain === 'hip knee ankle') &&
         !plantedJoint(constraints, joints, i);
       free ||= limb;
-      if (!(autoPose() ? autoController(joints, roles, i) : limb)) return;
+      if (!(autoPose() ? i === 0 || autoController(joints, roles, i) : limb)) return;
       if (joints[i].foot && constraints.keys.some((k) => !k.offset && k.joint >= i - 2 && k.joint <= i))
         return;
       const ring = svg('circle');
       ring.setAttribute('class', autoPose() ? 'autoHandle' : 'reachHandle');
+      if (i === 0) ring.classList.add('bodyHandle');
       ring.setAttribute('r', autoPose() ? 9 : 10);
       ring.dataset.joint = i;
       handles.append(ring);
@@ -395,20 +398,28 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
           : 'Click a bone to trace its path  ·  Drag a path to scrub'
         : drag
           ? (drag.limited ? 'Reach limit  ·  ' : '') +
-            (drag.supported ? 'Gold shows weight shift  ·  Mint shows support' : 'No other planted support')
+            (drag.flight
+              ? 'In flight  ·  Drag to adjust jump height'
+              : drag.supported
+                ? 'Gold shows weight shift  ·  Mint shows support'
+                : 'No other planted support')
           : secondary.active()
             ? 'Choose a bone  ·  Mint bends with momentum  ·  Grey stays rigid'
             : clipView?.hits.length
               ? 'Coral rings show overlapping bones  ·  Gold shows the centre of mass'
-              : selectedBones.length > 1
-                ? 'Ctrl + scroll adjusts the chain  ·  Shift-click toggles a bone  ·  Esc keeps one'
-                : weight && clipView?.before
-                  ? 'Gold shows weight after Auto physics  ·  The dashed line shows the original path'
-                  : autoPose()
-                    ? 'Drag a ring to pose  ·  Shift-click to select more  ·  Ctrl-click for a chain'
-                    : reach()
-                      ? 'Drag a ring to reach  ·  Shift-drag a diamond to move the paired keys'
-                      : 'Drag a bone to pose  ·  Drag empty space to orbit  ·  Scroll to zoom';
+              : auto(0) && focus === 0
+                ? 'Lift the pelvis to jump  ·  Pull down to crouch'
+                : autoGroup().length > 1
+                  ? 'Drag a selected ring to move the group  ·  Esc keeps one'
+                  : selectedBones.length > 1
+                    ? 'Ctrl + scroll adjusts the chain  ·  Shift-click toggles a bone  ·  Esc keeps one'
+                    : weight && clipView?.before
+                      ? 'Gold shows weight after Auto physics  ·  The dashed line shows the original path'
+                      : autoPose()
+                        ? 'Lift the gold ring to jump  ·  Shift-click to select more  ·  Ctrl-click for a chain'
+                        : reach()
+                          ? 'Drag a ring to reach  ·  Shift-drag a diamond to move the paired keys'
+                          : 'Drag a bone to pose  ·  Drag empty space to orbit  ·  Scroll to zoom';
       if (hint.textContent !== message) hint.textContent = message;
     }
     tools.hidden = !enabled;
@@ -421,7 +432,8 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     if (!clipView) el('autoPhysics').setAttribute('aria-pressed', 'false');
     handles.toggleAttribute('hidden', waiting || (!autoPose() && !reach()));
     if (plan) {
-      const joint = !physics && selectedBones.length === 1 && !el('pose').hidden && auto(focus) ? focus : -1;
+      const joint =
+        !physics && selectedBones.includes(focus) && !el('pose').hidden && auto(focus) ? focus : -1;
       const mass =
         currentMass && take.travel
           ? currentMass.clone().setX(currentMass.x - pose.travel * phase)
@@ -432,6 +444,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
         mass,
         joint < 0 ? [] : (clipView?.region ?? supportHull(frame)),
         -(clipView?.dx ?? 0),
+        autoGroup(),
       );
     }
     layer.toggleAttribute(
@@ -514,8 +527,8 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     );
     bearing(drag ? link(project(v.copy(drag.start).setY(level), origin), floor) : '');
     limit(
-      drag?.limited && pose.joints[focus]
-        ? link(project(pose.joints[focus].p, dx), project(drag.goal, origin))
+      drag?.limited
+        ? drag.goals.map(({ i, goal }) => link(project(pose.joints[i].p, dx), project(goal, origin))).join('')
         : '',
     );
     if (!handles.hasAttribute('hidden')) {
@@ -526,6 +539,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
         ring.toggleAttribute('hidden', !pos);
         if (!pos) continue;
         ring.classList.toggle('active', focus === i);
+        ring.classList.toggle('member', selectedBones.length > 1 && selectedBones.includes(i));
         ring.setAttribute('cx', pos.x);
         ring.setAttribute('cy', pos.y);
       }
@@ -557,6 +571,9 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   function auto(index) {
     return enabled && !handles.hasAttribute('hidden') && autoPose() && targets.some((t) => t.i === index);
   }
+  function autoGroup() {
+    return selectedBones.filter((i) => i !== 0 && auto(i));
+  }
   function dragging(info) {
     drag = info;
   }
@@ -580,6 +597,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     pick,
     handle,
     auto,
+    autoGroup,
     dragging,
     clear,
     secondary,
