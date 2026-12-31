@@ -1,4 +1,6 @@
 import { Vector3 } from 'three';
+import { createBoneSelection, modifiesSelection } from './bone-selection.js';
+import { boneKeyState, editBoneKeys } from './bone-keys.js';
 import { createDesigner } from './designer.js';
 import { createMotionGuides } from './motion-guides.js';
 import { autoController, beginAutoPose } from './auto-pose.js';
@@ -109,8 +111,10 @@ function start() {
   const finalStep = () => (clip.active() ? clip.end() : trial ? intervals() : steps - 1);
   const authoredStep = () => currentStep() % steps;
   const changed = (s) => s.saved !== JSON.stringify(s.take);
-  const keyHere = (k) => k.joint === selected && k.step === authoredStep();
-  const constrained = () => plantedJoint(state.take, frames[0].joints, selected);
+  const selection = createBoneSelection(),
+    traces = createBoneSelection();
+  const keyHere = (k) => selection.has(k.joint) && k.step === authoredStep();
+  const constrained = (joint = selected) => plantedJoint(state.take, frames[0].joints, joint);
 
   document.querySelectorAll('[data-i]').forEach((b) => {
     b.insertAdjacentHTML('afterbegin', icon(b.dataset.i));
@@ -195,6 +199,7 @@ function start() {
   });
 
   const designer = createDesigner({
+    modifiers: guides.toolbar.modifiers,
     el,
     core,
     bytes,
@@ -208,8 +213,12 @@ function start() {
       playback(false);
       setPanel(false);
     },
-    pose: (i) => setPanel(true, i),
+    pose: (i, ids) => {
+      selection.restore(frames[0].joints, ids ?? [i]);
+      setPanel(true, i);
+    },
   });
+  guides.toolbar.bindWheel(el('boneList'));
 
   const showRecording = createPlayer(
     el,
@@ -227,6 +236,7 @@ function start() {
     pause: () => playback(false),
     apply(next, joint, solved) {
       if (!commit(next, false, false)) return false;
+      selection.reset(joint);
       setPanel(!solved, joint, !!solved, false, solved);
       seek(0);
       if (solved) playback(true);
@@ -310,6 +320,7 @@ function start() {
       const name = source.take.design?.name ?? rigs[source.take.species][0];
       clip.open(source, name + ' ' + (trial ? movements[trial.movement] : 'Walk'), step, false, {
         ...gesture,
+        selection: (posing ? selection : traces).indices,
         keepCamera: true,
       });
     } catch (error) {
@@ -345,24 +356,37 @@ function start() {
   }
 
   function updateKeys() {
-    const exists = state.take.keys.some(keyHere);
+    if (!posing) {
+      el('addKey').disabled =
+        review.protectedAt(authoredStep()) ||
+        constrained() ||
+        state.take.keys.some((k) => k.joint === selected && k.step === authoredStep());
+      return;
+    }
+    const {
+      keyed,
+      canAdd,
+      locked: planted,
+    } = boneKeyState(state.take.keys, authoredStep(), selection, constrained);
     const locked = review.protectedAt(authoredStep());
-    const planted = constrained();
-    el('addKey').disabled = exists || locked || planted;
-    if (!posing) return;
+    el('addKey').disabled = !canAdd || locked;
     const angles = core.angles(selected, phase);
     rotation.forEach((set, i) => {
       set(angles[i]);
       el('axis' + i).disabled = locked || planted;
     });
-    el('removeKey').disabled = !exists || locked;
+    el('removeKey').disabled = !keyed || locked;
     el('addKey').lastChild.textContent = locked
       ? 'Protected'
-      : exists
-        ? 'Keyed'
-        : planted
-          ? 'Planted'
-          : 'Add key';
+      : !selection.size
+        ? 'Select a bone'
+        : !canAdd && keyed
+          ? 'Keyed'
+          : !canAdd
+            ? 'Planted'
+            : selection.size > 1
+              ? 'Add keys'
+              : 'Add key';
   }
 
   function show() {
@@ -374,6 +398,34 @@ function start() {
     if (trial) panel.show(pose, trial.movement, i);
     const route = physics ? muscles.show(pose, i) : null;
     view.compare(physics ? comparison.show(i) : review.show(pose, phase, selected));
+    const indices = designer.open()
+      ? designer.indices()
+      : posing
+        ? selection.indices
+        : physics
+          ? traces.indices
+          : null;
+    guides.selection(
+      view,
+      indices,
+      pose.joints,
+      () => {
+        if (designer.open()) designer.pick(designer.selected());
+        else if (posing) pickPose(selected);
+        else if (physics) traceJoint(traced);
+      },
+      (grow) => {
+        if (gesture) return;
+        if (designer.open()) return designer.stepChain(grow);
+        if (posing && selection.step(pose.joints, grow)) setPanel(true, selection.active);
+        else if (physics && traces.step(pose.joints, grow)) {
+          traced = traces.active;
+          playback(false);
+          refreshTracks();
+          show();
+        }
+      },
+    );
     guides.show(pose, position, i, designer.open(), physics);
     view.pose(
       pose,
@@ -401,9 +453,9 @@ function start() {
     view.bounds(frames, state.take.travel, physics ? baseline : reference);
   }
   function refreshTracks() {
-    const joint = posing ? selected : traced;
+    const joint = posing ? selection.active : traced;
     const centers = guides.refresh(core, frames, state.take, joint, roles, trial);
-    drawTracks(frames, physics ? [] : state.take.keys, joint, roles, centers);
+    drawTracks(frames, physics ? [] : state.take.keys, joint, roles, centers, posing ? selection : undefined);
     el('plantFeet').checked = !!state.take.plantFeet;
     el('plantFeet').disabled = !!state.take.review?.lock;
     const { joints } = frames[0];
@@ -420,15 +472,25 @@ function start() {
     );
     const hand =
       autoController(joints, roles, selected) && !joints[selected].foot && roles?.[selected] !== 'Custom';
-    el('pivot').textContent = hand
-      ? 'Auto pose keys the arm. These sliders rotate the hand at the wrist.'
-      : controlled
-        ? 'Drag the foot ring with Auto pose. Remove its position keys for manual rotation.'
-        : constrained()
-          ? 'Turn off Plant feet to pose this joint.'
-          : parent < 0
-            ? 'Rotate the whole rig about the pelvis.'
-            : 'Pivot at ' + joints[parent].name + ' · Followers rotate with the bone.';
+    if (posing) el('joint').value = selection.active;
+    el('pivot').textContent = !selection.size
+      ? 'Select a bone on the figure.'
+      : selection.size > 1
+        ? 'Use the sliders to rotate the selection. K adds keys. Planted joints keep their pose.'
+        : hand
+          ? 'Auto pose keys the arm. These sliders rotate the hand at the wrist.'
+          : controlled
+            ? 'Drag the foot ring with Auto pose. Remove its position keys for manual rotation.'
+            : constrained()
+              ? 'Turn off Plant feet to pose this joint.'
+              : parent < 0
+                ? 'Rotate the whole rig about the pelvis.'
+                : 'Pivot at ' + joints[parent].name + ' · Followers rotate with the bone.';
+  }
+  function pickPose(index, event) {
+    if (!posing) selection.reset();
+    const active = selection.pick(frames[0].joints, index, event);
+    setPanel(true, active < 0 ? selected : active);
   }
   function setPanel(isPose, joint = selected, isPhysics = false, editMuscles = false, solved = null) {
     workspace.closeData();
@@ -440,7 +502,7 @@ function start() {
       return;
     }
     const switchMode = physics !== isPhysics;
-    if (switchMode) traced = -1;
+    if (switchMode) traced = traces.reset();
     physics = isPhysics;
     panel.cancel();
     if (switchMode) refreshReview();
@@ -476,9 +538,18 @@ function start() {
     press('act', t.acting);
     for (const [key, set] of Object.entries(ranges)) set(t[key]);
     rigs.forEach((_, i) => press('rig' + i, !t.design && t.species === i));
+    const previous = frames?.[0]?.joints;
     frames = trial?.frames ?? Array.from({ length: steps + 1 }, (_, i) => core.sample(i / steps));
     const rig = frames[0];
     selected = Math.min(selected, rig.joints.length - 1);
+    if (
+      previous &&
+      (previous.length !== rig.joints.length || previous.some((b, i) => b.parent !== rig.joints[i].parent))
+    ) {
+      selection.reset(selected);
+      traced = traces.reset();
+      guides.toolbar.release();
+    }
     muscles.refresh(rig.joints);
     seconds = trial ? rig.duration : rig.duration / t.speed;
     el('duration').textContent = seconds.toFixed(2) + ' s';
@@ -563,6 +634,7 @@ function start() {
   }
 
   function choose(species, loaded, preview) {
+    guides.toolbar.clear();
     ++serial;
     panel.cancel(false);
     designer.close(false);
@@ -580,8 +652,8 @@ function start() {
     core.load(state.take);
     phase = loaded ? 0 : 0.05;
     walked = 0;
-    selected = 1;
-    traced = -1;
+    selected = selection.reset(1);
+    traced = traces.reset();
     posing = false;
     refresh({ rebuild: true, fit: true, resetCamera: true });
     const editing = loaded ? preview === 'muscles' : !el('muscles').hidden;
@@ -589,9 +661,10 @@ function start() {
   }
   function key(change, grouped = false) {
     if (clip.active()) return clip.key(change, grouped);
-    if (!posing) setPanel(true);
+    if (!posing) pickPose(selected);
     seek(currentStep());
-    if (constrained()) {
+    if (!selection.size) return false;
+    if (constrained() && (change || selection.size === 1)) {
       notify(el('pivot').textContent);
       return false;
     }
@@ -600,19 +673,31 @@ function start() {
       return false;
     }
     const t = state.take;
-    const degrees = change?.degrees || core.angles(selected, phase);
-    if (change?.axis !== undefined) degrees[change.axis] = change.angle;
-    const bend = change?.bend && frames[0].joints[selected].parent;
-    const keys = t.keys.filter((k) => !keyHere(k) && !(k.joint === bend && k.step === currentStep()));
-    if (change?.bend) keys.push({ joint: bend, step: currentStep(), degrees: change.bend });
-    const entry = { joint: selected, step: currentStep(), degrees };
-    if (selected === 0 && t.keys.some((k) => k.joint === 0 && k.offset)) entry.offset = core.offset(0, phase);
-    keys.push(entry);
+    if (!change?.bend) {
+      const keys = editBoneKeys(
+        {
+          keys: t.keys,
+          step: currentStep(),
+          selection,
+          constrained,
+          angles: (i) => core.angles(i, phase),
+          offset: () => core.offset(0, phase),
+        },
+        change,
+      );
+      return !!keys && commit({ ...t, keys }, grouped);
+    }
+    const bend = frames[0].joints[selected].parent;
+    const keys = t.keys.filter((k) => k.step !== currentStep() || (k.joint !== selected && k.joint !== bend));
+    keys.push(
+      { joint: bend, step: currentStep(), degrees: change.bend },
+      { joint: selected, step: currentStep(), degrees: change.degrees },
+    );
     return commit({ ...t, keys }, grouped);
   }
   function removeKey() {
     if (clip.active()) return clip.removeKey();
-    if (!posing || !state.take.keys.some(keyHere)) return;
+    if (!posing || review.protectedAt(authoredStep()) || !state.take.keys.some(keyHere)) return;
     seek(currentStep());
     commit({ ...state.take, keys: state.take.keys.filter((k) => !keyHere(k)) });
   }
@@ -680,7 +765,8 @@ function start() {
   el('motionTab').onclick = () => (clip.active() ? clip.panel('motion') : setPanel(false));
   el('poseTab').onclick = () => {
     if (clip.active()) clip.panel('pose');
-    else setPanel(true);
+    else if (selection.size) setPanel(true);
+    else pickPose(selected);
   };
   el('physicsTab').onclick = () => (clip.active() ? clip.panel('physics') : setPanel(false, selected, true));
   el('muscleTab').onclick = () =>
@@ -693,7 +779,7 @@ function start() {
     }
   };
   el('joint').onchange = (e) =>
-    clip.active() ? clip.select(Number(e.target.value)) : setPanel(true, Number(e.target.value));
+    clip.active() ? clip.select(Number(e.target.value)) : pickPose(Number(e.target.value));
   el('reset').onclick = () => {
     if (clip.active()) return el('clipReset').click();
     if (!commit({ ...fresh(state.take.species), design: state.take.design, review: state.take.review }))
@@ -814,7 +900,7 @@ function start() {
       if (file.name.toLowerCase().endsWith('.afvideo')) {
         const { name, sequence } = await openVideoMotion(new Core(bytes), file);
         if (revision !== serial) return notify('Take changed while opening. Try again.');
-        await showRecording({ name }, null, { sequence });
+        await showRecording({ name }, null, { sequence, saved: true });
         return;
       }
       const motion = file.name.toLowerCase().endsWith('.afmotion.json');
@@ -860,8 +946,11 @@ function start() {
 
   let gesture;
   const canvas = el('view');
-  function traceJoint(index) {
-    traced = traced === index ? -1 : index;
+  function traceJoint(index, event) {
+    traced =
+      !modifiesSelection(event) && traces.size === 1 && traced === index
+        ? traces.reset()
+        : traces.pick(frames[0].joints, index, event);
     if (traced >= 0 && el('paths').getAttribute('aria-pressed') !== 'true') el('paths').click();
     refreshTracks();
     show();
@@ -887,18 +976,35 @@ function start() {
         return;
       }
       e.stopImmediatePropagation();
-      if (designer.pick(index) || muscles.pick(index)) return;
+      const modifiers = guides.toolbar.modifiers(e);
+      if (designer.pick(index, true, modifiers) || muscles.pick(index)) return;
+      if (modifiesSelection(modifiers)) {
+        playback(false);
+        if (physics) traceJoint(index, modifiers);
+        else pickPose(index, modifiers);
+        return;
+      }
       if (physics && !trial) return traceJoint(index);
       const auto = guides.auto(index);
+      const picked = trial ? traces : selection;
+      const groupDrag =
+        (posing || !!trial) &&
+        !auto &&
+        handle === undefined &&
+        picked.size > 1 &&
+        picked.has(index) &&
+        (!!trial || !constrained(index));
       if (auto) el('notice').hidden = true;
       canvas.setPointerCapture(e.pointerId);
       if (trial) playback(false);
       else {
-        setPanel(true, index);
+        if (groupDrag) setPanel(true, selection.promote(index));
+        else pickPose(index);
         if (!auto && constrained()) return;
       }
       gesture = {
         trial,
+        groupDrag,
         id: e.pointerId,
         x: e.clientX,
         y: e.clientY,
@@ -960,11 +1066,14 @@ function start() {
       finishGesture(e);
     }
   };
+  canvas.addEventListener('pointerup', finishGesture);
   canvas.addEventListener('lostpointercapture', finishGesture);
   function finishGesture(e) {
     if (clip.active()) return clip.pointerEnd(e);
     if (gesture?.id !== e.pointerId) return;
     if (gesture.trial && gesture.trial === trial && gesture.serial === serial) traceJoint(gesture.joint);
+    else if (gesture.groupDrag && !gesture.grouped && gesture.serial === serial && e.type === 'pointerup')
+      pickPose(gesture.joint);
     else if (gesture.auto) {
       guides.dragging(null);
       show();
@@ -991,6 +1100,10 @@ function start() {
         const start = gesture;
         gesture = null;
         if (trial !== start.trial) return;
+        if (start.groupDrag) {
+          traced = traces.promote(start.joint);
+          start.selection = traces.indices;
+        }
         try {
           const source = trialMotion(motionCore(), trial, start.step, review.protectedAt);
           const name =
@@ -1090,6 +1203,7 @@ function start() {
     }
     if (e.target.matches('input[type=text],input[type=number]')) return;
     const k = e.key.toLowerCase();
+    if (k === 'escape' && guides.toolbar.dismiss()) return e.preventDefault();
     if (designer.open()) {
       if (k === 'escape') {
         e.preventDefault();
@@ -1157,13 +1271,16 @@ function start() {
   initializeTimeline(seek, finalStep, {
     select(joint, step) {
       if (physics || designer.open()) return;
-      setPanel(true, joint);
+      if (!posing || !selection.has(joint)) pickPose(joint);
+      else {
+        setPanel(true, selection.promote(joint));
+      }
       seek(step);
       return state.take;
     },
     retime({ take, joint, step, target, copy, all }) {
       if (state.take !== take || !posing || joint !== selected) return;
-      const picked = take.keys.filter((k) => k.step === step && (all || k.joint === joint));
+      const picked = take.keys.filter((k) => k.step === step && (all || selection.has(k.joint)));
       if (!picked.length || step === target) return;
       const channels = new Set(picked.map((k) => k.joint));
       if (take.keys.some((k) => channels.has(k.joint) && k.step === target)) {

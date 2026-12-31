@@ -102,6 +102,8 @@ try {
   await el('recordingEdit').waitFor();
   await el('recordingScrub').fill('45');
   assert.equal(await pressed('recordingSecondary'), true);
+  assert.match(await el('recordingTitle').textContent(), /Saved motion/);
+  assert.doesNotMatch(await el('recordingStatus').textContent(), /Editor physics applied/);
   await click('recordingSecondary');
   await el('recordingSecondaryPanel').waitFor();
   await snap('recording');

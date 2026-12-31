@@ -59,6 +59,7 @@ jobs:
           npm run test:auto-physics
           npm run test:state-graph
           npm run test:secondary
+          npm run test:selection
           npm run test:custom-motion
       - name: Check video playback and exports on all stock and custom skeletons
         run: npm run test:video:rigs

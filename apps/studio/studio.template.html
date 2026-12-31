@@ -260,7 +260,7 @@
       </div>
     </section>
     <section id="pose" hidden>
-      <h3>Selected bone</h3>
+      <h3 id="boneHeading">Selected bone</h3>
       <select id="joint" aria-label="Select bone"></select>
       <label class="switch" id="plantControl" title="Hold unkeyed feet on the walk. Auto pose targets stay active. Leg rotation keys release that leg.">Plant feet<input type="checkbox" id="plantFeet"><span></span></label>
       <p id="plantNotice" hidden></p>
@@ -285,7 +285,7 @@
       <div class="row"><button class="secondary" id="addKey" data-i="key">Add key</button>
         <button id="removeKey" title="Remove key at this step" data-i="trash"></button>
       </div>
-      <p>Drag a diamond to retime a bone. Shift-drag to move the whole pose. Undo reverses the last drag.</p>
+      <p>Drag a diamond to retime the selected bones. Shift-drag moves the whole pose. Undo reverses the last drag.</p>
     </section>
     <section id="physics" hidden>
       <div class="trialHeader">
@@ -689,6 +689,9 @@
       <p>Drag a ring in recording playback or a completed Physics or Muscles trial to edit a copy at the current frame. A click in a trial still traces the selected bone. <strong>Undo</strong> restores the original pose. <strong>Back to draft</strong> returns to the trial. Use <strong>Save</strong> for a motion with editable keys or <strong>Export GLB</strong> for playback.</p>
       <p>Open <strong>Animations</strong> to build a path. Add the current motion or try Idle, Walk and Jump. Drag the states to arrange them. Click <strong>＋</strong> and a destination to branch. Click the transition time to change the blend or make a branch active. Play the path and choose a destination in the preview. Save the reusable library as an <strong>.afgraph</strong> file or choose <strong>Edit path in Studio</strong> to pose and export the result.</p>
       <p><strong>Auto pose</strong> starts on. Drag a mint hand, foot or paw ring. The hips, spine and limbs follow the drag. The gold line shows the shift in weight and mint marks the remaining support. A dashed coral line shows the reach limit. Orbit first to change the direction of the drag.</p>
+      <p><strong>Select bones.</strong> Click a bone, then Shift-click to add or remove individual bones. Ctrl-click selects the connected path to another bone. Ctrl+Shift-click adds that path to your group. Use Cmd on Mac. Violet marks the active bone and mint marks the others.</p>
+      <p>Hold <kbd>Ctrl</kbd> and scroll up to add a parent or down to shorten the chain. After the first pick, the plus and linked dots buttons let you keep either selection mode on for taps. With linked dots on, scroll without holding a key. Press <kbd>Esc</kbd> or × to keep only the active bone.</p>
+      <p><strong>Edit together.</strong> Turn off Auto pose and Reach, then drag a selected bone or use the rotation sliders. Each unlocked bone turns by the same local angles. <kbd>K</kbd> adds missing keys and <kbd>Delete</kbd> removes selected keys at this step. Undo reverses the group edit.</p>
       <p>Turn on <strong>Auto physics</strong> to carry momentum through poses, transfer weight and steady planted feet. Walks, trials and recordings open as editable copies. Keep posing to update the transitions. Keys and timing stay fixed. Use <strong>Weight</strong> to compare the gold path with the dashed path before correction. Adjust strength in <strong>Physics</strong> and inspect the measurements in <strong>Data</strong>.</p>
       <p>Auto physics eases intersecting limbs apart. Coral rings in <strong>Weight</strong> mark remaining overlap between rounded bone volumes. Choose <strong>Review sample</strong> in Data to inspect the largest detected overlap. If a protected pose still intersects, adjust that pose directly.</p>
       <p>Choose <strong>Secondary</strong> and pick a joint on the figure. Try a <strong>Hard</strong> base and a <strong>Soft</strong> tip on a tail or trunk. Mint links flex with momentum. Grey links follow their parent. Turn on <strong>Chain</strong> to change a whole branch. Adjust <strong>Amount</strong> for more swing or increase <strong>Damping</strong> to settle faster. Close with × to keep the effect. In Animations, this carries follow-through across the path on the chosen output rig.</p>
@@ -696,7 +699,7 @@
       <p>To lift a foot, choose a step where both feet touch the ground. Lifting the only support leaves the body briefly airborne. Check the contact bars and play the transition. Studio adds keys to ease in and out of the pose. One Undo restores the whole gesture.</p>
       <p>Enable <strong>Reach</strong> and drag a wrist or ankle ring in the viewport. Studio bends the elbow or knee to reach the target, adding two keys in one edit. Orbit before dragging to change the direction of the edit.</p>
       <p>Auto pose enables <strong>Plant feet</strong> to keep the other feet on the original walk. Rotation keys on a knee, ankle or pad release that leg for the loop. Foot position keys keep steering their leg even with Plant feet off. Remove those keys before rotating the leg manually.</p>
-      <p>Click a diamond to select its bone. Drag to change timing. Hold <kbd>Ctrl</kbd> to copy, or <kbd>Shift</kbd> to move every key at that step. Keys on the selected bone also appear along its path.</p>
+      <p>Drag a selected diamond to retime the group at that step. Hold <kbd>Ctrl</kbd> to copy, or <kbd>Shift</kbd> to move every key at that step. Keys on the active bone also appear along its path.</p>
     </article>
     <article data-title="Physics & jumps" data-icon="spark" data-panel="physicsTab">
       <h3>Run a physical trial</h3>

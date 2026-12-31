@@ -1,0 +1,542 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { chromium } from 'playwright';
+import { Core } from '../apps/studio/core.js';
+import { openVideoMotion, saveVideoMotion } from '../apps/studio/video-file.js';
+
+const core = new Core(await readFile('build/studio.wasm'));
+const browser = await chromium.launch({
+  channel: process.env.CHROME_CHANNEL || 'chrome',
+  downloadsPath: resolve('build/downloads'),
+  headless: true,
+  args: [
+    '--enable-unsafe-swiftshader',
+    '--use-angle=swiftshader',
+    '--disable-gpu-compositing',
+    '--num-raster-threads=1',
+  ],
+});
+const page = await browser.newPage({
+  viewport: { width: 1440, height: 900 },
+  offline: true,
+  acceptDownloads: true,
+});
+page.setDefaultTimeout(15000);
+const errors = [];
+page.on('pageerror', (error) => errors.push(error.message));
+page.on('console', (message) => {
+  if (message.type() === 'error') errors.push(message.text());
+});
+page.on('dialog', (dialog) => dialog.accept());
+const el = (id) => page.locator('#' + id);
+const click = (id) => el(id).click();
+const key = (shortcut) => page.keyboard.press(shortcut);
+const render = (surface = page) =>
+  surface.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+const ready = () => page.locator('#clipActions[aria-busy=false]').waitFor();
+const sorted = (ids) => [...ids].sort((a, b) => a - b);
+async function wheel(target, deltaY, ctrlKey = true) {
+  await target.hover();
+  if (ctrlKey) await page.keyboard.down('Control');
+  await page.mouse.wheel(0, deltaY);
+  if (ctrlKey) await page.keyboard.up('Control');
+  await render();
+}
+const arms = [11, 10, 9, 8, 2, 17, 18, 19, 20];
+const legs = [15, 14, 13, 12, 0, 3, 4, 5, 6];
+
+async function save() {
+  const [file] = await Promise.all([page.waitForEvent('download'), click('save')]);
+  return {
+    name: file.suggestedFilename(),
+    mimeType: 'application/octet-stream',
+    buffer: await readFile(await file.path()),
+  };
+}
+async function readClip(file) {
+  const { sequence } = await openVideoMotion(core, new Blob([file.buffer]));
+  return sequence;
+}
+
+// Click the canvas below the projected ring at the current camera pose.
+// A modifier must reach the real pointer handler before the orbit controls.
+function viewport(canvasId, prefix = '', surface = page) {
+  const get = (id) => surface.locator('#' + id);
+  const canvas = get(canvasId);
+  const status = get(prefix ? prefix + 'BoneSelection' : 'boneSelection').getByRole('status', {
+    includeHidden: true,
+  });
+  const guides = get(prefix ? prefix + 'MotionGuides' : 'motionGuides');
+  const auto = get(prefix ? prefix + 'AutoPose' : 'autoPose');
+  async function center(joint) {
+    if ((await auto.getAttribute('aria-pressed')) !== 'true') await auto.click();
+    await render(surface);
+    const ring = guides.locator('.autoHandle[data-joint="' + joint + '"]');
+    await ring.waitFor();
+    const [box, stage] = await Promise.all([ring.boundingBox(), canvas.boundingBox()]);
+    assert.ok(box && stage, canvasId + ' lost the handle for ' + joint);
+    return { x: box.x + box.width / 2 - stage.x, y: box.y + box.height / 2 - stage.y };
+  }
+  async function pick(joint, modifiers = []) {
+    await canvas.click({ position: await center(joint), modifiers });
+  }
+  async function selected(expected) {
+    await render(surface);
+    const raw = await canvas.getAttribute('data-selected');
+    const actual = raw?.trim() ? raw.trim().split(/\s+/).map(Number) : [];
+    assert.deepEqual(
+      sorted(actual),
+      sorted(expected),
+      canvasId + ' selected ' + actual + ' instead of ' + expected,
+    );
+    assert.equal(actual.at(-1), expected.at(-1), canvasId + ' active bone');
+    if (expected.length > 1) {
+      assert.ok(await status.isVisible(), canvasId + ' selection feedback');
+      assert.ok((await status.textContent()).startsWith(expected.length + ' selected'));
+    } else assert.ok(await status.isHidden());
+  }
+  async function exercise() {
+    await pick(20);
+    await selected([20]);
+    const chain = get(prefix ? prefix + 'BoneChain' : 'boneChain');
+    const before = await center(20);
+    await wheel(canvas, -100);
+    await selected([20, 19]);
+    await wheel(canvas, 100);
+    await selected([20]);
+    await chain.click();
+    await wheel(canvas, -100, false);
+    await selected([20, 19]);
+    await wheel(canvas, -100, false);
+    await selected([20, 19, 18]);
+    await wheel(canvas, 100, false);
+    await selected([20, 19]);
+    await wheel(canvas, 100, false);
+    await selected([20]);
+    assert.deepEqual(await center(20), before, 'Changing chain length must not move the camera');
+    await chain.click();
+    if (canvasId === 'view') {
+      await wheel(canvas, -100, false);
+      await selected([20]);
+      assert.notDeepEqual(await center(20), before, 'The wheel should zoom when chain mode is off');
+      await wheel(canvas, 100, false);
+    }
+    await pick(11, ['Shift']);
+    await selected([20, 11]);
+    await pick(11, ['Shift']);
+    await selected([20]);
+    await pick(15, ['Shift']);
+    await selected([20, 15]);
+    // Cross from the right foot to the left. Control replaces the unrelated
+    // hand and follows the hierarchy through the pelvis.
+    await pick(6, ['Control']);
+    await selected(legs);
+    await pick(11, ['Control', 'Shift']);
+    await selected([...legs, 1, 2, 8, 9, 10, 11]);
+    await pick(20, ['Meta']);
+    await selected(arms);
+    await pick(6);
+    await selected([6]);
+  }
+  return { center, pick, selected, exercise };
+}
+
+const studio = viewport('view');
+const recording = viewport('recordingCanvas', 'recording');
+const graph = viewport('graphView', 'graph');
+
+async function touchSelection() {
+  const phone = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+    offline: true,
+  });
+  phone.on('pageerror', (error) => errors.push(error.message));
+  const get = (id) => phone.locator('#' + id);
+  const touch = viewport('view', '', phone);
+  const tap = async (joint) => get('view').tap({ position: await touch.center(joint) });
+  const latch = async (id, on) => assert.equal(await get(id).getAttribute('aria-pressed'), String(on));
+  try {
+    await phone.goto(page.url(), { timeout: 60000 });
+    await get('rig5').waitFor();
+    await get('home').tap();
+    await tap(11);
+    await touch.selected([11]);
+    await get('boneToggle').tap();
+    await latch('boneToggle', true);
+    await tap(20);
+    await touch.selected([11, 20]);
+    await tap(20);
+    await touch.selected([11]);
+    await get('boneToggle').tap();
+    await latch('boneToggle', false);
+    await get('boneChain').tap();
+    await latch('boneChain', true);
+    await tap(20);
+    await touch.selected(arms);
+    await get('boneToggle').tap();
+    await latch('boneToggle', true);
+    await latch('boneChain', true);
+    await tap(15);
+    await touch.selected([...arms, 1, 0, 12, 13, 14, 15]);
+    await get('boneSolo').tap();
+    await latch('boneChain', false);
+    await latch('boneToggle', false);
+    await touch.selected([15]);
+    await tap(6);
+    await touch.selected([6]);
+    assert.equal(await get('keyCount').textContent(), '0');
+  } finally {
+    await phone.close();
+  }
+}
+
+async function pickMeshes() {
+  await el('camera').selectOption('front');
+  const left = await studio.center(11);
+  const right = await studio.center(20);
+  await click('autoPose');
+  // The same gestures must work directly on the meshes, with no rings.
+  await el('view').click({ position: left });
+  await studio.selected([11]);
+  await el('view').click({ position: right, modifiers: ['Control'] });
+  await studio.selected(arms);
+  await el('view').click({ position: left, modifiers: ['Shift'] });
+  await studio.selected(arms.slice(1));
+  await click('autoPose');
+  await el('camera').selectOption('orbit');
+  await studio.pick(11);
+  await studio.pick(11, ['Shift']);
+  await studio.selected([]);
+  assert.ok(await el('addKey').isDisabled());
+  assert.ok(await el('axis1').isDisabled());
+}
+
+async function keyGroup(clip) {
+  await studio.pick(11);
+  await studio.pick(20, ['Control']);
+  await studio.selected(arms);
+  const verify = async (joints) => {
+    const file = await save();
+    const keys = clip ? ((await readClip(file)).editorKeys ?? []) : JSON.parse(file.buffer).keys;
+    assert.deepEqual(sorted(keys.map((k) => k.joint)), sorted(joints), 'wrong keyed group in ' + file.name);
+    assert.ok(keys.every((k) => k.step === 0));
+    return keys;
+  };
+  await key('k');
+  await studio.selected(arms);
+  await verify(arms);
+  await studio.pick(11);
+  await studio.pick(20, ['Shift']);
+  await studio.selected([11, 20]);
+  // Retime just the two selected keys from a stack of nine.
+  const marks = el('tracks').locator(
+    clip ? '.clipPoint[aria-pressed=true]' : '.diamond.selected,.diamond.member',
+  );
+  assert.equal(await marks.count(), 2);
+  const box = await marks.last().boundingBox();
+  const x = box.x + box.width / 2,
+    y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 110, y, { steps: 5 });
+  await page.mouse.up();
+  const file = await save();
+  const moved = clip ? (await readClip(file)).editorKeys : JSON.parse(file.buffer).keys;
+  assert.equal(moved.length, arms.length);
+  const shifted = moved.filter((k) => k.step > 0);
+  assert.deepEqual(sorted(shifted.map((k) => k.joint)), [11, 20]);
+  assert.equal(shifted[0].step, shifted[1].step);
+  await key('Control+z');
+  await click('home');
+  await studio.selected([11, 20]);
+  await key('Delete');
+  await studio.selected([11, 20]);
+  await verify(arms.slice(1, -1));
+  await key('Control+z');
+  await studio.selected([11, 20]);
+  await verify(arms);
+  await key('Control+z');
+  await verify([]);
+
+  // Give the first bone a head start, then rotate both via the active one.
+  await studio.pick(11);
+  await el('axis1').fill('13');
+  await studio.pick(20, ['Shift']);
+  await el('axis1').fill('5');
+  await studio.selected([11, 20]);
+  const keys = await verify([11, 20]);
+  assert.equal(keys.find((k) => k.joint === 11).degrees[1], 18);
+  assert.equal(keys.find((k) => k.joint === 20).degrees[1], 5);
+  await key('Control+z');
+  await verify([11]);
+  await key('Control+Shift+z');
+  await studio.selected([11, 20]);
+  await verify([11, 20]);
+  await key('Control+z');
+  await key('Control+z');
+  await verify([]);
+}
+
+async function dragGroup(clip) {
+  const camera = await el('camera').inputValue();
+  await el('camera').selectOption('front');
+  const left = await studio.center(11);
+  const right = await studio.center(20);
+  await click('autoPose');
+  for (const tool of ['autoPose', 'reach'])
+    assert.equal(await el(tool).getAttribute('aria-pressed'), 'false');
+  const canvas = el('view');
+  await canvas.click({ position: left });
+  await canvas.click({ position: right, modifiers: ['Shift'] });
+  await studio.selected([11, 20]);
+
+  // Drag the inactive hand through several pointer events. A click at the
+  // same spot has to wait for release before collapsing the selection.
+  const box = await canvas.boundingBox();
+  const x = box.x + left.x,
+    y = box.y + left.y;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 18, y - 5, { steps: 6 });
+  await page.mouse.up();
+  await studio.selected([20, 11]);
+  assert.equal(await el('joint').inputValue(), '11');
+  const file = await save();
+  const keys = clip ? (await readClip(file)).editorKeys : JSON.parse(file.buffer).keys;
+  assert.deepEqual(sorted(keys.map((k) => k.joint)), [11, 20]);
+  assert.ok(
+    keys.every((k) => k.step === 0 && k.degrees.some((a) => Math.abs(a) > 0.01)),
+    'Both hands must rotate',
+  );
+  await key('Control+z');
+  await studio.selected([20, 11]);
+  assert.equal(await el('keyCount').textContent(), '0', 'One undo should remove the entire drag');
+  await canvas.click({ position: right });
+  await studio.selected([20]);
+  assert.equal(await el('keyCount').textContent(), '0');
+  await click('autoPose');
+  await el('camera').selectOption(camera);
+}
+
+async function dragRecordingGroup(file) {
+  // Reuse the saved, unkeyed bank as a front-facing recording. Self-authored
+  // files otherwise open in the orbit camera regardless of their view tag.
+  const source = await readClip(file);
+  const front = saveVideoMotion({ ...source, selfAnimated: false, mode: 'front' }, 'Both hands');
+  await el('file').setInputFiles({
+    name: 'Both hands.afvideo',
+    mimeType: file.mimeType,
+    buffer: Buffer.from(await front.arrayBuffer()),
+  });
+  await el('recordingEdit').waitFor();
+  await el('recordingScrub').fill('45');
+  const left = await recording.center(11);
+  const right = await recording.center(20);
+  await click('recordingAutoPose');
+  for (const tool of ['recordingAutoPose', 'recordingReach'])
+    assert.equal(await el(tool).getAttribute('aria-pressed'), 'false');
+  const canvas = el('recordingCanvas');
+  await canvas.click({ position: left });
+  await canvas.click({ position: right, modifiers: ['Shift'] });
+  await recording.selected([11, 20]);
+  const box = await canvas.boundingBox();
+  const x = box.x + left.x,
+    y = box.y + left.y;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 18, y - 5, { steps: 6 });
+  assert.ok(await el('recording').isVisible(), 'Recording closed before release');
+  await page.mouse.up();
+  await el('recording').waitFor({ state: 'hidden' });
+  await ready();
+  await studio.selected([20, 11]);
+  assert.equal(await el('joint').inputValue(), '11');
+  assert.equal(await el('scrub').getAttribute('aria-valuenow'), '45');
+  const edited = await readClip(await save());
+  assert.deepEqual(sorted(edited.editorKeys.map((k) => k.joint)), [11, 20]);
+  assert.ok(edited.editorKeys.every((k) => k.step === 45 && k.degrees.some((a) => Math.abs(a) > 0.01)));
+  await key('Control+z');
+  const restored = await readClip(await save());
+  assert.equal(restored.editorKeys?.length ?? 0, 0);
+  assert.deepEqual(restored.track.positions, source.track.positions);
+  assert.ok(await el('undo').isDisabled(), 'Preview drag created multiple undo entries');
+  if ((await el('autoPose').getAttribute('aria-pressed')) !== 'true') await click('autoPose');
+  await click('clipExit');
+}
+
+async function trial() {
+  await click('physicsTab');
+  await page.locator('#trialStatus[data-state=ready]').waitFor();
+  await click('home');
+  await studio.pick(11);
+  await wheel(el('view'), -100);
+  await studio.selected([11, 10]);
+  await wheel(el('view'), 100);
+  await studio.selected([11]);
+  await studio.pick(20, ['Control']);
+  await studio.selected(arms);
+  await key('Escape');
+  await studio.selected([20]);
+  assert.equal(await el('physicsTab').getAttribute('aria-pressed'), 'true');
+  assert.ok(await el('clipExit').isHidden());
+  await click('motionTab');
+}
+
+async function designer() {
+  await click('createRig');
+  await el('rigStart').selectOption('copy');
+  await el('newRigName').fill('Selection test');
+  await click('buildRig');
+  await el('designer').waitFor();
+  const buttons = el('boneList').locator('button');
+  const pick = (i, modifiers = []) => buttons.nth(i).click({ modifiers });
+  async function selected(expected) {
+    const indices = await buttons.evaluateAll((list) =>
+      list.flatMap((b, i) => (b.getAttribute('aria-pressed') === 'true' ? [i] : [])),
+    );
+    assert.deepEqual(indices, sorted(expected));
+    assert.equal(await el('boneName').inputValue(), await buttons.nth(expected.at(-1)).textContent());
+  }
+  await pick(11);
+  await wheel(buttons.nth(11), -100);
+  await selected([11, 10]);
+  await wheel(buttons.nth(11), 100);
+  await selected([11]);
+  await pick(20, ['Control']);
+  await selected(arms);
+  assert.ok(await el('boneName').isDisabled());
+  assert.ok(await el('removeBone').isDisabled());
+  assert.equal(await el('boneMass').getAttribute('placeholder'), 'Mixed');
+  const before = JSON.parse((await save()).buffer).design.bones;
+  await el('boneMass').fill('0.45');
+  await el('boneMass').press('Tab');
+  await selected(arms);
+  const after = JSON.parse((await save()).buffer).design.bones;
+  for (const [i, b] of after.entries()) assert.equal(b.mass, arms.includes(i) ? 0.45 : before[i].mass);
+  await click('undo');
+  await selected(arms);
+  assert.deepEqual(JSON.parse((await save()).buffer).design.bones, before);
+  await pick(22, ['Shift']);
+  await selected([...arms, 22]);
+  await pick(10, ['Shift']);
+  await selected([...arms.filter((i) => i !== 10), 22]);
+  await pick(1);
+  await selected([1]);
+  await pick(1, ['Shift']);
+  assert.ok(await el('poseBone').isDisabled());
+  await pick(11);
+  await pick(20, ['Control']);
+  await click('poseBone');
+  await studio.selected(arms);
+}
+
+async function secondary() {
+  await click('rig5');
+  await click('home');
+  await click('secondary');
+  await ready();
+  const bones = el('motionGuides').locator('.secondaryBones');
+  const pick = (joint, modifiers = []) =>
+    bones.locator('circle[data-joint="' + joint + '"]').click({ modifiers });
+  async function selected(ids) {
+    const list = await bones
+      .locator('.selected circle')
+      .evaluateAll((dots) => dots.map((dot) => Number(dot.dataset.joint)));
+    assert.deepEqual(sorted(list), sorted(ids), 'highlighted follow-through joints');
+  }
+  await pick(32);
+  await selected([32]);
+  await pick(33);
+  await wheel(bones.locator('circle[data-joint="33"]'), -100);
+  await selected([33, 32]);
+  await pick(32);
+  await pick(35, ['Control']);
+  await selected([32, 33, 34, 35]);
+  await pick(37, ['Shift']);
+  const ids = [32, 33, 34, 35, 37];
+  await selected(ids);
+  await click('secondaryHard');
+  await ready();
+  const { resolved } = await readClip(await save());
+  assert.deepEqual(sorted(resolved.secondary.bones.filter((b) => b.softness === 0).map((b) => b.joint)), ids);
+  await key('Control+z');
+  await ready();
+  assert.equal((await readClip(await save())).resolved.secondary.bones.length, 0);
+}
+
+try {
+  await page.goto(pathToFileURL(resolve(process.env.STUDIO_HTML || 'ActionFigure.html')).href, {
+    timeout: 60000,
+  });
+  await el('rig5').waitFor({ timeout: 30000 });
+  await click('home');
+  await studio.exercise();
+  await pickMeshes();
+  assert.ok(await el('clipExit').isHidden());
+  assert.equal((await el('keyCount').textContent()).trim(), '0');
+  await keyGroup(false);
+  await dragGroup(false);
+  await trial();
+
+  await click('newMotion');
+  await ready();
+  await click('home');
+  await studio.exercise();
+  assert.ok(await el('undo').isDisabled(), 'Selecting bones created undo history');
+  await keyGroup(true);
+  await dragGroup(true);
+  const file = await save();
+  await click('clipExit');
+
+  await el('file').setInputFiles(file);
+  await el('recordingEdit').waitFor();
+  await el('recordingScrub').fill('45');
+  await recording.exercise();
+  assert.ok(await el('recording').isVisible());
+  assert.equal(await el('recordingScrub').inputValue(), '45');
+  await recording.pick(11);
+  await recording.pick(20, ['Control']);
+  await recording.selected(arms);
+  await click('recordingEdit');
+  await ready();
+  await studio.selected(arms);
+  assert.equal(await el('joint').inputValue(), '20');
+  assert.equal(await el('scrub').getAttribute('aria-valuenow'), '45');
+  await click('secondary');
+  await ready();
+  const eligible = await el('motionGuides')
+    .locator('.secondaryBones .selected circle')
+    .evaluateAll((dots) => dots.map((dot) => Number(dot.dataset.joint)));
+  assert.deepEqual(sorted(eligible), [10, 11, 19, 20]);
+  await click('clipExit');
+  await dragRecordingGroup(file);
+
+  await click('animationLibrary');
+  await click('graphIdle');
+  await page.locator('#stateGraph:not([aria-busy])').waitFor();
+  await el('graphScrub').fill('25');
+  await graph.exercise();
+  assert.ok(await el('stateGraph').isVisible());
+  assert.equal(await el('graphScrub').inputValue(), '25');
+  await graph.pick(11);
+  await graph.pick(20, ['Control']);
+  await graph.selected(arms);
+  await click('graphEdit');
+  await ready();
+  await studio.selected(arms);
+  await click('clipExit');
+
+  await designer();
+  await secondary();
+  await touchSelection();
+  assert.deepEqual(errors, []);
+  console.log(
+    'Draft, clip, recording, graph, rig designer, key history and follow-through selection passed.',
+  );
+} finally {
+  await browser.close();
+}

@@ -1257,6 +1257,7 @@ dialog dl {
   footer {
     grid-template-columns: 1fr;
     position: sticky;
+    z-index: 3;
     bottom: 0;
   }
   #transport {

@@ -19,6 +19,8 @@ import { playbackPose } from './playback-pose.js';
 import { showTime, drawSupportTracks } from './timeline.js';
 import { massPath } from './motion-path.js';
 import { contactSource, markClipContacts } from './clip-contacts.js';
+import { createBoneSelection, modifiesSelection } from './bone-selection.js';
+import { boneKeyState, editBoneKeys } from './bone-keys.js';
 
 // One parked clip, independent of the procedural draft. The immutable
 // recording is shared with the player. Undo stores only immutable editing inputs.
@@ -42,7 +44,11 @@ export function createClipEditor({
   el('viewport').before(controls.querySelector('#clipPanel'));
   el('performance').after(controls.querySelector('#clipResume'));
   el('pose').prepend(controls.querySelector('#clipHint'));
-  const timeline = createClipTimeline(el, { select: (k) => select(k.joint, k.step), move, seek });
+  const timeline = createClipTimeline(el, {
+    select: (k) => select(k.joint, k.step, undefined, true),
+    move,
+    seek,
+  });
   let clip, prior, drag;
   const tools = createClipTools({
     el,
@@ -64,12 +70,22 @@ export function createClipEditor({
     e.preventDefault();
     seek(clip.source.count - 1);
   });
-  const here = (k) => k.step === clip.step && k.joint === clip.joint;
-  const pinned = () => plantedJoint({ keys: clip.keys }, clip.source.rig.joints, clip.joint);
+  const here = (k) => k.step === clip.step && clip.selection.has(k.joint);
+  const pinned = (joint = clip.joint) => plantedJoint({ keys: clip.keys }, clip.source.rig.joints, joint);
   function show(seconds) {
     const { source, evaluator, step, joint, keys, follow } = clip;
     const frame = playbackPose(source, evaluator.pose, step, seconds);
     const dx = follow ? frame.joints[0].p.x : 0;
+    guides.selection(
+      view,
+      clip.selection.indices,
+      frame.joints,
+      () => select(clip.joint),
+      (grow) => {
+        if (!drag && clip.selection.step(source.rig.joints, grow))
+          select(clip.selection.active, clip.step, undefined, true);
+      },
+    );
     guides.showClip(motionCore(), clip, frame, dx, show);
     const reference = el('clipCompare').checked
       ? source
@@ -94,17 +110,26 @@ export function createClipEditor({
         source.times[step].toFixed(2) + ' s / ' + source.rig.duration.toFixed(2) + ' s';
     const angles = evaluator.angles(joint, step);
     rotation.forEach((set, axis) => set(angles[axis]));
-    const exists = keys.some(here);
-    const locked = pinned();
+    const { keyed, canAdd, locked } = boneKeyState(keys, step, clip.selection, pinned);
     rotation.forEach((_, i) => (el('axis' + i).disabled = locked));
-    el('addKey').disabled = exists || locked;
-    el('addKey').lastChild.textContent = exists ? 'Keyed' : 'Add key';
-    el('removeKey').disabled = !exists;
-    el('clipHint').textContent = guides.auto(joint)
-      ? 'Drag the ring to shift weight. Shift-drag a key to move the whole pose.'
-      : locked
-        ? 'Use the foot ring to move this leg. Remove foot position keys to rotate it directly.'
-        : 'Drag a bone to rotate it or a mint ring to pose the whole body.';
+    el('addKey').disabled = !canAdd;
+    el('addKey').lastChild.textContent = !clip.selection.size
+      ? 'Select a bone'
+      : !canAdd && keyed
+        ? 'Keyed'
+        : clip.selection.size > 1
+          ? 'Add keys'
+          : 'Add key';
+    el('removeKey').disabled = !keyed;
+    el('clipHint').textContent = !clip.selection.size
+      ? 'Select a bone on the figure.'
+      : clip.selection.size > 1
+        ? 'Use the sliders to rotate the selection. K adds keys. Planted joints keep their pose.'
+        : guides.auto(joint)
+          ? 'Drag the ring to shift weight. Shift-drag a key to move the whole pose.'
+          : locked
+            ? 'Use the foot ring to move this leg. Remove foot position keys to rotate it directly.'
+            : 'Drag a bone to rotate it or a mint ring to pose the whole body.';
   }
   function seek(step) {
     playback(false);
@@ -115,7 +140,7 @@ export function createClipEditor({
   function update() {
     const { source, joint, keys } = clip;
     const { joints } = source.rig;
-    el('joint').value = joint;
+    el('joint').value = clip.selection.active;
     const parent = joints[joint].parent;
     el('pivot').textContent =
       parent < 0
@@ -130,7 +155,7 @@ export function createClipEditor({
       (keys.length === 1 ? ' pose key' : ' pose keys') +
       (protectedCount ? ' · ' + protectedCount + ' protected' : '');
     el('clipNext').disabled = el('clipPrev').disabled = !keys.length;
-    timeline.draw(keys, joints, joint);
+    timeline.draw(keys, joints, clip.selection.active, clip.selection);
     if (clip.drawn !== clip.evaluator) {
       // Keep overview cost bounded even for recordings with hours of motion.
       const span = Math.min(240, source.count - 1);
@@ -151,8 +176,11 @@ export function createClipEditor({
     }
     show();
   }
-  function select(joint, step = clip.step) {
-    clip.joint = joint;
+  function select(joint, step = clip.step, event, retain = false) {
+    const { selection, source } = clip;
+    if (retain && selection.has(joint)) selection.promote(joint);
+    else selection.pick(source.rig.joints, joint, event);
+    if (selection.size) clip.joint = selection.active;
     seek(step);
     update();
   }
@@ -208,21 +236,31 @@ export function createClipEditor({
   }
   function key(change, grouped) {
     playback(false);
+    if (!clip.selection.size) return false;
+    if (!change?.bend) {
+      const keys = editBoneKeys(
+        {
+          keys: clip.keys,
+          step: clip.step,
+          selection: clip.selection,
+          constrained: pinned,
+          angles: (i) => clip.evaluator.angles(i, clip.step),
+          offset: () => clip.evaluator.offset(0, clip.step),
+        },
+        change,
+      );
+      return !!keys && commit(keys, grouped);
+    }
     if (pinned()) return false;
     const { joint, step } = clip;
-    const degrees = change?.degrees ?? clip.evaluator.angles(joint, step);
-    if (change?.axis !== undefined) degrees[change.axis] = change.angle;
-    const entry = { joint, step, degrees };
-    if (joint === 0 && clip.keys.some((k) => k.joint === 0 && k.offset))
-      entry.offset = clip.evaluator.offset(joint, step);
-    const bend = change?.bend && clip.source.rig.joints[joint].parent;
-    const keys = clip.keys.filter((k) => !here(k) && !(k.step === step && k.joint === bend));
-    if (change?.bend) keys.push({ joint: bend, step, degrees: change.bend });
-    return commit([...keys, entry], grouped);
+    const bend = clip.source.rig.joints[joint].parent;
+    const keys = clip.keys.filter((k) => k.step !== step || (k.joint !== joint && k.joint !== bend));
+    keys.push({ joint: bend, step, degrees: change.bend }, { joint, step, degrees: change.degrees });
+    return commit(keys, grouped);
   }
   function move({ key, step, copy, all }) {
     if (!clip.keys.includes(key)) return;
-    const picked = clip.keys.filter((k) => k.step === key.step && (all || k === key));
+    const picked = clip.keys.filter((k) => k.step === key.step && (all || clip.selection.has(k.joint)));
     const keep = copy ? clip.keys : clip.keys.filter((k) => !picked.includes(k));
     if (!commit([...keep, ...picked.map((k) => ({ ...k, step }))])) seek(key.step);
   }
@@ -309,6 +347,7 @@ export function createClipEditor({
   function exit() {
     if (!active()) return;
     guides.secondary.close();
+    guides.toolbar.clear();
     playback(false);
     if (el('dataTab').getAttribute('aria-expanded') === 'true') el('dataTab').click();
     drag = null;
@@ -360,6 +399,9 @@ export function createClipEditor({
     )
       return false;
     const fromCapture = capture.suspend();
+    const selection = createBoneSelection();
+    selection.restore(source.rig.joints, gesture?.selection ?? []);
+    if (!selection.size) selection.reset(gesture?.joint ?? 1);
     clip = {
       source,
       name,
@@ -377,7 +419,8 @@ export function createClipEditor({
       undo: model === saved ? [] : [saved],
       redo: [],
       fromCapture,
-      joint: gesture?.joint ?? 1,
+      joint: selection.active,
+      selection,
       step,
       time: source.times[step],
       loop: !!source.loop,
@@ -510,7 +553,16 @@ export function createClipEditor({
       e.stopImmediatePropagation();
       el('notice').hidden = el('hover').hidden = true;
       const auto = guides.auto(index);
-      select(index);
+      const modifiers = guides.toolbar.modifiers(e);
+      const groupDrag =
+        !modifiesSelection(modifiers) &&
+        !auto &&
+        handle === undefined &&
+        clip.selection.size > 1 &&
+        clip.selection.has(index) &&
+        !pinned(index);
+      select(index, clip.step, modifiers, groupDrag);
+      if (modifiesSelection(modifiers)) return;
       if (!auto && pinned()) return;
       e.currentTarget.setPointerCapture(e.pointerId);
       const pose = clip.evaluator.pose(clip.step);
@@ -528,6 +580,7 @@ export function createClipEditor({
       );
       drag = {
         move,
+        groupDrag,
         auto,
         reach,
         evaluator: clip.evaluator,
@@ -575,6 +628,7 @@ export function createClipEditor({
     },
     pointerEnd(e) {
       if (drag?.id !== e.pointerId) return;
+      if (drag.groupDrag && !drag.grouped && e.type === 'pointerup') select(drag.index);
       drag = null;
       guides.dragging(null);
       tools.endDrag();

@@ -190,7 +190,7 @@ export function drawSupportTracks(tracks, frames, roles, mass, sampleIndex = (i)
   return lane;
 }
 
-export function drawTracks(frames, keys, selected, roles, mass) {
+export function drawTracks(frames, keys, selected, roles, mass, selection) {
   drawTicks(frames.length - 1);
   const tracks = el('tracks');
   tracks.replaceChildren();
@@ -214,6 +214,7 @@ export function drawTracks(frames, keys, selected, roles, mass) {
       (count > 1 ? ' · Shift-drag all ' + count + ' keys' : '');
     mark.style.left = percent(key.step, steps);
     if (selected === key.joint) mark.classList.add('selected');
+    else if (selection?.has(key.joint)) mark.classList.add('member');
     else if (selected >= 0) mark.style.opacity = '.45';
     channel.append(mark);
   }

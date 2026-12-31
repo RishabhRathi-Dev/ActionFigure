@@ -6,6 +6,7 @@ import { autoController } from './auto-pose.js';
 import { flightSteps, jointPaths, massPath, pathHit } from './motion-path.js';
 import { secondaryControls } from './secondary-controls.js';
 import { createSelfContact } from './self-contact.js';
+import { createBoneToolbar } from './bone-toolbar.js';
 
 const svg = (name) => document.createElementNS('http://www.w3.org/2000/svg', name);
 // Carry the selected overlays between capture, playback and Studio.
@@ -133,6 +134,21 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   moments.id = idFor('flightSteps');
   moments.hidden = true;
   tools.after(moments);
+  const toolbar = createBoneToolbar(tools, idFor);
+  toolbar.bindWheel(el('view'));
+  toolbar.bindWheel(layer);
+  let selectedBones = [];
+  function selection(view, indices, joints, collapse, stepChain) {
+    view.selection(indices);
+    selectedBones = indices ?? [];
+    const many = selectedBones.length > 1;
+    if (!secondary.active()) toolbar.show(selectedBones, joints, collapse, stepChain);
+    if (idFor('view') === 'view') {
+      const heading = el('boneHeading');
+      const text = many ? selectedBones.length + ' selected · Active bone' : 'Selected bone';
+      if (heading.textContent !== text) heading.textContent = text;
+    }
+  }
 
   let bank, focus, take, roles, mass, paths, weight, pose, phase, step, enabled, drag, clipView;
   function toggle(id, label, hint, icon, on) {
@@ -186,7 +202,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     'M3 5Q15 3 15 13T21 20M3 10q6-1 7 5t5 6M5 5a2 2 0 1 1-4 0 2 2 0 0 1 4 0 M23 20a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
     false,
   );
-  const secondary = secondaryControls(tools, layer, el('secondary'), idFor, redraw);
+  const secondary = secondaryControls(tools, layer, el('secondary'), idFor, redraw, toolbar);
   const showPaths = toggle(
     'paths',
     'Paths',
@@ -311,7 +327,8 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   // Bound guide work independently of recording length. Viewport positions
   // follow the camera, while contact tests stay in original world space.
   function showClip(core, clip, frame, dx, render) {
-    const { source, evaluator, follow, step: i, joint, keys } = clip;
+    const { source, evaluator, follow, step: i, keys } = clip;
+    const joint = clip.selection?.active ?? clip.joint;
     if (
       clipView?.evaluator !== evaluator ||
       follow !== clipView.follow ||
@@ -383,13 +400,15 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
             ? 'Choose a bone  ·  Mint bends with momentum  ·  Grey stays rigid'
             : clipView?.hits.length
               ? 'Coral rings show overlapping bones  ·  Gold shows the centre of mass'
-              : weight && clipView?.before
-                ? 'Gold shows weight after Auto physics  ·  The dashed line shows the original path'
-                : autoPose()
-                  ? 'Drag a hand or foot ring to shift weight  ·  Drag empty space to orbit'
-                  : reach()
-                    ? 'Drag a ring to reach  ·  Shift-drag a diamond to move the paired keys'
-                    : 'Drag a bone to pose  ·  Drag empty space to orbit  ·  Scroll to zoom';
+              : selectedBones.length > 1
+                ? 'Ctrl + scroll adjusts the chain  ·  Shift-click toggles a bone  ·  Esc keeps one'
+                : weight && clipView?.before
+                  ? 'Gold shows weight after Auto physics  ·  The dashed line shows the original path'
+                  : autoPose()
+                    ? 'Drag a ring to pose  ·  Shift-click to select more  ·  Ctrl-click for a chain'
+                    : reach()
+                      ? 'Drag a ring to reach  ·  Shift-drag a diamond to move the paired keys'
+                      : 'Drag a bone to pose  ·  Drag empty space to orbit  ·  Scroll to zoom';
       if (hint.textContent !== message) hint.textContent = message;
     }
     tools.hidden = !enabled;
@@ -397,12 +416,12 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     el('reach').disabled = waiting || !free;
     el('autoPose').disabled = waiting;
     el('autoPhysics').disabled = waiting;
-    secondary.set({ rig: bank[0], roles, take }, clipView?.secondary, focus);
+    secondary.set({ rig: bank[0], roles, take }, clipView?.secondary, focus, selectedBones);
     if (waiting) el('secondary').disabled = true;
     if (!clipView) el('autoPhysics').setAttribute('aria-pressed', 'false');
     handles.toggleAttribute('hidden', waiting || (!autoPose() && !reach()));
     if (plan) {
-      const joint = !physics && !el('pose').hidden && auto(focus) ? focus : -1;
+      const joint = !physics && selectedBones.length === 1 && !el('pose').hidden && auto(focus) ? focus : -1;
       const mass =
         currentMass && take.travel
           ? currentMass.clone().setX(currentMass.x - pose.travel * phase)
@@ -542,6 +561,8 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     drag = info;
   }
   function clear() {
+    toolbar.clear();
+    selectedBones = [];
     secondary.close();
     clipView = drag = pose = bank = mass = take = roles = currentMass = weight = null;
     targets = paths = [];
@@ -551,5 +572,18 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     tools.hidden = true;
     layer.toggleAttribute('hidden', true);
   }
-  return { refresh, show, showClip, draw, pick, handle, auto, dragging, clear, secondary };
+  return {
+    refresh,
+    show,
+    showClip,
+    draw,
+    pick,
+    handle,
+    auto,
+    dragging,
+    clear,
+    secondary,
+    selection,
+    toolbar,
+  };
 }

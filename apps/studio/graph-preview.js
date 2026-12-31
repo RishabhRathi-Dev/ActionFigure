@@ -157,6 +157,8 @@ export function createGraphPreview(el, bytes, apply, warn, onStep) {
   };
   return {
     secondary: controls.secondary,
+    selection: controls.selection,
+    dismiss: controls.dismiss,
     show,
     play,
     isPlaying: () => playing,

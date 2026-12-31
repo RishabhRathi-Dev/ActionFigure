@@ -162,8 +162,9 @@ export function createPlayer(el, bytes, download, pauseEditor, edit) {
         get('Status').textContent = message;
         get('Status').dataset.warning = true;
       },
-      apply({ source, step, follow, joint, keys, autoPhysics, secondary }) {
-        if (edit(source, titleStem, step, follow, { joint, keys, autoPhysics, secondary })) dialog.close();
+      apply({ source, step, follow, joint, keys, autoPhysics, secondary, selection }) {
+        if (edit(source, titleStem, step, follow, { joint, keys, autoPhysics, secondary, selection }))
+          dialog.close();
       },
     });
   function viewingAngle() {
@@ -326,6 +327,10 @@ export function createPlayer(el, bytes, download, pauseEditor, edit) {
   slider.oninput = () => play(false);
   dialog.onkeydown = (e) => {
     if (!sequence || e.target.matches('select')) return;
+    if (e.key === 'Escape' && tools?.dismiss()) {
+      e.preventDefault();
+      return;
+    }
     if (e.code === 'KeyJ' || e.code === 'KeyL') {
       e.preventDefault();
       seekBy(e.code === 'KeyJ' ? -10 : 10);
@@ -371,7 +376,8 @@ export function createPlayer(el, bytes, download, pauseEditor, edit) {
     try {
       // Transfer the owned recording before close releases the preview.
       // A failed handoff leaves all preview and download actions available.
-      if (edit(sequence, titleStem, slider.valueAsNumber, follow)) dialog.close();
+      if (edit(sequence, titleStem, slider.valueAsNumber, follow, { selection: tools?.selection() }))
+        dialog.close();
     } catch (error) {
       get('Status').textContent = error.message;
       get('Status').dataset.warning = true;
@@ -398,10 +404,14 @@ export function createPlayer(el, bytes, download, pauseEditor, edit) {
     const motion = reference?.sequence?.sourceMotion === true;
     const tracked = motion || isTrackedPreview(candidate);
     const authored = motion && reference.sequence.selfAnimated;
+    const edited =
+      motion && reference.saved && (reference.sequence.resolved || reference.sequence.editorKeys?.length);
     const mode = authored
       ? 'Custom motion'
       : motion
-        ? 'Video motion'
+        ? edited
+          ? 'Saved motion'
+          : 'Video motion'
         : tracked
           ? 'Tracked poses'
           : 'In-place simulation';
@@ -410,7 +420,8 @@ export function createPlayer(el, bytes, download, pauseEditor, edit) {
     buttons.forEach((k) => (get(k).disabled = true));
     get('Edit').hidden = !edit;
     get('Save').hidden = tracked && !motion;
-    get('Save').textContent = authored ? 'Save motion' : motion ? 'Save video motion' : 'Save in-place test';
+    get('Save').textContent =
+      authored || edited ? 'Save motion' : motion ? 'Save video motion' : 'Save in-place test';
     get('Save').title = motion
       ? 'Reopen this exact performance in Studio (.afvideo)'
       : 'Replay stationary targets in Studio or Windows Lab (.afmotion.json)';

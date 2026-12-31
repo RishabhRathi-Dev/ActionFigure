@@ -15,6 +15,7 @@
     "test:auto-physics": "node tests/auto-physics-ui.mjs",
     "test:state-graph": "node tests/state-graph-ui.mjs",
     "test:secondary": "node tests/secondary-ui.mjs",
+    "test:selection": "node tests/bone-selection-ui.mjs",
     "test:custom-motion": "node tests/custom-motion-ui.mjs",
     "test:pages": "node --test tests/pages-build.test.mjs && npm run build:pages && node tests/pages.mjs",
     "test:pages:live": "node tests/pages.mjs --live",

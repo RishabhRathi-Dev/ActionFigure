@@ -7,6 +7,7 @@ import { frameCamera } from './framing.js';
 const up = new T.Vector3(0, 1, 0);
 const white = '#ececf3',
   graphite = '#34394b',
+  mint = '#8affad',
   purple = '#ae91ff';
 const accent = (name) =>
   name.startsWith('Left') ? '#51e0cb' : name.startsWith('Right') ? '#ffab71' : '#b59eff';
@@ -193,12 +194,14 @@ function bone(shapes, joint, human, thin, index) {
     ? part(new T.Group(), 'ring', accent(name), [r * 2.1, r * 2.1, 1], [0, 0, 0], true)
     : null;
   if (pad) pad.rotation.x = -Math.PI / 2;
-  const selected = shapes.material(purple, true);
   const normal = body?.material,
     normalJoint = shell?.material;
-  function update(j, parent, active, forward) {
+  function highlight(material) {
+    if (shell) shell.material = material ?? normalJoint;
+    if (body) body.material = material ?? normal;
+  }
+  function update(j, parent, forward) {
     end.position.copy(j.p);
-    if (shell) shell.material = active ? selected : normalJoint;
     if (head && forward) {
       axis.subVectors(forward.p, j.p).normalize();
       end.quaternion.setFromUnitVectors(new T.Vector3(1, 0, 0), axis);
@@ -209,14 +212,13 @@ function bone(shapes, joint, human, thin, index) {
       if (nearFloor && !joint.foot) link.position.y += r * 0.55;
       link.scale.y = axis.length();
       link.quaternion.setFromUnitVectors(up, axis.normalize());
-      body.material = active ? selected : normal;
     }
     if (pad) {
       pad.visible = j.planted;
       pad.position.set(j.p.x, 0.003, j.p.z);
     }
   }
-  return { end, link, pad, update };
+  return { end, link, pad, update, highlight };
 }
 
 export class Viewport {
@@ -230,6 +232,8 @@ export class Viewport {
   #landing;
   #figure = new T.Group();
   #nodes = [];
+  #selected = -1;
+  #selection = null;
   #pickable = [];
   #item;
   #look;
@@ -332,6 +336,37 @@ export class Viewport {
       this.#figure.add(this.#item);
       this.#pickable.push(this.#item);
     }
+    this.#highlight();
+  }
+
+  // An explicit empty selection is different from following pose()'s joint.
+  selection(indices) {
+    if (
+      indices == null
+        ? this.#selection === null
+        : indices.length === this.#selection?.length && indices.every((j, i) => j === this.#selection[i])
+    )
+      return;
+    this.#selection = indices?.slice() ?? null;
+    this.#highlight();
+  }
+
+  #highlight() {
+    const members = new Set();
+    let active;
+    for (const i of this.#selection ?? [this.#selected]) {
+      if (!Number.isInteger(i) || !this.#nodes[i]) continue;
+      members.delete(i);
+      members.add(i);
+      active = i;
+    }
+    const primary = this.#shapes.material(purple, true);
+    const other = this.#shapes.material(mint);
+    this.#nodes.forEach((node, i) => node.highlight(i === active ? primary : members.has(i) ? other : null));
+    const { dataset } = this.#renderer.domElement;
+    const selected = [...members].join(' ');
+    if (dataset.selected !== selected) dataset.selected = selected;
+    this.#dirty = true;
   }
 
   landing(level, reach) {
@@ -508,7 +543,11 @@ export class Viewport {
     this.#shadow.position.x = this.#figure.position.x + (joints[0].p.x + joints[2].p.x) * 0.5;
     this.#shadow.position.z = (joints[0].p.z + joints[2].p.z) * 0.5;
     this.#landing?.update(walked, this.#shadow);
-    joints.forEach((j, i) => this.#nodes[i].update(j, joints[j.parent], selected === i, joints[this.#look]));
+    if (selected !== this.#selected) {
+      this.#selected = selected;
+      if (this.#selection === null) this.#highlight();
+    }
+    joints.forEach((j, i) => this.#nodes[i].update(j, joints[j.parent], joints[this.#look]));
     if (prop) {
       this.#item.position.copy(joints[prop.joint].p);
       this.#item.quaternion.setFromUnitVectors(up, prop.axis);

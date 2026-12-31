@@ -4,6 +4,8 @@ import { editableRecording } from './clip-source.js';
 import { beginClipAutoPose } from './custom-motion.js';
 import { createMotionGuides } from './motion-guides.js';
 import { playbackPose } from './playback-pose.js';
+import { createBoneSelection, modifiesSelection } from './bone-selection.js';
+import { editBoneKeys } from './bone-keys.js';
 
 // A preview stays a read-only source. Preview one gesture on a detached
 // evaluator, then enter Studio with the original keys as its first Undo.
@@ -21,13 +23,14 @@ export function createRecordingTools({
   const idFor = (id) => prefix + id[0].toUpperCase() + id.slice(1);
   const get = (id) => (id === 'view' ? canvas : el(idFor(id)));
   const guides = createMotionGuides(get, seek, invalidate, idFor);
+  const selection = createBoneSelection();
   let core, view, preview, drag;
   guides.secondary.bind((secondary, joint) => {
     if (!preview || drag) return;
     pause();
     const { source, step, follow } = preview;
     try {
-      apply({ source, step, follow, secondary, joint });
+      apply({ source, step, follow, secondary, joint, selection: selection.indices });
     } catch (error) {
       warn(error.message);
     }
@@ -37,21 +40,41 @@ export function createRecordingTools({
     pause();
     const { source, step, follow } = preview;
     try {
-      apply({ source, step, follow, autoPhysics: !source.resolved?.autoPhysics });
+      apply({
+        source,
+        step,
+        follow,
+        autoPhysics: !source.resolved?.autoPhysics,
+        selection: selection.indices,
+      });
     } catch (error) {
       warn(error.message);
     }
   };
+  // A graph can show a retargeted rig while Edit clip opens the original.
+  // Never interpret the current indices on a different skeleton.
+  function sameRig(source) {
+    const before = preview?.source.rig.joints;
+    return (
+      before &&
+      before.length === source.rig.joints.length &&
+      source.rig.joints.every((b, i) => b.name === before[i].name && b.parent === before[i].parent)
+    );
+  }
   function open(viewport, source, poseAt, authored) {
     if (drag) guides.dragging(null);
     drag = null;
     core ??= new Core(bytes);
     core.load(source.take);
+    if (!sameRig(source)) {
+      selection.reset();
+      guides.toolbar.clear();
+    }
     view = viewport;
     preview = {
       source,
       authored,
-      joint: -1,
+      joint: selection.active,
       step: 0,
       follow: false,
       keys: source.editorKeys ?? [],
@@ -66,6 +89,21 @@ export function createRecordingTools({
     const clip = drag?.draft?.step === step ? drag.draft : preview;
     const pose = playbackPose(clip.source, clip.evaluator.pose, step, seconds);
     const dx = follow ? pose.joints[0].p.x : 0;
+    guides.selection(
+      view,
+      selection.indices,
+      pose.joints,
+      () => {
+        selection.reset(preview.joint);
+        invalidate();
+      },
+      (grow) => {
+        if (drag || !selection.step(preview.source.rig.joints, grow)) return;
+        preview.joint = selection.active;
+        pause();
+        invalidate();
+      },
+    );
     guides.showClip(core, clip, pose, dx, invalidate);
     view.pose(pose, step / (clip.source.count - 1), false, clip.joint, dx, null);
     if (!drag)
@@ -74,6 +112,7 @@ export function createRecordingTools({
         : 'Drag a ring to edit in Studio  ·  Drag a path to scrub';
   }
   function reset() {
+    selection.reset();
     preview = drag = view = null;
     guides.clear();
   }
@@ -87,16 +126,27 @@ export function createRecordingTools({
       if (joint === undefined && !hit) return;
       e.stopImmediatePropagation();
       pause();
-      canvas.setPointerCapture(e.pointerId);
       if (hit) {
+        canvas.setPointerCapture(e.pointerId);
         drag = { id: e.pointerId, path: hit.path };
         seek(hit.step);
         return;
       }
       const auto = guides.auto(joint);
-      preview.joint = joint;
+      const modifiers = guides.toolbar.modifiers(e);
+      const joints = preview.source.rig.joints;
+      const pinned = !auto && plantedJoint({ keys: preview.keys }, joints, joint);
+      const groupDrag =
+        !modifiesSelection(modifiers) &&
+        !pinned &&
+        !auto &&
+        handle === undefined &&
+        selection.size > 1 &&
+        selection.has(joint);
+      preview.joint = groupDrag ? selection.promote(joint) : selection.pick(joints, joint, modifiers);
       invalidate();
-      if (!auto && plantedJoint({ keys: preview.keys }, preview.source.rig.joints, joint)) return;
+      if (modifiesSelection(modifiers) || pinned) return;
+      canvas.setPointerCapture(e.pointerId);
       const { step, follow } = preview;
       const pose = preview.evaluator.pose(step);
       if (follow) {
@@ -112,7 +162,7 @@ export function createRecordingTools({
         (i) => (fk ? fk.angles(i, step) : [0, 0, 0]),
         auto ? 'auto' : reach,
       );
-      drag = { id: e.pointerId, step, joint, auto, reach, move, x: e.clientX, y: e.clientY };
+      drag = { id: e.pointerId, step, joint, auto, reach, move, groupDrag, x: e.clientX, y: e.clientY };
     },
     true,
   );
@@ -153,14 +203,23 @@ export function createRecordingTools({
         const solution = drag.solve(move);
         keys = solution.take.keys;
         guides.dragging(solution.guide);
-      } else {
-        const bend = reach ? clip.source.rig.joints[joint].parent : -1;
+      } else if (reach) {
+        const bend = clip.source.rig.joints[joint].parent;
         keys = clip.keys.filter((k) => k.step !== step || (k.joint !== joint && k.joint !== bend));
-        const key = { joint, step, degrees: reach ? move.degrees : move };
-        if (joint === 0 && clip.keys.some((k) => k.joint === 0 && k.offset))
-          key.offset = clip.evaluator.offset(0, step);
-        if (reach) keys.push({ joint: bend, step, degrees: move.bend });
-        keys.push(key);
+        keys.push({ joint: bend, step, degrees: move.bend }, { joint, step, degrees: move.degrees });
+      } else {
+        keys = editBoneKeys(
+          {
+            keys: clip.keys,
+            step,
+            selection,
+            constrained: (i) => plantedJoint(clip, clip.source.rig.joints, i),
+            angles: (i) => clip.evaluator.angles(i, step),
+            offset: () => clip.evaluator.offset(0, step),
+          },
+          { degrees: move },
+        );
+        if (!keys) return;
       }
       drag.draft = { ...clip, keys, evaluator: compileClipKeys(clip.source, keys) };
       invalidate();
@@ -176,15 +235,24 @@ export function createRecordingTools({
   canvas.addEventListener('lostpointercapture', (e) => {
     if (drag?.id !== e.pointerId) return;
     const draft = drag.draft;
+    if (drag.groupDrag && !draft) selection.reset(drag.joint);
     drag = null;
     guides.dragging(null);
     invalidate();
     if (!draft || draft.step !== preview.step || draft.keys === preview.keys) return;
     try {
-      apply(draft);
+      apply({ ...draft, selection: selection.indices });
     } catch (error) {
       warn(error.message);
     }
   });
-  return { open, show, reset, draw: guides.draw, secondary: guides.secondary };
+  return {
+    open,
+    show,
+    reset,
+    draw: guides.draw,
+    secondary: guides.secondary,
+    selection: (source) => (!source || sameRig(source) ? selection.indices : []),
+    dismiss: guides.toolbar.dismiss,
+  };
 }

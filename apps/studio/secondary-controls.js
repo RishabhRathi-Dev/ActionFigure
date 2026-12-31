@@ -1,10 +1,11 @@
 import { defaultSecondary, secondaryBones } from './secondary-settings.js';
+import { createBoneSelection, modifiesSelection } from './bone-selection.js';
 
 const svg = (name) => document.createElementNS('http://www.w3.org/2000/svg', name);
 
 // The main editor, recording player and graph use one set of projected
 // handles. Editing the stiffness does not create a rotation key.
-export function secondaryControls(tools, layer, button, idFor, redraw) {
+export function secondaryControls(tools, layer, button, idFor, redraw, toolbar) {
   const panel = document.createElement('div');
   panel.className = 'secondaryPanel';
   panel.id = idFor('secondaryPanel');
@@ -43,39 +44,76 @@ export function secondaryControls(tools, layer, button, idFor, redraw) {
     visible = false;
   const active = () => visible && !!profile && bones.length > 0;
   const pressed = (target, state) => target.setAttribute('aria-pressed', state);
-  const same = (b) => (chain ? selected.root === b.root : b === selected);
+  const selection = createBoneSelection();
+  let poseBones = [];
+  const same = (b) =>
+    selection.has(b.joint) ||
+    (chain && bones.some((other) => other.root === b.root && selection.has(other.joint)));
   function refresh() {
     panel.hidden = !active();
     group.toggleAttribute('hidden', panel.hidden);
     button.setAttribute('aria-expanded', active());
     pressed(button, !!profile);
     if (!active()) return;
-    ui.Name.textContent = selected.name;
-    ui.Name.title = selected.name;
+    const members = bones.filter(same);
+    toolbar.show(
+      selection.indices,
+      rig.joints,
+      () => {
+        chain = false;
+        choose(selected);
+      },
+      (grow) => {
+        if (!selection.step(rig.joints, grow, (i) => bones.some((b) => b.joint === i))) return;
+        chain = false;
+        selected = bones.find((b) => b.joint === selection.active);
+        refresh();
+      },
+    );
+    ui.Name.textContent = !members.length
+      ? 'Pick a bone'
+      : members.length > 1
+        ? members.length + ' bones'
+        : selected.name;
+    ui.Name.title = members.map((b) => b.name).join(', ');
     const overrides = new Map(profile.bones.map((b) => [b.joint, b.softness]));
     for (const b of bones) {
       b.soft = (overrides.get(b.joint) ?? b.softness) > 0;
       b.mark.classList.toggle('soft', b.soft);
       b.mark.classList.toggle('selected', same(b));
     }
-    for (const choice of ['Hard', 'Soft'])
-      pressed(
-        ui[choice],
-        bones.filter(same).every((b) => b.soft === (choice === 'Soft')),
-      );
+    for (const choice of ['Hard', 'Soft']) {
+      ui[choice].disabled = !members.length;
+      pressed(ui[choice], !!members.length && members.every((b) => b.soft === (choice === 'Soft')));
+    }
     pressed(ui.Chain, chain);
-    ui.Chain.disabled = !bones.some((b) => b !== selected && b.root === selected.root);
+    ui.Chain.disabled = !selection.size || !bones.some((b) => b !== selected && b.root === selected.root);
     for (const key of ['Strength', 'Damping']) {
       ui[key].value = Math.round(profile[key.toLowerCase()] * 100);
       ui[key].oninput();
     }
   }
-  function choose(b) {
-    selected = b;
+  function choose(b, event) {
+    if (modifiesSelection(event)) chain = false;
+    selection.pick(rig.joints, b.joint, event);
+    selection.restore(
+      rig.joints,
+      selection.indices.filter((i) => bones.some((b) => b.joint === i)),
+    );
+    selected = bones.find((item) => item.joint === selection.active) ?? b;
     if (!bones.some((other) => other !== b && other.root === b.root)) chain = false;
     refresh();
   }
-  function set(source, value, focus) {
+  function fromPose() {
+    if (poseBones.length < 2) return;
+    const list = poseBones.filter((i) => bones.some((b) => b.joint === i));
+    if (!list.length) return;
+    selection.restore(rig.joints, list);
+    selected = bones.find((b) => b.joint === selection.active);
+    chain = false;
+  }
+  function set(source, value, focus, indices) {
+    poseBones = indices;
     const fresh = source.rig !== rig;
     const next = read ? read() : value;
     if (fresh) {
@@ -110,7 +148,7 @@ export function secondaryControls(tools, layer, button, idFor, redraw) {
           const item = { ...b, mark, link, dot };
           dot.onpointerdown = (e) => {
             e.preventDefault();
-            choose(item);
+            choose(item, toolbar.modifiers(e));
           };
           return item;
         });
@@ -121,6 +159,7 @@ export function secondaryControls(tools, layer, button, idFor, redraw) {
           bones.find((b) => b.role === 'Tail 1') ??
           bones.find((b) => b.role === 'Custom') ??
           bones[0];
+        selection.reset(selected?.joint);
       }
     }
     button.disabled = !bones.length && !next;
@@ -132,6 +171,7 @@ export function secondaryControls(tools, layer, button, idFor, redraw) {
         ? 'Secondary motion on · Click to adjust or turn off'
         : 'Follow-through for tails, trunks, hands and custom bones';
     if (fresh || next !== profile) {
+      if (next && !profile) fromPose();
       profile = next;
       if (profile) prior = profile;
       refresh();
@@ -139,7 +179,11 @@ export function secondaryControls(tools, layer, button, idFor, redraw) {
   }
   function open(focus) {
     visible = true;
-    if (bones.length) choose(bones.find((b) => b.joint === focus) ?? selected);
+    if (bones.length) {
+      if (focus !== undefined) choose(bones.find((b) => b.joint === focus) ?? selected);
+      fromPose();
+      refresh();
+    }
     redraw();
   }
   button.setAttribute('aria-controls', panel.id);

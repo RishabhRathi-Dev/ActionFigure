@@ -211,6 +211,12 @@ On a graph, follow-through runs once on the output rig and carries across joins.
 
 ### Shape the pose and timing
 
+Click a bone to start a selection. **Shift-click** toggles individual bones. **Ctrl-click** selects the connected path to a second bone and **Ctrl+Shift-click** adds that path to the group. Use **Cmd** on Mac. Violet marks the active bone and mint marks the other members.
+
+**Ctrl + wheel up** extends the chain one parent at a time toward the root. Scroll down with Ctrl to shorten it. The wheel normally zooms. After the first pick, the plus and linked dots buttons turn on the same selection modes for touch. With linked dots on, the wheel changes chain length without Ctrl. Press **Esc** or **×** to keep just the active bone.
+
+In Pose, turn off Auto pose and Reach to drag a selected bone and rotate the group. The sliders also apply the active bone’s change to every unlocked member in local coordinates. **K** fills missing keys, **Delete** removes selected keys at this step and dragging a selected diamond moves the group’s keys together. Each edit takes one Undo. The rig designer uses the same selection for mass and radius. In Secondary, select several dots to apply Hard or Soft together.
+
 Turn on **Auto physics** beside **Auto pose** to carry momentum through passing keys, shift body weight onto supporting feet and steady planted soles. On a walk, trial or recording, this opens an editable copy at the current sample. On a custom motion, keep posing with Auto physics on to update the transitions after each edit. The source, timing, keyed poses, protected samples and endpoints stay intact.
 
 Use **Weight** to compare the gold centre-of-mass path with the dashed path before correction. Choose **Before correction** to overlay both poses. Tune strength and floor friction in **Physics**, or open **Data** for measurements. Undo or switch Auto physics off to check the original transitions. Save the editable result as `.afvideo` or export the displayed motion as GLB.

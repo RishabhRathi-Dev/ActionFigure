@@ -74,9 +74,9 @@ export function createAnimationGraph({ el, bytes, pause, current, edit, download
   }
   const fail = (error) => status(error.message, true);
   let showing;
-  function poseInStudio({ source, step, joint, keys }) {
+  function poseInStudio({ source, step, joint, keys, selection: bones }) {
     const name = previewing ? graph.name : (asset(selection.node)?.name ?? get('Now').textContent);
-    if (edit(source, name, step, { generated: true, keys, joint })) dialog.close();
+    if (edit(source, name, step, { generated: true, keys, joint, selection: bones })) dialog.close();
   }
   const preview = createGraphPreview(
     el,
@@ -427,7 +427,14 @@ export function createAnimationGraph({ el, bytes, pause, current, edit, download
       }
       const { source, sections, step } = cache;
       if (build) {
-        if (edit(source, graph.name, step, { generated: true, stats: cache.stats })) dialog.close();
+        if (
+          edit(source, graph.name, step, {
+            generated: true,
+            stats: cache.stats,
+            selection: preview.selection(source),
+          })
+        )
+          dialog.close();
         return;
       }
       preview.show(source, graph.name, start, sections);
@@ -505,7 +512,7 @@ export function createAnimationGraph({ el, bytes, pause, current, edit, download
       e.preventDefault();
       link = null;
       render();
-    }
+    } else if (e.key === 'Escape' && preview.dismiss()) e.preventDefault();
     if (!e.ctrlKey && !e.metaKey) return;
     const key = e.key.toLowerCase();
     if (['z', 'y'].includes(key) && e.target.matches('input:not([type])')) return;
@@ -563,7 +570,8 @@ export function createAnimationGraph({ el, bytes, pause, current, edit, download
   get('Edit').onclick = () => {
     const { source, name } = asset(selection.node);
     try {
-      if (edit(source, name, node(selection.node).first, {})) dialog.close();
+      if (edit(source, name, node(selection.node).first, { selection: preview.selection(source) }))
+        dialog.close();
     } catch (error) {
       fail(error);
     }

@@ -250,17 +250,27 @@ export async function openVideoMotion(core, file) {
       editorKeys,
       resolved.positions,
     );
-  const details = [header.selfAnimated ? 'Custom motion' : 'Saved video motion'];
+  const details = [
+    header.selfAnimated
+      ? 'Custom motion'
+      : resolved || editorKeys.length
+        ? 'Saved motion'
+        : 'Saved video motion',
+  ];
   if (settings?.secondary) details.push('Secondary motion applied');
   if (editorKeys.length)
     details.push(editorKeys.length + ' editor key' + (editorKeys.length === 1 ? '' : 's'));
   if (landing) details.push('Estimated landing level +' + Math.round(landing.height * 1000) + ' mm');
-  if (resolved || corrected) {
+  if ((resolved && !resolved.secondaryOnly) || corrected) {
     details.push(
-      resolved?.autoPhysics ? 'Auto physics' : resolved ? 'Editor physics applied' : 'Physics corrected',
+      resolved?.autoPhysics
+        ? 'Auto physics'
+        : resolved && !resolved.secondaryOnly
+          ? 'Editor physics applied'
+          : 'Physics corrected',
     );
     if (corrected) details.push('Show original to compare.');
-  } else if (!header.selfAnimated)
+  } else if (!header.selfAnimated && !resolved)
     details.push(variableTime ? 'Simulation timing preserved.' : 'Physics correction off.');
   const quality = { message: details.join(' · '), warning: false };
   return {

@@ -62,12 +62,23 @@
   border-color: var(--mint);
 }
 #boneList button[aria-pressed='true'] {
+  background: #203e3e;
+  color: var(--mint);
+}
+#boneList button[aria-pressed='true']::before {
+  background: var(--mint);
+  border-color: var(--mint);
+}
+#boneList button[aria-current='true'] {
   background: #393051;
   color: #dfd1ff;
 }
-#boneList button[aria-pressed='true']::before {
+#boneList button[aria-current='true']::before {
   background: var(--violet);
   border-color: var(--violet);
+}
+#designer input::placeholder {
+  color: var(--muted);
 }
 #rigSummary,
 #boneNote,

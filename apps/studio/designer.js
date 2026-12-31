@@ -1,5 +1,6 @@
 import { Core, fresh, rigs } from './core.js';
 import { miniature } from './icons.js';
+import { createBoneSelection } from './bone-selection.js';
 
 // Driver indices keep their identity when optional branches are stripped.
 // Runtime indices are dense. Remap every dependent channel in one transaction.
@@ -56,6 +57,7 @@ export function newSkeleton(core, species, name, bare) {
 }
 
 export function createDesigner({
+  modifiers = (e) => e,
   el,
   core,
   bytes,
@@ -68,7 +70,9 @@ export function createDesigner({
   redraw,
   pose,
 }) {
-  let selected = 2;
+  const selection = createBoneSelection();
+  let selected = selection.reset(2);
+  let topology, editing;
   const preview = new Core(bytes);
   const take = () => active().take;
   const open = () => !el('designer').hidden;
@@ -83,18 +87,32 @@ export function createDesigner({
   const select = (id, i) => {
     el(id).value = String(i);
   };
-  function pick(i, scroll = true) {
+  function pick(i, scroll = true, event) {
     if (!open()) return false;
-    selected = i;
-    for (const [k, button] of Array.from(list.children).entries())
-      button.setAttribute('aria-pressed', k === i);
-    if (scroll) list.children[i]?.scrollIntoView({ block: 'nearest' });
     const { bones } = take().design;
+    if (!bones[i]) return false;
+    const next = selection.pick(bones, i, event);
+    if (next >= 0) selected = next;
+    showSelection(scroll);
+    return true;
+  }
+  function showSelection(scroll) {
+    const { bones } = take().design;
+    const i = selected;
+    const indices = selection.indices;
+    const empty = indices.length === 0;
+    const group = indices.length > 1;
+    for (const [k, button] of Array.from(list.children).entries()) {
+      button.setAttribute('aria-pressed', selection.has(k));
+      if (k === selection.active) button.setAttribute('aria-current', 'true');
+      else button.removeAttribute('aria-current');
+    }
+    if (scroll && !empty) list.children[i]?.scrollIntoView({ block: 'nearest' });
     const bone = bones[i],
       free = bone.source < 0,
       required = !!role(bone);
-    el('boneRole').textContent = free ? 'Custom bone' : required ? 'Locomotion frame' : 'Animated branch';
-    el('boneNote').textContent =
+    const heading = free ? 'Custom bone' : required ? 'Locomotion frame' : 'Animated branch';
+    const hint =
       role(bone) === 2
         ? 'This chain places the feet. Choose the hip, shoulder or torso to attach a branch.'
         : required
@@ -102,26 +120,46 @@ export function createDesigner({
           : free
             ? 'The offset sets the rest direction. Add pose keys to animate the branch.'
             : 'Length changes move all the children with this bone. The template drives its swing.';
-    select('boneName', bone.name);
-    select('boneMass', bone.mass);
-    select('boneRadius', bone.radius);
+    el('boneRole').textContent = empty
+      ? 'No bones selected'
+      : group
+        ? indices.length + ' bones selected'
+        : heading;
+    el('boneNote').textContent = empty
+      ? 'Pick a bone in the figure or the structure list.'
+      : group
+        ? 'Mass and radius apply to each selected bone. Select one bone to edit its structure.'
+        : hint;
+    select('boneName', empty ? '' : bone.name);
+    el('boneName').disabled = empty || group;
+    for (const [id, key] of [
+      ['boneMass', 'mass'],
+      ['boneRadius', 'radius'],
+    ]) {
+      const mixed = indices.some((k) => bones[k][key] !== bone[key]);
+      const field = el(id);
+      field.value = empty || mixed ? '' : bone[key];
+      field.placeholder = mixed ? 'Mixed' : '';
+      field.disabled = empty;
+    }
     select('boneLength', bone.scale);
-    el('boneLengthRow').hidden = required || free;
-    el('boneOffset').hidden = !free;
+    el('boneLengthRow').hidden = empty || group || required || free;
+    el('boneOffset').hidden = empty || group || !free;
     ['boneX', 'boneY', 'boneZ'].forEach((id, k) => select(id, bone.offset[k]));
     const parent = el('boneParent');
     parent.replaceChildren(
       ...bones.flatMap((b, k) => (k < i && (!free || role(b) !== 2) ? [new Option(b.name, k)] : [])),
     );
     if (!i) parent.add(new Option('World', -1));
-    parent.value = bone.parent;
-    parent.disabled = !free;
-    el('addBone').disabled = role(bone) === 2 || bones.length >= 80;
-    el('removeBone').disabled = required;
-    el('mirrorBone').disabled = !free || bones.length >= 80;
+    parent.value = empty ? '' : bone.parent;
+    parent.disabled = empty || group || !free;
+    el('addBone').disabled = empty || group || role(bone) === 2 || bones.length >= 80;
+    el('removeBone').disabled = empty || group || required;
+    el('mirrorBone').disabled = empty || group || !free || bones.length >= 80;
+    el('poseBone').disabled = empty;
+    el('poseBone').textContent = group ? 'Pose ' + indices.length + ' bones →' : 'Pose this bone →';
     el('designError').textContent = '';
     redraw();
-    return true;
   }
   function refresh() {
     const t = take(),
@@ -135,6 +173,15 @@ export function createDesigner({
     el('editRig').hidden = !d;
     if (!open() || !d) return;
     const { bones } = d;
+    // Names, sizes and masses are editable without changing joint IDs.
+    // A reparent, removal or undo can invalidate a path or renumber it.
+    const nextTopology = JSON.stringify(bones.map(({ parent, source }) => [parent, source]));
+    if (topology !== nextTopology) {
+      // Direct edits choose the new child or surviving parent. On undo
+      // the old index may now refer to an entirely different branch.
+      selected = selection.reset(editing && bones[selected] ? selected : 2);
+      topology = nextTopology;
+    }
     select('designName', d.name);
     select('designSize', d.size);
     el('boneCount').textContent = bones.length + ' / 80';
@@ -153,11 +200,11 @@ export function createDesigner({
         button.className = b.source === -1 ? 'free' : '';
         depth[i] = i === 0 ? 0 : depth[b.parent] + 1;
         button.style.paddingLeft = Math.min(8, depth[i]) * 9 + 6 + 'px';
-        button.onclick = () => pick(i, false);
+        button.onclick = (event) => pick(i, false, modifiers(event));
         return button;
       }),
     );
-    pick(Math.min(selected, bones.length - 1));
+    showSelection(true);
   }
   function toggle(show, render = true) {
     if (show === open()) return;
@@ -170,7 +217,7 @@ export function createDesigner({
     el('library').hidden = el('inspector').hidden = show;
     el('reviewTab').disabled = show;
     el('viewfoot').firstElementChild.lastChild.textContent = show
-      ? 'Click a bone to edit its structure'
+      ? 'Click to select · Shift toggles bones · Ctrl or ⌘ selects a chain'
       : 'Drag a bone to pose  ·  Drag empty space to orbit  ·  Scroll to zoom';
     if (show) refresh();
     else if (render) redraw();
@@ -184,6 +231,7 @@ export function createDesigner({
         refresh();
         return;
       }
+      editing = true;
       if (!commit(next))
         throw new Error(
           'Could not apply this change. Check the rig limits and any protected poses or reference.',
@@ -192,6 +240,8 @@ export function createDesigner({
       selected = previous;
       refresh();
       el('designError').textContent = error.message;
+    } finally {
+      editing = false;
     }
   }
   function input(id, apply) {
@@ -223,8 +273,10 @@ export function createDesigner({
     ['boneParent', 'parent'],
     ['boneLength', 'scale'],
   ])
-    input(id, (_, b, v) => {
-      b[key] = v;
+    input(id, (d, b, v) => {
+      if (key === 'mass' || key === 'radius') {
+        for (const index of selection.indices) d.bones[index][key] = v;
+      } else b[key] = v;
     });
   ['boneX', 'boneY', 'boneZ'].forEach((id, k) =>
     input(id, (_, b, v) => {
@@ -275,10 +327,10 @@ export function createDesigner({
     });
   el('poseBone').onclick = () => {
     toggle(false);
-    pose(selected);
+    pose(selected, selection.indices);
   };
   el('editRig').onclick = () => {
-    selected = 2;
+    selected = selection.reset(2);
     toggle(true);
   };
   el('finishRig').onclick = () => toggle(false);
@@ -332,11 +384,24 @@ export function createDesigner({
       preview.load(t);
       choose(t.species, t, 'new');
       modal.close();
-      selected = 2;
+      selected = selection.reset(2);
       toggle(true);
     } catch (error) {
       el('createError').textContent = error.message;
     }
   };
-  return { refresh, pick, open, selected: () => selected, close: (render) => toggle(false, render) };
+  return {
+    refresh,
+    pick,
+    stepChain(grow) {
+      if (selection.step(take().design.bones, grow)) {
+        selected = selection.active;
+        showSelection(true);
+      }
+    },
+    open,
+    selected: () => selected,
+    indices: () => selection.indices,
+    close: (render) => toggle(false, render),
+  };
 }

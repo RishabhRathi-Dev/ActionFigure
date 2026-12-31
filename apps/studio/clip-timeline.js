@@ -28,14 +28,15 @@ export function createClipTimeline(el, { select, move, seek }) {
     }
     tracks.replaceChildren(lane);
   }
-  function draw(keys, joints, selected) {
+  function draw(keys, joints, selected, selection) {
     const ordered = keys.slice().sort((a, b) => Number(a.joint === selected) - Number(b.joint === selected));
     bar.replaceChildren(
       ...ordered.map((key) => {
         const button = document.createElement('button');
         button.className = 'clipPoint';
         button.style.left = left(key.step);
-        button.setAttribute('aria-pressed', String(selected === key.joint));
+        button.setAttribute('aria-pressed', String(selection.has(key.joint)));
+        if (selected === key.joint) button.setAttribute('aria-current', 'true');
         button.title = joints[key.joint].name + ' · sample ' + (key.step + 1) + ' · Drag to move';
         button.setAttribute('aria-label', button.title);
         button.onclick = (event) => {

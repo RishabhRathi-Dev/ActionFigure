@@ -221,6 +221,87 @@ body:not([data-clip]) #clipReport,
   top: 66px;
   flex-direction: column;
 }
+.boneSelection {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: #191c24ec;
+  border: 1px solid #ffffff18;
+  color: var(--mint);
+  border-radius: 8px;
+  font-size: 12px;
+  white-space: nowrap;
+  max-width: min(275px, 42%);
+}
+.boneSelection span {
+  padding: 0 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.boneSelection button {
+  width: 30px;
+  min-height: 30px;
+  padding: 0;
+  flex: none;
+}
+.boneSelection svg {
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.boneSelection button[aria-pressed='true'] {
+  color: var(--mint);
+  background: #264443;
+}
+#graphBoneSelection,
+#recordingBoneSelection {
+  top: 7px;
+  left: auto;
+  right: 10px;
+  transform: none;
+}
+.graphViewer:has(#graphBoneSelection:not([hidden])) #graphBranches {
+  top: 50px;
+}
+.graphViewer:has(#graphBoneSelection:not([hidden])) #graphNow {
+  max-width: 48%;
+}
+@container (max-width: 660px) {
+  .boneSelection span {
+    font-size: 0;
+    padding: 0 4px;
+  }
+  .boneSelection span::before {
+    content: attr(data-count);
+    font-size: 12px;
+  }
+  #boneSelection {
+    top: 54px;
+    left: auto;
+    right: 10px;
+    transform: none;
+  }
+  #viewport:has(#secondaryPanel:not([hidden])) #boneSelection {
+    top: auto;
+    bottom: 8px;
+    right: auto;
+    left: 58px;
+  }
+}
+@container (min-width:661px) and (max-width:770px) {
+  #boneSelection {
+    max-width: calc(100% - 344px);
+  }
+}
 .motionTools button,
 #flightSteps button {
   font-size: 12px;
@@ -439,9 +520,46 @@ body:not([data-clip]) #clipReport,
     left: 86px;
   }
 }
-@media (max-height: 535px) and (max-width: 555px) {
-  #secondaryPanel:not([hidden]) {
-    left: 88px;
+@media (max-height: 535px) {
+  @container (max-width: 660px) {
+    #secondaryPanel:not([hidden]) {
+      left: 90px;
+      width: auto;
+    }
+    #viewport:has(#secondaryPanel:not([hidden])) #boneSelection {
+      left: auto;
+      right: 60px;
+      bottom: 8px;
+    }
+  }
+}
+@media (max-height: 535px) and (min-height: 375px) {
+  @container (min-width:408px) and (max-width:660px) {
+    #secondaryPanel:not([hidden]) {
+      display: block;
+      left: auto;
+      right: 6px;
+      width: 150px;
+      top: 49px;
+      padding: 4px 6px;
+    }
+    #secondaryPanel :is(.springHeader, .springMode) {
+      margin-bottom: 2px;
+    }
+    #secondaryPanel label {
+      min-height: 21px;
+    }
+    #viewport:has(#secondaryPanel:not([hidden])) #boneSelection {
+      bottom: 3px;
+    }
+  }
+}
+@container (max-width:360px) {
+  .secondaryPanel .springHeader button {
+    min-width: 20px;
+  }
+  .secondaryPanel .springHeader strong {
+    font-size: 11px;
   }
 }
 #flightSteps button[aria-current='true'] {
@@ -496,9 +614,19 @@ body:not([data-clip]) #clipReport,
   position: absolute;
   inset: -4px;
 }
-.lane .diamond.selected {
-  z-index: 2;
+.lane .diamond.selected,
+#tracks .clipPoint[aria-current='true'] {
+  background: var(--violet);
+  z-index: 4;
   box-shadow: 0 0 0 1px #201828;
+}
+.lane .diamond.member,
+#tracks .clipPoint[aria-pressed='true']:not([aria-current]) {
+  z-index: 2;
+  background: var(--mint);
+}
+#tracks .clipPoint[aria-pressed='false'] {
+  z-index: 1;
 }
 .lane .diamond.stack::after {
   content: '';

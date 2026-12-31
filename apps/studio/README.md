@@ -4,6 +4,7 @@ Use the figure and the timeline as the primary controls. Keep the same tool orde
 
 | Control | Behaviour |
 | --- | --- |
+| Bone selection | Shift-click toggles a member. Ctrl-click follows the connected path and Ctrl+Shift-click adds it. Ctrl + wheel extends or shortens the chain. After a pick, the plus and linked dots buttons provide the same modes on touch. |
 | Auto pose | Drag a mint hand, foot, paw or eligible custom tip. The gold point tracks the loaded centre of mass. Mint shows the support area. A dashed line marks an unreachable target. |
 | Auto physics | Apply momentum, weight transfer, foot planting and flight correction between poses. Choose Weight to compare the gold path with the dashed path before correction. The toggle belongs to the clip. |
 | Secondary | Pick a projected appendage joint. Hard keeps the authored bend. Soft adds follow-through. Chain applies the choice to its branch. Amount and Damping apply across the rig. |
@@ -14,6 +15,8 @@ Use the figure and the timeline as the primary controls. Keep the same tool orde
 | Reach | Drag a wrist or ankle to bend a pair of bones. Selecting Reach turns off Auto pose and vice versa. |
 
 ## Adding another motion source
+
+Use [createBoneSelection](bone-selection.js) for ordered joint indices. The last member is active. Pass indices through [the guides](motion-guides.js) and into Studio when a preview becomes editable. Keep the selection out of saved clips and undo history. [Group key edits](bone-keys.js) skip planted joints and preserve root translations. Run `npm run build` and `npm run test:selection` to exercise these controls in offline Chrome.
 
 - Reuse [beginBodyDrag](auto-pose.js) for the body response. The authored walk uses cyclic keys. [Sampled clips](custom-motion.js) use the source clock and immutable world positions. A blank clip starts from a neutral stance.
 - Run [solveEditedClip](clip-solve.js) on the original sample bank with `settings.autoPhysics` enabled. Pass existing authored keys and review locks as sorted `pinSteps`. The worker combines passing-key tangents, muscles, contact IK, a time-weighted centre-of-mass fit and bounded ballistic flight. AFVM v4 stores protected sample indices or the Auto physics setting alongside the original inputs. Clips without those fields retain versions 1–3.
