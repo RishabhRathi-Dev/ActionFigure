@@ -4,7 +4,7 @@ import { MathUtils, Quaternion, Vector3 } from 'three';
 import { landmark } from './retarget.js';
 import { maxRecordingJumps, maxRecordingSamples, maxRecordingSeconds } from './recording-limits.js';
 import { possibleSubjectChange, shotCuts } from './video-cuts.js';
-import { planTargetContacts, stabilizeContacts } from './video-contacts.js';
+import { stabilizeContacts } from './video-contacts.js';
 import { fresh } from './core.js';
 import { markerMotion } from './video-marker.js';
 import { elbowChains, refineElbows } from './video-elbows.js';
@@ -13,10 +13,10 @@ import { easeSwingDepth, fitAimDepth } from './video-aim.js';
 import { cameraTravel } from './video-travel.js';
 import { recoverProfileWalk } from './video-profile.js';
 import { upperFrames } from './video-upper.js';
-import { recoverTurnSteps, transferPerformance } from './video-transfer.js';
-import { refinePawSupports } from './video-paw-support.js';
+import { transferPerformance } from './video-transfer.js';
+import { correctVideoShot } from './video-correction.js';
 import { recoverOcclusion, fallbackLimb, repairCrossings, repairArmCrossings } from './video-occlusion.js';
-import { applyWeaponTrack, softenWeaponMarks, clearTrackedTip } from './video-weapon.js';
+import { applyWeaponTrack, softenWeaponMarks } from './video-weapon.js';
 
 // Camera coordinates in Three: +X right, +Y up, +Z towards the camera.
 // These indices describe the stock human only. Never guess the topology
@@ -549,36 +549,35 @@ export function videoMotion(core, source, frames, options = {}) {
   const before = physics ? positions.slice() : undefined;
   const correction = { ticks: 0, normalImpulse: 0, maxCorrection: 0, plants: 0 };
   if (physics) {
+    let fallbacks = 0;
     for (let shot = 1; shot < edges.length; ++shot) {
       const start = edges[shot - 1],
         end = edges[shot];
-      const input = { frames, aspect, positions, stride, start, end, rate, rig };
-      const adjusted =
-        rig.prop &&
-        (grip.startsWith('track') || grip === 'marker') &&
-        clearTrackedTip(input, mode === 'front');
-      const inferred = mode === 'body' && take.species >= 2 && forelegs === 'steps';
-      const plantEdges =
-        mode === 'body' ? new Uint8Array((take.species >= 2 ? 4 : 2) * (end - start)) : undefined;
-      const contacts = planTargetContacts({
-        ...input,
-        plantEdges,
+      const input = {
+        frames,
+        aspect,
+        positions,
+        stride,
+        start,
+        end,
+        rate,
+        rig,
+        mode,
+        grip,
         travel: travel[shot],
         marker: marker && grip !== 'marker' ? joint : undefined,
         markerHeight,
         landmarks: take.species >= 2 && forelegs === 'steps' ? [27, 28, 28, 27] : undefined,
-      });
-      const stepping = inferred && recoverTurnSteps(input, contacts);
-      for (let i = 4; i < contacts.length; i += 5) if (contacts[i] === 1) correction.plants++;
-      const shotPositions = positions.subarray(start * stride, end * stride);
-      if (plantEdges) refinePawSupports(core, rig, rate, shotPositions, contacts, plantEdges, stepping);
-      const result = core.correctMocap(shotPositions, contacts, dt);
+      };
+      const { adjusted, plants, result, fallback } = correctVideoShot(core, input, before, dt);
+      if (fallback) ++fallbacks;
+      correction.plants += plants;
       correction.ticks += result.ticks;
       correction.normalImpulse += result.normalImpulse;
       correction.maxCorrection = Math.max(correction.maxCorrection, result.maxCorrection);
       // The native metric starts after turn fitting. Also measure the
       // final joints against the original saved before this correction.
-      if (plantEdges) {
+      if (mode === 'body') {
         for (let row = start * stride; row < end * stride; row += stride)
           for (let j = row; j < row + rig.joints.length * 3; j += 3) {
             const distance = Math.hypot(
@@ -589,7 +588,7 @@ export function videoMotion(core, source, frames, options = {}) {
             correction.maxCorrection = Math.max(correction.maxCorrection, distance);
           }
       }
-      if (adjusted || (plantEdges && rig.prop)) {
+      if (adjusted || (mode === 'body' && rig.prop)) {
         // Include the depth adjustment in the prop-centre error report.
         const offset = 3 * rig.prop.joint;
         const half = rig.prop.length / 2;
@@ -605,6 +604,8 @@ export function videoMotion(core, source, frames, options = {}) {
       }
     }
     quality.message += ' · Physics corrected';
+    if (fallbacks)
+      quality.message += ' · Standard paw fit on ' + fallbacks + (fallbacks === 1 ? ' shot' : ' shots');
   }
   if (rig.prop && grip !== 'marker')
     quality.message += grip.startsWith('track')

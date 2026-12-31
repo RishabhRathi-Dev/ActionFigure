@@ -27,7 +27,7 @@ function turnWeights(positions, stride, pads, count, rate) {
 // Fit measured feet and inferred forepaws to the native contact guide.
 // Work one shot at a time, after selecting steps and before applying
 // floor forces. Arm-driven paws keep their separate measured trajectory.
-export function refinePawSupports(core, rig, rate, positions, contacts, plantEdges, stepping) {
+export function refinePawSupports(core, rig, rate, positions, contacts, plantEdges, stepping, distal = true) {
   const stride = (rig.joints.length + Number(!!rig.prop)) * 3;
   const pads = rig.joints.flatMap((b, i) => (b.foot ? [i] : []));
   const n = positions.length / stride;
@@ -48,8 +48,10 @@ export function refinePawSupports(core, rig, rate, positions, contacts, plantEdg
   // Reuse one five-joint chain per frame for every leg. Keep the native
   // guide immutable so even the retry pass fits the same observations.
   const fit = new Float64Array(n * 15);
+  const rest = distal && pads.length === 4 ? new Float64Array(fit.length) : undefined;
   const changed = new Uint8Array(n);
   const bound = new Float64Array(n);
+  let refined = false;
   for (const slot of pads.keys()) {
     const front = pads.length === 4 && slot % 2 === 1;
     if (front && !stepping) continue;
@@ -193,6 +195,8 @@ export function refinePawSupports(core, rig, rate, positions, contacts, plantEdg
         if (revisit && j > 1) j -= 2;
       }
     }
+    if (rest && settleDistalLinks(fit, rest, changed, guide, at, edge, turns, rate, lower, link(pad), front))
+      refined = true;
     for (let j = 0; j < n; j++) {
       const a = at(j);
       if (!changed[j]) continue;
@@ -202,4 +206,97 @@ export function refinePawSupports(core, rig, rate, positions, contacts, plantEdg
       contacts[weight(j)] = 0;
     }
   }
+  return refined;
+}
+
+// A planted paw still has a little travel after its elbow reaches its
+// limit. Leave that elbow fixed, and solve only the two links below it.
+// Keep the ankle on the circle where the two link spheres intersect.
+function settleDistalLinks(fit, rest, changed, guide, at, edge, turns, rate, lower, sole, front) {
+  let applied = false;
+  const n = changed.length;
+  rest.set(fit);
+  const span = lower + sole;
+  const maxTurn = front ? 0.24 : 0.12;
+  const prior = 0.02 * (30 / rate) ** 2;
+  const axis = (out, path, k) =>
+    out.set(path[k] - path[k - 3], path[k + 1] - path[k - 2], path[k + 2] - path[k - 1]);
+  const from = new Vector3(),
+    goal = new Vector3(),
+    bend = new Vector3(),
+    last = new Vector3();
+  const shin = new Vector3(),
+    foot = new Vector3(),
+    pole = new Vector3(),
+    tmp = new Vector3();
+
+  // Alternate directions. Each accepted adjustment decreases the same
+  // local sum of squared support velocities and changes in release offset.
+  for (let pass = 0; pass < 6; ++pass) {
+    for (let i = 0; i < n; ++i) {
+      const j = pass % 2 ? i : n - 1 - i;
+      const l = edge[j],
+        r = edge[j + 1];
+      if ((!l && !r) || !turns[j]) continue;
+      const p = 15 * j + 9;
+      const left = l ? 1 : j ? 0.3 : 0;
+      const right = r ? 1 : j + 1 < n ? 0.3 : 0;
+      function residual(k) {
+        const prev = j ? left * (fit[k - 15] - rest[l ? k : k - 15]) : 0;
+        const next = j + 1 < n ? right * (fit[k + 15] - rest[r ? k : k + 15]) : 0;
+        return (prev + next) / (left + right + prior);
+      }
+      const x = residual(p),
+        z = residual(p + 2);
+      const error = (rest[p] + x - fit[p]) ** 2 + (rest[p + 2] + z - fit[p + 2]) ** 2;
+      if (error < 1e-8 * span ** 2) continue;
+
+      axis(from, rest, p - 3);
+      axis(last, rest, p);
+      axis(bend, guide, at(j) - 3);
+      const cap = 0.24 * turns[j];
+      // A release is a real step. Limit the change at either endpoint.
+      const limit = Math.min(cap * sole, (!l && j) || (!r && j + 1 < n) ? 0.045 * span : Infinity);
+      const wanted = Math.hypot(x, z);
+      const fraction = Math.min(1, limit / Math.max(wanted, 1e-10));
+      for (let attempt = 0; attempt < 6; ++attempt) {
+        const f = fraction * 0.6 ** attempt;
+        if (((1 - f) * wanted) ** 2 >= error) break;
+        goal.addVectors(from, last);
+        goal.x += f * x;
+        goal.z += f * z;
+        const distance = goal.length();
+        if (distance >= span || distance <= Math.abs(lower - sole) + 1e-8) continue;
+        goal.multiplyScalar(1 / distance);
+        const h = (lower ** 2 - sole ** 2 + distance ** 2) / (2 * distance);
+        pole.copy(from).addScaledVector(goal, -from.dot(goal));
+        if (pole.lengthSq() < 1e-10) continue;
+        const radius = Math.sqrt(Math.max(0, lower ** 2 - h ** 2));
+        shin.copy(goal).multiplyScalar(h).addScaledVector(pole.normalize(), radius);
+        foot.copy(goal).multiplyScalar(distance).sub(shin);
+        if (rest[p - 5] + shin.y < 0 || shin.angleTo(bend) > maxTurn || foot.angleTo(last) > cap) continue;
+        let ok = true;
+        for (const t of [j - 1, j + 1]) {
+          if (t < 0 || t >= n) continue;
+          if (
+            shin.angleTo(axis(tmp, fit, 15 * t + 6)) > 0.6 ||
+            foot.angleTo(axis(tmp, fit, 15 * t + 9)) > 0.24
+          )
+            ok = false;
+        }
+        if (!ok) continue;
+        shin.add(tmp.fromArray(rest, p - 6)).toArray(fit, p - 3);
+        // Translate the complete sole, preserving both contact heights,
+        // toe pitch and the existing measured heading.
+        fit[p] = rest[p] + f * x;
+        fit[p + 2] = rest[p + 2] + f * z;
+        fit[p + 3] = rest[p + 3] + f * x;
+        fit[p + 5] = rest[p + 5] + f * z;
+        applied = true;
+        changed[j] = 1;
+        break;
+      }
+    }
+  }
+  return applied;
 }

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { Vector3 } from 'three';
-import { Core, fresh } from '../apps/studio/core.js';
+import { correctVideoShot } from '../apps/studio/video-correction.js';
+import { Core, fresh, MocapCorrectionError } from '../apps/studio/core.js';
 import { newSkeleton } from '../apps/studio/designer.js';
 import { planTargetContacts } from '../apps/studio/video-contacts.js';
 import { refinePawSupports } from '../apps/studio/video-paw-support.js';
@@ -438,4 +439,158 @@ test('a planted front paw gives up some grip before crowding the opposite elbow'
   const travel = (p) => at(p, 0, right).distanceTo(at(p, 1, right));
   assert.ok(gap(after) > 0.65 * gap(before));
   assert.ok(travel(after) < travel(before));
+});
+
+test('a planted pad uses distal flexion during a turn without changing toe heading', () => {
+  for (const species of [2, 3, 4, 5])
+    for (const custom of [false, true])
+      for (const acting of [false, true]) {
+        const { rig, rate } = turningStance(species, custom, acting);
+        const stride = (rig.joints.length + Number(acting)) * 3;
+        const n = 15;
+        const poses = new Float32Array(n * stride);
+        const contacts = new Float64Array(n * 20);
+        const edges = new Uint8Array(n * 4);
+        const at = (data, i, j) => new Vector3().fromArray(data, i * stride + 3 * j);
+        const pads = rig.joints.flatMap((b, j) => (b.foot ? [j] : []));
+        const pad = pads[1];
+        const span = rig.joints[pad - 1].p.distanceTo(rig.joints[pad].p);
+        for (let i = 0; i < n; ++i) {
+          const yaw = 0.3 * Math.sin(i * 0.5);
+          for (const [j, b] of rig.joints.entries())
+            b.p
+              .clone()
+              .applyAxisAngle(up, yaw)
+              .toArray(poses, i * stride + 3 * j);
+          if (acting) rig.prop.axis.toArray(poses, (i + 1) * stride - 3);
+          const p = at(poses, i, pad);
+          const toe = at(poses, i, pad + 1)
+            .sub(p)
+            .setY(0)
+            .normalize();
+          contacts.set([p.x, p.z, toe.x, toe.z, 1], 20 * i + 5);
+          edges[4 * i + 1] = Number(i > 0);
+        }
+        const guide = core.guideMocap(poses, contacts);
+        refinePawSupports(core, rig, rate, poses, contacts, edges, new Uint8Array(n));
+        const result = core.guideMocap(poses, contacts);
+        const link = (q, i, k) => at(q, i, k).sub(at(q, i, k - 1));
+        let maxTilt = 0;
+        const travel = [0, 0];
+        for (let i = 0; i < n; ++i) {
+          const tilt = link(guide, i, pad).angleTo(link(result, i, pad));
+          maxTilt = Math.max(maxTilt, tilt);
+          assert.ok(tilt <= 0.24001);
+          assert.ok(Math.abs(link(result, i, pad).length() - span) < 2e-6);
+          assert.ok(link(result, i, pad + 1).distanceTo(link(guide, i, pad + 1)) < 2e-6);
+          assert.ok(Math.abs(at(result, i, pad).y - at(guide, i, pad).y) < 2e-6);
+          if (i)
+            for (const [k, q] of [guide, result].entries())
+              travel[k] += at(q, i, pad).distanceTo(at(q, i - 1, pad));
+        }
+        assert.ok(maxTilt > 0.01, 'the distal link should contribute to the hold');
+        const fraction = species === 2 ? 0.64 : 0.105;
+        assert.ok(travel[1] < fraction * travel[0], 'residual paw slide ' + travel);
+      }
+});
+
+function pivotShot(species, custom, acting, turn) {
+  const { rig, frames, rate, aspect } = turningStance(species, custom, acting);
+  const stride = 3 * (rig.joints.length + Number(acting));
+  const pads = rig.joints.flatMap((b, j) => (b.foot ? [j] : []));
+  const pivot = rig.joints[pads[0] - 3].p.clone().lerp(rig.joints[pads[2] - 3].p, 0.5);
+  const positions = new Float32Array(stride * frames.length);
+  for (let i = 0; i < frames.length; ++i) {
+    for (const [j, b] of rig.joints.entries()) {
+      const p = b.p
+        .clone()
+        .sub(pivot)
+        .applyAxisAngle(up, turn * i)
+        .add(pivot);
+      if (i >= 27 && i <= 33) p.y += 0.16;
+      p.toArray(positions, i * stride + 3 * j);
+    }
+    if (acting) rig.prop.axis.toArray(positions, (i + 1) * stride - 3);
+  }
+  return {
+    rig,
+    frames,
+    positions,
+    rate,
+    stride,
+    aspect,
+    start: 3,
+    end: frames.length - 3,
+    mode: 'body',
+    grip: 'rig',
+    landmarks: [27, 28, 28, 27],
+  };
+}
+
+test('an infeasible paw fit retries one clean shot and keeps the native baseline result', () => {
+  for (const [species, custom, acting, turn] of [
+    [2, false, true, 0.1],
+    [2, true, false, 0.1],
+    [2, true, true, 0.1],
+    [5, false, false, 0.15],
+  ]) {
+    const input = pivotShot(species, custom, acting, turn);
+    const { positions, start, end, stride, rate, rig } = input;
+    const before = positions.slice();
+    const expected = positions.slice();
+    const plantEdges = new Uint8Array(4 * (end - start));
+    const reference = { ...input, positions: expected, plantEdges };
+    const contacts = planTargetContacts(reference);
+    const stepping = recoverTurnSteps(reference, contacts);
+    const shot = expected.subarray(start * stride, end * stride);
+    refinePawSupports(core, rig, rate, shot, contacts, plantEdges, stepping, false);
+    const stats = core.correctMocap(shot, contacts, 1 / rate);
+    const solved = correctVideoShot(core, input, before, 1 / rate);
+    assert.ok(solved.result.ticks > 0);
+    assert.deepEqual(positions.slice(0, start * stride), before.slice(0, start * stride));
+    assert.deepEqual(positions.slice(end * stride), before.slice(end * stride));
+    if (solved.fallback) {
+      assert.deepEqual(positions, expected);
+      assert.deepEqual(solved.result, stats);
+    }
+  }
+});
+
+test('shot retry requires an applied refinement and a native sample rejection', () => {
+  const input = pivotShot(2, false, true, 0.1);
+  const before = input.positions.slice();
+  const sampleError = new MocapCorrectionError('test native rejection');
+  const otherError = new Error('unexpected');
+  let calls;
+  function run(errors, shot = input) {
+    calls = 0;
+    const mock = {
+      guideMocap: core.guideMocap.bind(core),
+      correctMocap(poses, contacts, dt) {
+        const error = errors[calls++];
+        if (error) throw error;
+        return core.correctMocap(poses, contacts, dt);
+      },
+    };
+    return correctVideoShot(mock, { ...shot, positions: before.slice() }, before, 1 / input.rate);
+  }
+  assert.ok(run([sampleError]).fallback);
+  assert.equal(calls, 2);
+  assert.throws(
+    () => run([otherError]),
+    (e) => e === otherError,
+  );
+  assert.equal(calls, 1);
+  const original = new MocapCorrectionError('original solve failed');
+  assert.throws(
+    () => run([sampleError, original]),
+    (e) => e === original,
+  );
+  assert.equal(calls, 2);
+  const missing = { ...input, frames: input.frames.map(() => ({})) };
+  assert.throws(
+    () => run([sampleError], missing),
+    (e) => e === sampleError,
+  );
+  assert.equal(calls, 1);
 });

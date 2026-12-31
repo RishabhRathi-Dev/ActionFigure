@@ -2,6 +2,9 @@ import { Vector3 } from 'three';
 import { template, stageDesign } from './rig.js';
 import { maxRecordingSeconds, maxRecordingSamples, maxRecordingJumps } from './recording-limits.js';
 
+// Only native sample rejection may retry an optional contact fit.
+export class MocapCorrectionError extends Error {}
+
 export const rigs = [
   ['Human', 'Sword', 'Sword slash'],
   ['Dinosaur', 'Stone', 'Stone lift'],
@@ -395,7 +398,7 @@ export class Core {
       row.set(anchors.subarray(i * contacts, (i + 1) * contacts), stride);
       const ok = guideOnly ? api.guideMocap(stride, contacts) : api.stepMocap(seconds, stride, contacts);
       if (!ok)
-        throw new Error(
+        throw new MocapCorrectionError(
           'Physics could not correct sample ' + (i + 1) + '. Review the pose or switch off correction.',
         );
       row = new Float64Array(api.memory.buffer, address, stats + 3);
