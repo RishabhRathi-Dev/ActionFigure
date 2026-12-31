@@ -184,6 +184,18 @@ Across all takes 568 matched forepad speeds fell by over 0.05 m/s and 60 increas
 
 ## Independent video controls
 
+### Studio playback and export from fresh scans
+
+Studio scanned ten public clips at 30 samples per second and played the tracked Human with physics. The test waited for the real recording dialog, scrubbed the paired source to both endpoints, downloaded the browser's AFVIDEO and checked it against a separate solve. It replayed those same observations with each stock and resized, renamed rig with and without props. All 240 recordings (86,760 poses) reopened and rebuilt identical, valid GLBs. Largest link error was 1.19 micrometres. Browser and Node differed by less than 3 × 10⁻¹⁶ in any pose component on this run.
+
+With **Trim to performer** on, the playback ranges in original sample numbers were Golf A 0–203, Golf B 0–191, Golf C 0–313, baseball 0–291 and paddleboarding 143–682. The remaining five kept their entire length. Golf B and baseball exclude short fragments on the other side of a cut. Trimming left a 101-sample gap inside the outdoor tennis clip. That section is estimated.
+
+The fresh automatic Human result covered 266 of 267 visual marks. Mean absolute bearing error was 53.83°. Of those directions, 106 were within 20°, 72 within the individual visual tolerances and 66 missed by more than 90°. Two baseball directions projected to less than 5% of shaft length and remain in those counts. The original blind pair still had 28 misses above 90° across 73 scored marks. Compared with the fixed observations below, Tennis A measured 17.7° with zero over 90° and Tennis B 44.8° with seven over 90°. These two warnings stay visible. The comparisons use different observation sets and cannot attribute the change to a solver revision.
+
+The [public benchmark](fixtures/video/bearings.json) stores the source URLs, SHA-256 fingerprints, sample clocks and independent marks. Only the offline test reads this file. Exact matches automatically report coverage, projection and accuracy warnings in the corpus command below. Unknown files get playback and physical checks only. Warnings highlight changes relative to the fixed observations. They do not certify visual quality. Keep new evaluation footage separate from these repeatable regression cases.
+
+### Fixed observations at revision 7982001
+
 Used 30 Hz offline Studio observations, full body, camera motion on Auto and physics enabled. Scanned the full clips, then excluded leading or trailing samples without a detected performer. Kept internal gaps and original time indices. Each source generated 24 runs using every stock and edited rig, with either no prop or the automatic tracker. All 240 recordings (86,976 poses) reopened and regenerated valid GLBs. Worst link length error was below 1.2 micrometres. The earlier build rejected ten human cases, including moving-camera crops and a person leaving the frame. A long gap still has no observable motion inside it. Treat filled samples as inferred.
 
 A separate reviewer marked equipment directions from the original frames before seeing predictions. The first two marked clips became diagnostic examples. On the next five, 55 of 158 directions initially missed by over 90°. After review, these also became development footage. A further golf recording was checked for playback only. These eight clips were kept separate from the original action sequence. The last two clips below were held back for a new blind comparison. No reference directions were supplied to the tracker. The table uses stock Human with automatic tracking and no hand marks. The kit on the target rig can differ from the implement on screen.

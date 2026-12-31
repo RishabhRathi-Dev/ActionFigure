@@ -10,6 +10,8 @@ import { Core, fresh, rigs } from '../apps/studio/core.js';
 import { videoMotion } from '../apps/studio/video-motion.js';
 import { saveVideoMotion, openVideoMotion } from '../apps/studio/video-file.js';
 import { bakeTracked } from '../apps/studio/glb.js';
+import { recordingSampling } from '../apps/studio/video-track.js';
+import { referenceFor, scoreBearings } from './video-bearings.mjs';
 
 const sources = process.argv.slice(2);
 if (!sources.length) throw Error('Supply at least one local video after npm run test:video:corpus --');
@@ -61,22 +63,63 @@ async function scan(source) {
     });
     if (await page.locator('#captureMotion').isDisabled())
       throw Error(await page.locator('#captureStatus').textContent());
+    const duration = await page.locator('#captureVideo').evaluate((v) => v.duration);
+    const samples = recordingSampling(duration, 30).count;
     await page.locator('#captureMotion').click();
-    await page.waitForFunction(() => !!window.captureInput, null, { timeout: 90000 });
+    await page.waitForFunction(
+      () =>
+        document.querySelector('#recording').open ||
+        document.querySelector('#captureStatus').dataset.state === 'error',
+      null,
+      { timeout: 250000 },
+    );
+    if (!(await page.locator('#recording').isVisible()))
+      throw Error(await page.locator('#captureStatus').textContent());
+    assert.match(await page.locator('#recordingStatus').textContent(), /Physics corrected/);
     const payload = await page.evaluate(() => window.captureInput);
-    return JSON.parse(payload, (key, value) =>
+    const { frames, options } = JSON.parse(payload, (key, value) =>
       ['image', 'world', 'weapon', 'accent'].includes(key) && Array.isArray(value)
         ? new Float32Array(value)
         : value,
     );
+    assert.equal(options.physics, true);
+    assert.equal(options.grip, 'track');
+    assert.equal(options.mode, 'body');
+    const first = Math.round((frames[0].time * (samples - 1)) / duration);
+    for (const [i, f] of frames.entries())
+      assert.ok(Math.abs(f.time - ((i + first) * duration) / (samples - 1)) < 1e-6, 'Lost source timing');
+    assert.equal(await page.locator('#recordingScrub').getAttribute('max'), String(frames.length - 1));
+    for (const i of [frames.length - 1, 0]) {
+      await page.locator('#recordingScrub').fill(String(i));
+      await page.waitForFunction((t) => {
+        const v = document.querySelector('#recordingVideo');
+        return v.paused && !v.seeking && v.readyState >= 2 && Math.abs(v.currentTime - t) < 0.002;
+      }, frames[i].time);
+    }
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.locator('#recordingSave').click(),
+    ]);
+    const { sequence: browserMotion } = await openVideoMotion(
+      core,
+      new Blob([await readFile(await download.path())]),
+    );
+    return { frames, options, duration, samples, first, browserMotion };
   } finally {
     await page.close();
   }
 }
 
-function verify(sequence) {
-  const { rig, count, track } = sequence;
+function verify(sequence, length, seconds, acting) {
+  const { rig, count, track, times, before, correction } = sequence;
   const data = track.positions;
+  assert.equal(count, length);
+  assert.equal(times.length, count);
+  assert.equal(times[0], 0);
+  assert.equal(times.at(-1), seconds);
+  assert.equal(!!rig.prop, acting);
+  assert.ok(correction?.ticks > 0 && Object.values(correction).every((x) => Number.isFinite(x) && x >= 0));
+  assert.ok(before?.length === data.length && before.buffer !== data.buffer && before.every(Number.isFinite));
   assert.ok(data.every(Number.isFinite), 'Nonfinite coordinate');
   const stride = data.length / count;
   assert.equal(stride, 3 * (rig.joints.length + Number(!!rig.prop)));
@@ -104,18 +147,36 @@ function verify(sequence) {
 }
 
 async function run(index, source) {
-  const { frames, options } = await scan(source);
-  const first = frames.findIndex((f) => f.image && f.world);
-  const last = frames.findLastIndex((f) => f.image && f.world);
-  if (first < 0 || last <= first) throw Error('No usable interval');
-  const shot = frames.slice(first, last + 1);
-  const seconds = shot.at(-1).time - shot[0].time;
+  const reference = await referenceFor(source);
+  const { frames: shot, options, first, duration, samples, browserMotion } = await scan(source);
+  const last = first + shot.length - 1;
+  const seconds = Math.max(0.2, shot.at(-1).time - shot[0].time);
+  assert.ok(first >= 0 && last < samples && last > first);
+  assert.equal(seconds, options.seconds);
+  assert.equal(browserMotion.count, shot.length);
+  if (reference) {
+    assert.equal(samples, reference.samples);
+    assert.ok(Math.abs(duration - reference.seconds) < 1e-6, 'Reference clock changed');
+  }
+  let missing = 0,
+    longestGap = 0,
+    gap = 0;
+  for (const frame of shot) {
+    if (frame.image && frame.world) gap = 0;
+    else {
+      missing++;
+      longestGap = Math.max(longestGap, ++gap);
+    }
+  }
   const result = {
     index,
-    samples: frames.length,
+    samples,
     first,
     last,
-    missing: shot.filter((f) => !f.world).length,
+    missing,
+    longestGap,
+    reference: reference?.name,
+    bearings: reference && scoreBearings(reference, browserMotion, first),
     runs: 0,
     failures: 0,
     peakLinkError: 0,
@@ -144,10 +205,11 @@ async function run(index, source) {
             physics: true,
             grip: acting ? 'track' : 'rig',
           });
-          result.peakLinkError = Math.max(result.peakLinkError, verify(s));
+          result.peakLinkError = Math.max(result.peakLinkError, verify(s, shot.length, seconds, acting));
+          if (!species && !custom && acting) result.browserPeak = compareBrowser(browserMotion, s);
           const file = saveVideoMotion(s, 'Control');
           const { sequence } = await openVideoMotion(core, file);
-          assert.deepEqual(sequence.track.positions, s.track.positions);
+          sameMotion(sequence, s);
           const glb = new Uint8Array(bakeTracked(s));
           assert.deepEqual(new Uint8Array(bakeTracked(sequence)), glb);
           assert.equal((await validateBytes(glb)).issues.numErrors, 0);
@@ -159,4 +221,26 @@ async function run(index, source) {
         }
       }
   console.log(JSON.stringify(result));
+}
+
+function sameMotion(actual, expected) {
+  assert.deepEqual(actual.times, expected.times);
+  assert.deepEqual(actual.before, expected.before);
+  assert.deepEqual(actual.track.positions, expected.track.positions);
+}
+
+// Chrome and Node may round elementary functions differently. Bound
+// cross-engine error separately from byte-exact file round trips.
+function compareBrowser(browser, local) {
+  assert.deepEqual(browser.times, local.times);
+  let peak = 0;
+  for (const [a, b] of [
+    [browser.before, local.before],
+    [browser.track.positions, local.track.positions],
+  ]) {
+    assert.equal(a.length, b.length);
+    for (let i = 0; i < a.length; i++) peak = Math.max(peak, Math.abs(a[i] - b[i]));
+  }
+  assert.ok(peak < 2e-6, 'Browser/Node pose difference ' + peak);
+  return peak;
 }
