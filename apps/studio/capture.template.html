@@ -78,6 +78,10 @@
         <label id="captureMarkerRow" hidden>Use points for<select id="captureMarkerTarget"><option value="rig">Bone · parent to tip</option><option value="marker">Weapon · grip to tip</option></select></label>
         <label class="switch">Rotate from first sample<input type="checkbox" id="captureMarkerRelative"><span></span></label>
         <label class="switch">Correct with physics<input type="checkbox" id="captureCorrect" checked><span></span></label>
+        <div id="captureTrimRow" hidden>
+          <label class="switch">Trim to performer<input type="checkbox" id="captureTrim" aria-describedby="captureTrimHint" checked><span></span></label>
+          <small id="captureTrimHint"></small>
+        </div>
         <label>Motion smoothing <output id="captureMotionSmoothValue"></output><input type="range" id="captureMotionSmooth" min="0" max="100" step="5" value="35"></label>
         <label class="switch">Estimate base travel<input type="checkbox" id="capturePartialTravel"><span></span></label>
         <small id="captureTravelHint" hidden>Estimated travel can slide the feet because the video does not provide full step timing.</small>

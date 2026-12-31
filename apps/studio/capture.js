@@ -123,6 +123,10 @@ export function createCapture({ download, el, bytes, take, pause, apply, showRec
       end - start <= limit()
     );
   }
+  function trimRange() {
+    if (following() && once() && !marker())
+      return picker.visibleRange(frames, manualJumps ? jumps : undefined);
+  }
   function sync() {
     const busy = !!job,
       ready = !!sourceUrl && video.readyState >= 1;
@@ -152,6 +156,7 @@ export function createCapture({ download, el, bytes, take, pause, apply, showRec
       'Camera',
       'EaseTurns',
       'Correct',
+      'Trim',
       'UndoAim',
       'Grip',
       'Weapon',
@@ -179,6 +184,17 @@ export function createCapture({ download, el, bytes, take, pause, apply, showRec
     get('CameraRow').hidden = get('ProfileWalkRow').hidden = mode() !== 'body';
     get('Forelegs').options[0].textContent = mode() === 'upper' ? 'Supported stance' : 'Opposite steps';
     get('SourcePanel').hidden = get('Motion').hidden = !following();
+    const range = trimRange();
+    get('TrimRow').hidden = !range;
+    if (range) {
+      const times = range.start.toFixed(2) + '–' + range.end.toFixed(2) + ' s';
+      get('TrimHint').textContent = get('Trim').checked
+        ? 'Rig playback and export use ' +
+          times +
+          '. Source playback keeps the full selection.' +
+          (range.partialShot ? ' Omits a shot shorter than 0.2 s.' : '')
+        : 'Using the full selection. Enable to limit rig playback and export to ' + times + '.';
+    }
     get('TestPanel').hidden = get('Apply').hidden = get('Solve').hidden = following();
     get('SimulationLabel').hidden = !once();
     get('PropHint').hidden = !!source?.acting;
@@ -1130,6 +1146,7 @@ export function createCapture({ download, el, bytes, take, pause, apply, showRec
       const edit = once() ? (frames[index] = picker.edit(frame)) : frame;
       edit.weaponAngle = (Math.atan2(grip.y - y, x - grip.x) * 180) / Math.PI;
       render();
+      sync();
       say('Weapon direction marked for this sample. Play video motion to check it.', 'ok');
       return;
     }
@@ -1225,30 +1242,34 @@ export function createCapture({ download, el, bytes, take, pause, apply, showRec
     if (job || !frames[index] || !tracksWeapon()) return;
     const frame = once() ? (frames[index] = picker.edit(frames[index])) : frames[index];
     delete frame.weaponAngle;
+    sync();
     render();
     say('Restored automatic weapon tracking for this sample.');
   };
+  get('Trim').onchange = rebuild;
   get('Motion').onclick = () => {
     if (job || !frames.length || !following()) return;
     run(async (signal) => {
+      const range = get('Trim').checked ? trimRange() : undefined;
+      const selected = range ? frames.slice(range.first, range.last + 1) : frames;
       if (tracksWeapon()) {
         await scanWeapon({
           video,
           canvas,
-          frames,
+          frames: selected,
           profile: get('Weapon').value,
           signal,
-          progress: (i) => say('Tracking weapon direction ' + (i + 1) + ' of ' + frames.length + '…'),
+          progress: (i) => say('Tracking weapon direction ' + (i + 1) + ' of ' + selected.length + '…'),
         });
       }
       say('Matching the rig to the video…');
       const sequence = await reconstructVideo(
         bytes,
         source,
-        frames,
+        selected,
         {
           aspect: video.videoWidth / video.videoHeight,
-          seconds: seconds(),
+          seconds: range ? Math.max(0.2, range.end - range.start) : seconds(),
           smoothing: get('MotionSmooth').valueAsNumber / 100,
           mode: mode(),
           joint: Number(get('Bone').value),
@@ -1263,16 +1284,19 @@ export function createCapture({ download, el, bytes, take, pause, apply, showRec
           easeTurns: get('EaseTurns').checked,
           profileWalk: mode() === 'body' && get('ProfileWalk').checked,
           physics: get('Correct').checked,
-          jumps: manualJumps ? jumps : undefined,
+          jumps: range ? range.jumps : manualJumps ? jumps : undefined,
         },
         signal,
       );
       if (signal.aborted) return;
+      if (range)
+        sequence.quality.message +=
+          ' · Video ' + range.start.toFixed(2) + '–' + range.end.toFixed(2) + ' s · Ends trimmed';
       say(sequence.quality.message, sequence.quality.warning ? 'warn' : 'ok');
       showRecording({ name: once() ? picker.title() : 'Walk cycle' }, null, {
         sequence,
         video,
-        start: get('In').valueAsNumber,
+        start: range?.start ?? get('In').valueAsNumber,
       });
     });
   };
@@ -1319,6 +1343,7 @@ export function createCapture({ download, el, bytes, take, pause, apply, showRec
     get('Mode').value = once() ? 'body' : source.species === 0 ? 'upper' : 'side';
     get('Workflow').value = 'video';
     get('Correct').checked = true;
+    get('Trim').checked = true;
     get('Camera').value = 'auto';
     get('EaseTurns').checked = true;
     get('ProfileWalk').checked = true;

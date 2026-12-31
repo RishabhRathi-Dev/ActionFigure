@@ -10,6 +10,12 @@ Use [Studio](https://rishabhrathi-dev.github.io/ActionFigure/) or open `ActionFi
 4. Select a take and choose **Play video motion**. Pause and use **‹** and **›** to move by one sample. Start with the hips, then check the feet and finally the hands. Orbit to inspect depth. **Video view** returns to the camera angle.
 5. Choose **Show original** to overlay the reconstructed pose from before contact correction. Compare that overlay with the source video too. An incorrect wrist dot can affect both the overlay and the corrected pose.
 
+### When the performer enters late or leaves early
+
+After **Track movement**, look for **Trim to performer** under **Video motion**. It starts on for full-length body and upper-body takes with at least two consecutive missing samples spanning a quarter second at an end. Check the time range shown. If a cut leaves less than 0.2 s of an adjacent shot, Studio can also leave that fragment out to avoid blending across the cut. The hint identifies these cases.
+
+The range applies to **Play video motion**, saved motion and GLB export. The source scrubber, original take and corrections stay available. Switch it off for that take to use the full range again. A manually marked jump may need extra time before or after the apex. Studio keeps that end when trimming would remove support for the jump or discard an edit. A long gap inside the performance still needs review. Walk loops, point tracking and in-place tests keep their chosen ranges.
+
 ### Check the performer after a tracking gap
 
 Studio follows one person. If it flags a sudden tracking jump, pause at the indicated time. Check that the shoulder and hip dots return to the same person. A bystander, a camera move or an edit can cause this warning. Use **Split at cuts** if a boundary is available, or trim to the section with a clear view. Crop the source to one performer before tracking if people overlap. Missing frames can be estimated but the original action during a switch is unknown.

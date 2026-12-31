@@ -1,4 +1,58 @@
-import { maxRecordingSamples } from './recording-limits.js';
+import { jumpSample, jumpSupportSamples, maxRecordingSamples } from './recording-limits.js';
+
+// Only omit sustained gaps outside the performance. Short detector misses
+// and all interior samples retain their original place in the take.
+export function visibleRange(frames, jumps, cuts = []) {
+  const end = frames.length - 1;
+  if (end < 1) return;
+  const visible = (frame) => (frame.image && frame.world) || Number.isFinite(frame.weaponAngle);
+  let first = 0,
+    last = end;
+  while (first <= last && !visible(frames[first])) ++first;
+  while (last > first && !visible(frames[last])) --last;
+  if (last <= first || frames[last].time - frames[first].time < 0.2 - 1e-9) return;
+  const origin = frames[0].time;
+  if (first < 2 || frames[first].time - origin < 0.25) first = 0;
+  if (end - last < 2 || frames[end].time - frames[last].time < 0.25) last = end;
+  if (!first && last === end) return;
+
+  // A cut needs at least 0.2 s on either side. If trimming would
+  // dissolve a cut, exclude the incomplete shot instead of blending
+  // the end of one performance with the start of another.
+  const left = first,
+    right = last;
+  for (const cut of cuts) {
+    if (cut <= first || cut > last) continue;
+    if (first && frames[cut - 1].time - frames[first].time < 0.2 - 1e-9) first = cut;
+    else if (last < end && frames[last].time - frames[cut].time < 0.2 - 1e-9) last = cut - 1;
+  }
+  if (last <= first || frames[last].time - frames[first].time < 0.2 - 1e-9) return;
+
+  // Preserve edited samples and the solver's support window around
+  // each manual apex, even when the apex rounds onto a boundary.
+  const dt = (frames[end].time - origin) / end;
+  const support = jumpSupportSamples(Math.min(30, 1 / dt));
+  for (const mark of jumps ?? []) {
+    const index = jumpSample(mark.apex, dt);
+    if (index - support < first) first = 0;
+    if (index + support > last) last = end;
+  }
+  // A click or a cleared aim can leave a private copy in the edit map.
+  // Only active edits on the shot fragment protect that edge.
+  const edited = (frame) => frame.poseEdited || Number.isFinite(frame.weaponAngle);
+  for (let i = left; i < first; i++) if (edited(frames[i])) first = 0;
+  for (let i = right; i > last; i--) if (edited(frames[i])) last = end;
+  if (!first && last === end) return;
+  const start = frames[first].time;
+  return {
+    first,
+    last,
+    partialShot: first > left || last < right,
+    start,
+    end: frames[last].time,
+    jumps: jumps?.map((mark) => ({ ...mark, apex: mark.apex - (start - origin) })),
+  };
+}
 
 // A take owns its edits, but can share the immutable detector samples with
 // other takes. Never cache a physics sequence per take (up to 108001 poses).

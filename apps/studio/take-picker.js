@@ -1,5 +1,5 @@
 import { shotCuts } from './video-cuts.js';
-import { canTrackTake, sampleTime, splitTake, trackedRange, trimTake } from './video-takes.js';
+import { canTrackTake, sampleTime, splitTake, trackedRange, trimTake, visibleRange } from './video-takes.js';
 
 // The picker lives for one video. Keep settings, measurements and manual
 // corrections here. Only the active take holds a compiled recording.
@@ -73,6 +73,7 @@ export function createTakePicker(get, video, read, activate, say) {
     current.camera = get('Camera').value;
     current.profileWalk = get('ProfileWalk').checked;
     current.correct = get('Correct').checked;
+    current.trim = get('Trim').checked;
     current.auto = get('AutoTune').checked;
     current.jumps = jumps;
     current.seeds = seeds;
@@ -90,6 +91,7 @@ export function createTakePicker(get, video, read, activate, say) {
       get('Camera').value = take.camera ?? 'auto';
       get('ProfileWalk').checked = take.profileWalk ?? true;
       get('Correct').checked = take.correct;
+      get('Trim').checked = take.trim ?? true;
       get('AutoTune').checked = take.auto;
     }
     get('In').value = take.start;
@@ -234,6 +236,7 @@ export function createTakePicker(get, video, read, activate, say) {
       get('Out').value = current.end;
     },
     title: () => current?.name,
+    visibleRange: (frames, jumps) => visibleRange(frames, jumps, cuts),
     fits: (count) => canTrackTake(takes, current, count),
     track(frames) {
       if (!current) return;

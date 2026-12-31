@@ -3,7 +3,13 @@ import { recoverRearReach, aimRearReach } from './video-reach.js';
 import { detectJumps } from './recording.js';
 import { MathUtils, Quaternion, Vector3 } from 'three';
 import { landmark } from './retarget.js';
-import { maxRecordingJumps, maxRecordingSamples, maxRecordingSeconds } from './recording-limits.js';
+import {
+  jumpSample,
+  jumpSupportSamples,
+  maxRecordingJumps,
+  maxRecordingSamples,
+  maxRecordingSeconds,
+} from './recording-limits.js';
 import { possibleSubjectChange, shotCuts } from './video-cuts.js';
 import { stabilizeContacts } from './video-contacts.js';
 import { fresh } from './core.js';
@@ -658,7 +664,7 @@ function performerMotion(
     jumps ?? (upper ? [] : detectJumps(frames, seconds, nominalDuration, { includeFlight: true }));
   const bySample = new Map();
   for (const mark of marks) {
-    if (mark.apex > 0 && mark.apex < seconds) bySample.set(Math.round(mark.apex / dt), mark);
+    if (mark.apex > 0 && mark.apex < seconds) bySample.set(jumpSample(mark.apex, dt), mark);
   }
   const flight = new Float32Array(count);
   let inferredStance = 0;
@@ -859,7 +865,7 @@ function performerMotion(
       const mark = bySample.get(index);
       if (!mark) continue;
       const { apex, lift = 1 } = mark;
-      const range = Math.ceil(rate * Math.sqrt((2 * 1.2) / 9.81));
+      const range = jumpSupportSamples(rate);
       const a = Math.max(start, index - range),
         b = Math.min(end - 1, index + range);
       if (a >= index || b <= index) continue;

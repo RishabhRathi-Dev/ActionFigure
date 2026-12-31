@@ -1,9 +1,106 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canTrackTake, sampleTime, splitTake, trackedRange, trimTake } from '../apps/studio/video-takes.js';
+import {
+  canTrackTake,
+  sampleTime,
+  splitTake,
+  trackedRange,
+  trimTake,
+  visibleRange,
+} from '../apps/studio/video-takes.js';
 import { shotCuts } from '../apps/studio/video-cuts.js';
 import { detectJumps } from '../apps/studio/recording.js';
-import { maxRecordingSamples } from '../apps/studio/recording-limits.js';
+import { jumpSample, maxRecordingSamples } from '../apps/studio/recording-limits.js';
+
+test('Empty ends keep absolute source timing, interior gaps and independent jump edits', () => {
+  const frames = Array.from({ length: 51 }, (_, i) => ({ time: 8 + i / 10 }));
+  for (const i of [10, 11, 18, 19, 30]) Object.assign(frames[i], { image: [], world: [] });
+  frames[5].world = [];
+  const jumps = [{ apex: 1.8, lift: 0.75 }];
+  const range = visibleRange(frames, jumps);
+  assert.deepEqual(range, {
+    first: 10,
+    last: 30,
+    partialShot: false,
+    start: 9,
+    end: 11,
+    jumps: [{ apex: 0.8, lift: 0.75 }],
+  });
+  assert.equal(jumps[0].apex, 1.8);
+  assert.equal(frames.length, 51);
+  assert.equal(visibleRange(frames, []).jumps.length, 0);
+  assert.equal(visibleRange(frames, [{ apex: 1 }]).first, 0);
+  assert.equal(visibleRange(frames, [{ apex: 3 }]).last, 50);
+  frames[4].weaponAngle = 0;
+  assert.equal(visibleRange(frames).first, 4);
+});
+
+test('Do not shorten empty, sparse or briefly obscured takes', () => {
+  const frames = Array.from({ length: 31 }, (_, i) => ({ time: i / 30 }));
+  assert.equal(visibleRange([]), undefined);
+  assert.equal(visibleRange(frames), undefined);
+  const pose = { world: [], image: [] };
+  Object.assign(frames[12], pose);
+  Object.assign(frames[14], pose);
+  assert.equal(visibleRange(frames), undefined);
+  Object.assign(frames[7], pose);
+  Object.assign(frames[24], pose);
+  assert.equal(visibleRange(frames), undefined);
+  assert.equal(
+    visibleRange([{ time: 0 }, { ...pose, time: 1 }, { ...pose, time: 2 }, { time: 3 }]),
+    undefined,
+  );
+});
+
+test('Preserve jump supports and never blend a sub-minimum edge shot across a cut', () => {
+  const frames = Array.from({ length: 61 }, (_, i) => ({
+    time: i / 30,
+    ...(i >= 12 && i <= 47 ? { image: [], world: [] } : {}),
+  }));
+  const a = visibleRange(frames, [{ apex: 0.405 }]);
+  assert.equal(a.first, 0);
+  assert.equal(a.last, 47);
+  const b = visibleRange(frames, [{ apex: 1.55 }]);
+  assert.equal(b.first, 12);
+  assert.equal(b.last, 60);
+  assert.ok(Math.abs(b.jumps[0].apex - 1.15) < 1e-9);
+  frames[15].cut = frames[44].cut = true;
+  const cuts = shotCuts(frames);
+  assert.deepEqual(cuts, [15, 44]);
+  const r = visibleRange(frames, [], cuts);
+  assert.ok(r.partialShot);
+  assert.equal(r.first, 15);
+  assert.equal(r.last, 43);
+  frames[46].poseEdited = true;
+  assert.equal(visibleRange(frames, [], cuts).last, 60);
+  delete frames[46].poseEdited;
+  frames[14].weaponAngle = 0;
+  assert.equal(visibleRange(frames, [], cuts).first, 0);
+});
+
+test('Half-sample jump ties and the minimum duration survive a source offset', () => {
+  const take = Array.from({ length: 121 }, (_, i) => ({
+    time: i / 30,
+    ...(i >= 14 && i <= 96 ? { image: [], world: [] } : {}),
+  }));
+  const range = visibleRange(take, [{ apex: 0.95 }]);
+  assert.equal(range.first, 14);
+  assert.equal(
+    range.first + jumpSample(range.jumps[0].apex, (range.end - range.start) / (range.last - range.first)),
+    29,
+  );
+  const near = Array.from({ length: 61 }, (_, i) => ({
+    time: 10 + i / 30,
+    ...(i >= 12 && i <= 18 ? { image: [], world: [] } : {}),
+  }));
+  const short = visibleRange(near);
+  assert.equal(short.first, 12);
+  assert.equal(short.last, 18);
+  near[9].weaponAngle = 0;
+  assert.equal(visibleRange(near).first, 9);
+  delete near[9].weaponAngle;
+  assert.equal(visibleRange(near).first, 12);
+});
 
 test('Split boundaries reuse samples and rebase jump times without changing the original', () => {
   const bank = Array.from({ length: 81 }, (_, i) => ({ time: 2 + i / 10 }));
