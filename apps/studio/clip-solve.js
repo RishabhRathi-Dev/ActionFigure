@@ -6,6 +6,9 @@ import { defaults, PoseFitError } from './core.js';
 import { stabilizePlants } from './auto-plants.js';
 import { balanceMotion } from './auto-balance.js';
 import { fitAutoFlights } from './auto-flight.js';
+import { applySecondaryMotion } from './secondary-motion.js';
+import { secondaryWeights } from './secondary-settings.js';
+import { resolveSelfCollisions } from './self-collision.js';
 
 function carryMomentum(source, keys, edited, strength) {
   if (!keys.length || !strength) return edited;
@@ -35,20 +38,25 @@ export function solveEditedClip(core, { source, keys, settings, mute }) {
   const edited = authored.bake();
   const protectedKeys = source.pinSteps ? [...keys, ...source.pinSteps.map((step) => ({ step }))] : keys;
   const auto = settings?.autoPhysics === true;
+  const secondary = settings?.secondary;
+  const only = settings?.secondaryOnly === true;
+  if (only && (auto || !secondary)) throw new Error('Invalid secondary motion mode.');
   const strength = settings?.strength ?? 1;
   const motion = auto ? carryMomentum(source, keys, edited, strength) : edited;
-  const pulls = applyClipMuscles(core, motion, protectedKeys, { ...settings, source });
-  const result = correctClipPhysics(core, source, pulls.sequence, protectedKeys, settings);
-  if (auto) {
+  const pulls = only
+    ? { sequence: edited, affected: 0, maxCorrection: 0 }
+    : applyClipMuscles(core, motion, protectedKeys, { ...settings, source });
+  const result = correctClipPhysics(
+    core,
+    source,
+    pulls.sequence,
+    protectedKeys,
+    only ? { ...settings, strength: 0 } : settings,
+  );
+  if (auto || secondary) {
     const pin = new Uint8Array(source.count);
     pin[0] = pin[source.count - 1] = 1;
     for (const { step } of protectedKeys) pin[step] = 1;
-    const plants = stabilizePlants(source, result.positions, [], { pin, strength, clearFloor: true });
-    result.positions = plants.positions;
-    result.stats.plants = plants.stats.plants;
-    result.stats.lifted = plants.stats.lifted;
-    result.stats.slipBefore = plants.stats.slipBefore;
-    result.stats.slipAfter = plants.stats.slipAfter;
     const times =
       source.times ??
       Float64Array.from({ length: source.count }, (_, i) => (i * source.rig.duration) / (source.count - 1));
@@ -60,10 +68,30 @@ export function solveEditedClip(core, { source, keys, settings, mute }) {
       gravity,
       friction: settings.friction ?? friction,
       masses: core.mocapMasses(),
-      stance: plants.stance,
     };
-    result.stats.flights = strength && gravity ? fitAutoFlights(source, result.positions, options) : 0;
-    Object.assign(result.stats, balanceMotion(source, result.positions, options));
+    if (auto) {
+      const plants = stabilizePlants(source, result.positions, [], { pin, strength, clearFloor: true });
+      result.positions = plants.positions;
+      result.stats.plants = plants.stats.plants;
+      result.stats.lifted = plants.stats.lifted;
+      result.stats.slipBefore = plants.stats.slipBefore;
+      result.stats.slipAfter = plants.stats.slipAfter;
+      options.stance = plants.stance;
+      result.stats.flights = strength && gravity ? fitAutoFlights(source, result.positions, options) : 0;
+      Object.assign(result.stats, balanceMotion(source, result.positions, options));
+      Object.assign(result.stats, resolveSelfCollisions(source, result.positions, options));
+    }
+    if (secondary) {
+      const softness = secondaryWeights(source, secondary);
+      Object.assign(
+        result.stats,
+        applySecondaryMotion(source, result.positions, {
+          ...options,
+          softness,
+          damping: secondary.damping,
+        }),
+      );
+    }
   }
   result.stats.peak = peakShift(source, edited.track.positions, result.positions);
   result.stats.pulled = pulls.affected;

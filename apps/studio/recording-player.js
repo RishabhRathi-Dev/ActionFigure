@@ -133,6 +133,7 @@ export function createPlayer(el, bytes, download, pauseEditor, edit) {
     play(false);
   };
   const play = (value) => {
+    if (playing && !value) last = -1;
     playing = value;
     if (playing) {
       if (slider.valueAsNumber === sequence.count - 1) slider.value = 0;
@@ -161,8 +162,8 @@ export function createPlayer(el, bytes, download, pauseEditor, edit) {
         get('Status').textContent = message;
         get('Status').dataset.warning = true;
       },
-      apply({ source, step, follow, joint, keys, autoPhysics }) {
-        if (edit(source, titleStem, step, follow, { joint, keys, autoPhysics })) dialog.close();
+      apply({ source, step, follow, joint, keys, autoPhysics, secondary }) {
+        if (edit(source, titleStem, step, follow, { joint, keys, autoPhysics, secondary })) dialog.close();
       },
     });
   function viewingAngle() {
@@ -207,6 +208,7 @@ export function createPlayer(el, bytes, download, pauseEditor, edit) {
     if (playing && el('guide').open) play(false);
     const { count, rig, peaks } = sequence;
     const end = count - 1;
+    let seconds;
     if (playing) {
       // The media clock may stall while decoding. The 3D view should
       // wait too, rather than drifting away from the displayed action.
@@ -214,6 +216,7 @@ export function createPlayer(el, bytes, download, pauseEditor, edit) {
       const t = paired ? video.currentTime - sourceStart : (now - origin) / 1000;
       if (!paired || (video.readyState >= 2 && !video.seeking)) {
         slider.value = recordingIndex(sequence, Math.max(0, t), paired);
+        if (tools && !paired && !compare) seconds = t;
         if (t >= rig.duration || (paired && video.ended)) {
           slider.value = end;
           play(sequence.loop === true);
@@ -221,11 +224,11 @@ export function createPlayer(el, bytes, download, pauseEditor, edit) {
       }
     }
     const i = slider.valueAsNumber;
-    if (i !== last) {
+    if (i !== last || seconds !== undefined) {
       last = i;
       const pose = poseAt(i);
       const offset = follow ? pose.joints[0].p.x : 0;
-      if (tools) tools.show(i, follow);
+      if (tools) tools.show(i, follow, seconds);
       else {
         if (follow) centre(pose, offset);
         view.pose(pose, i / end, false, -1, offset, null);

@@ -2,6 +2,7 @@ import { checkRecording, checkedLanding } from './glb.js';
 import { compileClipKeys, validateClipKeys } from './clip-keys.js';
 import { recordingStem } from './tracked-preview.js';
 import { maxRecordingSamples } from './recording-limits.js';
+import { checkedSecondary } from './secondary-settings.js';
 
 // AFVM. A length-prefixed UTF-8 header, aligned to four bytes, then the
 // samples as little-endian float32. Each row has one world point per joint
@@ -10,6 +11,7 @@ import { maxRecordingSamples } from './recording-limits.js';
 // times as count little-endian float64 values just before the first pose.
 // Version 3 appends the editor physics result after all existing banks.
 // Version 4 records Auto physics or protected samples on draft copies.
+// Version 5 adds editable follow-through settings in the correction.
 // Both input banks stay untouched. Older readers reject clips with new data.
 // No video, media URLs, decoder state or externally supplied hierarchy.
 const magic = 0x4d564641;
@@ -42,14 +44,27 @@ function readBlock(buffer, Type) {
   return values;
 }
 
-function resolutionSettings(value) {
+function resolutionSettings(value, source) {
   requireValid(value && typeof value === 'object' && !Array.isArray(value));
   const { strength, friction, influence } = value;
   const bounded = (x, max) => Number.isFinite(x) && x >= 0 && x <= max;
   requireValid(bounded(strength, 1) && bounded(friction, 2) && bounded(influence, 1));
   requireValid(value.autoPhysics === undefined || value.autoPhysics === true);
-  return { strength, friction, influence, ...(value.autoPhysics && { autoPhysics: true }) };
+  const secondary = value.secondary === undefined ? undefined : checkedSecondary(value.secondary, source);
+  requireValid(
+    value.secondaryOnly === undefined || (value.secondaryOnly === true && secondary && !value.autoPhysics),
+  );
+  return {
+    strength,
+    friction,
+    influence,
+    ...(value.autoPhysics && { autoPhysics: true }),
+    ...(secondary && { secondary }),
+    ...(value.secondaryOnly && { secondaryOnly: true }),
+  };
 }
+const versionFor = (settings, pins, edited) =>
+  settings?.secondary ? 5 : settings?.autoPhysics || pins ? 4 : settings ? 3 : edited ? 2 : 1;
 
 function checkedPins(pins, count) {
   if (pins === undefined) return;
@@ -94,7 +109,7 @@ export function saveVideoMotion(sequence, name) {
   const { take, count, rig, track, before, editorKeys: keys = [], times, variableTime = false } = sequence;
   const editorKeys = validateClipKeys(keys, rig.joints.length, count, rig.joints);
   const { resolved } = sequence;
-  const settings = resolved === undefined ? undefined : resolutionSettings(resolved);
+  const settings = resolved === undefined ? undefined : resolutionSettings(resolved, sequence);
   const pinSteps = checkedPins(sequence.pinSteps, count);
   const landing = checkedLanding(sequence.landing, count);
   requireValid(rig.duration >= 0.2 && !take.keys.length);
@@ -120,8 +135,7 @@ export function saveVideoMotion(sequence, name) {
   }
   const header = new TextEncoder().encode(
     JSON.stringify({
-      version:
-        settings?.autoPhysics || pinSteps ? 4 : settings ? 3 : editorKeys.length || variableTime ? 2 : 1,
+      version: versionFor(settings, pinSteps, editorKeys.length || variableTime),
       pinSteps,
       name: recordingStem(take.species, name),
       ...(sequence.selfAnimated === true && { selfAnimated: true }),
@@ -184,9 +198,7 @@ export async function openVideoMotion(core, file) {
   const header = JSON.parse(
     new TextDecoder('utf-8', { fatal: true }).decode(await file.slice(8, 8 + length).arrayBuffer()),
   );
-  requireValid([1, 2, 3, 4].includes(header?.version) && typeof header.corrected === 'boolean');
-  const settings = header.resolved === undefined ? undefined : resolutionSettings(header.resolved);
-  if (settings) requireValid(Object.keys(header.resolved).length === Object.keys(settings).length);
+  requireValid([1, 2, 3, 4, 5].includes(header?.version) && typeof header.corrected === 'boolean');
   const { count, seconds, corrected, mode = 'body', loop = false, variableTime = false } = header;
   requireValid(['body', 'upper', 'side', 'front'].includes(mode) && typeof loop === 'boolean');
   requireValid(header.variableTime === undefined || variableTime === true);
@@ -196,6 +208,11 @@ export async function openVideoMotion(core, file) {
     !take.keys.length && take.speed === 1 && !take.travel && Number.isFinite(seconds) && seconds >= 0.2,
   );
   const rig = core.stance(take.physics?.load);
+  const template = take.design && core.rigTemplate(take.species);
+  const roles = take.design?.bones.map((b) => template.bones[b.source]?.name ?? 'Custom');
+  const settings =
+    header.resolved === undefined ? undefined : resolutionSettings(header.resolved, { take, rig, roles });
+  if (settings) requireValid(Object.keys(header.resolved).length === Object.keys(settings).length);
   rig.duration = seconds;
   rig.travel = 0;
   for (const joint of rig.joints) joint.planted = false;
@@ -207,8 +224,7 @@ export async function openVideoMotion(core, file) {
       : validateClipKeys(header.editorKeys, rig.joints.length, count, rig.joints);
   requireValid(header.editorKeys === undefined || editorKeys.length > 0);
   const pinSteps = checkedPins(header.pinSteps, count);
-  const version =
-    settings?.autoPhysics || pinSteps ? 4 : settings ? 3 : editorKeys.length || variableTime ? 2 : 1;
+  const version = versionFor(settings, pinSteps, editorKeys.length || variableTime);
   requireValid(header.version === version);
   const size = count * (rig.joints.length + Number(!!rig.prop)) * 3 * 4;
   const firstPose = start + (variableTime ? 8 * count : 0);
@@ -234,9 +250,8 @@ export async function openVideoMotion(core, file) {
       editorKeys,
       resolved.positions,
     );
-  const template = take.design && core.rigTemplate(take.species);
-  const roles = take.design?.bones.map((b) => template.bones[b.source]?.name ?? 'Custom');
   const details = [header.selfAnimated ? 'Custom motion' : 'Saved video motion'];
+  if (settings?.secondary) details.push('Secondary motion applied');
   if (editorKeys.length)
     details.push(editorKeys.length + ' editor key' + (editorKeys.length === 1 ? '' : 's'));
   if (landing) details.push('Estimated landing level +' + Math.round(landing.height * 1000) + ' mm');

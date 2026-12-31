@@ -11,9 +11,10 @@ self.onmessage = ({ data }) => {
       const recording = composeGraph(core, data.graph);
       const { source } = recording;
       const buffers = [source.track.positions.buffer, source.times.buffer];
-      if (data.graph.auto) {
+      if (data.graph.auto || data.graph.secondary) {
         const settings = {
-          autoPhysics: true,
+          ...(data.graph.auto ? { autoPhysics: true } : { secondaryOnly: true }),
+          ...(data.graph.secondary && { secondary: data.graph.secondary }),
           strength: 1,
           friction: source.take.physics?.friction ?? defaults.friction,
           influence: 1,

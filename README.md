@@ -187,6 +187,8 @@ Use **←** and **→** to step, **Home** for the beginning, **K** to key a sele
 4. **Edit clip** opens a reusable animation in Studio. Return to **Animations** and choose **Update clip** to apply the current Studio version to every state using that animation. Graph undo restores the previous version. Each instance keeps its own trim.
 5. **Save graph** keeps the whole library in a portable file. **Edit path in Studio** opens the active route at the first transition. Use **Weight** to compare the paths, adjust a pose, save the resulting motion or export its GLB.
 
+The transition follows the measured travel, arm swing and turning speed on both sides of the cut. Consecutive walks keep moving through a matching stance. Watch the trailing foot lift while the leading foot supports the body. With **Auto physics** on, a grounded crouch can begin during the last step into a jump. A protected entry pose takes priority. For a tight cut between very different poses, lengthen the transition or trim toward a closer stance.
+
 ### Play a graph on another rig
 
 Open **Animations → Try mixed rigs** in an empty library. Play the path and choose a silhouette under **Retarget** to change the whole performance at the current frame. **Start** follows whichever rig supplies the start state. **Studio** uses the rig in the main editor, including a custom design. The other silhouettes include stock rigs and designs from the library. Use the prop icon to attach or remove the target's prop.
@@ -197,6 +199,16 @@ Select a state and choose **Keep retargeted clip** to add its trimmed motion to 
 
 A path can include one raised landing. Keep takeoff and touchdown inside the trim. Studio scales the ledge with the stride, up to a height of 0.4 m, and places the following motion on the higher floor. A path that crosses the platform edge without clearance needs a different trim or approach.
 
+### Add follow-through
+
+Choose **Secondary** in Studio, recording playback or the animation graph. On a walk or trial this creates an editable copy. Try an Elephant walk and select a trunk joint on the figure. The arrows beside its name reach joints hidden behind another bone.
+
+- **Soft** adds lag and rebound as the parent accelerates or slows. **Hard** keeps the authored bend and follows its parent. Mint marks soft links, grey marks hard links and gold outlines the selection.
+- Enable **Chain** before choosing Hard or Soft to change the whole branch. Try a firm base and a flexible tip on a tail. The rig also supports ears, free wrists and hands, and extra custom bones. Legs and planted paws stay under the support solver.
+- **Amount** scales the effect across the rig. **Damping** controls how quickly it settles. Close the panel with **×** to keep the result visible. Click **Secondary** while its panel is open to turn off follow-through.
+
+On a graph, follow-through runs once on the output rig and carries across joins. Save the settings in the graph or save the editable motion as `.afvideo`. GLB exports bake the motion.
+
 ### Shape the pose and timing
 
 Turn on **Auto physics** beside **Auto pose** to carry momentum through passing keys, shift body weight onto supporting feet and steady planted soles. On a walk, trial or recording, this opens an editable copy at the current sample. On a custom motion, keep posing with Auto physics on to update the transitions after each edit. The source, timing, keyed poses, protected samples and endpoints stay intact.
@@ -204,6 +216,8 @@ Turn on **Auto physics** beside **Auto pose** to carry momentum through passing 
 Use **Weight** to compare the gold centre-of-mass path with the dashed path before correction. Choose **Before correction** to overlay both poses. Tune strength and floor friction in **Physics**, or open **Data** for measurements. Undo or switch Auto physics off to check the original transitions. Save the editable result as `.afvideo` or export the displayed motion as GLB.
 
 Auto physics uses the rig and prop masses, the measured contact area and the clip clock. It adjusts identifiable flights toward a gravity arc and leaves uncertain contacts, deliberate slides and pivots alone. An unreachable leg or a foot pinned below the floor can limit the correction. Move the offending key to change that pose.
+
+**Auto physics** also eases intersecting limbs apart. Turn on **Weight** to see remaining overlaps as coral rings. After a solve, **Data** shows the deepest detected overlap before separation and lets you jump to its sample. A knee can swivel without moving its foot. A locked pose, conflicting contacts or short timing can leave some overlap. The check uses rounded bone volumes at the recorded samples. It can miss contact between samples, with the surface of a mesh or with a held prop.
 
 Choose **New motion** with any stock or custom rig to animate from a stationary stance. The duration selector offers 1–60 seconds at 60 samples per second. Move the playhead and drag the rings to set poses. The tip of a custom branch with at least two added links gets a ring too. Use **Back to draft** and **Resume motion** to switch between the walk and the clip.
 

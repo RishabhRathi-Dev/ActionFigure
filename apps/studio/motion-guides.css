@@ -182,6 +182,11 @@ body:not([data-clip]) #clipReport,
   stroke-width: 2;
   stroke-dasharray: 3 4;
 }
+.selfOverlap {
+  fill: #ff806333;
+  stroke: #ff9476;
+  stroke-width: 2.5;
+}
 .autoHandle,
 .reachHandle {
   stroke: #ebf8ff;
@@ -234,7 +239,12 @@ body:not([data-clip]) #clipReport,
   fill: none;
 }
 .motionTools
-  :is([data-tool='autoPose'], [data-tool='autoPhysics'], [data-tool='paths'])[aria-pressed='true'] {
+  :is(
+    [data-tool='autoPose'],
+    [data-tool='autoPhysics'],
+    [data-tool='paths'],
+    [data-tool='secondary']
+  )[aria-pressed='true'] {
   background: #223e3f;
   color: var(--mint);
 }
@@ -262,6 +272,9 @@ body:not([data-clip]) #clipReport,
 .recordingStage {
   container-type: size;
 }
+#viewport {
+  container-type: inline-size;
+}
 @container (max-width: 690px) {
   #recordingMotionTools button span {
     display: none;
@@ -273,7 +286,7 @@ body:not([data-clip]) #clipReport,
     font-size: 11px;
   }
 }
-@container (max-height: 280px) {
+@container (max-height: 306px) {
   #recordingMotionTools {
     top: auto;
     bottom: 6px;
@@ -281,6 +294,154 @@ body:not([data-clip]) #clipReport,
   }
   #recordingViewfoot {
     display: none;
+  }
+  #recordingMotionTools button span {
+    display: none;
+  }
+}
+.secondaryBones g {
+  color: #b5bfd2;
+  stroke: currentColor;
+  stroke-width: 3;
+  filter: drop-shadow(0 1px 2px #111827);
+}
+.secondaryBones g.soft {
+  color: var(--mint);
+}
+.secondaryBones circle {
+  pointer-events: all;
+  touch-action: none;
+  fill: #192329;
+  stroke-width: 2;
+  cursor: pointer;
+}
+.secondaryBones .selected circle,
+.secondaryBones circle:hover {
+  stroke: var(--gold);
+  fill: currentColor;
+  stroke-width: 3;
+}
+.secondaryPanel {
+  position: absolute;
+  z-index: 2;
+  top: 65px;
+  right: 12px;
+  width: 212px;
+  background: #191c24f2;
+  border: 1px solid #ffffff20;
+  border-radius: 11px;
+  box-shadow: 0 4px 16px #0b0c134d;
+  padding: 7px;
+  font-size: 12px;
+}
+.springHeader,
+.springMode {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-bottom: 5px;
+}
+.springHeader strong {
+  flex: 1;
+  white-space: nowrap;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.secondaryPanel :is(.springHeader, .springMode) button {
+  min-height: 26px;
+  min-width: 25px;
+  padding: 0 4px;
+  font-size: 16px;
+}
+.secondaryPanel .springMode button {
+  flex: 1;
+  background: #ffffff09;
+  font-size: 12px;
+}
+.secondaryPanel .springMode [aria-pressed='true'] {
+  color: var(--mint);
+  background: #264443;
+}
+.secondaryPanel .springMode [data-id='Chain'][aria-pressed='true'] {
+  color: var(--gold);
+  background: #483c29;
+}
+.secondaryPanel label {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) 34px;
+  align-items: center;
+  min-height: 24px;
+  color: var(--muted);
+  font-size: 11px;
+  margin: 0;
+}
+.secondaryPanel output {
+  min-width: 0;
+  padding: 0;
+  background: none;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.secondaryPanel input {
+  width: 100%;
+  margin: 0;
+}
+#graphSecondaryPanel,
+#recordingSecondaryPanel {
+  top: auto;
+  right: 8px;
+  bottom: 54px;
+}
+#stateGraph[aria-busy] .secondaryBones circle {
+  pointer-events: none;
+}
+.graphViewer:has(.secondaryPanel:not([hidden])) #graphBranches {
+  max-height: calc(100% - 202px);
+}
+@media (max-width: 760px), (max-height: 535px) {
+  #secondaryPanel {
+    top: 54px;
+    right: 6px;
+    width: 190px;
+  }
+}
+@container (max-width: 555px) {
+  :is(#secondaryPanel, #graphSecondaryPanel, #recordingSecondaryPanel):not([hidden]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 8px;
+    width: auto;
+    left: 56px;
+    right: 6px;
+    padding: 5px;
+  }
+  .secondaryPanel .springMode button {
+    font-size: 11px;
+    min-width: 0;
+    padding: 0;
+  }
+  .secondaryPanel label {
+    grid-template-columns: 48px minmax(0, 1fr) 30px;
+  }
+  .secondaryPanel output {
+    font-size: 11px;
+  }
+  #secondaryPanel {
+    top: 54px;
+  }
+  .graphViewer:has(.secondaryPanel:not([hidden])) #graphBranches {
+    max-height: calc(100% - 142px);
+  }
+}
+@container (max-width: 555px) and (max-height: 335px) {
+  #graphSecondaryPanel:not([hidden]) {
+    left: 86px;
+  }
+}
+@media (max-height: 535px) and (max-width: 555px) {
+  #secondaryPanel:not([hidden]) {
+    left: 88px;
   }
 }
 #flightSteps button[aria-current='true'] {

@@ -4,6 +4,8 @@ import { supportHull } from './pose-balance.js';
 import { contactSource, clipSupportHull } from './clip-contacts.js';
 import { autoController } from './auto-pose.js';
 import { flightSteps, jointPaths, massPath, pathHit } from './motion-path.js';
+import { secondaryControls } from './secondary-controls.js';
+import { createSelfContact } from './self-contact.js';
 
 const svg = (name) => document.createElementNS('http://www.w3.org/2000/svg', name);
 // Carry the selected overlays between capture, playback and Studio.
@@ -126,6 +128,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   const centreDot = stroke(layer, 'weightDot');
   const handles = svg('g');
   layer.append(handles);
+  const overlaps = stroke(layer, 'selfOverlap');
   const moments = document.createElement('div');
   moments.id = idFor('flightSteps');
   moments.hidden = true;
@@ -151,7 +154,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       if (id === 'autoPose' || id === 'reach')
         el(id === 'reach' ? 'autoPose' : 'reach').setAttribute('aria-pressed', 'false');
       for (const tool of tools.children)
-        if (tool.dataset.tool !== 'autoPhysics')
+        if (!['autoPhysics', 'secondary'].includes(tool.dataset.tool))
           preferences.set(tool.dataset.tool, tool.getAttribute('aria-pressed'));
       rebuild();
       if (clipView) clipView.show();
@@ -176,6 +179,14 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     'M2 17Q8 -6 15 17Q19 7 22 17M2 21h20M11 8a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
     false,
   );
+  toggle(
+    'secondary',
+    'Secondary',
+    'Secondary motion',
+    'M3 5Q15 3 15 13T21 20M3 10q6-1 7 5t5 6M5 5a2 2 0 1 1-4 0 2 2 0 0 1 4 0 M23 20a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
+    false,
+  );
+  const secondary = secondaryControls(tools, layer, el('secondary'), idFor, redraw);
   const showPaths = toggle(
     'paths',
     'Paths',
@@ -186,7 +197,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   const showWeight = toggle(
     'weight',
     'Weight',
-    'Show the centre of mass in gold. With Auto physics, the dashed path shows the previous motion.',
+    'Show mass in gold and overlapping bones in coral. The dashed path shows motion before Auto physics.',
     'M12 2v4m0 12v4M2 12h4m12 0h4M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0M13 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0',
     false,
   );
@@ -319,7 +330,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       });
       const local = keys.map((k) => ({ ...k, step: k.step - first }));
       refresh(core, samples, { ...source.take, keys: local }, joint, source.roles);
-      clipView = { evaluator, follow, first, show: render };
+      clipView = { evaluator, follow, first, show: render, contacts: createSelfContact(source) };
     }
     // Compare both mass paths in the same camera frame. Keep only the
     // visible neighborhood even when the capture contains hours of samples.
@@ -333,6 +344,13 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       projectedWidth = 0;
     }
     clipView.dx = dx;
+    clipView.hits = [];
+    if (weight) {
+      const row = new Float32Array(frame.joints.length * 3);
+      for (const [j, b] of frame.joints.entries()) b.p.toArray(row, 3 * j);
+      clipView.hits = clipView.contacts(row).filter((h) => h.depth > 0.001);
+    }
+    clipView.secondary = clip.model ? clip.model.settings.secondary : source.resolved?.secondary;
     clipView.region = source.track?.positions
       ? clipSupportHull(contactSource(clip), i, frame)
       : supportHull(frame);
@@ -361,13 +379,17 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
         : drag
           ? (drag.limited ? 'Reach limit  ·  ' : '') +
             (drag.supported ? 'Gold shows weight shift  ·  Mint shows support' : 'No other planted support')
-          : weight && clipView?.before
-            ? 'Gold shows weight after Auto physics  ·  The dashed line shows the original path'
-            : autoPose()
-              ? 'Drag a hand or foot ring to shift weight  ·  Drag empty space to orbit'
-              : reach()
-                ? 'Drag a ring to reach  ·  Shift-drag a diamond to move the paired keys'
-                : 'Drag a bone to pose  ·  Drag empty space to orbit  ·  Scroll to zoom';
+          : secondary.active()
+            ? 'Choose a bone  ·  Mint bends with momentum  ·  Grey stays rigid'
+            : clipView?.hits.length
+              ? 'Coral rings show overlapping bones  ·  Gold shows the centre of mass'
+              : weight && clipView?.before
+                ? 'Gold shows weight after Auto physics  ·  The dashed line shows the original path'
+                : autoPose()
+                  ? 'Drag a hand or foot ring to shift weight  ·  Drag empty space to orbit'
+                  : reach()
+                    ? 'Drag a ring to reach  ·  Shift-drag a diamond to move the paired keys'
+                    : 'Drag a bone to pose  ·  Drag empty space to orbit  ·  Scroll to zoom';
       if (hint.textContent !== message) hint.textContent = message;
     }
     tools.hidden = !enabled;
@@ -375,6 +397,8 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     el('reach').disabled = waiting || !free;
     el('autoPose').disabled = waiting;
     el('autoPhysics').disabled = waiting;
+    secondary.set({ rig: bank[0], roles, take }, clipView?.secondary, focus);
+    if (waiting) el('secondary').disabled = true;
     if (!clipView) el('autoPhysics').setAttribute('aria-pressed', 'false');
     handles.toggleAttribute('hidden', waiting || (!autoPose() && !reach()));
     if (plan) {
@@ -393,7 +417,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     }
     layer.toggleAttribute(
       'hidden',
-      !enabled || (!paths.length && !showOnions() && handles.hasAttribute('hidden')),
+      !enabled || (!secondary.active() && !paths.length && !showOnions() && handles.hasAttribute('hidden')),
     );
     for (const button of moments.children)
       button.setAttribute('aria-current', Number(button.dataset.step) === step);
@@ -441,6 +465,19 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       projected.copy(projection);
     }
     const dx = take.travel ? pose.travel * phase : 0;
+    secondary.draw(pose, project, dx);
+    let rings = '';
+    if (weight && clipView?.hits.length) {
+      const site = (j, u) => {
+        const b = pose.joints[j];
+        return pose.joints[b.parent].p.clone().lerp(b.p, u);
+      };
+      for (const { a, b, u, v } of clipView.hits) {
+        const p = project(site(a, u).lerp(site(b, v), 0.5), dx);
+        if (p) rings += 'M' + coords(p) + 'm-8 0a8 8 0 1 0 16 0a8 8 0 1 0 -16 0';
+      }
+    }
+    overlaps(rings);
     const p = (weight || drag) && currentMass;
     const c = p && project(p);
     const level = clipView?.region[0]?.y ?? 0;
@@ -505,6 +542,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     drag = info;
   }
   function clear() {
+    secondary.close();
     clipView = drag = pose = bank = mass = take = roles = currentMass = weight = null;
     targets = paths = [];
     enabled = false;
@@ -513,5 +551,5 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     tools.hidden = true;
     layer.toggleAttribute('hidden', true);
   }
-  return { refresh, show, showClip, draw, pick, handle, auto, dragging, clear };
+  return { refresh, show, showClip, draw, pick, handle, auto, dragging, clear, secondary };
 }

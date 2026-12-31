@@ -3,6 +3,7 @@ import { compileClipKeys } from './clip-keys.js';
 import { editableRecording } from './clip-source.js';
 import { beginClipAutoPose } from './custom-motion.js';
 import { createMotionGuides } from './motion-guides.js';
+import { playbackPose } from './playback-pose.js';
 
 // A preview stays a read-only source. Preview one gesture on a detached
 // evaluator, then enter Studio with the original keys as its first Undo.
@@ -21,6 +22,16 @@ export function createRecordingTools({
   const get = (id) => (id === 'view' ? canvas : el(idFor(id)));
   const guides = createMotionGuides(get, seek, invalidate, idFor);
   let core, view, preview, drag;
+  guides.secondary.bind((secondary, joint) => {
+    if (!preview || drag) return;
+    pause();
+    const { source, step, follow } = preview;
+    try {
+      apply({ source, step, follow, secondary, joint });
+    } catch (error) {
+      warn(error.message);
+    }
+  });
   get('autoPhysics').onclick = () => {
     if (!preview || drag) return;
     pause();
@@ -49,17 +60,18 @@ export function createRecordingTools({
       evaluator: { pose: (i) => ({ ...poseAt(i), stats: undefined }) },
     };
   }
-  function show(step, follow) {
+  function show(step, follow, seconds) {
     preview.step = step;
     preview.follow = follow;
     const clip = drag?.draft?.step === step ? drag.draft : preview;
-    const pose = clip.evaluator.pose(step);
+    const pose = playbackPose(clip.source, clip.evaluator.pose, step, seconds);
     const dx = follow ? pose.joints[0].p.x : 0;
     guides.showClip(core, clip, pose, dx, invalidate);
     view.pose(pose, step / (clip.source.count - 1), false, clip.joint, dx, null);
     if (!drag)
-      get('viewfoot').firstElementChild.textContent =
-        'Drag a ring to edit in Studio  ·  Drag a path to scrub';
+      get('viewfoot').firstElementChild.textContent = guides.secondary.active()
+        ? 'Choose a bone  ·  Mint bends with momentum  ·  Grey stays rigid'
+        : 'Drag a ring to edit in Studio  ·  Drag a path to scrub';
   }
   function reset() {
     preview = drag = view = null;
@@ -174,5 +186,5 @@ export function createRecordingTools({
       warn(error.message);
     }
   });
-  return { open, show, reset, draw: guides.draw };
+  return { open, show, reset, draw: guides.draw, secondary: guides.secondary };
 }

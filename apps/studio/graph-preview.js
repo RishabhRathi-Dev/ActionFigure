@@ -72,11 +72,13 @@ export function createGraphPreview(el, bytes, apply, warn, onStep) {
     },
   });
   function display() {
-    controls.show(step, true);
+    controls.show(step, true, playing ? seconds : undefined);
     el('graphAutoPhysics').setAttribute('aria-pressed', el('graphAuto').checked);
   }
   function play(value) {
+    const settle = playing && !value && source && step >= 0;
     playing = value;
+    if (settle) display();
     button.setAttribute('aria-pressed', value);
     button.setAttribute('aria-label', value ? 'Pause path' : 'Play path');
     button.innerHTML = icon(value ? 'pause' : 'play');
@@ -89,7 +91,11 @@ export function createGraphPreview(el, bytes, apply, warn, onStep) {
     return p;
   }
   function draw(i) {
-    if (!source || step === i) return;
+    if (!source) return;
+    if (step === i) {
+      if (playing) display();
+      return;
+    }
     step = i;
     slider.value = i;
     slider.style.setProperty('--value', (100 * i) / (source.count - 1) + '%');
@@ -150,6 +156,7 @@ export function createGraphPreview(el, bytes, apply, warn, onStep) {
     draw(slider.valueAsNumber);
   };
   return {
+    secondary: controls.secondary,
     show,
     play,
     isPlaying: () => playing,

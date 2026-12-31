@@ -2,12 +2,15 @@ import { checkRecording, checkedLanding } from './glb.js';
 import { maxRecordingSamples } from './recording-limits.js';
 import { compileClipKeys } from './clip-keys.js';
 import { blendTransition } from './state-blend.js';
+import { anticipateLoad } from './transition-load.js';
 import { alignState, plantTransition } from './state-support.js';
 import { flatExit, rebaseApproach, restoreStage } from './state-landing.js';
 import { fresh, rigs } from './core.js';
 import { motionRig } from './custom-motion.js';
 import { transferPose } from './retarget-pose.js';
 import { fitRetargetSupports } from './retarget-support.js';
+import { checkedSecondary } from './secondary-settings.js';
+import { solveEditedClip } from './clip-solve.js';
 
 export const emptyGraph = () => ({
   name: 'Motion study',
@@ -101,6 +104,7 @@ export function validateGraph(graph) {
     states.set(n.id, source);
   }
   valid(nodes.length ? states.has(start) : start === null);
+  if (graph.secondary !== undefined) checkedSecondary(graph.secondary, !target && states.get(start));
   const seen = new Set();
   for (const edge of edges) {
     const pair = edge.from + '>' + edge.to;
@@ -145,14 +149,21 @@ export function routeGraph(graph) {
 
 // Authoring keys and applied correction stay in the asset. The composed
 // take works on detached world rows and preserves the actual source clock.
-function crop(clip, node) {
+function crop(clip, node, replaceSecondary, core) {
   const { source } = clip;
   const { first, last } = node;
   const landing = checkedLanding(source.landing, source.count);
   if (landing?.height && (first > landing.first || last < landing.last))
     throw new Error('Include the full flight from takeoff through the raised landing in this trim.');
   const keys = source.editorKeys ?? [];
-  const bank = source.resolved?.positions ?? compileClipKeys(source, keys).bake().track.positions;
+  // Apply follow-through once in destination space, continuously through
+  // transitions. Recover the primary solve if this asset already had it.
+  let bank = source.resolved?.positions;
+  if (replaceSecondary && source.resolved?.secondary) {
+    const { secondary, secondaryOnly, positions, ...settings } = source.resolved;
+    bank = secondaryOnly ? undefined : solveEditedClip(core, { source, keys, settings }).positions;
+  }
+  bank ??= compileClipKeys(source, keys).bake().track.positions;
   const stride = bank.length / source.count;
   const times = source.times.slice(first, last + 1);
   for (let i = 1; i < times.length; i++) times[i] -= times[0];
@@ -217,8 +228,10 @@ export function composeGraph(core, graph) {
   );
   if (total > maxRecordingSamples)
     throw new Error('Trim the path to fit ' + maxRecordingSamples.toLocaleString() + ' samples.');
-  const firstClip = crop(path[0].clip, path[0].node);
+  const state = ({ clip, node }) => crop(clip, node, graph.secondary, core);
+  const firstClip = state(path[0]);
   const target = graph.target ? motionRig(core, graph.target) : firstClip;
+  if (graph.secondary) checkedSecondary(graph.secondary, target);
   if (!graph.target) core.load(target.take);
   const masses = core.mocapMasses();
   const base = retarget(firstClip, target, masses);
@@ -226,6 +239,7 @@ export function composeGraph(core, graph) {
   const positions = new Float32Array(total * stride),
     times = new Float64Array(total);
   const pins = new Set(),
+    locked = new Set(),
     sections = [];
   function append(bank, clock, start, id, edge = false) {
     const t = times[start];
@@ -234,8 +248,10 @@ export function composeGraph(core, graph) {
     if (edge) positions.set(bank.subarray(stride), (start + 1) * stride);
     else positions.set(bank, start * stride);
     const end = start + clock.length - 1;
-    pins.add(start);
-    pins.add(end);
+    // A generated join is a passing pose for secondary motion. Explicit
+    // source keys, review locks, flight marks and path ends stay pinned.
+    if (!graph.secondary || start === 0) pins.add(start);
+    if (!graph.secondary || end === total - 1) pins.add(end);
     sections.push({ id, edge, start, end });
     return end;
   }
@@ -244,7 +260,10 @@ export function composeGraph(core, graph) {
     stageEnd,
     end = 0;
   for (const { node, clip, edge } of path) {
-    for (const i of previous.pinSteps) pins.add(end + i);
+    for (const i of previous.pinSteps) {
+      pins.add(end + i);
+      locked.add(end + i);
+    }
     end = append(previous.track.positions, previous.times, end, node.id);
     if (previous.landing) {
       const start = end + 1 - previous.count;
@@ -256,7 +275,7 @@ export function composeGraph(core, graph) {
     }
     if (!edge) break;
     const next = path.find((item) => item.node.id === edge.to);
-    const incoming = next === path[0] ? base : retarget(crop(next.clip, next.node), target, masses);
+    const incoming = next === path[0] ? base : retarget(state(next), target, masses);
     if (incoming.landing && landing) throw new Error('Only one raised landing fits on a path.');
     const aligned = alignState(
       previous,
@@ -272,6 +291,11 @@ export function composeGraph(core, graph) {
     } else previous = aligned;
   }
   valid(end === total - 1);
+  if (
+    graph.secondary &&
+    path.some(({ clip }) => clip.source.resolved?.secondary && !clip.source.resolved.secondaryOnly)
+  )
+    core.load(target.take);
   if (landing) restoreStage(positions, base.rig, landing, stageEnd);
   if (times[end] < 0.2) throw new Error('Extend the path to at least 0.2 seconds.');
   if (!positions.every((v) => Math.abs(v) <= 1000))
@@ -289,6 +313,7 @@ export function composeGraph(core, graph) {
     ...(landing && { landing }),
     pinSteps: [...pins].sort((a, b) => a - b),
   };
+  if (graph.auto && !landing) anticipateLoad(source, sections, locked);
   checkRecording(source);
   const first = sections.find((s) => s.edge);
   return { source, sections, step: first ? Math.round((first.start + first.end) / 2) : 0 };

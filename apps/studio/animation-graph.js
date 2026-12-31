@@ -1,5 +1,6 @@
 import { Core, fresh, restoreVectors, steps } from './core.js';
-import { newMotion, trialMotion } from './custom-motion.js';
+import { newMotion, trialMotion, motionRig } from './custom-motion.js';
+import { remapSecondary } from './secondary-settings.js';
 import { openVideoMotion } from './video-file.js';
 import { compileClipKeys } from './clip-keys.js';
 import { runWorker } from './recording-job.js';
@@ -21,7 +22,10 @@ async function buildRoute(bytes, graph, signal) {
       before: undefined,
       // Do not copy an unneeded second large bank to the worker. A
       // resolved clip contributes its displayed poses and original pins.
-      track: source.resolved ? { positions: source.resolved.positions } : source.track,
+      track:
+        source.resolved && !(graph.secondary && source.resolved.secondary)
+          ? { positions: source.resolved.positions }
+          : source.track,
     },
   }));
   const route = {
@@ -106,6 +110,14 @@ export function createAnimationGraph({ el, bytes, pause, current, edit, download
     },
   );
   get('AutoPhysics').onclick = () => get('Auto').click();
+  preview.secondary.bind(
+    (profile) =>
+      changePlayback((g) => {
+        if (profile) g.secondary = profile;
+        else delete g.secondary;
+      }),
+    () => graph.secondary,
+  );
   get('AutoPhysics').title = 'Apply Auto physics to the active path when previewing or editing it.';
   const board = createBoard(el, {
     starters: () => !!snapshot,
@@ -200,6 +212,16 @@ export function createAnimationGraph({ el, bytes, pause, current, edit, download
     for (const key of ['clips', 'nodes', 'edges']) next[key] = graph[key].map((v) => ({ ...v }));
     try {
       update(next);
+      if (next.secondary?.bones.length && next.secondary === graph.secondary) {
+        const output = (g) => {
+          const start = g.nodes.find((n) => n.id === g.start);
+          return g.target ?? g.clips.find((c) => c.id === start?.clip)?.source.take ?? snapshot?.source.take;
+        };
+        const before = output(graph),
+          after = output(next);
+        if (before !== after && before && after)
+          next.secondary = remapSecondary(graph.secondary, motionRig(core, before), motionRig(core, after));
+      }
       validateGraph(next);
     } catch (error) {
       link = null;
@@ -224,7 +246,7 @@ export function createAnimationGraph({ el, bytes, pause, current, edit, download
       // A branch change may immediately request full path playback.
       await Promise.resolve();
       if (signal.aborted) return;
-      const { source, step } = await buildRoute(bytes, { ...route, auto: false }, signal);
+      const { source, step } = await buildRoute(bytes, route, signal);
       if (!signal.aborted) preview.show(source, name, sample ?? step);
     } catch (error) {
       if (!signal.aborted) {
@@ -238,19 +260,21 @@ export function createAnimationGraph({ el, bytes, pause, current, edit, download
   }
   function showClip(clip, sample = 0) {
     const { source, name } = clip;
-    const take = outputTake();
-    if (!needsFit(source)) {
+    const take = outputTake() ?? source.take;
+    if (!needsFit(source) && !graph.secondary) {
       preview.show(source, name, sample);
       return;
     }
     const single = {
       ...emptyGraph(),
+      auto: false,
+      secondary: graph.secondary,
       target: targetTake(take),
       clips: [{ id: 'clip', name, source }],
       nodes: [{ id: 'state', clip: 'clip', x: 0, y: 0, first: 0, last: source.count - 1 }],
       start: 'state',
     };
-    previewRoute(single, name + ' → ' + rigName(take), sample);
+    previewRoute(single, needsFit(source) ? name + ' → ' + rigName(take) : name, sample);
   }
   function statePanel(n, sample) {
     const { source, name } = asset(n.id);

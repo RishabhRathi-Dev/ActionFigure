@@ -22,6 +22,8 @@ export function clipModel(source) {
   } = resolved ?? {};
   const settings = { strength, friction, influence };
   if (resolved?.autoPhysics) settings.autoPhysics = true;
+  if (resolved?.secondary) settings.secondary = resolved.secondary;
+  if (resolved?.secondaryOnly) settings.secondaryOnly = true;
   return { keys: editorKeys, take, settings, solve: !!resolved };
 }
 
@@ -29,7 +31,24 @@ export function withAutoPhysics(model, enabled) {
   const settings = { ...model.settings };
   if (enabled) settings.autoPhysics = true;
   else delete settings.autoPhysics;
-  return { ...model, settings, solve: enabled };
+  if (settings.secondary && !enabled) settings.secondaryOnly = true;
+  else delete settings.secondaryOnly;
+  return { ...model, settings, solve: enabled || !!settings.secondary };
+}
+
+export function withSecondary(model, profile) {
+  const { secondary, secondaryOnly, ...settings } = model.settings;
+  const primary = model.solve && !secondaryOnly;
+  if (profile) {
+    settings.secondary = profile;
+    if (!primary) settings.secondaryOnly = true;
+  }
+  return { ...model, settings, solve: primary || !!profile };
+}
+
+export function withCorrectionPass(model) {
+  const { secondaryOnly, ...settings } = model.settings;
+  return { ...model, settings, solve: true };
 }
 
 // Only the active clip owns these controls. Draft and clip have different
@@ -59,7 +78,6 @@ export function createClipTools({
   let prior, worker, timer, muted, metrics;
   const active = () => !!prior;
   const mode = () => document.body.dataset.clip;
-  const patch = (fields) => change({ ...get().model, ...fields });
   const status = (message) => (el('clipStatus').textContent = message);
   const busy = () => !!worker && !worker.compare;
   const refreshButtons = () => {
@@ -123,7 +141,27 @@ export function createClipTools({
       row('Peak centre of mass shift', mm(stats.weightShift));
       row('Weight transfer', stats.balanced + ' samples adjusted');
       if (stats.flights) row('Flight arcs adjusted', String(stats.flights));
+      if (stats.selfPeak) {
+        const { a, b, depth, step } = stats.selfPeak;
+        const joints = get().source.rig.joints;
+        row(
+          'Self contacts',
+          stats.selfContacts + ' detected · ' + stats.selfCorrections + ' samples adjusted',
+        );
+        row('Deepest overlap before separation', joints[a].name + ' / ' + joints[b].name + ' · ' + mm(depth));
+        const button = document.createElement('button');
+        button.className = 'secondary';
+        button.id = 'clipSelfContact';
+        button.textContent = 'Review sample ' + (step + 1);
+        button.onclick = () => {
+          if (el('weight').getAttribute('aria-pressed') !== 'true') el('weight').click();
+          seek(step);
+        };
+        target.append(button);
+      }
     }
+    if (stats.secondaryBones !== undefined)
+      row('Secondary motion', stats.secondaryBones + ' soft bones · ' + mm(stats.secondaryPeak) + ' peak');
     if (get().model.take.muscles?.length)
       row('Muscle pass', stats.pulled + ' adjusted · ' + mm(stats.pullShift) + ' peak');
     if (stats.skipped) row('Solver intervals skipped', String(stats.skipped));
@@ -220,9 +258,11 @@ export function createClipTools({
     worker = job;
     if (!job.compare)
       status(
-        model.settings.autoPhysics
-          ? 'Balancing motion and planting feet…'
-          : 'Updating contacts and muscle pulls…',
+        model.settings.secondaryOnly
+          ? 'Calculating follow-through…'
+          : model.settings.autoPhysics
+            ? 'Balancing motion and planting feet…'
+            : 'Updating contacts and muscle pulls…',
       );
     refreshButtons();
     async function solve() {
@@ -293,7 +333,7 @@ export function createClipTools({
     const auto = model.solve && model.settings.autoPhysics;
     el('clipPhysicsTitle').textContent = auto ? 'Auto physics' : 'Motion correction';
     el('clipPhysicsHint').textContent = auto
-      ? 'Carry momentum through poses and shift weight onto planted feet. Turn on Weight to follow the centre of mass.'
+      ? 'Carry momentum through poses, plant feet and ease limbs apart. Weight shows the centre of mass and any remaining overlaps.'
       : 'Settle contacts between poses. Keys and timing stay fixed. Further edits update the correction automatically.';
     el('clipStrengthLabel').textContent = auto ? 'Physics strength' : 'Contact correction';
     metrics = undefined;
@@ -446,7 +486,12 @@ export function createClipTools({
       output.textContent = scale === 100 ? field.value + '%' : field.valueAsNumber.toFixed(2);
     };
     field.onchange = () =>
-      patch({ settings: { ...get().model.settings, [key]: field.valueAsNumber / scale }, solve: true });
+      change(
+        withCorrectionPass({
+          ...get().model,
+          settings: { ...get().model.settings, [key]: field.valueAsNumber / scale },
+        }),
+      );
   }
   el('clipSpeed').oninput = () => {
     fill(el('clipSpeed'));
@@ -455,7 +500,7 @@ export function createClipTools({
   };
   // Re-solving an opened file can change its saved result. It must
   // create an undo point even if the numerical settings did not change.
-  el('clipCorrect').onclick = () => patch({ solve: true });
+  el('clipCorrect').onclick = () => change(withCorrectionPass(get().model));
   function markPulse(start) {
     const { source, step, model } = get();
     const { onset, release } = model.take.muscles[muscles.selectedIndex()];
@@ -464,7 +509,7 @@ export function createClipTools({
   }
   el('clipOnset').onclick = () => markPulse(true);
   el('clipRelease').onclick = () => markPulse(false);
-  el('clipClear').onclick = () => change(withAutoPhysics(get().model, false));
+  el('clipClear').onclick = () => change(withSecondary(withAutoPhysics(get().model, false), null));
   el('clipEditMuscles').onclick = () => panel('muscle');
   el('clipPeak').onclick = () => seek(get().peak.step);
   el('clipReset').onclick = () => change(get().initial);

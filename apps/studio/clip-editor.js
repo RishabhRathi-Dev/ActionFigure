@@ -1,6 +1,12 @@
 import { plantedJoint, rigs } from './core.js';
 import { beginClipAutoPose } from './custom-motion.js';
-import { clipModel, createClipTools, withAutoPhysics } from './clip-tools.js';
+import {
+  clipModel,
+  createClipTools,
+  withAutoPhysics,
+  withSecondary,
+  withCorrectionPass,
+} from './clip-tools.js';
 import { withCorrection } from './clip-results.js';
 import { compileClipKeys } from './clip-keys.js';
 import { editableRecording, clipBounds, stageLanding } from './clip-source.js';
@@ -9,6 +15,7 @@ import { trackedPose } from './tracked-preview.js';
 import { saveVideoMotion } from './video-file.js';
 import { bakeTracked } from './glb.js';
 import { recordingIndex } from './recording.js';
+import { playbackPose } from './playback-pose.js';
 import { showTime, drawSupportTracks } from './timeline.js';
 import { massPath } from './motion-path.js';
 import { contactSource, markClipContacts } from './clip-contacts.js';
@@ -59,9 +66,9 @@ export function createClipEditor({
   });
   const here = (k) => k.step === clip.step && k.joint === clip.joint;
   const pinned = () => plantedJoint({ keys: clip.keys }, clip.source.rig.joints, clip.joint);
-  function show() {
+  function show(seconds) {
     const { source, evaluator, step, joint, keys, follow } = clip;
-    const frame = evaluator.pose(step);
+    const frame = playbackPose(source, evaluator.pose, step, seconds);
     const dx = follow ? frame.joints[0].p.x : 0;
     guides.showClip(motionCore(), clip, frame, dx, show);
     const reference = el('clipCompare').checked
@@ -69,7 +76,12 @@ export function createClipEditor({
       : el('clipBefore').checked && source.before
         ? { ...source, track: { positions: source.before } }
         : null;
-    const ghost = reference ? trackedPose(reference, step) : tools.ghost(step);
+    const ghost = playbackPose(
+      source,
+      (i) => (reference ? trackedPose(reference, i) : tools.ghost(i)),
+      step,
+      seconds,
+    );
     view.compare(ghost ? { pose: ghost, x: -dx } : null);
     const phase = step / (source.count - 1);
     view.pose(frame, phase, false, joint, dx, tools.route(frame, step));
@@ -296,6 +308,7 @@ export function createClipEditor({
   }
   function exit() {
     if (!active()) return;
+    guides.secondary.close();
     playback(false);
     if (el('dataTab').getAttribute('aria-expanded') === 'true') el('dataTab').click();
     drag = null;
@@ -326,11 +339,13 @@ export function createClipEditor({
     const { resolved: openingCorrection, editorKeys, ...source } = incoming;
     const saved = clipModel(incoming);
     const model =
-      gesture?.autoPhysics !== undefined
-        ? withAutoPhysics(saved, gesture.autoPhysics)
-        : gesture?.keys
-          ? { ...saved, keys: gesture.keys }
-          : saved;
+      gesture?.secondary !== undefined
+        ? withSecondary(saved, gesture.secondary)
+        : gesture?.autoPhysics !== undefined
+          ? withAutoPhysics(saved, gesture.autoPhysics)
+          : gesture?.keys
+            ? { ...saved, keys: gesture.keys }
+            : saved;
     const { keys } = model;
     const authored = compileClipKeys(source, keys);
     authored.validate?.();
@@ -369,6 +384,7 @@ export function createClipEditor({
       follow,
     };
     resume(!!gesture?.move || !!gesture?.keepCamera);
+    if (gesture?.secondary) guides.secondary.open(gesture.joint);
     // A drag from the main trial viewport is already pointer-captured.
     // Continue on the same canvas and start history at the first edit.
     if (gesture?.move) drag = { ...gesture, index: gesture.joint, evaluator, grouped: false };
@@ -428,10 +444,11 @@ export function createClipEditor({
     show,
     panel: tools.panel,
     togglePhysics: () => change(withAutoPhysics(clip.model, !clip.model.settings.autoPhysics)),
+    secondary: (profile) => change(withSecondary(clip.model, profile)),
     measurements: tools.measurements,
     compare: tools.compare,
     take: () => clip.model.take,
-    setMuscles: (take) => change({ ...clip.model, take, solve: true }),
+    setMuscles: (take) => change(withCorrectionPass({ ...clip.model, take })),
     dirty,
     select,
     history,
@@ -462,9 +479,8 @@ export function createClipEditor({
         }
       }
       const step = recordingIndex(source, clip.time, false);
-      if (step === clip.step) return;
       clip.step = step;
-      show();
+      show(clip.time);
     },
     startPlan(start) {
       if (drag || muscles.picking() || !guides.auto(clip.joint)) return false;

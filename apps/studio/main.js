@@ -297,8 +297,7 @@ function start() {
     },
     edit: clip.fromGraph,
   });
-  el('autoPhysics').onclick = () => {
-    if (clip.active()) return clip.togglePhysics();
+  function applyMotionEffect(gesture) {
     if (physics && !trial) return;
     try {
       const step = currentStep();
@@ -310,13 +309,18 @@ function start() {
       );
       const name = source.take.design?.name ?? rigs[source.take.species][0];
       clip.open(source, name + ' ' + (trial ? movements[trial.movement] : 'Walk'), step, false, {
-        autoPhysics: true,
+        ...gesture,
         keepCamera: true,
       });
     } catch (error) {
       notify(error.message);
     }
-  };
+  }
+  el('autoPhysics').onclick = () =>
+    clip.active() ? clip.togglePhysics() : applyMotionEffect({ autoPhysics: true });
+  guides.secondary.bind((secondary, joint) =>
+    clip.active() ? clip.secondary(secondary) : applyMotionEffect({ secondary, joint }),
+  );
   el('newMotion').onclick = () => {
     try {
       const source = newMotion(motionCore(), state.take, Number(el('motionDuration').value));
@@ -333,6 +337,7 @@ function start() {
     el('draft').textContent = changed(state) ? 'Unsaved edits' : '';
   }
   function playback(value) {
+    if (playing && !value && clip.active()) clip.show();
     playing = value;
     last = performance.now();
     el('play').innerHTML = icon(playing ? 'pause' : 'play');

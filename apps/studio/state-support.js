@@ -33,8 +33,10 @@ function boundary(clip, last) {
   const root = joints[0].p;
   const next = last ? i - 1 : i + 1;
   const dt = clip.times[next] - clip.times[i];
-  const speed = flat(trackedPose(clip, next).joints[0].p.sub(root)).divideScalar(dt);
-  return { joints, root, pads, sites, side: side.setY(0), span, speed };
+  const neighbor = trackedPose(clip, next).joints;
+  const velocity = (j) => neighbor[j].p.clone().sub(joints[j].p).divideScalar(dt);
+  const speed = velocity(0).setY(0);
+  return { joints, root, pads, sites, side: side.setY(0), span, speed, velocity };
 }
 
 // Bring the destination into the outgoing character's world frame. Match
@@ -61,8 +63,9 @@ export function alignState(from, to, seconds) {
     }
   }
   // Limit the projected step to leave reach for the trailing ankle.
+  b.speed.applyAxisAngle(up, angle);
   const carry = b.speed
-    .applyAxisAngle(up, angle)
+    .clone()
     .add(a.speed)
     .multiplyScalar(seconds / 2)
     .clampLength(0, span * Math.min(0.43, 2 * seconds));
@@ -74,9 +77,19 @@ export function alignState(from, to, seconds) {
   const matching =
     (common.length >= 2 || (common.length === a.sites.size && common.length === b.sites.size)) &&
     offsets.every((v) => v.distanceTo(offsets[0]) < 0.0005);
+  // Two matching steps may have the same stance relative to the hips,
+  // yet arrive and leave at speed. Continue the stride in world space.
+  const continuing =
+    matching &&
+    offsets.length &&
+    offsets[0].length() < 0.02 * span &&
+    a.speed.length() > 0.15 * span &&
+    b.speed.length() > 0.15 * span &&
+    a.speed.dot(b.speed) > 0.65 * a.speed.length() * b.speed.length();
   let delta = carry,
     best = Infinity;
   for (const offset of offsets) {
+    if (continuing) break;
     const gap = offset.distanceTo(carry);
     if (!matching && (offset.dot(carry) < -0.01 * span * carry.length() || gap > 0.35 * span)) continue;
     if (gap < best && offset.length() <= span * Math.min(0.45, 1.8 * seconds) + carry.length()) {
@@ -116,6 +129,8 @@ function legPlan(a, b, pad, slot) {
     end,
     travel,
     locked,
+    before: a.velocity(site),
+    after: b.velocity(site),
     first: slot === 0 || slot === 3,
     low: clearance(a),
     high: clearance(b),
@@ -145,35 +160,84 @@ function plan(s, i, legs, masses) {
       Math.min(0.09 * s.span, 0.22 * travel, Math.max(0.03 * s.span, rate * duration * duration));
     if (start !== undefined && end !== undefined) {
       const short = s.alternating && (!s.otherSupport || travel < 0.8 * s.span);
-      u = locked ? t : short ? (leg.first ? ease(t, 0, 0.48) : ease(t, 0.52, 1)) : ease(t, 0.07, 0.93);
-      const rise = locked ? 0 : arc(u, short ? 0.35 : 0.9);
+      u = locked
+        ? t
+        : short
+          ? s.shared
+            ? leg.first
+              ? ease(t, 0.06, 0.75)
+              : ease(t, 0.25, 0.94)
+            : leg.first
+              ? ease(t, 0.03, 0.49)
+              : ease(t, 0.51, 0.97)
+          : ease(t, s.restStart ? 0.17 : 0.07, s.restEnd ? 0.83 : 0.93);
+      const rise = locked || u === 0 || u === 1 ? 0 : Math.max(0.0006, arc(u, short ? 0.35 : 0.9));
       shift
         .lerpVectors(from, to, u)
         .sub(here)
         .setY(rise - low);
     } else if (start !== undefined || end !== undefined) {
       const departing = start !== undefined;
-      const enter = s.alternating ? 0.52 : 0.12;
+      const enter = s.alternating && !s.shared ? 0.52 : 0.12;
       u = departing ? ease(t, enter, 1) : ease(t, 0, 1 - enter);
       const rise = arc(u, 0.6);
       shift
         .lerpVectors(from, to, u)
         .sub(here)
         .setY(MathUtils.lerp(leg.low, leg.high, u) + rise - low);
+      // One Hermite swing from the stationary site to the free paw.
+      // Match velocity over the actual last sampling interval. A local
+      // crossfade here causes a second backswing just before touchdown.
+      const f = MathUtils.clamp(((departing ? t : 1 - t) - enter) / (1 - enter), 0, 1);
+      const delta = to.clone().sub(from);
+      const dt = duration * (1 - enter);
+      const h = Math.min(0.14, s.times[1] / dt);
+      const tangent = flat(departing ? leg.after : leg.before)
+        .multiplyScalar(dt)
+        .addScaledVector(delta, -h * (3 - 2 * h))
+        .multiplyScalar((departing ? 1 : -1) / (1 - h) ** 2)
+        .clampLength(0, 2.25 * s.span);
+      shift.addScaledVector(tangent, -f * f * (1 - f));
     } else if (s.exchange && leg.low > 0.0005 && leg.high > 0.0005)
       shift.y = Math.max(0, MathUtils.lerp(leg.low, leg.high, ease(t, 0, 1)) - low);
+    // Free paws can be moving fastest at the cut. Carry their measured
+    // velocity into the bridge and fade into the pressure transfer.
+    if (s.exchange && (start === undefined || end === undefined)) {
+      const incoming = t > 0.5;
+      if ((incoming ? end : start) === undefined) {
+        const velocity = incoming ? leg.after : leg.before;
+        const seconds = (incoming ? 1 - t : t) * duration;
+        const window = Math.min(0.16, 0.44 * duration, (0.62 * s.span) / Math.max(0.001, velocity.length()));
+        if (seconds < window) {
+          const anchor = incoming ? to : from;
+          const clearance = incoming ? leg.high : leg.low;
+          const extrapolate = anchor.clone().addScaledVector(velocity, incoming ? -seconds : seconds);
+          // A descending continuation approaches the ground asymptotically.
+          // Clipping its tangent at zero creates spurious sliding contacts.
+          const height =
+            extrapolate.y < 0
+              ? (clearance * clearance) / (clearance - extrapolate.y)
+              : clearance + extrapolate.y;
+          extrapolate.setY(Math.max(0.0006, height)).sub(here.clone().setY(low));
+          if (start === undefined && end === undefined) shift.lerp(extrapolate, 1 - ease(seconds, 0, window));
+          else shift.y = MathUtils.lerp(shift.y, extrapolate.y, 1 - ease(seconds, 0, window));
+        }
+      }
+    }
     shift.y = Math.max(shift.y, -low);
     offsets[pad] = shift;
     // Transfer between the two planted anchors. Suppress load on a
     // swinging foot through the middle of the step.
     const weight = locked ? 0 : u;
     if (start !== undefined) {
-      pressure.addScaledVector(from, (1 - weight) ** 4);
-      load += (1 - weight) ** 4;
+      const value = (1 - weight) ** 4 * (s.shared && !locked && s.restStart ? 1 - ease(t, 0, 0.17) : 1);
+      pressure.addScaledVector(from, value);
+      load += value;
     }
     if (end !== undefined) {
-      pressure.addScaledVector(to, weight ** 4);
-      load += weight ** 4;
+      const value = weight ** 4 * (s.shared && !locked && s.restEnd ? ease(t, 0.83, 1) : 1);
+      pressure.addScaledVector(to, value);
+      load += value;
     }
   }
   const move = new Vector3();
@@ -182,7 +246,8 @@ function plan(s, i, legs, masses) {
     move.copy(pressure).divideScalar(load).sub(body).setY(0);
     move
       .clampLength(0, Math.min(0.04 * s.span, 0.1 * duration * duration))
-      .multiplyScalar(16 * t * t * (1 - t) * (1 - t));
+      .multiplyScalar(s.shared ? ease(t, 0, 0.35) * (1 - ease(t, 0.65, 1)) : 16 * t * t * (1 - t) * (1 - t));
+    if (s.through) move.projectOnPlane(s.through);
   }
   return { pose, offsets, move };
 }
@@ -204,7 +269,8 @@ export function plantTransition(from, aligned, bridge, masses) {
       value +
       (l.first ? 1 : -1) *
         ((Number(l.end !== undefined) - Number(l.start !== undefined)) * 4 * a.span +
-          l.to.clone().sub(l.from).dot(direction)),
+          l.to.clone().sub(l.from).dot(direction) -
+          0.5 * l.from.clone().sub(a.root).dot(direction)),
     0,
   );
   if (priority < 0) for (const leg of legs) leg.first = !leg.first;
@@ -215,6 +281,10 @@ export function plantTransition(from, aligned, bridge, masses) {
     span: a.span,
     exchange,
     alternating,
+    shared: legs.some((l) => l.locked),
+    through: a.speed.dot(b.speed) > 0.02 * a.span * a.span ? direction : null,
+    restStart: a.speed.length() < 0.02 * a.span,
+    restEnd: b.speed.length() < 0.02 * a.span,
     otherSupport:
       legs.some((l) => l.locked) ||
       (legs.some((l) => l.start !== undefined && l.end === undefined) &&
@@ -231,7 +301,8 @@ export function plantTransition(from, aligned, bridge, masses) {
     [0, 0.25],
     [0, 0],
   ]) {
-    let ok = true;
+    const rows = [];
+    const crouch = new Float64Array(s.count);
     for (const [n, { pose, offsets, move }] of plans.entries()) {
       const edited = {
         joints: pose.joints.map((j) => ({ ...j, p: j.p.clone().addScaledVector(move, weight) })),
@@ -243,7 +314,13 @@ export function plantTransition(from, aligned, bridge, masses) {
           .multiplyScalar(gain)
           .setY(Math.max(-low, v.y * gain));
       });
-      // A planted leg may need a slight crouch to stay within reach.
+      rows.push({ pose, edited, targets });
+      // Leave a small bend instead of running into the singular straight
+      // leg, where a tiny change in reach causes a large knee swing.
+      const time = s.times[n + 1],
+        duration = s.times.at(-1);
+      const window = Math.min(0.12, time, duration - time);
+      const slack = s.exchange ? 0.025 * ease(window, 0, 0.09) : 0;
       let drop = 0;
       for (const { pad } of legs) {
         const ankle = pose.joints[pose.joints[pad].parent],
@@ -251,10 +328,19 @@ export function plantTransition(from, aligned, bridge, masses) {
           hip = pose.joints[bend.parent];
         const reach = ankle.p.distanceTo(bend.p) + bend.p.distanceTo(hip.p);
         const v = edited.joints[bend.parent].p.clone().sub(ankle.p).sub(targets[pad]);
-        const disk = reach * reach - v.x * v.x - v.z * v.z;
+        const disk = (reach * (1 - slack)) ** 2 - v.x * v.x - v.z * v.z;
         if (disk > 0) drop = Math.max(drop, v.y - Math.sqrt(disk));
       }
-      if (drop > 0 && drop <= 0.05 * s.span) for (const j of edited.joints) j.p.y -= drop;
+      // Ease neighboring poses into and out of a needed crouch. Both
+      // source endpoints remain exact even for a very short transition.
+      if (drop > 0)
+        for (let i = 1; i < s.count - 1; i++)
+          crouch[i] = Math.max(crouch[i], drop * (1 - ease(Math.abs(s.times[i] - time), 0, window)));
+    }
+    let ok = true;
+    for (const [n, { pose, edited, targets }] of rows.entries()) {
+      const drop = Math.min(0.095 * s.span, crouch[n + 1]);
+      if (drop > 0) for (const j of edited.joints) j.p.y -= drop;
       if (!fitClipSupports(pose, edited, targets) || edited.joints.some((j) => j.p.y < -1e-6)) {
         ok = false;
         break;

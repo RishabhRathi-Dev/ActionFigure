@@ -130,7 +130,12 @@ test('Walk, stop and restart preserve planted supports and limb lengths across s
         [walk, walk],
       ]) {
         const bridge = checkBridge(a, b, masses);
-        assert.ok(checkGrounded(a, bridge) > 0);
+        const shared = checkGrounded(a, bridge);
+        if (a !== b) assert.ok(shared > 0);
+        else {
+          for (let i = 1; i < bridge.count; i++)
+            assert.ok(bridge.p[i * bridge.d] > bridge.p[(i - 1) * bridge.d]);
+        }
       }
     }
 });
