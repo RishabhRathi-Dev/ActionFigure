@@ -54,6 +54,11 @@ export function validateClipKeys(keys, jointCount, count, joints) {
         throw new Error('Invalid foot contact correction.');
       entry.contact = true;
     }
+    if (key.yaw !== undefined) {
+      if (!entry.contact || !Number.isFinite(key.yaw) || Math.abs(key.yaw) > Math.PI)
+        throw new Error('Invalid footprint rotation.');
+      entry.yaw = key.yaw;
+    }
     // A copied simulation already contains its original jump and tuck.
     // Its apex correction can therefore be zero or even negative.
     if (key.flight !== undefined) {

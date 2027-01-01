@@ -3,7 +3,7 @@ import { compileClipKeys } from './clip-keys.js';
 import { applyClipMuscles } from './clip-muscle.js';
 import { correctClipPhysics } from './clip-physics.js';
 import { defaults, PoseFitError } from './core.js';
-import { stabilizePlants } from './auto-plants.js';
+import { footprintPads, stabilizePlants } from './auto-plants.js';
 import { balanceMotion } from './auto-balance.js';
 import { fitAutoFlights } from './auto-flight.js';
 import { applySecondaryMotion } from './secondary-motion.js';
@@ -87,7 +87,13 @@ export function solveEditedClip(core, { source, keys, settings, mute, previewAt 
       poseOrigin: window?.poseOrigin,
     };
     if (auto) {
-      const plants = stabilizePlants(source, result.positions, feet, { pin, strength, clearFloor: true });
+      const footprints = footprintPads(contacts);
+      const plants = stabilizePlants(source, result.positions, feet, {
+        pin,
+        strength,
+        clearFloor: true,
+        footprints,
+      });
       result.positions = plants.positions;
       result.stats.plants = plants.stats.plants;
       result.stats.lifted = plants.stats.lifted;
@@ -108,7 +114,10 @@ export function solveEditedClip(core, { source, keys, settings, mute, previewAt 
       }
       result.stats.flights =
         strength && gravity ? fitAutoFlights(source, result.positions, { ...options, pin: flightPin }) : 0;
-      Object.assign(result.stats, balanceMotion(source, result.positions, { ...options, contacts }));
+      Object.assign(
+        result.stats,
+        balanceMotion(source, result.positions, { ...options, contacts, footprints }),
+      );
       Object.assign(result.stats, resolveSelfCollisions(source, result.positions, options));
     }
     if (secondary) {

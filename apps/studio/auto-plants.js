@@ -254,6 +254,19 @@ function applyFit(s, a, b, target, vertical = false) {
   }
 }
 
+// A placed sole can roll around the loaded toe or heel. Count that
+// single bearing point without anchoring its rotating neighbour.
+function pivot(s, first, last) {
+  const { input, stride, pad } = s;
+  const start = first * stride + 3 * pad;
+  const mask = surface(s, input, start) & 3;
+  if (mask !== 1 && mask !== 2) return false;
+  const site = mask === 1 ? start : start + 3;
+  for (let i = first + 1, k = site + stride; i <= last; i++, k += stride)
+    if (travel(input, k, site) > contact) return false;
+  return true;
+}
+
 function plant(s, first, last, bit, cuts) {
   if (first === last) return;
   // The artist can advance touchdown into an originally airborne run.
@@ -263,6 +276,10 @@ function plant(s, first, last, bit, cuts) {
   if (!edited && (last - first < 3 || s.poseTimes[last] - s.poseTimes[first] < 0.08)) return;
   const banks = edited ? [s.input] : s.banks;
   if (!banks.every((p) => station(s, p, first, last, cuts?.length))) {
+    if (s.placed && pivot(s, first, last)) {
+      for (let i = first; i <= last; i++) s.stance[i] |= bit;
+      return;
+    }
     // A genuine step between two quiet periods must keep its own path.
     // Retry the original quiet runs separately, excluding the fast edges.
     if (cuts?.length) {
@@ -315,6 +332,14 @@ function clearFloor(s) {
   }
 }
 
+// Evaluate once on the full set of channels. Sparse placement keys can
+// lie entirely outside a local physics preview.
+export function footprintPads(keys) {
+  return new Set(
+    keys.filter((k) => k.contact && (k.yaw || k.offset?.[0] || k.offset?.[2])).map((k) => k.joint),
+  );
+}
+
 // Input rows are packed world-space joint xyz triples, followed by the
 // optional prop axis. Stance bits follow pad order, independent of names.
 export function stabilizePlants(source, input = source.track.positions, keys = [], options = {}) {
@@ -340,6 +365,7 @@ export function stabilizePlants(source, input = source.track.positions, keys = [
   if (landing) pin.fill(1, landing.first, landing.last + 1);
   for (const i of source.pinSteps ?? []) pin[i] = 1;
   const edits = new Map();
+  const footprints = options.footprints ?? footprintPads(keys);
   for (const { step, joint, contact } of keys) {
     if (!Number.isInteger(step) || step < 0 || step >= count) throw new Error('Invalid protected pose.');
     if (contact && rig.joints[joint]?.foot) {
@@ -393,6 +419,7 @@ export function stabilizePlants(source, input = source.track.positions, keys = [
     s.scale = Math.max(0.25, Math.min(2, (link(ankle, bend) + link(bend, mount)) / 0.927));
     s.pad = pad;
     s.edits = edits.get(pad);
+    s.placed = footprints.has(pad);
     s.offsets[pad] = new Vector3();
     s.released = new Set(pads.filter((j) => j !== pad));
     s.members = new Set([bend]);

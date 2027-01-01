@@ -97,6 +97,66 @@ export function footContacts(source, { pose, first = 0, last = source.count - 1,
   return intervals.sort((a, b) => a.first - b.first || a.joint - b.joint);
 }
 
+export { gap as contactGap, seconds as contactTime, sole as contactSole };
+
+// Long neutral holds need just two knots. Check the recorded leg as well
+// as the channel, since an authored clip may contain a real rolling sole.
+export function stillLeg(source, joint, prior) {
+  if (!source.selfAnimated || source.landing) return false;
+  if (
+    prior.length &&
+    (prior.length !== 2 ||
+      prior[0].step !== 0 ||
+      prior[1].step !== source.count - 1 ||
+      prior[0].yaw !== prior[1].yaw ||
+      prior[0].offset.some((v, i) => v !== prior[1].offset[i]))
+  )
+    return false;
+  const p = source.track.positions,
+    stride = p.length / source.count;
+  for (let i = 1; i < source.count; ++i) {
+    if (gap(source, i)) return false;
+    for (let k = 3 * (joint - 3); k < 3 * (joint + 2); ++k) if (p[k] !== p[i * stride + k]) return false;
+  }
+  return true;
+}
+
+export function contactChannel(source, keys, joint, authored) {
+  const prior = keys.filter((k) => k.joint === joint).sort((a, b) => a.step - b.step);
+  const yaw = (step) => authored.yaw?.(joint, step) ?? 0;
+  const key = (step, offset, angle = yaw(step)) => ({
+    joint,
+    step,
+    degrees: [0, 0, 0],
+    offset,
+    contact: true,
+    ...(angle && { yaw: Math.atan2(Math.sin(angle), Math.cos(angle)) }),
+  });
+
+  // A new guard splits an existing placement curve. Retain the original
+  // samples on its far side, including the implicit quarter-second fade
+  // around a distant, isolated key. Never stretch that fade to the guard.
+  function retain(result, bound, side) {
+    if (!prior.length || prior.some((k) => k.step === bound)) return;
+    const left = prior.findLast((k) => k.step < bound);
+    const right = prior.find((k) => k.step > bound);
+    const neighbor = side < 0 ? left : right;
+    const here = authored.offset(joint, bound);
+    if (yaw(bound) === (neighbor?.yaw ?? 0) && here.every((v, i) => v === (neighbor?.offset[i] ?? 0))) return;
+    const implicit = !left || !right;
+    const from = implicit && neighbor ? neighbor.step : bound;
+    const direction = from === bound ? side : -side;
+    const to = from === bound ? neighbor?.step : bound;
+    const authoredTime = (i) => source.poseTimes?.[i] ?? seconds(source, i);
+    for (let i = from + direction; i !== to && i >= 0 && i < source.count; i += direction) {
+      result.push(key(i, authored.offset(joint, i)));
+      if (result.length > maxClipKeys || (implicit && Math.abs(authoredTime(i) - authoredTime(from)) >= 0.25))
+        break;
+    }
+  }
+  return { prior, key, retain, yaw };
+}
+
 // Orient both handles toward their adjacent swing. Positive indices
 // extend the hold, negative ones release part of it into the swing.
 function contactDrag({ source, keys = source.editorKeys ?? [], evaluator }, interval, edge) {
@@ -152,31 +212,8 @@ function contactDrag({ source, keys = source.editorKeys ?? [], evaluator }, inte
     while (max + 2 < end && time(max + 1) <= 0.4 * duration) ++max;
   }
   const stride = source.track.positions.length / source.count;
-  const prior = keys.filter((k) => k.joint === joint).sort((a, b) => a.step - b.step);
-  const sparse = staticEdge && source.selfAnimated && !prior.length;
-  const key = (step, offset) => ({ joint, step, degrees: [0, 0, 0], offset, contact: true });
-
-  // A new guard splits an existing placement curve. Retain the original
-  // samples on its far side, including the implicit quarter-second fade
-  // around a distant, isolated key. Never stretch that fade to the guard.
-  function retain(result, bound, side) {
-    if (!prior.length || prior.some((k) => k.step === bound)) return;
-    const left = prior.findLast((k) => k.step < bound);
-    const right = prior.find((k) => k.step > bound);
-    const neighbor = side < 0 ? left : right;
-    const here = authored.offset(joint, bound);
-    if (here.every((v, i) => v === (neighbor?.offset[i] ?? 0))) return;
-    const implicit = !left || !right;
-    const from = implicit && neighbor ? neighbor.step : bound;
-    const direction = from === bound ? side : -side;
-    const to = from === bound ? neighbor?.step : bound;
-    const authoredTime = (i) => source.poseTimes?.[i] ?? seconds(source, i);
-    for (let i = from + direction; i !== to && i >= 0 && i < source.count; i += direction) {
-      result.push(key(i, authored.offset(joint, i)));
-      if (result.length > maxClipKeys || (implicit && Math.abs(authoredTime(i) - authoredTime(from)) >= 0.25))
-        break;
-    }
-  }
+  const { prior, key, retain, yaw } = contactChannel(source, keys, joint, authored);
+  const sparse = staticEdge && stillLeg(source, joint, prior);
 
   function proposal(shift) {
     const from = Math.min(shift, 0);
@@ -201,6 +238,7 @@ function contactDrag({ source, keys = source.editorKeys ?? [], evaluator }, inte
       const elapsed = time(j) - start;
       const current = sample(j);
       let point = anchor[site],
+        angle = yaw(origin),
         height = 0;
       if (j > shift) {
         if (staticEdge) {
@@ -216,19 +254,27 @@ function contactDrag({ source, keys = source.editorKeys ?? [], evaluator }, inte
             b = sample(index + 1);
           const blend = (stamp - time(index)) / (time(index + 1) - time(index));
           point = a[site].clone().lerp(b[site], blend);
+          const left = yaw(at(index)),
+            turn = yaw(at(index + 1)) - left;
+          angle = left + Math.atan2(Math.sin(turn), Math.cos(turn)) * blend;
           height = MathUtils.lerp(index ? a.clear : 0, b.clear, blend);
         }
         height = Math.max(tolerance + 0.0002, height);
       }
       const k = i * stride + 3 * joint;
       const raw = source.track.positions;
+      const dx = current.heel.x - current[site].x,
+        dz = current.heel.z - current[site].z;
+      const turn = angle - yaw(i),
+        c = Math.cos(turn),
+        s = Math.sin(turn);
       const offset = [
-        current.heel.x - raw[k] + (point.x - current[site].x),
+        point.x + c * dx + s * dz - raw[k],
         current.heel.y - raw[k + 1] + height - current.clear,
-        current.heel.z - raw[k + 2] + (point.z - current[site].z),
+        point.z - s * dx + c * dz - raw[k + 2],
       ];
       if (offset.some((n) => !Number.isFinite(n) || Math.abs(n) > 2)) return;
-      result.push(key(i, offset));
+      result.push(key(i, offset, angle));
       if (result.length > maxClipKeys) return;
       if (sparse && elapsed >= 0.16 && j < end - 1) j = end - 1;
     }
@@ -241,7 +287,7 @@ function contactDrag({ source, keys = source.editorKeys ?? [], evaluator }, inte
           const support = sole(source, frame, joint);
           if (!support.mask || travel(support[site], anchor[site]) > tolerance) return;
         }
-        if (sparse && !keys.length && time(j) - start >= 0.16 && j < end - 1) j = end - 1;
+        if (sparse && keys.length === prior.length && time(j) - start >= 0.16 && j < end - 1) j = end - 1;
       }
       return result;
     } catch (error) {
@@ -288,7 +334,7 @@ export function beginFootContact(clip, interval, edge) {
   const origin = interval[name];
   const own = (k) => k.contact && k.joint === joint;
   const prior = new Map(keys.filter(own).map((k) => [k.step, k.offset]));
-  if (prior.has(origin)) {
+  if (prior.has(origin) && !keys.some((k) => own(k) && k.yaw)) {
     const retained = keys.filter((k) => !own(k));
     const evaluator = compileClipKeys(source, retained);
     const spans = footContacts(source, {

@@ -1,5 +1,6 @@
 import { footContacts } from './foot-contact-edit.js';
 import { contactPreview } from './contact-preview.js';
+import { createFootprint } from './footprint-controls.js';
 
 function node(parent, tag, name) {
   const child = document.createElement(tag);
@@ -29,6 +30,7 @@ export function createContactControls(tools, idFor, seek, redraw) {
   const fill = node(rail, 'div', 'contactHold');
   const cursor = node(rail, 'div', 'contactPlayhead');
   const controls = {};
+  const footprint = createFootprint(overlay, controls, icon);
   const pins = new Map();
   const ruler = idFor('view') === 'view' && document.getElementById('scrub');
   function highlight(edit) {
@@ -49,7 +51,7 @@ export function createContactControls(tools, idFor, seek, redraw) {
     lane.style.setProperty('--start', 100 * Math.min(start, end) + '%');
     lane.style.setProperty('--span', 100 * Math.abs(end - start) + '%');
   }
-  let open, warn, bank, intervals, chosen, current, bounds, step, offset, drag, selected;
+  let open, warn, bank, intervals, chosen, current, bounds, step, offset, drag, selected, sample;
   function bind(start, notify) {
     open = start;
     warn = notify;
@@ -97,7 +99,7 @@ export function createContactControls(tools, idFor, seek, redraw) {
     render();
   }
   function render() {
-    const { first, last } = drag?.edit ?? current;
+    const { first, last } = drag?.placement ? current : (drag?.edit ?? current);
     const { start, end } = bounds;
     const percent = (i) => 100 * clamp((i - start) / (end - start), 0, 1) + '%';
     Object.assign(bar.dataset, { first, last });
@@ -120,6 +122,13 @@ export function createContactControls(tools, idFor, seek, redraw) {
     const clippedEnd = current.last === bounds.right && bounds.right < bounds.count - 1;
     range.textContent =
       '↓ ' + (clippedStart ? '…' : first + offset) + '   ↑ ' + (clippedEnd ? '…' : last + offset);
+    if (drag?.placement) {
+      const { dx = 0, dz = 0, yaw = 0 } = drag.edit ?? {};
+      range.textContent =
+        drag.edge === 'turn'
+          ? (yaw > 0 ? '↶ ' : '↷ ') + ((Math.abs(yaw) * 180) / Math.PI).toFixed(1) + '°'
+          : (Math.hypot(dx, dz) * 100).toFixed(1) + ' cm';
+    }
     const msg = { live: 'Live physics', pending: 'Solving…', deferred: 'Solve on release' };
     status.textContent =
       drag?.error ??
@@ -129,11 +138,15 @@ export function createContactControls(tools, idFor, seek, redraw) {
         : !current.plant && !current.lift
           ? 'Fixed edges'
           : 'Plant  →  Lift');
-    if (drag) highlight(drag.edit);
+    if (drag && !drag.placement) highlight(drag.edit);
   }
   function rebuild(frames, clock, view) {
     bank = frames;
     const { count, duration, first } = clock;
+    sample = (i) => ({
+      frame: frames[i - first] ?? view.evaluator.pose(i),
+      dx: view ? -view.dx : clock.inPlace ? 0 : (i * clock.travel) / (count - 1),
+    });
     const source = view?.source ?? {
       count,
       rig: frames[0],
@@ -169,20 +182,22 @@ export function createContactControls(tools, idFor, seek, redraw) {
           if (!drag) {
             chosen = j;
             displayInterval();
+            redraw();
           }
         };
         pins.set(j, pin);
       }
       const pin = pins.get(j);
       pin.setAttribute('aria-label', 'Edit contacts · ' + bone.name);
-      pin.title = bone.name + ' · Edit plant and lift';
+      pin.title = bone.name + ' · Edit footprint and timing';
     }
   }
   function show(enabled, frames, clock, view, focus, at) {
     if (!enabled) {
       if (drag) finish(false, true);
       overlay.hidden = true;
-      bank = chosen = selected = undefined;
+      bank = chosen = selected = sample = undefined;
+      footprint.hide();
       return;
     }
     overlay.hidden = false;
@@ -195,8 +210,20 @@ export function createContactControls(tools, idFor, seek, redraw) {
     }
     displayInterval();
   }
-  function draw(pose, dx, project, width, height) {
+  function draw(pose, dx, project, width, height, camera) {
     if (overlay.hidden) return;
+    // The rail sits beside the feet on short landscape displays.
+    // Allow room for the full touch target, including its outer edge.
+    let covered = () => false;
+    if (height <= 216) {
+      const canvas = overlay.getBoundingClientRect();
+      const box = bar.getBoundingClientRect();
+      covered = (x, y) =>
+        x + canvas.left > box.left - 16 &&
+        x + canvas.left < box.right + 16 &&
+        y + canvas.top > box.top - 16 &&
+        y + canvas.top < box.bottom + 16;
+    }
     const sites = [];
     for (const [joint, pin] of pins) {
       const p = project(pose.joints[joint].p, dx);
@@ -209,6 +236,7 @@ export function createContactControls(tools, idFor, seek, redraw) {
       const side = i < sites.length / 2 ? -1 : 1;
       const x = clamp(p.x + side * 32, 16, width - 16);
       let y = clamp(p.y - 24, 16, height - 16);
+      if (covered(x, y) && p.y + 27 < height - 16 && !covered(x, p.y + 27)) y = p.y + 27;
       while (y > 40 && used.some((q) => Math.abs(q.x - x) < 31 && Math.abs(q.y - y) < 30)) y -= 31;
       used.push({ x, y });
       pin.style.left = x + 'px';
@@ -216,14 +244,38 @@ export function createContactControls(tools, idFor, seek, redraw) {
       pin.style.setProperty('--length', Math.hypot(x - p.x, y - p.y) + 'px');
       pin.style.setProperty('--angle', Math.atan2(p.y - y, p.x - x) + 'rad');
     }
+    if (!current || (drag && !drag.placement)) return footprint.hide();
+    const at = clamp(step, current.first, current.last);
+    // While swinging, show the destination in the same camera frame
+    // that the editor will use on pickup. Keep timing clicks seek-free.
+    const site = at === step ? { frame: pose, dx } : sample(at);
+    footprint.draw(
+      site.frame,
+      current.joint,
+      site.dx,
+      at !== step,
+      project,
+      width,
+      height,
+      camera,
+      drag,
+      used,
+      covered,
+    );
   }
   function start(edge, event) {
-    if (drag || !current?.[edge]) return;
-    const origin = edge === 'plant' ? current.first : current.last;
+    if (drag || !current) return;
+    const placement = (edge === 'move' || edge === 'turn') && footprint.begin(edge);
+    if (!placement && !current[edge]) return;
+    const origin = placement
+      ? clamp(step, current.first, current.last)
+      : edge === 'plant'
+        ? current.first
+        : current.last;
     try {
       const input = open(origin);
       if (!input) return;
-      const session = contactPreview(input, current, edge, redraw);
+      const session = contactPreview(input, current, edge, redraw, origin);
       chosen = current.joint;
       drag = {
         session,
@@ -232,8 +284,10 @@ export function createContactControls(tools, idFor, seek, redraw) {
         dx: input.dx,
         from: step,
         edge,
+        placement,
         pointer: event?.pointerId,
         x: event?.clientX,
+        y: event?.clientY,
         scale: (bounds.end - bounds.start) / Math.max(1, rail.getBoundingClientRect().width),
       };
       if (event) controls[edge].setPointerCapture(event.pointerId);
@@ -284,13 +338,21 @@ export function createContactControls(tools, idFor, seek, redraw) {
     button.innerHTML = icon(
       edge === 'plant' ? 'M4 19h16M12 4v11m-5-5 5 5 5-5' : 'M4 19h16M12 15V4m-5 5 5-5 5 5',
     );
+  }
+  for (const [edge, button] of Object.entries(controls)) {
     button.onpointerdown = (e) => {
       if (!e.isPrimary || e.button !== 0) return;
       e.preventDefault();
+      button.focus({ preventScroll: true });
       start(edge, e);
     };
     button.onpointermove = (e) => {
-      if (drag?.pointer === e.pointerId) move(drag.origin + Math.round((e.clientX - drag.x) * drag.scale));
+      if (drag?.pointer !== e.pointerId) return;
+      const dx = e.clientX - drag.x,
+        dy = e.clientY - drag.y;
+      if (drag.placement) {
+        move(drag.placement.pointer(dx, dy));
+      } else move(drag.origin + Math.round(dx * drag.scale));
     };
     button.onpointerup = (e) => {
       if (drag?.pointer === e.pointerId) finish(true);
@@ -299,12 +361,21 @@ export function createContactControls(tools, idFor, seek, redraw) {
       if (drag?.pointer === e.pointerId) finish(false);
     };
     button.onkeydown = (e) => {
-      if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+      if (
+        !['ArrowLeft', 'ArrowRight'].includes(e.key) &&
+        !(edge === 'move' && ['ArrowUp', 'ArrowDown'].includes(e.key))
+      )
+        return;
       e.preventDefault();
       e.stopPropagation();
       start(edge);
       if (!drag) return;
-      move(drag.origin + (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 5 : 1));
+      const amount = e.shiftKey ? 5 : 1;
+      move(
+        drag.placement
+          ? drag.placement.nudge(e.key, amount)
+          : drag.origin + (e.key === 'ArrowLeft' ? -1 : 1) * amount,
+      );
       finish(true);
     };
   }

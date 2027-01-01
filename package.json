@@ -18,6 +18,7 @@
     "test:mass-path": "node tests/mass-path-ui.mjs",
     "test:mass-timing": "node tests/mass-timing-ui.mjs",
     "test:foot-contacts": "node tests/foot-contacts-ui.mjs",
+    "test:foot-placement": "node tests/foot-placement-ui.mjs",
     "test:autopose": "node tests/auto-pose-ui.mjs",
     "test:auto-physics": "node tests/auto-physics-ui.mjs",
     "test:state-graph": "node tests/state-graph-ui.mjs",

@@ -305,7 +305,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   const showContacts = toggle(
     'contacts',
     'Contacts',
-    'Pick a foot and drag the down or up arrow to change plant or lift. Each edit enables live Auto physics.',
+    'Drag a footprint to place it. Drag the gold handle to turn it. Adjust plant and lift with the timing bar.',
     'M4 21h16M7 4v12m-4-4 4 4 4-4M17 16V4m-4 4 4-4 4 4',
     false,
   );
@@ -676,7 +676,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     if (enabled) {
       const hint = el('viewfoot').firstElementChild.lastChild;
       const message = feet
-        ? 'Pick a foot  ·  Drag ↓ to plant or ↑ to lift  ·  Esc cancels'
+        ? 'Drag footprint to move  ·  Drag gold handle to turn  ·  ↓ Plant   ↑ Lift  ·  Esc cancels'
         : blending
           ? 'Amber shows the earlier pose  ·  Mint shows the later pose  ·  Enter to key  ·  Esc to cancel'
           : drag?.mass
@@ -873,7 +873,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       projected.copy(projection);
     } else if (weight?.timing && !editor.spacing.active()) weight.updatePlayhead(step);
     const dx = take.travel ? pose.travel * phase : 0;
-    contacts.draw(pose, dx, project, width, height);
+    contacts.draw(pose, dx, project, width, height, camera);
     secondary.draw(pose, project, dx);
     let rings = '';
     if (weight && clipView?.hits.length) {

@@ -96,6 +96,81 @@ function support(s, i) {
   s.pressure[2 * i + 1] = desired.z;
 }
 
+// Carry the loaded body with the planted part of the foot. Compare
+// world samples so sparse holds and cropped previews use the same load
+// estimate. A swinging foot or a new touchdown has no previous anchor.
+function footprintShifts(s, moved, original) {
+  if (!moved?.size || !original || !s.gravity || !s.friction) return;
+  const { count, positions, stride, masses, pads } = s;
+  const total = masses.reduce((a, b) => a + b, 0);
+  const shifts = new Float64Array(2 * count);
+  const grounded = (p, k) => Math.abs(p[k + 1] - s.floor({ x: p[k] })) <= 0.0005;
+  for (let i = 1; i < count - 1; i++) {
+    if (!s.height[i] || s.pin[i]) continue;
+    const row = i * stride;
+    const sites = [];
+    let massX = 0,
+      massZ = 0;
+    for (const [slot, pad] of pads.entries()) {
+      if (!(s.stance[i] & (1 << slot))) continue;
+      const edited = moved.has(pad);
+      let loaded = false;
+      for (const j of [pad, pad + 1]) {
+        const k = row + 3 * j;
+        if (!grounded(positions, k) || !grounded(original, k)) continue;
+        const x = original[k],
+          z = original[k + 2];
+        sites.push({ x, z, dx: edited ? positions[k] - x : 0, dz: edited ? positions[k + 2] - z : 0 });
+        loaded = true;
+      }
+      if (!edited || !loaded) continue;
+      // The foot has already moved some mass. In particular, a turn
+      // around a fixed heel only needs to counterbalance the rotating
+      // ankle and toes. A raised toe contributes mass but no support.
+      for (const j of [s.legs[slot].ankle, pad, pad + 1]) {
+        const k = row + 3 * j;
+        massX += ((positions[k] - original[k]) * masses[j]) / total;
+        massZ += ((positions[k + 2] - original[k + 2]) * masses[j]) / total;
+      }
+    }
+    if (!sites.length) continue;
+    const x = s.centers[3 * i] - massX,
+      z = s.centers[3 * i + 2] - massZ;
+    const [a, b] = sites;
+    let dx = 0,
+      dz = 0;
+    if (sites.length === 2) {
+      // Exact load split along the line between two contacts.
+      const u = b.x - a.x,
+        v = b.z - a.z;
+      const d = u * u + v * v;
+      const t = d > 1e-12 ? MathUtils.clamp(((x - a.x) * u + (z - a.z) * v) / d, 0, 1) : 0.5;
+      dx = MathUtils.lerp(a.dx, b.dx, t);
+      dz = MathUtils.lerp(a.dz, b.dz, t);
+    } else {
+      // With several paws the split is underdetermined. Prefer nearer
+      // sites, keeping every weight positive even for a narrow stance.
+      let sum = 0;
+      for (const p of sites) {
+        const weight = 1 / Math.hypot(p.x - x, p.z - z, 0.1 * s.height[i]);
+        sum += weight;
+        dx += weight * p.dx;
+        dz += weight * p.dz;
+      }
+      dx /= sum;
+      dz /= sum;
+    }
+    dx -= massX;
+    dz -= massZ;
+    const distance = Math.hypot(dx, dz);
+    if (distance < 1e-6) continue;
+    const gain = Math.min(1, s.friction / 0.8, (s.height[i] * s.friction) / distance);
+    shifts[2 * i] = dx * gain;
+    shifts[2 * i + 1] = dz * gain;
+  }
+  return shifts;
+}
+
 // Fit the actual loaded centre of mass in seconds. Penalize acceleration
 // and displacement, with a support term for the horizontal axes. For a
 // pendulum of height h, pressure = COM - h/g * horizontal acceleration.
@@ -110,7 +185,8 @@ function solveAxis(s, axis) {
       r = times[i + 1] - times[i];
     if (!s.continuous(l) || !s.continuous(r)) continue;
     const dt = (l + r) / 2;
-    row(i, 0, 1, 0, 0, dt);
+    const carry = horizontal && s.follow ? s.follow[2 * i + (axis === 2 ? 1 : 0)] : 0;
+    row(i, 0, 1, 0, carry, dt);
     const a = 1 / (l * dt),
       c = 1 / (r * dt),
       b = -a - c;
@@ -233,7 +309,18 @@ function transferWindow(s, contacts, original) {
 export function balanceMotion(
   source,
   positions,
-  { masses, times, stance, pin: protectedSteps, strength, gravity, friction, poseOrigin = 0, contacts },
+  {
+    masses,
+    times,
+    stance,
+    pin: protectedSteps,
+    strength,
+    gravity,
+    friction,
+    poseOrigin = 0,
+    contacts,
+    footprints,
+  },
 ) {
   const { rig, count } = source;
   const pads = rig.joints.flatMap((j, i) => (j.foot ? [i] : []));
@@ -292,6 +379,7 @@ export function balanceMotion(
   );
   // An intentional still pose must not drift toward a new equilibrium.
   const transfer = transferWindow(s, contacts, source.track?.positions);
+  s.follow = footprintShifts(s, footprints, source.track?.positions);
   for (let i = 1; i < count - 1; i++) {
     const k = 3 * i;
     if (
@@ -299,8 +387,13 @@ export function balanceMotion(
       stance[i] === stance[i - 1] &&
       stance[i] === stance[i + 1] &&
       [k, k + 1, k + 2].every((j) => centers[j] === centers[j - 3] && centers[j] === centers[j + 3])
-    )
-      pin[i] = 1;
+    ) {
+      // Keep the original equilibrium error of a still pose. Otherwise
+      // even a tiny footprint adjustment can abruptly recenter the rig.
+      if (s.follow && (s.follow[2 * i] || s.follow[2 * i + 1])) {
+        for (const j of [2 * i, 2 * i + 1]) s.shift[j] = s.pressure[j] = s.follow[j];
+      } else pin[i] = 1;
+    }
   }
   const stats = { balanced: 0, weightShift: 0 };
   if (!strength || pin.every(Boolean)) return stats;

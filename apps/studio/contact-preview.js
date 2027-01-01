@@ -1,4 +1,5 @@
 import { beginFootContact } from './foot-contact-edit.js';
+import { beginFootPlacement } from './foot-placement-edit.js';
 import { compileClipKeys } from './clip-keys.js';
 import { clipModel, withAutoPhysics } from './clip-tools.js';
 import { correctionPreview } from './clip-results.js';
@@ -7,9 +8,10 @@ import { createStudioWorker } from './recording-job.js';
 // Work from the same authored channels for every pointer event. Display
 // the leg immediately, then replace it with the matching whole-body solve.
 // At most one request can be in flight. Intermediate targets are coalesced.
-export function contactPreview({ bytes, clip, apply }, interval, edge, redraw) {
+export function contactPreview({ bytes, clip, apply }, interval, edge, redraw, at) {
   const { source } = clip;
-  const adjust = beginFootContact(clip, interval, edge);
+  const placing = edge === 'move' || edge === 'turn';
+  const adjust = placing ? beginFootPlacement(clip, interval, at) : beginFootContact(clip, interval, edge);
   const { settings } = withAutoPhysics(clip.model ?? clipModel(source), true);
   const origin = edge === 'plant' ? interval.first : interval.last;
   let worker, running, latest, failed;
@@ -53,11 +55,12 @@ export function contactPreview({ bytes, clip, apply }, interval, edge, redraw) {
     redraw();
   }
   return {
-    move(step) {
+    move(target) {
       latest = undefined;
-      if (step === origin) return;
-      const edit = adjust(step);
-      if (edit.step === origin || edit.keys === clip.keys) return edit;
+      if (placing ? !(target.dx || target.dz || target.yaw) : target === origin) return;
+      const edit = adjust(target);
+      if (edit.keys === clip.keys || (placing ? !(edit.dx || edit.dz || edit.yaw) : edit.step === origin))
+        return edit;
       const authored = compileClipKeys(source, edit.keys);
       latest = { ...edit, authored };
       send();

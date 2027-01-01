@@ -20,8 +20,11 @@ function curve(keys, { time, spans, windows, flights, travel }, slopes) {
     t: time(k.step),
     placed: !!k.offset,
     p: new Vector3().fromArray(k.offset ?? [0, 0, 0]),
+    yaw: k.yaw,
     rotationOnly: k.offset ? undefined : k.step,
-    active: k.offset && (k.degrees.some(Boolean) || k.offset.some(Boolean) || flights.get(k.step)?.sampled),
+    active:
+      k.offset &&
+      (k.yaw || k.degrees.some(Boolean) || k.offset.some(Boolean) || flights.get(k.step)?.sampled),
   }));
   const path = pathMomentum(points);
   const adjust = compileMomentum(points, windows, path);
@@ -47,6 +50,11 @@ function curve(keys, { time, spans, windows, flights, travel }, slopes) {
     const width = b.t - a.t;
     const elapsed = (t - a.t) / width;
     const offset = a.p.clone().lerp(b.p, edge?.world ? elapsed : u);
+    let yaw = a.yaw ?? 0;
+    if (yaw || b.yaw) {
+      const turn = (b.yaw ?? 0) - yaw;
+      yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * u;
+    }
     if (!edge?.world) adjust?.(a, b, t, offset, step);
     let drop = 0;
     if (edge) {
@@ -64,6 +72,7 @@ function curve(keys, { time, spans, windows, flights, travel }, slopes) {
     }
     return {
       offset,
+      yaw,
       drop,
       sampled: edge?.sampled,
       guard: a.rotationOnly ?? b.rotationOnly,
@@ -75,6 +84,30 @@ function curve(keys, { time, spans, windows, flights, travel }, slopes) {
 function rotation(degrees) {
   const q = new Quaternion().setFromEuler(new Euler(...degrees.map(MathUtils.degToRad), 'ZYX'));
   return q.set(q.x, q.z, -q.y, q.w);
+}
+
+const up = new Vector3(0, 1, 0);
+
+// Rotate the target around the ankle, then compensate the heel offset.
+// This places the heel exactly while the two-bone fit measures the
+// recorded leg lengths before moving its ankle goal.
+function turnFoot(joints, frame, pad, offset, yaw) {
+  const ankle = joints[joints[pad].parent].p;
+  const heel = joints[pad].p;
+  const before = heel.clone();
+  const q = new Quaternion().setFromAxisAngle(up, yaw);
+  for (const i of [pad, pad + 1]) joints[i].p.sub(ankle).applyQuaternion(q).add(ankle);
+  offset.add(before.sub(heel));
+  // The support solver propagates a shortest swing to extra branches.
+  // Supply the sole's twist as well, even when the heel link is vertical.
+  const pivot = frame.joints[joints[pad].parent].p;
+  const branch = new Set([pad]);
+  for (let i = pad; i < frame.joints.length; ++i) {
+    if (i !== pad && !branch.has(frame.joints[i].parent)) continue;
+    branch.add(i);
+    frame.joints[i].p.sub(pivot).applyQuaternion(q).add(pivot);
+  }
+  if (frame.prop && branch.has(frame.prop.joint)) frame.prop.axis.applyQuaternion(q);
 }
 
 // A rotation-only pelvis key moves the feet with the body. Fade that
@@ -159,7 +192,7 @@ export function compilePlacement(sequence, groups, rotations, time, windows) {
       const keys = groups[joint];
       if (keys.length < 2 || keys.at(-1).step !== count - 1) return Infinity;
       for (const key of keys.slice(-2))
-        if (!key.offset || key.offset.some((v, i) => v !== shift[i])) return Infinity;
+        if (key.yaw || !key.offset || key.offset.some((v, i) => v !== shift[i])) return Infinity;
       start = Math.max(start, time(keys.at(-2).step));
     }
     for (const keys of groups) {
@@ -175,7 +208,12 @@ export function compilePlacement(sequence, groups, rotations, time, windows) {
     const frame = rotations.pose(step);
     const root = curves[0]?.(step);
     const offsets = [root?.offset];
-    for (const pad of pads) offsets[pad] = curves[pad]?.(step)?.offset;
+    let turns;
+    for (const pad of pads) {
+      const key = curves[pad]?.(step);
+      offsets[pad] = key?.offset;
+      if (key?.yaw) (turns ??= []).push([pad, key.yaw]);
+    }
     if (!offsets.some(Boolean)) return frame;
     // A foot arc can extend beyond a closer pelvis key. In that overlap
     // only the pad is offset, so keep the incoming FK stance as its base.
@@ -193,6 +231,7 @@ export function compilePlacement(sequence, groups, rotations, time, windows) {
         }
         if (root?.guard !== undefined && root.fade < 1) fadeStance(base.joints, pad, groups, rotations, root);
       }
+    if (turns) for (const [pad, yaw] of turns) turnFoot(base.joints, frame, pad, offsets[pad], yaw);
     if (offsets[0]) for (const joint of frame.joints) joint.p.add(offsets[0]);
     if (!fitClipSupports(base, frame, offsets, floor, released)) {
       // Imported or retimed keys can request an impossible stretch. Never
@@ -223,6 +262,7 @@ export function compilePlacement(sequence, groups, rotations, time, windows) {
   }
   return {
     angles: rotations.angles,
+    yaw: (i, step) => curves[i]?.(step)?.yaw ?? 0,
     offset(i, step) {
       const key = curves[i]?.(step);
       if (!key) return [0, 0, 0];

@@ -16,6 +16,7 @@ import { checkPoseTimes } from './path-retime.js';
 // Version 6 stores the original interpolation clock immediately after
 // the retimed playback clock. Both contain count little-endian float64s.
 // Version 7 distinguishes local foot constraints from whole-pose pins.
+// Version 8 saves the yaw of a planted foot in radians about world up.
 // Both input banks stay untouched. Older readers reject clips with new data.
 // No video, media URLs, decoder state or externally supplied hierarchy.
 const magic = 0x4d564641;
@@ -68,6 +69,7 @@ function resolutionSettings(value, source) {
   };
 }
 function versionFor(settings, pins, edited, retimed, keys) {
+  if (keys.some((k) => k.yaw !== undefined)) return 8;
   if (keys.some((k) => k.contact)) return 7;
   if (retimed) return 6;
   return settings?.secondary ? 5 : settings?.autoPhysics || pins ? 4 : settings ? 3 : edited ? 2 : 1;
@@ -217,7 +219,7 @@ export async function openVideoMotion(core, file) {
   const header = JSON.parse(
     new TextDecoder('utf-8', { fatal: true }).decode(await file.slice(8, 8 + length).arrayBuffer()),
   );
-  requireValid([1, 2, 3, 4, 5, 6, 7].includes(header?.version) && typeof header.corrected === 'boolean');
+  requireValid([1, 2, 3, 4, 5, 6, 7, 8].includes(header?.version) && typeof header.corrected === 'boolean');
   const { count, seconds, corrected, mode = 'body', loop = false, variableTime = false } = header;
   requireValid(['body', 'upper', 'side', 'front'].includes(mode) && typeof loop === 'boolean');
   requireValid(header.variableTime === undefined || variableTime === true);
