@@ -51,7 +51,8 @@ function context(clip, joint) {
   const ankle = joints[joint - 1].p,
     bend = joints[joint - 2].p;
   const leg = ankle.distanceTo(bend) + bend.distanceTo(joints[joint - 3].p);
-  const { key, retain, yaw } = contactChannel(source, keys, joint, authored);
+  const { key, retain, yaw, prior } = contactChannel(source, keys, joint, authored);
+  const planned = source.selfAnimated || prior.some((k) => k.footstep);
 
   // Replace only this foot's generated channel inside the two guards.
   // A constant target on a neutral clip needs just its two endpoints.
@@ -73,11 +74,12 @@ function context(clip, joint) {
         offset[2] += next.heel.z - base.z;
         turn += next.turn ?? 0;
       }
-      if (!validClipOffset(offset, source.selfAnimated)) return;
+      if (!validClipOffset(offset, planned)) return;
       const k = key(i, offset, turn);
       if (source.selfAnimated) k.footstep = true;
       const same =
         previous &&
+        previous.heading === k.heading &&
         Math.abs(angle((k.yaw ?? 0) - (previous.yaw ?? 0))) < 1e-9 &&
         offset.every((v, n) => Math.abs(v - previous.offset[n]) < 1e-9);
       if (same && i < to) {

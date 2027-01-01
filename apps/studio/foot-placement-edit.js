@@ -50,6 +50,7 @@ function constantLanding(source, keys, first, last) {
     const a = left.get(joint),
       b = right.get(joint);
     if ((a?.yaw ?? 0) !== (b?.yaw ?? 0)) return false;
+    if (a?.heading !== b?.heading) return false;
     for (let k = 0; k < 3; k++) if ((a?.offset[k] ?? 0) !== (b?.offset[k] ?? 0)) return false;
     if (a?.footstep !== b?.footstep && (a?.offset.some(Boolean) || b?.offset.some(Boolean))) return false;
   }
@@ -200,6 +201,7 @@ export function beginFootPlacement(clip, interval, step) {
       const same =
         previous &&
         previous.yaw === next.yaw &&
+        previous.heading === next.heading &&
         moved.every((v, k) => Math.abs(v - previous.offset[k]) < 1e-9);
       if (first < i && i < last && same) {
         omitted = next;

@@ -75,6 +75,12 @@ export function validateClipKeys(keys, jointCount, count, joints) {
       if (!entry.contact || key.footstep !== true) throw new Error('Invalid planned footstep.');
       entry.footstep = true;
     }
+    // A footprint can turn independently of the body's direction of travel.
+    if (key.heading !== undefined) {
+      if (!entry.footstep || !Number.isFinite(key.heading) || Math.abs(key.heading) > Math.PI)
+        throw new Error('Invalid footstep heading.');
+      entry.heading = key.heading;
+    }
     // A copied simulation already contains its original jump and tuck.
     // Its apex correction can therefore be zero or even negative.
     if (key.flight !== undefined) {
@@ -145,8 +151,8 @@ export function compileClipKeys(sequence, keys, { momentum = false, strength = 1
   )
     throw new Error('Expected a full video motion.');
   const clean = validateClipKeys(keys, joints.length, count, joints);
-  if (!sequence.selfAnimated && clean.some((k) => k.footstep))
-    throw new Error('Planned travel needs a custom motion.');
+  if (!sequence.selfAnimated && clean.some((k) => k.footstep && k.heading === undefined))
+    throw new Error('Recorded travel needs a footstep heading.');
   const groups = joints.map(() => []);
   for (const key of clean) groups[key.joint].push(key);
   // A timing edit moves each complete pose, including its corrections.

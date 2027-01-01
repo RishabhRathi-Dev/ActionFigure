@@ -355,6 +355,12 @@ export function createClipEditor({
       stageLanding(view, { ...source, resolved });
     }
     tools.refresh();
+    // Keep projection fixed while drawing. After dropping the path, frame
+    // the complete walk so that its end and the next pickup stay visible.
+    if (live?.route) {
+      fit(true);
+      view.fit(el('camera').value, true);
+    }
     update();
     return true;
   }
@@ -586,6 +592,7 @@ export function createClipEditor({
       follow,
     };
     resume(!!gesture?.move || !!gesture?.keepCamera);
+    if (live?.route && gesture.keepCamera) view.fit(el('camera').value, true);
     if (gesture?.secondary) guides.secondary.open(gesture.joint);
     // A drag from the main trial viewport is already pointer-captured.
     // Continue on the same canvas and start history at the first edit.

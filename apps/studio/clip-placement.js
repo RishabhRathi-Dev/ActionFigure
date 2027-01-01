@@ -21,10 +21,15 @@ function curve(keys, { time, spans, windows, flights, travel }, slopes) {
     placed: !!k.offset,
     p: new Vector3().fromArray(k.offset ?? [0, 0, 0]),
     yaw: k.yaw,
+    heading: k.heading,
     rotationOnly: k.offset ? undefined : k.step,
     active:
       k.offset &&
-      (k.yaw || k.degrees.some(Boolean) || k.offset.some(Boolean) || flights.get(k.step)?.sampled),
+      (k.yaw ||
+        k.heading !== undefined ||
+        k.degrees.some(Boolean) ||
+        k.offset.some(Boolean) ||
+        flights.get(k.step)?.sampled),
   }));
   const path = pathMomentum(points);
   const adjust = compileMomentum(points, windows, path);
@@ -35,6 +40,9 @@ function curve(keys, { time, spans, windows, flights, travel }, slopes) {
   return (step) => {
     const t = time(step);
     if (t <= points[0].t || t >= points.at(-1).t) return;
+    // A route begins at the current stance. Its first guard may contain
+    // a nonzero FK offset, but may not pull earlier poses into the route.
+    if (points[1].heading !== undefined && t < points[1].t) return;
     let lo = 0,
       hi = points.length - 1;
     while (hi - lo > 1) {
@@ -55,6 +63,12 @@ function curve(keys, { time, spans, windows, flights, travel }, slopes) {
       const turn = (b.yaw ?? 0) - yaw;
       yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * u;
     }
+    let heading = a.heading;
+    if (t !== a.t && (a.heading !== undefined || b.heading !== undefined)) {
+      const turn = (b.heading ?? 0) - (a.heading ?? 0);
+      const angle = (a.heading ?? 0) + Math.atan2(Math.sin(turn), Math.cos(turn)) * u;
+      heading = Math.atan2(Math.sin(angle), Math.cos(angle));
+    }
     if (!edge?.world) adjust?.(a, b, t, offset, step);
     let drop = 0;
     if (edge) {
@@ -73,6 +87,7 @@ function curve(keys, { time, spans, windows, flights, travel }, slopes) {
     return {
       offset,
       yaw,
+      heading,
       drop,
       sampled: edge?.sampled,
       guard: a.rotationOnly ?? b.rotationOnly,
@@ -91,15 +106,21 @@ const up = new Vector3(0, 1, 0);
 // Rotate the target around the ankle, then compensate the heel offset.
 // This places the heel exactly while the two-bone fit measures the
 // recorded leg lengths before moving its ankle goal.
-function turnFoot(joints, frame, pad, offset, yaw) {
-  const ankle = joints[joints[pad].parent].p;
-  const heel = joints[pad].p;
-  const before = heel.clone();
-  const q = new Quaternion().setFromAxisAngle(up, yaw);
-  for (const i of [pad, pad + 1]) joints[i].p.sub(ankle).applyQuaternion(q).add(ankle);
-  offset.add(before.sub(heel));
+function turnFoot(joints, frame, pad, offset, yaw, facing) {
+  const q = new Quaternion();
+  if (yaw) {
+    const ankle = joints[joints[pad].parent].p;
+    const heel = joints[pad].p;
+    const before = heel.clone();
+    q.setFromAxisAngle(up, yaw);
+    for (const i of [pad, pad + 1]) joints[i].p.sub(ankle).applyQuaternion(q).add(ankle);
+    offset.add(before.sub(heel));
+  }
   // The support solver propagates a shortest swing to extra branches.
   // Supply the sole's twist as well, even when the heel link is vertical.
+  // A planned turn has already rotated these branches with the body.
+  if (yaw === facing) return;
+  q.setFromAxisAngle(up, yaw - facing);
   const pivot = frame.joints[joints[pad].parent].p;
   const branch = new Set([pad]);
   for (let i = pad; i < frame.joints.length; ++i) {
@@ -123,6 +144,80 @@ function fadeStance(joints, pad, groups, rotations, { guard, fade }) {
     const pivot = joints[Math.max(0, joints[i].parent)].p;
     for (let j = mount; j <= pad + 1; ++j) joints[j].p.sub(pivot).applyQuaternion(q).add(pivot);
   }
+}
+
+// Each foot stops between steps. The trunk should carry its angular
+// momentum through these holds, particularly on a long four-legged rig.
+// Average only the body's motion, on the authored sample clock. Shrink
+// the window at route boundaries so the first and last poses stay exact.
+function smoothRoute(sample, time, groups, pins = []) {
+  const radius = 0.24;
+  let first = Infinity,
+    last = -1,
+    settled = -1;
+  for (const channel of groups) {
+    // A route often ends with a single static hold lasting thousands
+    // of frames. Skip filtering once its last moving sample has passed.
+    for (const [i, key] of channel.entries()) {
+      if (key.heading === undefined) continue;
+      first = Math.min(first, key.step);
+      last = Math.max(last, key.step);
+      const prior = channel[i - 1];
+      if (
+        !prior ||
+        key.heading !== prior.heading ||
+        key.offset[0] !== prior.offset[0] ||
+        key.offset[2] !== prior.offset[2]
+      )
+        settled = Math.max(settled, key.step);
+    }
+  }
+  if (last <= first) return sample;
+  const stops = [first, ...pins.filter((i) => i > first && i < last), last].sort((a, b) => a - b);
+  const end = time(settled) + radius;
+  const cache = new Map();
+  function at(i) {
+    if (!cache.has(i)) {
+      if (cache.size >= 1024) cache.clear();
+      cache.set(i, sample(i));
+    }
+    return cache.get(i);
+  }
+  return (i) => {
+    if (i <= first || i >= last) return sample(i);
+    const t = time(i);
+    if (t >= end) return sample(i);
+    let a = 0,
+      b = stops.length - 1;
+    while (b - a > 1) {
+      const mid = (a + b) >> 1;
+      if (stops[mid] <= i) a = mid;
+      else b = mid;
+    }
+    if (stops[a] === i) return sample(i);
+    const width = Math.min(radius, t - time(stops[a]), time(stops[b]) - t);
+    const offset = new Vector3();
+    let total = 0,
+      sine = 0,
+      cosine = 0;
+    function add(j, u) {
+      const point = at(j);
+      const weight = (1 - u * u) ** 3 * (time(j + 1) - time(j - 1));
+      offset.addScaledVector(point.offset, weight);
+      sine += Math.sin(point.heading) * weight;
+      cosine += Math.cos(point.heading) * weight;
+      total += weight;
+    }
+    add(i, 0);
+    for (const direction of [-1, 1]) {
+      for (let j = i + direction; j > stops[a] && j < stops[b]; j += direction) {
+        const u = (time(j) - t) / width;
+        if (Math.abs(u) >= 1) break;
+        add(j, u);
+      }
+    }
+    return { offset: offset.divideScalar(total), heading: Math.atan2(sine, cosine) };
+  };
 }
 
 export function compilePlacement(sequence, groups, rotations, time, windows) {
@@ -172,29 +267,52 @@ export function compilePlacement(sequence, groups, rotations, time, windows) {
       return key;
     };
   }
-  // On a neutral take each new step advances the stance. Carry the
-  // body along the mean horizontal displacement of the feet, including
-  // the swinging foot as it travels. The balance solve adds the smaller
-  // side-to-side shifts. Captured motion already contains world travel.
-  const planned = sequence.selfAnimated && groups.some((g) => g.some((k) => k.footstep));
+  // A route is relative to the recorded heels, including the swinging
+  // foot. Keep manual footprint turns independent of body facing.
+  const planned = groups.some((g) => g.some((k) => k.footstep));
   const strides = [];
   if (planned) {
     for (const [i, joint] of rig.joints.entries()) {
       if (!joint.foot) continue;
       const points = groups[i].map((k) => ({ ...k, offset: k.footstep ? k.offset : [0, 0, 0] }));
-      strides.push(
-        points.some((k) => k.footstep) ? curve(points, { time, spans: [], flights: new Map() }) : null,
-      );
+      const channel = points.some((k) => k.footstep)
+        ? curve(points, { time, spans: [], flights: new Map() })
+        : null;
+      strides.push({ joint: i, channel });
     }
   }
-  function progress(step) {
-    const p = new Vector3();
-    for (const channel of strides) {
+  function stance(step) {
+    const offset = new Vector3();
+    let sine = 0,
+      cosine = 0;
+    for (const { channel } of strides) {
       const point = channel?.(step);
-      if (point) p.add(point.offset);
+      if (point) offset.add(point.offset);
+      const angle = point?.heading ?? 0;
+      sine += Math.sin(angle);
+      cosine += Math.cos(angle);
     }
-    return p.setY(0).divideScalar(strides.length);
+    offset.setY(0).divideScalar(strides.length);
+    // Average on the circle: adjacent footprints can straddle +/-pi.
+    // Exactly opposite directions have no unique mean.
+    const heading = Math.hypot(sine, cosine) < 1e-9 ? 0 : Math.atan2(sine, cosine);
+    if (heading) {
+      // The root can sit well behind the stance centre on a quadruped.
+      // Turn around the original heel centroid while retaining any
+      // recorded sway relative to that centre and the entire vertical arc.
+      const row = step * stride;
+      const relative = new Vector3().fromArray(track.positions, row);
+      for (const { joint } of strides) {
+        relative.x -= track.positions[row + 3 * joint] / strides.length;
+        relative.z -= track.positions[row + 3 * joint + 2] / strides.length;
+      }
+      offset.add(relative.clone().applyAxisAngle(up, heading).sub(relative).setY(0));
+    }
+    return { offset, heading };
   }
+  const route =
+    sequence.selfAnimated && planned ? smoothRoute(stance, time, groups, sequence.pinSteps) : stance;
+  const progress = (step) => route(step).offset;
   // User pelvis placements are absolute offsets from the unedited take.
   // Interpolate their residual in the moving stance frame so a key
   // remains exact and releasing it resumes the planned route.
@@ -206,12 +324,13 @@ export function compilePlacement(sequence, groups, rotations, time, windows) {
     const root = placement(residual, 0);
     return (step) => {
       const point = root?.(step);
-      const delta = progress(step);
+      const { offset, heading } = route(step);
       if (point) {
-        point.offset.add(delta);
+        point.offset.add(offset);
+        point.heading = heading;
         return point;
       }
-      if (delta.lengthSq()) return { offset: delta };
+      if (heading || offset.lengthSq()) return { offset, heading };
     };
   });
   const hasFreeRoot = groups[0].some((k) => !k.offset);
@@ -248,12 +367,13 @@ export function compilePlacement(sequence, groups, rotations, time, windows) {
   function pose(step, strict = false) {
     const frame = rotations.pose(step);
     const root = curves[0]?.(step);
+    const facing = root?.heading ?? 0;
     const offsets = [root?.offset];
     let turns;
     for (const pad of pads) {
       const key = curves[pad]?.(step);
       offsets[pad] = key?.offset;
-      if (key?.yaw) (turns ??= []).push([pad, key.yaw]);
+      if (key?.yaw || facing) (turns ??= []).push([pad, key?.yaw ?? 0]);
     }
     if (!offsets.some(Boolean)) return frame;
     // A foot arc can extend beyond a closer pelvis key. In that overlap
@@ -272,7 +392,14 @@ export function compilePlacement(sequence, groups, rotations, time, windows) {
         }
         if (root?.guard !== undefined && root.fade < 1) fadeStance(base.joints, pad, groups, rotations, root);
       }
-    if (turns) for (const [pad, yaw] of turns) turnFoot(base.joints, frame, pad, offsets[pad], yaw);
+    if (facing) {
+      const turn = new Quaternion().setFromAxisAngle(up, facing);
+      const pivot = frame.joints[0].p;
+      for (let j = 1; j < frame.joints.length; ++j)
+        frame.joints[j].p.sub(pivot).applyQuaternion(turn).add(pivot);
+      if (frame.prop) frame.prop.axis.applyQuaternion(turn);
+    }
+    if (turns) for (const [pad, yaw] of turns) turnFoot(base.joints, frame, pad, offsets[pad], yaw, facing);
     if (offsets[0]) for (const joint of frame.joints) joint.p.add(offsets[0]);
     if (!fitClipSupports(base, frame, offsets, floor, released)) {
       // Imported or retimed keys can request an impossible stretch. Never
@@ -304,6 +431,8 @@ export function compilePlacement(sequence, groups, rotations, time, windows) {
   return {
     angles: rotations.angles,
     progress: planned ? progress : undefined,
+    route: planned ? route : undefined,
+    heading: (i, step) => curves[i]?.(step)?.heading,
     yaw: (i, step) => curves[i]?.(step)?.yaw ?? 0,
     offset(i, step) {
       const key = curves[i]?.(step);

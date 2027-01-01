@@ -1,6 +1,7 @@
 import { footContacts } from './foot-contact-edit.js';
 import { contactPreview } from './contact-preview.js';
 import { createStepMarkers } from './footstep-markers.js';
+import { createRouteTool } from './footstep-draw.js';
 import { createFootprint, footprintDrag } from './footprint-controls.js';
 
 function node(parent, tag, name) {
@@ -46,6 +47,25 @@ export function createContactControls(tools, idFor, seek, redraw) {
   const footprint = createFootprint(overlay, controls, icon);
   const pins = new Map();
   const ruler = idFor('view') === 'view' && document.getElementById('scrub');
+  // Preview each touchdown on its existing foot lane, keeping the current
+  // contact strips visible underneath until the whole gesture is accepted.
+  function markLandings(edit) {
+    if (!ruler) return;
+    const first = Number(ruler.dataset.clipStart ?? 0);
+    const span = Number(ruler.dataset.clipSpan ?? bounds.count - 1);
+    for (const lane of document.querySelectorAll('#tracks [data-foot]')) {
+      const strikes = [];
+      for (const landing of edit?.landings ?? []) {
+        if (landing.joint !== Number(lane.dataset.foot)) continue;
+        const at = (landing.step - first) / span;
+        if (at < 0 || at > 1) continue;
+        strikes.push(
+          'linear-gradient(var(--lane), var(--lane)) ' + at * 100 + '% center / 3px 100% no-repeat',
+        );
+      }
+      lane.style.setProperty('--strikes', strikes.join(','));
+    }
+  }
   function highlight(edit) {
     if (!ruler) return;
     const lane = document.querySelector('#tracks [data-foot="' + foot + '"]');
@@ -108,11 +128,12 @@ export function createContactControls(tools, idFor, seek, redraw) {
     current = picked ?? nearest(chosen);
     foot = current?.joint ?? chosen ?? pins.keys().next().value;
     markers.choose(intervals, current, step, bounds.left);
-    controls.add.disabled = foot === undefined;
+    controls.add.disabled = route.toggle.disabled = foot === undefined;
     controls.remove.disabled = !current;
     for (const [joint, pin] of pins) pin.setAttribute('aria-pressed', joint === foot);
     bar.dataset.joint = foot ?? '';
     name.textContent = bank[0].joints[foot]?.name ?? 'No feet';
+    if (route.active()) return render();
     rail.hidden = !current;
     if (!current) {
       status.textContent = foot === undefined ? 'No foot contact' : 'No step here';
@@ -138,6 +159,30 @@ export function createContactControls(tools, idFor, seek, redraw) {
     Object.assign(bar.dataset, { start: bounds.start, end: bounds.end });
   }
   function render() {
+    if (route.active()) {
+      const edit = drag?.edit;
+      const count = edit?.landings.length ?? 0;
+      const state = drag?.session.status() ?? '';
+      bar.dataset.physics = state;
+      bar.dataset.steps = count;
+      bar.toggleAttribute('data-limited', !!edit?.limited || !!drag?.error);
+      name.textContent = count ? count + (count === 1 ? ' step' : ' steps') : 'Draw path';
+      range.textContent = count ? edit.first + offset + ' → ' + (edit.last + offset) : '';
+      status.textContent = drag?.error
+        ? 'Limit'
+        : !count
+          ? 'Drag from ring'
+          : edit.limited
+            ? 'Limit'
+            : state === 'live'
+              ? 'Live physics'
+              : state === 'deferred'
+                ? 'On release'
+                : 'Solving…';
+      status.title = drag?.reason ?? edit?.reason ?? '';
+      return;
+    }
+    status.title = '';
     const shown =
       drag?.edge === 'add'
         ? (drag.edit ?? drag.plan)
@@ -251,6 +296,7 @@ export function createContactControls(tools, idFor, seek, redraw) {
   function show(enabled, frames, clock, view, focus, at) {
     if (!enabled) {
       if (drag) finish(false, true);
+      if (route.active()) route.close();
       overlay.hidden = true;
       bank = chosen = selected = sample = cameraView = undefined;
       footprint.hide();
@@ -268,6 +314,7 @@ export function createContactControls(tools, idFor, seek, redraw) {
   }
   function draw(pose, dx, project, width, height, camera) {
     if (overlay.hidden) return;
+    if (route.active()) return route.draw({ camera, width, height, project }, pose, dx, drag);
     // The rail sits beside the feet on short landscape displays.
     // Allow room for the full touch target, including its outer edge.
     let covered = () => false;
@@ -327,7 +374,8 @@ export function createContactControls(tools, idFor, seek, redraw) {
   }
   function start(edge, event, marker) {
     if (drag) return;
-    const planning = edge === 'add' || edge === 'remove';
+    const drawing = edge === 'route';
+    const planning = drawing || edge === 'add' || edge === 'remove';
     const previous = chosen;
     if (marker) {
       chosen = marker.part.joint;
@@ -369,6 +417,7 @@ export function createContactControls(tools, idFor, seek, redraw) {
         previous,
         edge,
         placement,
+        drawing,
         pointer: event?.pointerId,
         x: event?.clientX,
         y: event?.clientY,
@@ -376,6 +425,7 @@ export function createContactControls(tools, idFor, seek, redraw) {
       };
       if (event) controls[edge].setPointerCapture(event.pointerId);
       bar.dataset.drag = edge;
+      if (drawing) return drag;
       if (plan) {
         move({});
         if (edge === 'add' && drag && event && !drag.error) {
@@ -411,13 +461,17 @@ export function createContactControls(tools, idFor, seek, redraw) {
       drag.error = 'Limit';
       drag.reason = error.message;
     }
+    if (drag.drawing) markLandings(drag.edit);
     seek(drag.edit?.step ?? drag.origin);
     render();
   }
   function finish(save, closing = false) {
     if (!drag) return;
     const last = drag;
-    highlight(null);
+    if (last.drawing) {
+      markLandings();
+      route.close();
+    } else highlight(null);
     drag = null;
     delete bar.dataset.drag;
     delete bar.dataset.physics;
@@ -432,6 +486,7 @@ export function createContactControls(tools, idFor, seek, redraw) {
         seek(last.from);
       }
       if (save && last.error) warn(last.reason);
+      if (save && last.drawing && last.edit?.reason) warn(last.edit.reason);
     } catch (error) {
       warn(error.message);
     }
@@ -461,6 +516,12 @@ export function createContactControls(tools, idFor, seek, redraw) {
       if (drag) finish(true);
     };
   }
+  const route = createRouteTool(overlay, bar, row, icon, {
+    arm: () => seek(step),
+    start: () => start('route'),
+    move,
+    finish,
+  });
   for (const [edge, button] of Object.entries(controls)) {
     button.onpointerdown = (e) => {
       if (!e.isPrimary || e.button !== 0) return;
@@ -512,6 +573,13 @@ export function createContactControls(tools, idFor, seek, redraw) {
   window.addEventListener(
     'keydown',
     (e) => {
+      if (!drag && route.active() && e.key === 'Escape') {
+        route.close();
+        redraw();
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        return;
+      }
       if (!drag) return;
       e.stopImmediatePropagation();
       e.preventDefault();
@@ -523,6 +591,7 @@ export function createContactControls(tools, idFor, seek, redraw) {
     bind,
     show,
     draw,
+    drawing: route.active,
     active: () => !!drag,
     solving: () => !!drag?.session.status(),
     shift: () => drag?.dx,

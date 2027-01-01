@@ -18,6 +18,7 @@ import { checkPoseTimes } from './path-retime.js';
 // Version 7 distinguishes local foot constraints from whole-pose pins.
 // Version 8 saves the yaw of a planted foot in radians about world up.
 // Version 9 includes steps that drive travel on a self-animated clip.
+// Version 10 separates the path heading from the local footprint yaw.
 // Both input banks stay untouched. Older readers reject clips with new data.
 // No video, media URLs, decoder state or externally supplied hierarchy.
 const magic = 0x4d564641;
@@ -70,6 +71,7 @@ function resolutionSettings(value, source) {
   };
 }
 function versionFor(settings, pins, edited, retimed, keys) {
+  if (keys.some((k) => k.heading !== undefined)) return 10;
   if (keys.some((k) => k.footstep)) return 9;
   if (keys.some((k) => k.yaw !== undefined)) return 8;
   if (keys.some((k) => k.contact)) return 7;
@@ -129,7 +131,9 @@ export function saveVideoMotion(sequence, name) {
   checkPoseTimes(sequence);
   const { take, count, rig, track, before, editorKeys: keys = [], times, variableTime = false } = sequence;
   const editorKeys = validateClipKeys(keys, rig.joints.length, count, rig.joints);
-  requireValid(sequence.selfAnimated === true || !editorKeys.some((k) => k.footstep));
+  requireValid(
+    sequence.selfAnimated === true || !editorKeys.some((k) => k.footstep && k.heading === undefined),
+  );
   const { resolved, poseTimes } = sequence;
   const settings = resolved === undefined ? undefined : resolutionSettings(resolved, sequence);
   const pinSteps = checkedPins(sequence.pinSteps, count);
@@ -233,7 +237,7 @@ export async function openVideoMotion(core, file) {
     new TextDecoder('utf-8', { fatal: true }).decode(await file.slice(8, 8 + length).arrayBuffer()),
   );
   requireValid(
-    [1, 2, 3, 4, 5, 6, 7, 8, 9].includes(header?.version) && typeof header.corrected === 'boolean',
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].includes(header?.version) && typeof header.corrected === 'boolean',
   );
   const { count, seconds, corrected, mode = 'body', loop = false, variableTime = false } = header;
   requireValid(['body', 'upper', 'side', 'front'].includes(mode) && typeof loop === 'boolean');
@@ -269,7 +273,9 @@ export async function openVideoMotion(core, file) {
     editorKeys,
   );
   requireValid(header.version === version);
-  requireValid(version !== 9 || header.selfAnimated === true);
+  requireValid(
+    header.selfAnimated === true || !editorKeys.some((k) => k.footstep && k.heading === undefined),
+  );
   const size = count * (rig.joints.length + Number(!!rig.prop)) * 3 * 4;
   const afterTimes = start + (variableTime ? 8 * count : 0);
   const firstPose = afterTimes + (header.poseTimes ? 8 * count : 0);

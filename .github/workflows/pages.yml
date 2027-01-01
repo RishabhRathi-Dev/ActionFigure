@@ -64,6 +64,7 @@ jobs:
           npm run test:foot-contacts
           npm run test:foot-placement
           npm run test:footsteps
+          npm run test:footstep-route
           npm run test:autopose
           npm run test:auto-physics
           npm run test:state-graph

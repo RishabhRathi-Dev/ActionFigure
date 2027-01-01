@@ -1,6 +1,7 @@
 import { beginFootContact } from './foot-contact-edit.js';
 import { beginFootPlacement } from './foot-placement-edit.js';
 import { beginFootstep } from './footstep-plan.js';
+import { beginFootstepRoute } from './footstep-route.js';
 import { compileClipKeys } from './clip-keys.js';
 import { clipModel, withAutoPhysics } from './clip-tools.js';
 import { correctionPreview } from './clip-results.js';
@@ -11,13 +12,18 @@ import { createStudioWorker } from './recording-job.js';
 // At most one request can be in flight. Intermediate targets are coalesced.
 export function contactPreview({ bytes, clip, apply }, interval, edge, redraw, at, joint) {
   const { source } = clip;
-  const plan = edge === 'add' || edge === 'remove' ? beginFootstep(clip, joint, at, edge, interval) : null;
+  const drawing = edge === 'route';
+  const plan = drawing
+    ? beginFootstepRoute(clip, joint, at)
+    : edge === 'add' || edge === 'remove'
+      ? beginFootstep(clip, joint, at, edge, interval)
+      : null;
   const placing = edge === 'move' || edge === 'turn';
   const adjust =
     plan?.adjust ??
     (placing ? beginFootPlacement(clip, interval, at) : beginFootContact(clip, interval, edge));
   const { settings } = withAutoPhysics(clip.model ?? clipModel(source), true);
-  const origin = plan?.step ?? (edge === 'plant' ? interval.first : interval.last);
+  const origin = drawing ? at : (plan?.step ?? (edge === 'plant' ? interval.first : interval.last));
   let worker, running, latest, failed;
   function close() {
     worker?.terminate();
@@ -63,8 +69,9 @@ export function contactPreview({ bytes, clip, apply }, interval, edge, redraw, a
     move(target) {
       latest = undefined;
       if (!plan && (placing ? !(target.dx || target.dz || target.yaw) : target === origin)) return;
-      const edit = adjust(target);
+      const edit = drawing ? adjust(target.points, { stride: target.stride }) : adjust(target);
       if (
+        (drawing && !edit.landings.length) ||
         edit.keys === clip.keys ||
         (!plan && (placing ? !(edit.dx || edit.dz || edit.yaw) : edit.step === origin))
       )
@@ -90,7 +97,7 @@ export function contactPreview({ bytes, clip, apply }, interval, edge, redraw, a
       close();
       if (!save || !latest) return;
       const { step, keys, result, correction } = latest;
-      apply(keys, step, { settings, result, preview: correction?.resolved, contact: true });
+      apply(keys, step, { settings, result, preview: correction?.resolved, contact: true, route: drawing });
     },
   };
 }

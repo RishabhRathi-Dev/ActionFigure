@@ -305,7 +305,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   const showContacts = toggle(
     'contacts',
     'Contacts',
-    'Plan footsteps. Pick a foot, press + to add a landing or − to remove it. Drag a footprint to place it or the gold handle to turn it.',
+    'Plan footsteps. Draw a route for automatic steps or use + and − for individual steps. Drag a footprint to move it or the gold handle to turn it.',
     'M4 21h16M7 4v12m-4-4 4 4 4-4M17 16V4m-4 4 4-4 4 4',
     false,
   );
@@ -676,7 +676,9 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     if (enabled) {
       const hint = el('viewfoot').firstElementChild.lastChild;
       const message = feet
-        ? 'Pick a foot  ·  + Add step   − Remove  ·  Drag footprints to move or gold to turn  ·  Esc cancels'
+        ? contacts.drawing()
+          ? 'Draw on the floor from the ring  ·  Scroll for stride  ·  Release to apply  ·  Esc cancels'
+          : 'Draw a route  ·  + Add step   − Remove  ·  Drag footprints to move or gold to turn'
         : blending
           ? 'Amber shows the earlier pose  ·  Mint shows the later pose  ·  Enter to key  ·  Esc to cancel'
           : drag?.mass

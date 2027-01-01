@@ -109,6 +109,7 @@ export function stillLeg(source, joint, prior) {
       prior[0].step !== 0 ||
       prior[1].step !== source.count - 1 ||
       prior[0].yaw !== prior[1].yaw ||
+      prior[0].heading !== prior[1].heading ||
       prior[0].offset.some((v, i) => v !== prior[1].offset[i]))
   )
     return false;
@@ -124,7 +125,10 @@ export function stillLeg(source, joint, prior) {
 export function contactChannel(source, keys, joint, authored) {
   const prior = keys.filter((k) => k.joint === joint).sort((a, b) => a.step - b.step);
   const planned = prior.some((k) => k.footstep);
+  const routed = prior.some((k) => k.heading !== undefined);
   const yaw = (step) => authored.yaw?.(joint, step) ?? 0;
+  const heading = (step) =>
+    authored.heading?.(joint, step) ?? (planned && !source.selfAnimated ? 0 : undefined);
   const key = (step, offset, angle = yaw(step)) => ({
     joint,
     step,
@@ -132,6 +136,7 @@ export function contactChannel(source, keys, joint, authored) {
     offset,
     contact: true,
     ...(planned && { footstep: true }),
+    ...(routed && { heading: heading(step) }),
     ...(angle && { yaw: Math.atan2(Math.sin(angle), Math.cos(angle)) }),
   });
 
@@ -144,7 +149,12 @@ export function contactChannel(source, keys, joint, authored) {
     const right = prior.find((k) => k.step > bound);
     const neighbor = side < 0 ? left : right;
     const here = authored.offset(joint, bound);
-    if (yaw(bound) === (neighbor?.yaw ?? 0) && here.every((v, i) => v === (neighbor?.offset[i] ?? 0))) return;
+    if (
+      heading(bound) === neighbor?.heading &&
+      yaw(bound) === (neighbor?.yaw ?? 0) &&
+      here.every((v, i) => v === (neighbor?.offset[i] ?? 0))
+    )
+      return;
     const implicit = !left || !right;
     const from = implicit && neighbor ? neighbor.step : bound;
     const direction = from === bound ? side : -side;
@@ -337,7 +347,7 @@ export function beginFootContact(clip, interval, edge) {
   const origin = interval[name];
   const own = (k) => k.contact && k.joint === joint;
   const prior = new Map(keys.filter(own).map((k) => [k.step, k.offset]));
-  if (prior.has(origin) && !keys.some((k) => own(k) && k.yaw)) {
+  if (prior.has(origin) && !keys.some((k) => own(k) && (k.yaw || k.heading !== undefined))) {
     const retained = keys.filter((k) => !own(k));
     const evaluator = compileClipKeys(source, retained);
     const spans = footContacts(source, {

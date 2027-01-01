@@ -437,9 +437,16 @@ export class Viewport {
     };
   }
 
-  fit(mode = this.#view) {
+  fit(mode = this.#view, keepAngle = false) {
     this.#view = mode;
-    const { dir, distance: dist } = frameCamera(this.#size, this.#camera.aspect, mode, this.#camera.fov);
+    const direction = keepAngle ? this.#camera.position.clone().sub(this.#controls.target) : undefined;
+    const { dir, distance: dist } = frameCamera(
+      this.#size,
+      this.#camera.aspect,
+      mode,
+      this.#camera.fov,
+      direction,
+    );
     this.#controls.target.copy(this.#center);
     this.#controls.minDistance = dist * 0.14;
     this.#controls.maxDistance = dist * 5;

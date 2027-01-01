@@ -22,6 +22,14 @@
 #tracks [data-adjust='release']::after {
   background: repeating-linear-gradient(120deg, #191c26 0 3px, #ff957b 3px 4px);
 }
+#tracks [data-foot]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: var(--strikes, none);
+}
 :is(#viewport, .graphViewer, .recordingStage):has(.footControls:not([hidden]))
   :is(.boneSelection, #graphBranches, #jumpArc) {
   display: none;
@@ -239,6 +247,114 @@
 .contactActions [data-plan='remove'] {
   color: #ffac9d;
   background: #3c2c34;
+}
+.contactActions .routeButton {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: #e4daff;
+  background: #393252;
+  font-size: 11px;
+}
+@container (min-width: 830px) {
+  .contactBar:not([data-draw]) .routeButton {
+    width: auto;
+    padding-inline: 6px;
+  }
+}
+@container (max-width: 829px) {
+  .routeButton span {
+    display: none;
+  }
+}
+.routeStride,
+.contactBar[data-draw] .contactRail,
+.contactBar[data-draw] :is([data-plan='add'], [data-plan='remove']),
+.contactBar[data-draw] ~ :is(.footPin, .footprint, .stepMarkers) {
+  display: none;
+}
+.contactBar[data-draw] .routeStride {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  gap: 8px;
+  align-items: center;
+  color: #e4e2f3;
+}
+.routeStride input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  width: 100%;
+  accent-color: var(--mint);
+  touch-action: none;
+}
+@container (max-width: 375px) {
+  .routeStride span {
+    display: none;
+  }
+  .contactBar[data-draw] .routeStride {
+    gap: 4px;
+  }
+  .contactBar[data-draw] .contactInfo {
+    gap: 3px;
+  }
+}
+.routeStride output {
+  min-width: 4ch;
+  text-align: right;
+}
+.contactBar[data-limited] .contactState {
+  color: var(--weight);
+}
+.routeCanvas,
+.routeGuide {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.routeCanvas {
+  touch-action: none;
+  pointer-events: auto;
+  cursor: crosshair;
+}
+.routeGuide {
+  pointer-events: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+  stroke: var(--mint);
+  stroke-width: 2;
+}
+.routeSketch {
+  stroke: #ede7ffb3;
+  stroke-dasharray: 3 5;
+}
+.contactBar[data-limited] ~ .routeCanvas .routeSketch {
+  stroke: var(--weight);
+}
+.routePath {
+  stroke: #b6a1ff;
+  stroke-width: 3;
+}
+.routeOrigin {
+  fill: #153333bf;
+}
+.routeDot,
+.routeEnd {
+  fill: var(--mint);
+  stroke: #153333;
+  stroke-width: 1;
+}
+.routeSole {
+  fill: #69ebd44d;
+  stroke-width: 1.5;
+}
+.routeSole:nth-child(even) {
+  fill: #c5b1ff50;
+  stroke: #d2c2ff;
 }
 .contactActions .planButton:hover,
 .contactActions .planButton:active {

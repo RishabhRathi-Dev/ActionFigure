@@ -131,18 +131,26 @@ function footprintShifts(s, editedPads, moved, original) {
   for (let i = 1; i < count - 1; i++) {
     if (!s.height[i] || s.pin[i]) continue;
     const row = i * stride;
-    // A planned walk can already carry the entire pose forward. Move
-    // the old supports with the root first, then solve only the local
-    // load imbalance. Otherwise each new stride adds its travel twice.
-    const route = s.progress?.(i);
-    const rootX = route?.x ?? 0,
-      rootZ = route?.z ?? 0;
+    // Carry the original mounts and feet with the route before
+    // measuring their residuals. A stationary stance turned as one
+    // rigid body should not demand any further weight shift.
+    const route = s.route?.(i);
+    const rootX = route?.offset.x ?? 0,
+      rootZ = route?.offset.z ?? 0;
+    const angle = route?.heading ?? 0;
+    if (s.turn) s.turn[i] = angle;
+    const c = Math.cos(angle) - 1,
+      t = Math.sin(angle);
+    const xAt = (k) =>
+      original[k] + rootX + c * (original[k] - original[row]) + t * (original[k + 2] - original[row + 2]);
+    const zAt = (k) =>
+      original[k + 2] + rootZ + c * (original[k + 2] - original[row + 2]) - t * (original[k] - original[row]);
     const sites = [],
       lifted = [];
     let massX = 0,
       massZ = 0;
     for (const [slot, pad] of pads.entries()) {
-      const edited = rootX || rootZ || moved?.has(pad);
+      const edited = angle || rootX || rootZ || moved?.has(pad);
       if (!(s.stance[i] & (1 << slot))) {
         if (!editedPads.has(pad)) continue;
         const heel = row + 3 * pad;
@@ -150,16 +158,15 @@ function footprintShifts(s, editedPads, moved, original) {
         const gap = Math.min(clearance(heel), clearance(heel + 3));
         if (gap > 0.0005)
           for (const k of [heel, heel + 3])
-            if (grounded(original, k))
-              lifted.push({ x: original[k] + rootX, z: original[k + 2] + rootZ, clearance: gap });
+            if (grounded(original, k)) lifted.push({ x: xAt(k), z: zAt(k), clearance: gap });
         continue;
       }
       let loaded = false;
       for (const j of [pad, pad + 1]) {
         const k = row + 3 * j;
         if (!grounded(positions, k) || !grounded(original, k)) continue;
-        const x = original[k] + rootX,
-          z = original[k + 2] + rootZ;
+        const x = xAt(k),
+          z = zAt(k);
         sites.push({ x, z, dx: edited ? positions[k] - x : 0, dz: edited ? positions[k + 2] - z : 0 });
         loaded = true;
       }
@@ -169,8 +176,8 @@ function footprintShifts(s, editedPads, moved, original) {
       // ankle and toes. A raised toe contributes mass but no support.
       for (const j of [s.legs[slot].ankle, pad, pad + 1]) {
         const k = row + 3 * j;
-        massX += ((positions[k] - original[k] - rootX) * masses[j]) / total;
-        massZ += ((positions[k + 2] - original[k + 2] - rootZ) * masses[j]) / total;
+        massX += ((positions[k] - xAt(k)) * masses[j]) / total;
+        massZ += ((positions[k + 2] - zAt(k)) * masses[j]) / total;
       }
     }
     if (!sites.length) continue;
@@ -212,6 +219,22 @@ function footprintShifts(s, editedPads, moved, original) {
   return shifts;
 }
 
+// A turn must rotate the gait's forward and lateral transfer limits
+// with it. Clamping the world axes instead changes the load on a foot
+// simply because the actor is now travelling along a diagonal.
+function limitTransfer(s, i) {
+  const limit = Math.min(s.height[i] * s.friction, 0.15 * s.scale);
+  const angle = s.turn?.[i] ?? 0;
+  const c = Math.cos(angle),
+    t = Math.sin(angle);
+  const x = s.shift[2 * i],
+    z = s.shift[2 * i + 1];
+  const forward = MathUtils.clamp(c * x - t * z, -limit, limit);
+  const side = MathUtils.clamp(t * x + c * z, -limit, limit);
+  s.shift[2 * i] = c * forward + t * side;
+  s.shift[2 * i + 1] = c * side - t * forward;
+}
+
 // Fit the actual loaded centre of mass in seconds. Penalize acceleration
 // and displacement, with a support term for the horizontal axes. For a
 // pendulum of height h, pressure = COM - h/g * horizontal acceleration.
@@ -243,10 +266,8 @@ function solveAxis(s, axis) {
     if (!horizontal || !s.height[i] || !gravity || !friction) continue;
     const h = s.height[i];
     const arm = pressureArm(h, gravity);
-    const target = s.shift[2 * i + (axis === 2 ? 1 : 0)];
     const traction = Math.min(1, friction / 0.8);
-    const limit = Math.min(h * friction, 0.15 * s.scale);
-    const shift = Math.max(-limit, Math.min(limit, target));
+    const shift = s.shift[2 * i + (axis === 2 ? 1 : 0)];
     const pressure = s.pressure[2 * i + (axis === 2 ? 1 : 0)];
     // Do not force a walking figure into static equilibrium. The pressure
     // term permits the body to travel beyond the planted foot.
@@ -320,6 +341,14 @@ function capacity(s, i, shift) {
   return lo;
 }
 
+// A hard cut at the reach budget gives an otherwise smooth trajectory
+// a velocity jump. Approach that budget with continuous acceleration.
+function softLimit(distance, limit) {
+  const band = limit * 0.35;
+  const start = limit - band;
+  return distance <= start ? distance : start + band * Math.tanh((distance - start) / band);
+}
+
 // An edited step out of a still pose needs time to load the opposite
 // leg before lift and settle after touchdown. Relax only the idle guard,
 // never a protected pose, and only around changes on the edited pad.
@@ -361,7 +390,7 @@ export function balanceMotion(
     poseOrigin = 0,
     contacts,
     footprints,
-    progress,
+    route,
   },
 ) {
   const { rig, count } = source;
@@ -378,7 +407,8 @@ export function balanceMotion(
   const s = {
     rig,
     count,
-    progress,
+    route,
+    turn: route && contacts?.some((k) => k.heading !== undefined) ? new Float64Array(count) : undefined,
     stride,
     positions,
     masses,
@@ -443,6 +473,7 @@ export function balanceMotion(
         }
       } else pin[i] = 1;
     }
+    if (!pin[i] && s.height[i]) limitTransfer(s, i);
   }
   const stats = { balanced: 0, weightShift: 0 };
   if (!strength || pin.every(Boolean)) return stats;
@@ -451,11 +482,13 @@ export function balanceMotion(
     z = solveAxis(s, 2);
   const v = new Vector3(),
     com = new Vector3();
-  const shift = (i) =>
-    v
-      .set(x[i], Math.max(-0.035 * s.scale, Math.min(0.035 * s.scale, y[i])), z[i])
-      .clampLength(0, 0.075 * s.scale)
-      .multiplyScalar(strength);
+  const shift = (i) => {
+    v.set(x[i], Math.max(-0.035 * s.scale, Math.min(0.035 * s.scale, y[i])), z[i]);
+    const limit = 0.075 * s.scale;
+    if (s.turn) v.setLength(softLimit(v.length(), limit));
+    else v.clampLength(0, limit);
+    return v.multiplyScalar(strength);
+  };
   // Bound each end of a time cell by every reach limit within the cell.
   // The eased interpolation therefore cannot exceed any sample's limit.
   const width = 0.22;

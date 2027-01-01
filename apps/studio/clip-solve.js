@@ -116,10 +116,10 @@ export function solveEditedClip(core, { source, keys, settings, mute, previewAt 
       }
       result.stats.flights =
         strength && gravity ? fitAutoFlights(source, result.positions, { ...options, pin: flightPin }) : 0;
-      const progress = authored.progress && ((i) => authored.progress(i + (window?.first ?? 0)));
+      const route = authored.route && ((i) => authored.route(i + (window?.first ?? 0)));
       Object.assign(
         result.stats,
-        balanceMotion(source, result.positions, { ...options, contacts, footprints, progress }),
+        balanceMotion(source, result.positions, { ...options, contacts, footprints, route }),
       );
       Object.assign(result.stats, resolveSelfCollisions(source, result.positions, options));
     }

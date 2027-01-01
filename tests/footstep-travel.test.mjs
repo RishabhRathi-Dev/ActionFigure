@@ -9,6 +9,7 @@ import { solveEditedClip } from '../apps/studio/clip-solve.js';
 import { footContacts } from '../apps/studio/foot-contact-edit.js';
 import { beginFootPlacement } from '../apps/studio/foot-placement-edit.js';
 import { beginFootstep } from '../apps/studio/footstep-plan.js';
+import { beginFootstepRoute } from '../apps/studio/footstep-route.js';
 import { openVideoMotion, saveVideoMotion } from '../apps/studio/video-file.js';
 
 const core = new Core(readFileSync(new URL('../build/studio.wasm', import.meta.url)));
@@ -74,4 +75,56 @@ test('Manual pelvis offsets remain absolute on a moving route and invalid travel
     assert.throws(() => compileClipKeys(source, [{ ...keys[0], offset }]));
   const { footstep, ...ordinary } = keys[0];
   assert.throws(() => compileClipKeys(source, [{ ...ordinary, offset: [3, 0, 0] }]));
+});
+
+test('Reopened walks keep body headings independent of footprint turns and later landings after removal', async () => {
+  const source = newMotion(core, fresh(), 6);
+  const plan = beginFootstepRoute({ source }, 6, 0);
+  const points = [
+    [0.35, 0],
+    [0.64, 0.08],
+    [0.9, 0.28],
+    [1.02, 0.62],
+    [1, 0.9],
+  ];
+  const edit = plan.adjust(points.map(([x, z]) => plan.origin.clone().add({ x, y: 0, z })));
+  const clip = solve(source, edit.keys);
+  const file = saveVideoMotion({ ...source, editorKeys: clip.keys, resolved: clip.resolved }, 'Bend');
+  const size = new DataView(await file.slice(0, 8).arrayBuffer()).getUint32(4, true);
+  assert.equal(JSON.parse(await file.slice(8, 8 + size).text()).version, 10);
+  const { sequence } = await openVideoMotion(core, file);
+  const opened = solve(sequence, sequence.editorKeys);
+  assert.deepEqual(opened.resolved.positions, clip.resolved.positions);
+  const hold = footContacts(sequence, { pose: opened.evaluator.pose })[5];
+  const moved = beginFootPlacement(opened, hold, hold.first)({ yaw: 0.12, dz: 0.012 });
+  assert.equal(moved.limited, false);
+  const curve = compileClipKeys(sequence, moved.keys);
+  for (let i = 0; i < source.count; ++i)
+    assert.ok(Math.abs(curve.route(i).heading - clip.authored.route(i).heading) < 1e-6);
+  const removed = beginFootstep(opened, hold.joint, hold.first, 'remove', hold).adjust({});
+  const after = solve(sequence, removed.keys);
+  const holds = footContacts(sequence, { pose: after.evaluator.pose });
+  assert.ok(!holds.some((h) => h.first === hold.first && h.joint === hold.joint));
+  for (const { joint, step } of edit.landings.filter((h) => h.first > hold.last)) {
+    for (const j of [joint, joint + 1])
+      assert.ok(
+        after.evaluator.pose(step).joints[j].p.distanceTo(clip.evaluator.pose(step).joints[j].p) < 0.0005,
+      );
+  }
+});
+
+test('Footstep headings require planned feet and cannot be dropped from a redirected capture', () => {
+  const source = newMotion(core, fresh(), 2);
+  const foot = { joint: 6, step: 0, degrees: [0, 0, 0], contact: true, offset: [0, 0, 0], footstep: true };
+  for (const heading of [Infinity, NaN, Math.PI + 0.01, null, '0'])
+    assert.throws(() => compileClipKeys(source, [{ ...foot, heading }]), /heading/);
+  const { footstep, ...ordinary } = foot;
+  assert.throws(() => compileClipKeys(source, [{ ...ordinary, heading: 0 }]), /heading/);
+  const capture = { ...source, selfAnimated: false };
+  const mixed = [
+    { ...foot, heading: 0 },
+    { ...foot, step: 5 },
+  ];
+  assert.throws(() => compileClipKeys(capture, mixed), /heading/);
+  assert.throws(() => saveVideoMotion({ ...capture, editorKeys: mixed }, 'Invalid'));
 });
