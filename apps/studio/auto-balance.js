@@ -1,7 +1,7 @@
 import { MathUtils, Vector3 } from 'three';
 import { clipFloor } from './clip-placement.js';
 import { fitClipSupports } from './clip-support.js';
-import { contactHull, project } from './pose-balance.js';
+import { contactHull, pressureArm, project } from './pose-balance.js';
 import { massCenter } from './video-flight-fit.js';
 
 const continuous = (dt) => dt >= 0.001 - 1e-10 && dt <= 0.15 + 1e-10;
@@ -83,7 +83,7 @@ function support(s, i) {
   if (!i || i === s.count - 1 || !s.gravity) return;
   const l = s.times[i] - s.times[i - 1],
     r = s.times[i + 1] - s.times[i];
-  const arm = Math.min(0.25, s.height[i] / s.gravity);
+  const arm = pressureArm(s.height[i], s.gravity);
   const pressure = center.clone();
   for (const axis of [0, 2]) {
     const k = i * 3 + axis;
@@ -125,7 +125,7 @@ function solveAxis(s, axis) {
     row(i, a, b, c, -accel, dt * tau ** 4);
     if (!horizontal || !s.height[i] || !gravity || !friction) continue;
     const h = s.height[i];
-    const arm = Math.min(0.25, h / gravity);
+    const arm = pressureArm(h, gravity);
     const target = s.shift[2 * i + (axis === 2 ? 1 : 0)];
     const traction = Math.min(1, friction / 0.8);
     const limit = Math.min(h * friction, 0.15 * s.scale);

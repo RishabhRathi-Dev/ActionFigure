@@ -78,7 +78,14 @@ export function createClipEditor({
   const pinned = (joint = clip.joint) => plantedJoint({ keys: clip.keys }, clip.source.rig.joints, joint);
   function show(seconds) {
     const { source, evaluator, step, joint, keys, follow } = clip;
-    const frame = playbackPose(source, evaluator.pose, step, seconds);
+    const preview = poseStrip.previewAt(evaluator, step);
+    const frame = preview?.frame ?? playbackPose(source, evaluator.pose, step, seconds);
+    // Follow transforms the displayed joints in place. Keep the reusable
+    // preview in world space for the next redraw.
+    const display =
+      preview?.frame && follow
+        ? { ...frame, joints: frame.joints.map((j) => ({ ...j, p: j.p.clone() })) }
+        : frame;
     const dx = follow ? frame.joints[0].p.x : 0;
     guides.selection(
       view,
@@ -90,7 +97,7 @@ export function createClipEditor({
           select(clip.selection.active, clip.step, undefined, true);
       },
     );
-    guides.showClip(motionCore(), clip, frame, dx, show);
+    guides.showClip(motionCore(), clip, display, dx, show, !!preview);
     const reference = el('clipCompare').checked
       ? source
       : el('clipBefore').checked && source.before
@@ -104,7 +111,7 @@ export function createClipEditor({
     );
     view.compare(ghost ? { pose: ghost, x: -dx } : null);
     const phase = step / (source.count - 1);
-    view.pose(frame, phase, false, joint, dx, tools.route(frame, step));
+    view.pose(display, phase, false, joint, dx, tools.route(display, step));
     showTime(phase, source.rig.duration, step, timeline.follow(step));
     // Match the preview counter while keeping stored indices zero-based.
     el('step').textContent = String(step + 1).padStart(3, '0');
@@ -112,7 +119,9 @@ export function createClipEditor({
     if (source.variableTime)
       el('time').textContent =
         source.times[step].toFixed(2) + ' s / ' + source.rig.duration.toFixed(2) + ' s';
-    const angles = evaluator.angles(joint, step);
+    const angles =
+      preview?.keys?.find((k) => k.step === step && k.joint === joint)?.degrees ??
+      evaluator.angles(joint, step);
     rotation.forEach((set, axis) => set(angles[axis]));
     const { keyed, canAdd, locked } = boneKeyState(keys, step, clip.selection, pinned);
     rotation.forEach((_, i) => (el('axis' + i).disabled = locked));
@@ -134,6 +143,8 @@ export function createClipEditor({
       times: source.times,
       keys,
       pose: evaluator.pose,
+      selection: clip.selection.indices,
+      evaluate: (keys) => compileClipKeys(source, keys).pose(step, true),
       jump: guides.jump(),
       roles: source.roles,
       capacity: maxClipKeys,
@@ -465,7 +476,6 @@ export function createClipEditor({
       openingStats: gesture?.stats,
       stats: gesture?.stats,
       initial: saved,
-      speed: 1,
       keys,
       saved: gesture?.generated ? null : saved,
       undo: model === saved ? [] : [saved],
@@ -583,8 +593,8 @@ export function createClipEditor({
     },
     advance(seconds, section) {
       const { source, loop } = clip;
-      if (section) clip.time = previewTime(section, seconds * clip.speed, (i) => source.times[i]);
-      else clip.time += Math.max(0, seconds) * clip.speed;
+      if (section) clip.time = previewTime(section, seconds, (i) => source.times[i]);
+      else clip.time += Math.max(0, seconds);
       if (!section && clip.time >= source.rig.duration) {
         if (loop) clip.time %= source.rig.duration;
         else {

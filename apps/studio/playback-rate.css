@@ -1,0 +1,67 @@
+#transport .row {
+  margin-bottom: 0;
+}
+#playbackRate {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: min(178px, calc(100% - 10px));
+  border-radius: 7px;
+  background: #121319;
+  padding: 2px;
+  gap: 2px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+#transport #playbackRate button {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  min-height: 24px;
+  padding: 0;
+  border-radius: 5px;
+  color: var(--muted);
+}
+#transport #playbackRate button:hover {
+  color: var(--bright);
+}
+#transport #playbackRate button[aria-pressed='true'],
+#transport #playbackRate .adjusted {
+  background: #213d3a;
+  color: var(--mint);
+}
+#playbackRate span {
+  color: var(--mint);
+  padding-inline: 3px;
+  font-size: 11px;
+}
+#cycleRate {
+  display: none;
+}
+@media (max-height: 810px) and (min-width: 681px) {
+  #transport {
+    gap: 2px;
+  }
+}
+@media (min-width: 460px) and (max-height: 549px) {
+  #transport #playbackRate {
+    padding-block: 0;
+  }
+  #transport #playbackRate button {
+    min-height: 20px;
+  }
+}
+@media (max-width: 459px), (max-width: 680px) and (min-height: 550px) {
+  #transport #playbackRate {
+    width: 40px;
+    flex-shrink: 0;
+    padding: 0;
+  }
+  #transport #playbackRate > :not(#cycleRate) {
+    display: none;
+  }
+  #transport #playbackRate #cycleRate {
+    display: flex;
+    min-height: 30px;
+  }
+}

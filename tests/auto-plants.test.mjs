@@ -98,6 +98,79 @@ test('Unedited world-space gaits keep their original timing and every sample byt
   }
 });
 
+test('Two-axis capture noise no longer splits a planted foot during walks, jumps and turns', () => {
+  for (const species of rigs.keys())
+    for (const movement of [0, 1, 2]) {
+      const cfg = { ...fresh(species), acting: true, travel: true };
+      if ((species + movement) % 2) cfg.design = { ...core.rigTemplate(species), name: 'Scaled', size: 1.2 };
+      const take = core.load(cfg);
+      const trial = movement
+        ? core.simulate(take, { movement })
+        : { take, frames: Array.from({ length: 121 }, (_, i) => core.sample(i / 120)) };
+      const source = trialMotion(core, trial, 0);
+      const {
+        rig,
+        times,
+        count,
+        track: { positions: p },
+      } = source;
+      const d = p.length / count;
+      source.stride = d;
+      const clean = p.slice();
+      // Rigid per-frame tracking error leaves every link and prop axis valid.
+      let seed = 1234;
+      const error = () => {
+        seed = (1664525 * seed + 1013904223) >>> 0;
+        return ((seed / 2 ** 32) * 2 - 1) * 0.0035;
+      };
+      for (let i = 0; i < count; i++) {
+        const x = error(),
+          z = error();
+        for (let j = 0; j < rig.joints.length; j++) {
+          p[i * d + 3 * j] += x;
+          p[i * d + 3 * j + 2] += z;
+        }
+      }
+      const result = stabilizePlants(source);
+      verify(source, result);
+      const energy = (bank) => {
+        let speed = 0,
+          changes = 0;
+        for (const [j, bone] of rig.joints.entries()) {
+          if (!bone.foot) continue;
+          let previous;
+          for (let i = 1; i < count; i++) {
+            const k = i * d + 3 * j;
+            if (Math.abs(clean[k + 1]) > 0.0005 || span(clean, k, k - d) > 1e-5) {
+              previous = undefined;
+              continue;
+            }
+            const velocity = (c) => (bank[k + c] - bank[k + c - d]) / (times[i] - times[i - 1]);
+            const x = velocity(0),
+              z = velocity(2);
+            speed += x * x + z * z;
+            if (previous) changes += (x - previous.x) ** 2 + (z - previous.z) ** 2;
+            previous = { x, z };
+          }
+        }
+        return { speed, changes };
+      };
+      const original = energy(p),
+        fitted = energy(result.positions);
+      assert.ok(
+        fitted.speed < 0.03 * original.speed && fitted.changes < 0.02 * original.changes,
+        rigs[species][0] + ' movement ' + movement,
+      );
+      for (let i = 1; i < count - 1; i++) {
+        if (
+          rig.joints.some((b, j) => b.foot && Math.min(p[i * d + 3 * j + 1], p[i * d + 3 * j + 4]) <= 0.0005)
+        )
+          continue;
+        for (const q of [i - 1, i, i + 1]) assert.deepEqual(row(result.positions, q, d), row(p, q, d));
+      }
+    }
+});
+
 test('Free chest turns lift buried forepaws vertically and ease to zero at protected poses', () => {
   const edit = new Core(readFileSync(new URL('../build/studio.wasm', import.meta.url)));
   for (const species of [2, 3, 4, 5]) {
@@ -230,6 +303,63 @@ test('Independent time ramps keep authored keys and protected rows exact on irre
     pin.reduce((a, b) => a + b),
     1,
   );
+});
+
+test('Short intervals cannot spend a whole contact ramp at once', () => {
+  const source = clip();
+  const {
+    times,
+    track: { positions: p },
+    stride: d,
+  } = source;
+  for (let i = 1; i < times.length; i += 2) times[i] += 0.009;
+  const result = stabilizePlants(source, p, [{ step: 17 }]);
+  verify(source, result);
+  assert.deepEqual(row(result.positions, 17, d), row(p, 17, d));
+  // Each endpoint is 1.5 mm from the mean. The 80 ms smoothstep has
+  // maximum slope 1.5, even across the shortest 7.7 ms interval.
+  assert.ok(result.stats.slipAfter > 0 && result.stats.slipAfter <= (0.0015 * 1.5) / 0.08 + 1e-6);
+});
+
+test('Sideways jitter cannot hide a short deliberate slide or a return in either bank', () => {
+  const source = clip(3, { jitter: 0.005 });
+  const {
+    count,
+    track: { positions: p },
+    stride: d,
+    rig,
+  } = source;
+  assert.equal(stabilizePlants(source).stats.slipAfter, 0);
+  for (const curve of [(t) => t, (t) => Math.sin(Math.PI * t)]) {
+    const q = p.slice();
+    for (let i = 0; i < count; i++)
+      for (let j = 0; j < rig.joints.length; j++) q[i * d + j * 3] += 0.006 * curve(i / (count - 1));
+    for (const [original, input] of [
+      [p, q],
+      [q, p],
+      [q, q],
+    ]) {
+      const result = stabilizePlants({ ...source, track: { positions: original } }, input);
+      assert.equal(result.stats.plants, 0);
+      assert.deepEqual(result.positions, input);
+    }
+  }
+});
+
+test('A short reposition leaves the old and new holds independently correctable', () => {
+  const source = clip(0, { jitter: 0.002 });
+  const {
+    count,
+    track: { positions: p },
+    stride: d,
+    rig,
+  } = source;
+  for (let i = 31; i < count; i++) for (let j = 0; j < rig.joints.length; j++) p[i * d + 3 * j] += 0.008;
+  const result = stabilizePlants(source);
+  verify(source, result);
+  assert.equal(result.stats.plants, 4);
+  assert.ok(result.stats.changed > 30);
+  for (const i of [30, 31]) assert.deepEqual(row(result.positions, i, d), row(p, i, d));
 });
 
 test('Intentional sliding, a toe pivot and movement out and back cannot become fixed supports', () => {

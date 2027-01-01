@@ -18,6 +18,8 @@
     "test:selection": "node tests/bone-selection-ui.mjs",
     "test:timeline": "node tests/long-timeline-ui.mjs",
     "test:pose-strip": "node tests/pose-strip-ui.mjs",
+    "test:breakdown": "node tests/breakdown-ui.mjs",
+    "test:playback-rate": "node tests/playback-rate-ui.mjs",
     "test:responsive": "node tests/responsive-studio-ui.mjs",
     "test:custom-motion": "node tests/custom-motion-ui.mjs",
     "test:pages": "node --test tests/pages-build.test.mjs && npm run build:pages && node tests/pages.mjs",

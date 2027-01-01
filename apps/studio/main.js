@@ -13,6 +13,7 @@ import { maxClipKeys } from './clip-keys.js';
 import { bindFrameControls } from './frame-controls.js';
 import { createPoseStrip } from './pose-strip.js';
 import { previewTime } from './pose-timing.js';
+import { bindPlaybackRate } from './playback-rate.js';
 import { newMotion, trialMotion } from './custom-motion.js';
 import { createAnimationGraph } from './animation-graph.js';
 import { createPlayer } from './recording-player.js';
@@ -255,6 +256,7 @@ function start() {
   const poseStrip = createPoseStrip(el, {
     notify,
     seek,
+    redraw: show,
     pause: () => playback(false),
     preview(first, last) {
       seek(first);
@@ -310,6 +312,7 @@ function start() {
     },
   });
 
+  const playbackRate = bindPlaybackRate(el);
   const graph = createAnimationGraph({
     el,
     bytes,
@@ -477,7 +480,10 @@ function start() {
     } = boneKeyState(state.take.keys, authoredStep(), selection, constrained);
     const locked = review.protectedAt(authoredStep());
     el('addKey').disabled = !canAdd || locked;
-    const angles = core.angles(selected, phase);
+    const preview = poseStrip.previewAt(frames, authoredStep());
+    const angles =
+      preview?.keys?.find((k) => k.step === authoredStep() && k.joint === selected)?.degrees ??
+      core.angles(selected, phase);
     rotation.forEach((set, i) => {
       set(angles[i]);
       el('axis' + i).disabled = locked || planted;
@@ -501,7 +507,8 @@ function start() {
     const t = state.take;
     const i = currentStep();
     const position = trial ? i / intervals() : phase;
-    const pose = trial ? frames[i] : core.sample(phase);
+    const preview = poseStrip.previewAt(frames, i);
+    const pose = trial ? frames[i] : (preview?.frame ?? core.sample(phase));
     if (trial) panel.show(pose, trial.movement, i);
     const route = physics ? muscles.show(pose, i) : null;
     view.compare(physics ? comparison.show(i) : review.show(pose, phase, selected));
@@ -533,7 +540,7 @@ function start() {
         }
       },
     );
-    guides.show(pose, position, i, designer.open(), physics);
+    guides.show(pose, position, i, designer.open(), physics, !!preview);
     view.pose(
       pose,
       position,
@@ -552,6 +559,8 @@ function start() {
       last: finalStep(),
       intervals: intervals(),
       keys: physics || designer.open() ? [] : t.keys,
+      selection: posing ? selection.indices : [],
+      evaluate: (keys) => (scratch ??= new Core(bytes)).probe({ ...t, keys }, i / steps),
       jump: guides.jump(),
       pose: (step) => frames[step],
       roles,
@@ -1426,14 +1435,15 @@ function start() {
   function animate(now) {
     // Freeze at the exact subframe. A trial that finishes under the dialog
     // still owns its normal pause and playhead reset.
+    const elapsed = (now - last) / 1000;
+    const rate = playbackRate();
     if (clip.active()) {
-      if (playing && !el('guide').open) clip.advance((now - last) / 1000, section);
+      if (playing && !el('guide').open) clip.advance(elapsed * rate, section);
     } else if (playing && !el('guide').open && !el('newRig').open) {
-      const elapsed = (now - last) / 1000;
       if (section) {
-        phase = previewTime(section, elapsed, (i) => (i * seconds) / intervals()) / seconds;
+        phase = previewTime(section, elapsed * rate, (i) => (i * seconds) / intervals()) / seconds;
       } else {
-        const next = advancePhase(phase, elapsed, seconds, looping);
+        const next = advancePhase(phase, elapsed, seconds, looping, rate);
         if (next.wrapped) walked = view.wrapGrid(walked + frames[0].travel);
         if (next.ended) playback(false);
         phase = next.ended && trial ? 1 : next.phase;

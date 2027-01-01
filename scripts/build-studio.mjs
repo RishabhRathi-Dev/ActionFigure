@@ -112,6 +112,7 @@ const html = read('apps/studio/studio.template.html')
       'frame-controls',
       'timeline-zoom',
       'pose-strip',
+      'playback-rate',
     ]
       .map((name) => read('apps/studio/' + name + '.css'))
       .join('\n'),

@@ -61,6 +61,8 @@ jobs:
           npm run test:secondary
           npm run test:selection
           npm run test:pose-strip
+          npm run test:breakdown
+          npm run test:playback-rate
           npm run test:responsive
           npm run test:custom-motion
       - name: Check video playback and exports on all stock and custom skeletons

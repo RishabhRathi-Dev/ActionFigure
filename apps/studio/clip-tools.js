@@ -342,8 +342,6 @@ export function createClipTools({
       el(id).value = model.settings[key] * scale;
       el(id).oninput();
     }
-    el('clipSpeed').value = clip.speed;
-    el('clipSpeed').oninput();
     report(stats);
     status(
       resolved
@@ -493,11 +491,6 @@ export function createClipTools({
         }),
       );
   }
-  el('clipSpeed').oninput = () => {
-    fill(el('clipSpeed'));
-    get().speed = el('clipSpeed').valueAsNumber;
-    el('clipSpeed').closest('label').querySelector('output').textContent = get().speed.toFixed(2) + '×';
-  };
   // Re-solving an opened file can change its saved result. It must
   // create an undo point even if the numerical settings did not change.
   el('clipCorrect').onclick = () => change(withCorrectionPass(get().model));

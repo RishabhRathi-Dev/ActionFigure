@@ -144,12 +144,25 @@ try {
   await click('weight');
   await click('onions');
   await snap('guides');
-  for (const id of ['.weightCentre', '.weightLine', '.previousPose', '.nextPose']) {
+  for (const id of [
+    '.weightCentre',
+    '.weightLine',
+    '.weightVelocity',
+    '.pressurePoint',
+    '.previousPose',
+    '.nextPose',
+  ]) {
     const d = await page.locator('#motionGuides ' + id).getAttribute('d');
     assert.ok(d?.startsWith('M') && !/NaN|Infinity/.test(d), id);
   }
+  assert.ok(parseFloat(await control('massSpeed').textContent()) > 0);
+  assert.match(await control('pressureDistance').textContent(), /Inside|cm/);
   await click('onions');
   await click('weight');
+  await render();
+  for (const id of ['.weightVelocity', '.pressurePoint', '.pressureGap']) {
+    assert.equal(await page.locator('#motionGuides ' + id).getAttribute('d'), '');
+  }
 
   // Find an exposed part of a trace in the actual projection, so this
   // exercises the same path-vs-bone picking as a pointer on the canvas.
@@ -319,6 +332,9 @@ try {
   const landingHeight = parseFloat(await control('massHeight').textContent());
   await control('trialSeek').fill(String(events[1]));
   assert.equal(await step(), events[1]);
+  await render();
+  assert.equal(await page.locator('#motionGuides .pressurePoint').getAttribute('d'), '');
+  assert.equal(await control('pressureDistance').textContent(), '—');
   await click('dataTab');
   assert.equal(parseFloat(await control('reaction').textContent()), 0);
   assert.ok(parseFloat(await control('massHeight').textContent()) > landingHeight);

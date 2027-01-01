@@ -7,6 +7,11 @@ import { frameCamera } from '../apps/studio/framing.js';
 import { beginDrag } from '../apps/studio/drag.js';
 import { advancePhase, startPhase, stepAt } from '../apps/studio/timeline.js';
 
+test('Preview speed scales the clock after capping a stalled render frame', () => {
+  assert.equal(advancePhase(0, 0.08, 1, false, 2).phase, 0.16);
+  assert.equal(advancePhase(0, 2, 1, false, 0.25).phase, 0.025);
+});
+
 test('One-shot playback restarts from the end and loop playback carries overshoot', () => {
   const last = advancePhase(0.98, 0.05, 1, false);
   assert.ok(last.ended && !last.wrapped);

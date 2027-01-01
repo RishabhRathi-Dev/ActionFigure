@@ -1,7 +1,9 @@
 import { icon } from './icons.js';
 import { poseSteps, retimePoses } from './pose-timing.js';
+import { createBreakdown } from './breakdown-controls.js';
 
 const symbols = {
+  blend: 'M3 4v16M21 4v16M12 6l6 6-6 6-6-6zM3 12h3m12 0h3',
   range: 'M3 5v14M21 5v14M3 12h18M8 9l-3 3 3 3m8-6 3 3-3 3',
   stamp: 'M8 8H3v13h13v-5M8 3h13v13H8zM11 9h7m-3-3 3 3-3 3',
   preview: 'M4 5h13l3 3-3 3M20 19H7l-3-3 3-3M10 9l5 3-5 3z',
@@ -48,7 +50,7 @@ function sketch(frame, roles, height) {
   );
 }
 
-export function createPoseStrip(el, { seek, pause, preview, commit, notify }) {
+export function createPoseStrip(el, { seek, pause, preview, commit, notify, redraw }) {
   const strip = document.createElement('div');
   strip.id = 'poseStrip';
   strip.setAttribute('role', 'group');
@@ -74,6 +76,7 @@ export function createPoseStrip(el, { seek, pause, preview, commit, notify }) {
     '<div id="poseFilm"><div id="poseCards"></div></div>' +
     '<span id="poseTip"></span>' +
     '<div id="poseActions">' +
+    button('blendPoses', 'Blend rotations between two keyed poses (B)', 'blend', 'Blend') +
     button('selectPoses', 'Choose first and last pose, or Shift-click to select a range', 'range', 'Range') +
     button('stampPoses', 'Copy selected poses to the playhead', 'stamp', 'Stamp') +
     button('previewPoses', 'Repeat selected poses', 'preview', 'Preview') +
@@ -108,6 +111,15 @@ export function createPoseStrip(el, { seek, pause, preview, commit, notify }) {
   const nodes = new Map();
   const expanded = () => toggle.getAttribute('aria-expanded') === 'true';
   const label = (i) => i + (source.times ? 1 : 0);
+  const blend = createBreakdown(el, {
+    source: () => source,
+    sketch: (i) => sketch(source.pose(i), source.roles, height),
+    seek,
+    pause,
+    commit,
+    notify,
+    redraw,
+  });
   const editable = () => source && !source.readOnly && source.keys.length > 0;
   const extent = () => ({
     first: Number(scrub.dataset.clipStart) || 0,
@@ -186,7 +198,7 @@ export function createPoseStrip(el, { seek, pause, preview, commit, notify }) {
   // Only draw visible thumbnails. A long capture still costs a handful of
   // samples when scrolling, editing or changing the active rig.
   function render() {
-    if (!source || !expanded()) return;
+    if (!source || !expanded() || strip.classList.contains('blending')) return;
     size = parseFloat(getComputedStyle(film).getPropertyValue('--card-size'));
     list.style.width = steps.length * size + 'px';
     const start = Math.max(0, Math.floor(film.scrollLeft / size) - 2);
@@ -343,6 +355,7 @@ export function createPoseStrip(el, { seek, pause, preview, commit, notify }) {
       height = Math.max(...joints.map((j) => j.p.y + j.radius));
       render();
     }
+    blend.show(data, steps.length);
     if (!redraw && !moved) return;
     el('previousPose').disabled = el('nextPose').disabled = !steps.length;
     centerStep(data.step);
@@ -457,6 +470,7 @@ export function createPoseStrip(el, { seek, pause, preview, commit, notify }) {
     if (card) choose(Number(card.dataset.step), e.shiftKey || armed);
   };
   function shortcut(e) {
+    if (blend.shortcut(e)) return true;
     if (!source || e.target.closest('input,select,textarea,[contenteditable]')) return false;
     if (e.key === 'Escape' && (drag || armed || picked.length)) {
       cancel();
@@ -475,5 +489,5 @@ export function createPoseStrip(el, { seek, pause, preview, commit, notify }) {
     e.preventDefault();
     return true;
   }
-  return { show, previewing, shortcut, highlightRange };
+  return { show, previewing, shortcut, highlightRange, previewAt: blend.previewAt };
 }

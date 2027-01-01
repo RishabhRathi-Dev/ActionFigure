@@ -1,5 +1,6 @@
 import { Matrix4, Vector3 } from 'three';
-import { plantedJoint } from './core.js';
+import { defaults, plantedJoint } from './core.js';
+import { massMotion, pressureGuide } from './weight-guide.js';
 import { supportHull } from './pose-balance.js';
 import { contactSource, clipSupportHull } from './clip-contacts.js';
 import { autoController } from './auto-pose.js';
@@ -23,6 +24,23 @@ function stroke(parent, name) {
   path.setAttribute('class', name);
   parent.append(path);
   return (d) => path.setAttribute('d', d);
+}
+
+// The arrow points along the projected velocity. Limit its screen length
+// on fast leaps and while zoomed into a small character.
+function arrow(a, b) {
+  if (!a || !b) return '';
+  const dx = b.x - a.x,
+    dy = b.y - a.y;
+  const length = Math.hypot(dx, dy);
+  if (length < 11) return '';
+  const u = dx / length,
+    v = dy / length;
+  const x = a.x + Math.min(84, length) * u,
+    y = a.y + Math.min(84, length) * v;
+  const wing = (s) => coords({ x: x - 6 * u + s * v, y: y - 6 * v - s * u });
+  const end = coords({ x, y });
+  return 'M' + coords(a) + 'L' + end + 'M' + wing(-4) + 'L' + end + 'L' + wing(4);
 }
 
 function trace(parent, data) {
@@ -138,6 +156,12 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   const limit = stroke(layer, 'reachLimit');
   const plumb = stroke(layer, 'weightLine');
   const footprint = stroke(layer, 'weightFoot');
+  const velocityArrow = stroke(layer, 'weightVelocity');
+  const pressureGap = stroke(layer, 'pressureGap');
+  const pressureMark = stroke(layer, 'pressurePoint');
+  const speedReadout = el('massSpeed'),
+    pressureReadout = el('pressureDistance');
+  let motion, pressure, blending;
   const centre = stroke(layer, 'weightCentre');
   const centreDot = stroke(layer, 'weightDot');
   const handles = svg('g');
@@ -235,7 +259,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   const showWeight = toggle(
     'weight',
     'Weight',
-    'Show mass in gold and overlapping bones in coral. The dashed path shows motion before Auto physics.',
+    'The gold arrow follows body velocity. The diamond estimates ground pressure. Coral marks pressure outside support or overlapping bones.',
     'M12 2v4m0 12v4M2 12h4m12 0h4M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0M13 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0',
     false,
   );
@@ -402,6 +426,9 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
         count: clipView?.count ?? frames.length,
         duration: clipView?.duration ?? frames[0].duration / (trial ? 1 : active.speed),
         cyclic: !clipView && !trial && !frames[0].stats,
+        first: clipView?.first ?? 0,
+        travel: clipView ? 0 : frames[0].travel,
+        inPlace: !active.travel,
       };
       mass = massPath(core, frames, active.travel);
       el('weight').disabled = !mass;
@@ -422,15 +449,16 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
 
   // Bound guide work independently of recording length. Viewport positions
   // follow the camera, while contact tests stay in original world space.
-  function showClip(core, clip, frame, dx, render) {
+  function showClip(core, clip, frame, dx, render, preview = false) {
     const { source, evaluator, follow, step: i, keys } = clip;
     const joint = clip.selection?.active ?? clip.joint;
     if (
       clipView?.evaluator !== evaluator ||
       follow !== clipView.follow ||
       joint !== focus ||
-      i < clipView.first ||
-      i >= clipView.first + bank.length
+      // Keep the velocity window in the bank until a real clip boundary.
+      (clipView.first > 0 && i < clipView.first + 12) ||
+      (clipView.first + bank.length < source.count && i >= clipView.first + bank.length - 12)
     ) {
       const first = Math.max(0, Math.min(i - 90, source.count - 181));
       // Keep every guide in world space. Follow shifts the entire trail by
@@ -479,52 +507,75 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       ? clipSupportHull(contactSource(clip), i, frame)
       : supportHull(frame);
     if (follow) for (const j of frame.joints) j.p.x -= dx;
-    show(frame, i / (source.count - 1), i - clipView.first, false, false);
+    show(frame, i / (source.count - 1), i - clipView.first, false, false, preview);
     const auto = clip.model
       ? clip.model.solve && clip.model.settings.autoPhysics
       : source.resolved?.autoPhysics;
     el('autoPhysics').setAttribute('aria-pressed', !!auto);
   }
 
-  function show(frame, position, i, editing, physics) {
+  function show(frame, position, i, editing, physics, preview = false) {
     if (selectionChanged) rebuild();
     pose = frame;
     phase = position;
     step = i;
+    blending = preview;
     enabled = !editing;
     const waiting = physics && !frame.stats;
     currentMass = mass?.sample(frame, position);
     el('massHeight').textContent = currentMass ? currentMass.y.toFixed(3) + ' m' : 'Unavailable';
+    motion = currentMass && !waiting && !preview ? massMotion(mass.points, step, clock) : null;
+    pressure =
+      motion &&
+      pressureGuide(
+        currentMass,
+        motion.acceleration,
+        clipView?.region ?? supportHull(frame),
+        clipView ? -clipView.dx : take.travel ? position * frame.travel : 0,
+        take.physics?.gravity ?? defaults.gravity,
+        frame.stats,
+      );
+    if (speedReadout) speedReadout.textContent = motion ? motion.velocity.length().toFixed(2) + ' m/s' : '—';
+    if (pressureReadout)
+      pressureReadout.textContent = pressure
+        ? pressure.gap < 0.001
+          ? 'Inside'
+          : (pressure.gap * 100).toFixed(1) + ' cm'
+        : '—';
     if (enabled) {
       const hint = el('viewfoot').firstElementChild.lastChild;
-      const message = physics
-        ? !waiting && (reach() || autoPose())
-          ? 'Drag a ring to edit a copy  ·  Click a bone to trace its path'
-          : 'Click a bone to trace its path  ·  Drag a path to scrub'
-        : drag
-          ? (drag.limited ? 'Reach limit  ·  ' : '') +
-            (drag.flight
-              ? 'In flight  ·  Drag to adjust jump height'
-              : drag.supported
-                ? 'Gold shows weight shift  ·  Mint shows support'
-                : 'No other planted support')
-          : secondary.active()
-            ? 'Choose a bone  ·  Mint bends with momentum  ·  Grey stays rigid'
-            : clipView?.hits.length
-              ? 'Coral rings show overlapping bones  ·  Gold shows the centre of mass'
-              : auto(0) && focus === 0
-                ? 'Lift the pelvis to jump  ·  Pull down to crouch'
-                : autoGroup().length > 1
-                  ? 'Drag a selected ring to move the group  ·  Esc keeps one'
-                  : selectedBones.length > 1
-                    ? 'Ctrl + scroll adjusts the chain  ·  Shift-click toggles a bone  ·  Esc keeps one'
-                    : weight && clipView?.before
-                      ? 'Gold shows weight after Auto physics  ·  The dashed line shows the original path'
-                      : autoPose()
-                        ? 'Drag mint rings to pose  ·  Lift gold to jump  ·  Shift-click to select more'
-                        : reach()
-                          ? 'Drag a ring to reach  ·  Shift-drag a diamond to move the paired keys'
-                          : 'Drag a bone to pose  ·  Drag empty space to orbit  ·  Scroll to zoom';
+      const message = blending
+        ? 'Amber shows the earlier pose  ·  Mint shows the later pose  ·  Enter to key  ·  Esc to cancel'
+        : weight && !drag && !secondary.active() && !clipView?.hits.length
+          ? 'Gold arrow shows velocity  ·  Diamond estimates pressure  ·  Coral marks gaps'
+          : physics
+            ? !waiting && (reach() || autoPose())
+              ? 'Drag a ring to edit a copy  ·  Click a bone to trace its path'
+              : 'Click a bone to trace its path  ·  Drag a path to scrub'
+            : drag
+              ? (drag.limited ? 'Reach limit  ·  ' : '') +
+                (drag.flight
+                  ? 'In flight  ·  Drag to adjust jump height'
+                  : drag.supported
+                    ? 'Gold shows weight shift  ·  Mint shows support'
+                    : 'No other planted support')
+              : secondary.active()
+                ? 'Choose a bone  ·  Mint bends with momentum  ·  Grey stays rigid'
+                : clipView?.hits.length
+                  ? 'Coral rings show overlapping bones  ·  Gold shows the centre of mass'
+                  : auto(0) && focus === 0
+                    ? 'Lift the pelvis to jump  ·  Pull down to crouch'
+                    : autoGroup().length > 1
+                      ? 'Drag a selected ring to move the group  ·  Esc keeps one'
+                      : selectedBones.length > 1
+                        ? 'Ctrl + scroll adjusts the chain  ·  Shift-click toggles a bone  ·  Esc keeps one'
+                        : weight && clipView?.before
+                          ? 'Gold shows weight after Auto physics  ·  The dashed line shows the original path'
+                          : autoPose()
+                            ? 'Drag mint rings to pose  ·  Lift gold to jump  ·  Shift-click to select more'
+                            : reach()
+                              ? 'Drag a ring to reach  ·  Shift-drag a diamond to move the paired keys'
+                              : 'Drag a bone to pose  ·  Drag empty space to orbit  ·  Scroll to zoom';
       if (hint.textContent !== message) hint.textContent = message;
     }
     tools.hidden = !enabled;
@@ -559,7 +610,12 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     layer.toggleAttribute(
       'hidden',
       !enabled ||
-        (!profile && !secondary.active() && !paths.length && !showOnions() && handles.hasAttribute('hidden')),
+        (!profile &&
+          !secondary.active() &&
+          !paths.length &&
+          !showOnions() &&
+          !blending &&
+          handles.hasAttribute('hidden')),
     );
   }
 
@@ -577,7 +633,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     }
     const shift = clipView ? -clipView.dx : 0;
     const first = clipView?.first ?? 0;
-    const neighbors = showOnions() ? onionNeighbors(clock, first + step, columns) : [];
+    const neighbors = blending || showOnions() ? onionNeighbors(clock, first + step, columns) : [];
     let priorLabel;
     const neighbor = (side) => {
       const label = onionLabels[side];
@@ -603,8 +659,12 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
         return q;
       });
       if (top) {
-        const x = Math.max(45, Math.min(width - 45, top.x + (side ? 46 : -46)));
-        let y = Math.max(24, top.y - 12);
+        // On portrait stages the camera controls fill the top row.
+        // Keep the two labels in the lane between the side toolbars.
+        const compact = width < 520 && height > 240;
+        const inset = compact ? Math.min(116, width / 2) : 45;
+        const x = Math.max(inset, Math.min(width - inset, top.x + (side ? 46 : -46)));
+        let y = Math.max(compact ? 66 : 24, top.y - 12);
         if (priorLabel && Math.abs(x - priorLabel.x) < 90 && Math.abs(y - priorLabel.y) < 18)
           y = priorLabel.y + 18;
         priorLabel = { x, y };
@@ -678,6 +738,14 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     const level = clipView?.region[0]?.y ?? 0;
     const origin = clipView ? -clipView.dx : dx;
     const floor = p && project(v.set(p.x, level, p.z));
+    velocityArrow(
+      weight && motion && p ? arrow(c, project(v.copy(p).addScaledVector(motion.velocity, 0.12))) : '',
+    );
+    const mark = weight && pressure && project(pressure.target);
+    const outside = mark && pressure.gap >= 0.001;
+    layer.classList.toggle('outsideSupport', !!outside);
+    pressureMark(mark ? 'M' + coords(mark) + 'm0 -6 6 6-6 6-6-6z' : '');
+    pressureGap(outside ? link(mark, project(pressure.nearest)) : '');
     plumb(link(c, floor));
     footprint(point(floor));
     centre(point(c));

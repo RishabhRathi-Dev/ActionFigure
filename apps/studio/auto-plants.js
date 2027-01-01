@@ -16,24 +16,66 @@ function surface(s, p, k) {
   return heel || toe ? (floor ? 4 : 0) + Number(heel) + 2 * Number(toe) : 0;
 }
 
-function quiet(s, k, dt) {
-  if (dt < 0.001 - 1e-10 || dt > 0.15 + 1e-10) return false;
+// A pair of opposite measurement errors can exceed the quiet speed by
+// several times. Classify edges as a break (0), quiet (1) or provisional
+// (2) until the whole hold is known.
+function continuity(s, k, dt) {
+  if (dt < 0.001 - 1e-10 || dt > 0.15 + 1e-10) return 0;
   const limit = Math.max(Math.min(0.004, 0.012 * s.scale), 0.18 * s.scale * dt) + 1e-6;
-  return s.banks.every(
-    (p) => Math.max(travel(p, k, k - s.stride), travel(p, k + 3, k + 3 - s.stride)) <= limit,
-  );
+  let distance = 0;
+  for (const p of s.banks)
+    distance = Math.max(distance, travel(p, k, k - s.stride), travel(p, k + 3, k + 3 - s.stride));
+  if (distance <= limit) return 1;
+  return distance <= Math.min(0.01, 0.024 * s.scale) ? 2 : 0;
+}
+
+// Compare the centres of the early, middle and late contact. A foot can
+// deliberately slide out and back with zero linear trend. Compare the
+// separation to noise *along that direction*, so even large sideways
+// jitter can't hide a smooth forward slide.
+function localCentres(bins, n, xx, xz, zz) {
+  for (const b of bins) {
+    if (b.count < 2) return false;
+    b.x /= b.count;
+    b.z /= b.count;
+    xx -= b.count * b.x * b.x;
+    xz -= b.count * b.x * b.z;
+    zz -= b.count * b.z * b.z;
+  }
+  for (const [a, b] of [
+    [bins[0], bins[1]],
+    [bins[1], bins[2]],
+    [bins[0], bins[2]],
+  ]) {
+    const x = b.x - a.x,
+      z = b.z - a.z;
+    const d2 = x * x + z * z;
+    if (d2 <= contact ** 2) continue;
+    // Project pooled within-bin covariance onto the separation. Reject
+    // shifts over four standard errors, always capping drift at 4 mm.
+    const variance = (xx * x * x + 2 * xz * x * z + zz * z * z) / ((n - 3) * d2);
+    if (d2 > 0.004 ** 2 || d2 > 4 ** 2 * variance * (1 / a.count + 1 / b.count)) return false;
+  }
+  return true;
 }
 
 // Test the whole hold in both banks. A steady slide with small alternating
 // noise can pass every local speed test. Fit a linear trend on the actual
 // clock and reject directional travel, rolling and pivoting.
-function station(s, p, first, last) {
+function station(s, p, first, last, noisy) {
   const { stride, times, pad, scale } = s;
   const start = first * stride + 3 * pad;
-  let sum = 0,
+  const n = last - first + 1;
+  if (noisy && n < 8) return false;
+  const bins = n >= 8 && Array.from({ length: 3 }, () => ({ count: 0, x: 0, z: 0 }));
+  let turns = 0,
+    sum = 0,
     radius = 0,
     x = 0,
     z = 0,
+    xx = 0,
+    xz = 0,
+    zz = 0,
     time = 0,
     square = 0,
     tx = 0,
@@ -46,6 +88,19 @@ function station(s, p, first, last) {
     if (radius > 0.025 * scale || Math.hypot(turn(0), turn(1), turn(2)) > 0.00025) return false;
     if (i > first) sum += travel(p, k, k - stride);
     const t = (times[i] - times[first]) / (times[last] - times[first]);
+    if (bins) {
+      const b = bins[Math.min(2, Math.floor(3 * t))];
+      b.x += dx;
+      b.z += dz;
+      b.count++;
+      xx += dx * dx;
+      zz += dz * dz;
+      xz += dx * dz;
+      if (noisy && i > first + 1) {
+        const v = (j) => p[j] - p[j - stride];
+        if (v(k) * v(k - stride) + v(k + 2) * v(k + 2 - stride) < -1e-6) turns++;
+      }
+    }
     time += t;
     square += t * t;
     tx += t * dx;
@@ -53,14 +108,15 @@ function station(s, p, first, last) {
     x += dx;
     z += dz;
   }
-  const n = last - first + 1;
+  if (noisy && (turns < 3 || radius > 0.25 * sum)) return false;
+  if (bins && radius > contact && !localCentres(bins, n, xx, xz, zz)) return false;
   const net = travel(p, start, last * stride + 3 * pad);
   const trend = Math.hypot(tx - (x * time) / n, tz - (z * time) / n) / (square - (time * time) / n);
   // A clean excursion out and back has little net travel but a large
   // radius compared to the length of its path.
   return (
     net <= Math.max(0.0002, 0.55 * sum) &&
-    trend <= Math.max(0.002, 0.004 * scale) &&
+    trend <= (noisy ? 0.004 : Math.max(0.002, 0.004 * scale)) &&
     radius <= Math.max(0.004, 0.3 * sum)
   );
 }
@@ -69,7 +125,7 @@ function station(s, p, first, last) {
 // zero length stays still, even in the ramps. Smoothstep's maximum slope
 // of 1.5 sets the minimum distance budget for an eased trip to the anchor.
 function anchor(s, a, b) {
-  const { input: p, stride, pad, times, distance } = s;
+  const { input: p, stride, pad, times, distance, pace } = s;
   const first = a * stride + 3 * pad,
     last = b * stride + 3 * pad;
   distance[a] = 0;
@@ -94,12 +150,30 @@ function anchor(s, a, b) {
   const fixed = travel(p, first, last) < 1e-7;
   x = fixed ? p[first] : x / duration;
   z = fixed ? p[first + 2] : z / duration;
-  left = Math.max(left, 1.5 * Math.hypot(x - p[first], z - p[first + 2]));
-  right = Math.max(right, 1.5 * Math.hypot(x - p[last], z - p[last + 2]));
+  const enter = 1.5 * Math.hypot(x - p[first], z - p[first + 2]);
+  const leave = 1.5 * Math.hypot(x - p[last], z - p[last + 2]);
+  left = Math.max(left, enter);
+  right = Math.max(right, leave);
   if (left + right > distance[b]) return;
+  // A large noise spike should not spend the whole ease in a single
+  // sample. Advance on the real clock, slowing down on low-travel edges.
+  // Keep the distance-based ramps if the two timed fades would overlap.
+  let path = distance;
+  const budget = Math.max(enter, leave);
+  if (budget) {
+    pace[a] = 0;
+    for (let i = a + 1; i <= b; i++) {
+      const credit = (distance[i] - distance[i - 1]) / budget;
+      pace[i] = pace[i - 1] + Math.min(credit, (times[i] - times[i - 1]) / fade);
+    }
+    if (pace[b] >= 2) {
+      path = pace;
+      left = right = 1;
+    }
+  }
   return (i, shift) => {
-    const u = left ? 1 - smooth(distance[i] / left) : 0;
-    const v = right ? 1 - smooth((distance[b] - distance[i]) / right) : 0;
+    const u = left ? 1 - smooth(path[i] / left) : 0;
+    const v = right ? 1 - smooth((path[b] - path[i]) / right) : 0;
     const delta = (q, c) => q + u * (p[first + c] - q) + v * (p[last + c] - q) - p[i * stride + 3 * pad + c];
     return shift.set(delta(x, 0), 0, delta(z, 2));
   };
@@ -172,9 +246,20 @@ function applyFit(s, a, b, target, vertical = false) {
   }
 }
 
-function plant(s, first, last, bit) {
+function plant(s, first, last, bit, cuts) {
   if (last - first < 3 || s.times[last] - s.times[first] < 0.08) return;
-  if (!s.banks.every((p) => station(s, p, first, last))) return;
+  if (!s.banks.every((p) => station(s, p, first, last, cuts?.length))) {
+    // A genuine step between two quiet periods must keep its own path.
+    // Retry the original quiet runs separately, excluding the fast edges.
+    if (cuts?.length) {
+      for (const end of cuts) {
+        plant(s, first, end - 1, bit);
+        first = end;
+      }
+      plant(s, first, last, bit);
+    }
+    return;
+  }
   for (let i = first; i <= last; i++) s.stance[i] |= bit;
   s.stats.plants++;
   if (!s.strength) return;
@@ -268,6 +353,7 @@ export function stabilizePlants(source, input = source.track.positions, keys = [
     base,
     floor: (p) => clipFloor(source, p),
     distance: new Float64Array(count),
+    pace: new Float64Array(count),
     lifted: new Uint8Array(count),
     offsets: [],
   };
@@ -282,6 +368,7 @@ export function stabilizePlants(source, input = source.track.positions, keys = [
     s.released = new Set(pads.filter((j) => j !== pad));
     s.members = new Set([bend]);
     for (const [i, joint] of rig.joints.entries()) if (s.members.has(joint.parent)) s.members.add(i);
+    const cuts = [];
     let first = 0,
       previous = 0;
     for (let i = 0; i <= count; i++) {
@@ -289,10 +376,12 @@ export function stabilizePlants(source, input = source.track.positions, keys = [
       let level =
         i === count || (landing && i > landing.first && i < landing.last) ? 0 : surface(s, input, k);
       if (level && surface(s, track.positions, k) !== level) level = 0;
-      if (previous && (level !== previous || !quiet(s, k, times[i] - times[i - 1]))) {
-        plant(s, first, i - 1, 1 << slot);
+      const edge = previous && previous === level ? continuity(s, k, times[i] - times[i - 1]) : 0;
+      if (!edge) {
+        if (previous) plant(s, first, i - 1, 1 << slot, cuts);
+        cuts.length = 0;
         first = i;
-      } else if (!previous) first = i;
+      } else if (edge === 2) cuts.push(i);
       previous = level;
     }
     if (options.clearFloor && strength && !s.members.has(rig.prop?.joint)) clearFloor(s);

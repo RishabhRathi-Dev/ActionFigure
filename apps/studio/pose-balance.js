@@ -53,6 +53,10 @@ export function supportHull(pose, released = -1) {
   return contactHull(contacts(pose, releasedPads(released)).sites);
 }
 
+// The linear pendulum approximation in Auto Physics and its viewport
+// guide use the same upper bound for very tall rigs or low gravity.
+export const pressureArm = (height, gravity) => Math.min(0.25, height / gravity);
+
 // Closest admissible pressure point, returned at the requested COM height.
 export function project(region, p) {
   const n = region.length;

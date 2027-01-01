@@ -455,6 +455,8 @@
       <div id="readout">
         <dl><dt>Duration</dt><dd id="duration"></dd><dt>Travel distance</dt><dd id="distance"></dd>
           <dt>Centre of mass height</dt><dd id="massHeight"></dd>
+          <dt title="Centre of mass speed in world space, including forward travel">Body speed</dt><dd id="massSpeed"></dd>
+          <dt title="Estimated distance from the pressure point to planted support. Unavailable during flight or without reliable neighbours.">Pressure gap</dt><dd id="pressureDistance"></dd>
           <dt>Pose keys</dt><dd id="keyCount"></dd></dl>
       </div>
       <div id="clipReport"></div>
@@ -598,7 +600,8 @@
         <li>Use <strong>Save</strong> to keep editing later, or <strong>Export GLB</strong> to take the animation into another app.</li>
       </ol>
       <p>Drag empty space to orbit. Right-drag to pan, use the wheel to zoom and press <kbd>F</kbd> to fit the rig.</p>
-      <p>Drag a coloured <strong>Path</strong> beside a foot to scrub the movement. Click a foot name on the timeline to jump between its contact bars. <strong>Weight</strong> shows the centre of mass including any prop. Follow its height on the gold curve, or open Data for the value at this step. The dotted line drops to the floor. It does not tell you whether the rig can balance.</p>
+      <p>Drag a coloured <strong>Path</strong> beside a foot to scrub the movement. Click a foot name on the timeline to jump between its contact bars. <strong>Weight</strong> shows the centre of mass including any prop. The gold arrow shows velocity in world space. The dotted line drops to the floor.</p>
+      <p>The diamond estimates where the body needs ground pressure. It turns coral outside planted support. In <strong>Data</strong>, check body speed and the pressure gap to the nearest support. The estimate can be less reliable during fast turns. It disappears in flight and when there isn’t enough contact or timing information.</p>
       <p><strong>Onion skin</strong> shows the previous keyed pose in amber and the next in mint. Read the frame labels above the figure. Where there’s no key, the guide samples about 0.2 seconds away. The guides stay out of your export.</p>
     </article>
     <article data-title="Rig designer" data-icon="bone">
@@ -704,6 +707,8 @@
       <p>To start from rest, select a rig and a duration, then choose <strong>New motion</strong>. Pose at different times to animate it. <strong>Back to draft</strong> restores your walk. <strong>Resume motion</strong> brings your clip back.</p>
       <p><strong>Make room for more poses.</strong> Click the frame total next to playback to set the length, up to 108,001 frames. The plus button adds 600 frames. Extending a walk or trial opens a sampled copy and holds its final source pose. The original keys stay in the draft. Click the current frame to go to an exact position. Scroll over a long timeline to zoom, or use the fit button to see it all.</p>
       <p><strong>Read the poses.</strong> Click a thumbnail above the timeline or press <kbd>[</kbd> and <kbd>]</kbd> to step between poses while keeping your bone selection. <strong>Key</strong> adds missing keys for the selected bones. Before you add keys to an existing motion, the strip shows sample frames. Use the chevron to fold the strip.</p>
+      <p><strong>Shape an in-between.</strong> Scrub between two poses and press <kbd>B</kbd> or choose <strong>Blend</strong>. From a key, Blend offers a midpoint. Drag toward the amber or mint pose to favour its rotations. Tap a thumbnail to go all the way. Use the selection icon for selected bones only. Choose <strong>Key pose</strong> to keep the result or press Esc to cancel. Blend uses changing rotations keyed at both ends and preserves foot placements and jump arcs.</p>
+      <p><strong>Inspect timing.</strong> Use the speed buttons beside playback to review a move at ¼×, ½×, 1× or 2×. On a phone tap the speed to cycle. This changes only playback in Studio, including range previews. Physics, saved motion and export timing stay the same.</p>
       <p><strong>Try a new rhythm.</strong> Pick one pose and Shift-click another, or use <strong>Range</strong> and tap the last pose. <strong>Preview</strong> repeats the selection. Inside a jump, <strong>Loop jump</strong> repeats just that jump if no range is selected. Stop or scrub to leave the preview.</p>
       <p><strong>Retime a group.</strong> Drag a thumbnail to move every key in the selected poses. On touchscreens drag the frame number. Drag a purple end grip to stretch or compress the timing. Press <kbd>,</kbd> or <kbd>.</kbd> to move one frame earlier or later. Ctrl-drag to copy, or scrub to an empty frame and tap <strong>Stamp</strong>. Press Esc to clear the selection.</p>
       <p><strong>Reuse pose keys.</strong> Ctrl+C copies selected keys at the playhead. Ctrl+Shift+C copies every key at that frame. Move to a new frame and press Ctrl+V to paste or Ctrl+Shift+V to paste mirrored. Shift+M mirrors this frame’s keys in place. Mirroring swaps left and right edits while keeping the underlying walk, recording and unpaired custom bones intact. Use Cmd on Mac.</p>

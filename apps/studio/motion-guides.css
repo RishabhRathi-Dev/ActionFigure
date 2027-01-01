@@ -201,6 +201,24 @@ body:not([data-clip]) #clipReport,
   stroke: var(--weight);
   stroke-width: 3;
 }
+.weightVelocity {
+  stroke: var(--weight);
+  stroke-width: 3;
+  filter: drop-shadow(0 1px 2px #131425);
+}
+.pressurePoint {
+  fill: #17181e;
+  stroke: var(--mint);
+  stroke-width: 2.5;
+}
+.outsideSupport .pressurePoint,
+.pressureGap {
+  stroke: #ff9476;
+}
+.pressureGap {
+  stroke-width: 2;
+  stroke-dasharray: 4 4;
+}
 .reachLimit {
   stroke: #ff9476;
   stroke-width: 2;

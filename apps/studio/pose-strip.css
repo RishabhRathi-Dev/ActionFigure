@@ -79,7 +79,7 @@
   color: var(--muted);
   white-space: nowrap;
 }
-#poseStrip.noKeys :is(#selectPoses, #stampPoses),
+#poseStrip.noKeys :is(#blendPoses, #selectPoses, #stampPoses),
 #poseStrip.empty :is(#previewPoses, #poseFilm) {
   display: none;
 }
@@ -265,6 +265,139 @@
 }
 #poseDrop.invalid {
   background: #ffac91;
+}
+
+#poseStrip #blendPoses {
+  color: var(--mint);
+}
+#poseStrip.blending > :not(#breakdown) {
+  display: none;
+}
+#poseStrip.blending {
+  padding-inline: 8px;
+  min-height: 58px;
+}
+#breakdown {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  flex: 1;
+  min-width: 0;
+}
+.blendTitle strong {
+  display: block;
+  font-size: 13px;
+}
+#blendCount {
+  color: var(--muted);
+}
+#poseStrip .blendSide {
+  position: relative;
+  height: 50px;
+  width: 74px;
+  background: #272933;
+  border: 1px solid #454753;
+}
+#poseStrip #blendFrom {
+  color: var(--gold);
+}
+#poseStrip #blendTo {
+  color: var(--mint);
+}
+#poseStrip .blendSide:hover {
+  border-color: currentColor;
+}
+.blendSide span {
+  position: absolute;
+  top: 2px;
+  left: 4px;
+  font-weight: 600;
+  font-size: 11px;
+  text-shadow: 0 1px 2px #10121a;
+}
+.blendMix {
+  flex: 1;
+  max-width: 460px;
+  min-width: 0;
+}
+.blendMix div {
+  display: flex;
+  justify-content: space-between;
+  color: #dedfea;
+}
+#blendAmount {
+  height: 24px;
+  margin: 0;
+  --mix: linear-gradient(to right, var(--gold), var(--violet), var(--mint));
+}
+#blendAmount::-webkit-slider-runnable-track {
+  background: var(--mix);
+}
+#blendAmount::-moz-range-track {
+  background: var(--mix);
+}
+#blendAmount::-webkit-slider-thumb {
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  background: white;
+}
+#blendScope svg {
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.7;
+}
+#poseStrip #blendScope[aria-pressed='true'] {
+  background: #39314d;
+  color: var(--violet);
+}
+#poseStrip #blendCancel {
+  font-size: 21px;
+}
+#poseStrip #blendApply {
+  color: #151821;
+  background: var(--mint);
+  font-weight: 600;
+  padding-inline: 12px;
+}
+@media (max-width: 770px) {
+  .blendTitle,
+  #blendScope span {
+    display: none;
+  }
+  #breakdown {
+    gap: 6px;
+  }
+}
+@media (max-width: 500px) {
+  #poseStrip.blending {
+    padding-inline: 4px;
+  }
+  #breakdown {
+    gap: 4px;
+    font-size: 11px;
+  }
+  #poseStrip .blendSide {
+    width: 46px;
+    height: 48px;
+  }
+  .blendSide .poseSketch {
+    height: 75%;
+    top: 23%;
+    width: 100%;
+  }
+  .blendSide span {
+    top: 0;
+    font-size: 10px;
+  }
+  #poseStrip #blendApply {
+    font-size: 15px;
+    padding: 0;
+  }
+  #blendApply span {
+    display: none;
+  }
 }
 
 @media (max-width: 1120px) {

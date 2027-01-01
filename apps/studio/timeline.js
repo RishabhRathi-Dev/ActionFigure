@@ -6,8 +6,8 @@ export function startPhase(phase, looping) {
   return !looping && stepAt(phase) === steps - 1 ? 0 : phase;
 }
 
-export function advancePhase(phase, elapsed, duration, looping) {
-  const next = phase + Math.min(0.1, Math.max(0, elapsed)) / duration;
+export function advancePhase(phase, elapsed, duration, looping, rate = 1) {
+  const next = phase + (Math.min(0.1, Math.max(0, elapsed)) * rate) / duration;
   if (next >= 1 && !looping) return { phase: (steps - 1) / steps, ended: true, wrapped: false };
   return { phase: next % 1, ended: false, wrapped: next >= 1 };
 }
