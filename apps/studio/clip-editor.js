@@ -322,7 +322,7 @@ export function createClipEditor({
     if (!clip.keys.includes(key)) return;
     const picked = clip.keys.filter((k) => k.step === key.step && (all || clip.selection.has(k.joint)));
     const keep = copy ? clip.keys : clip.keys.filter((k) => !picked.includes(k));
-    if (!commit([...keep, ...picked.map((k) => ({ ...k, step }))])) seek(key.step);
+    if (!commit([...keep, ...picked.map(({ pathCenter, ...k }) => ({ ...k, step }))])) seek(key.step);
   }
   function jump(direction) {
     const sorted = clip.keys.slice().sort((a, b) => direction * (a.step - b.step));
@@ -709,9 +709,16 @@ export function createClipEditor({
       const move = drag.move(e.clientX, e.clientY);
       if (drag.auto) {
         try {
+          if (drag.pathEdit) {
+            drag.original ??= { ...clip };
+            drag.pathEdit.resize = () => {
+              drag.solve = null;
+              this.pointerMove(e);
+            };
+          }
           drag.solve ??= beginClipAutoPose(
             motionCore(),
-            clip,
+            drag.original ?? clip,
             drag.index,
             clip.selection.indices,
             drag.pathEdit,

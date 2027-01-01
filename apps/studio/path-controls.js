@@ -1,5 +1,7 @@
 import { editPathHit, pathHandles } from './motion-path.js';
 import { modifiesSelection } from './bone-selection.js';
+import { createPathBrush } from './path-brush.js';
+import { steps } from './core.js';
 
 function shape(parent, type, name) {
   const node = document.createElementNS(parent.namespaceURI, type);
@@ -28,7 +30,8 @@ export function drawPathHandles(group, path) {
   while (group.childElementCount > count) group.lastChild.remove();
 }
 
-export function pathControls(layer, canvas, toolbar) {
+export function pathControls(layer, canvas, toolbar, idFor) {
+  const brush = createPathBrush(layer, canvas, toolbar, idFor);
   const original = shape(layer, 'path', 'pathOriginal');
   // At rest (or on an in-place walk), the entire hip path can fit
   // underneath the jump ring. Give the current sample its own grip.
@@ -78,23 +81,35 @@ export function pathControls(layer, canvas, toolbar) {
   const halo = shape(cursor, 'circle', 'pathHalo');
   halo.setAttribute('r', 11);
   const badge = shape(cursor, 'text', 'pathFrame');
+  const extent = shape(cursor, 'text', 'pathExtent');
   let active;
   function hide() {
+    brush.preview(null);
     cursor.toggleAttribute('hidden', true);
   }
   hide();
   canvas.addEventListener('pointerleave', () => {
     if (!active) hide();
   });
-  function mark(p, label) {
+  function mark(p, label, window, offset) {
     if (!p) return hide();
     cursor.toggleAttribute('hidden', false);
     cursor.setAttribute('transform', 'translate(' + p.x + ',' + p.y + ')');
     const left = p.x > canvas.clientWidth / 2;
-    badge.setAttribute('text-anchor', left ? 'end' : 'start');
-    badge.setAttribute('x', left ? -14 : 14);
-    badge.setAttribute('y', p.y > 36 ? -13 : 24);
+    for (const text of [badge, extent]) {
+      text.setAttribute('text-anchor', left ? 'end' : 'start');
+      text.setAttribute('x', left ? -14 : 14);
+    }
+    badge.setAttribute('y', p.y > 55 ? -29 : 22);
+    extent.setAttribute('y', p.y > 55 ? -13 : 38);
     badge.textContent = label;
+    extent.textContent = window
+      ? (window.flight ? 'Jump arc' : offset ? 'Frames' : 'Steps') +
+        '  ' +
+        (window.first + offset) +
+        (window.last < window.first ? '–' + (steps - 1) + '  ↻  0–' : '–') +
+        (window.last + offset)
+      : '';
   }
   function hit(e, paths, step, focus, cyclic, travel) {
     if (e.altKey || modifiesSelection(toolbar.modifiers(e))) return;
@@ -135,7 +150,7 @@ export function pathControls(layer, canvas, toolbar) {
       move,
       auto: true,
       grouped: false,
-      pathEdit: { path: true, dx },
+      pathEdit: brush.begin(target, dx),
     };
   }
   function hover(target) {
@@ -149,23 +164,31 @@ export function pathControls(layer, canvas, toolbar) {
         (step + path.frameOffset) +
         (path.steps.has(i) ? ' · Key' : '') +
         (target.grip ? ' · Move hips' : ' · Drag to pose'),
+      brush.preview(target),
+      path.frameOffset,
     );
     canvas.style.cursor = 'move';
     return true;
   }
-  function draw(pose, dx, project) {
+  function draw(pose, dx, project, paths, guide) {
     if (!active) return;
     const { joint, point, step, path } = active;
     const now = pose.joints[joint].p.clone();
     now.x += dx;
     const cm = now.distanceTo(point) * 100;
-    mark(project(now), path.label + ' · ' + (step + path.frameOffset) + ' · ' + cm.toFixed(1) + ' cm');
+    mark(
+      project(now),
+      path.label + ' · ' + (step + path.frameOffset) + ' · ' + cm.toFixed(1) + ' cm',
+      brush.draw(paths, guide),
+      path.frameOffset,
+    );
   }
   function end() {
+    brush.end();
     if (active) canvas.style.cursor = 'grab';
     active = null;
     hide();
     original.removeAttribute('d');
   }
-  return { begin, hit, hover, draw, end, hips };
+  return { begin, hit, hover, draw, end, hips, show: brush.show };
 }

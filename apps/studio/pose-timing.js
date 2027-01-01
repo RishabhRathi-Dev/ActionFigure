@@ -104,6 +104,15 @@ export function retimePoses({
   if (source.length + (copy ? keys.length : 0) > capacity)
     throw new Error('This edit would exceed the limit of ' + capacity + ' keys.');
   const result = structuredClone(source);
-  for (const key of result) key.step = mapping.get(key.step) ?? key.step;
+  for (const key of result) {
+    // A return key moved on its own is now an explicit constraint.
+    // Moving an entire falloff window keeps its keys tied to the center.
+    const move = mapping.has(key.step);
+    if (key.pathCenter !== undefined) {
+      if (move && mapping.has(key.pathCenter)) key.pathCenter = mapping.get(key.pathCenter);
+      else if (move || mapping.has(key.pathCenter)) delete key.pathCenter;
+    }
+    if (move) key.step = mapping.get(key.step);
+  }
   return { keys: copy ? [...keys, ...result] : result, steps: destinations, changed: true };
 }

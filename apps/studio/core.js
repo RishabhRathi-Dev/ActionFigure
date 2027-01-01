@@ -346,6 +346,11 @@ export class Core {
       if (!api.appendKey(k.joint, k.step, ...k.degrees, x, -z, y, Number(!!k.offset))) reject();
       const key = { joint: k.joint, step: k.step, degrees: [...k.degrees] };
       if (k.offset) key.offset = [...k.offset];
+      if (k.falloff !== undefined) {
+        if (!['smooth', 'focused', 'broad'].includes(k.falloff)) reject();
+        key.falloff = k.falloff;
+      }
+      if (integer(k.pathCenter, steps) && k.pathCenter !== k.step) key.pathCenter = k.pathCenter;
       return key;
     });
     let muscles;

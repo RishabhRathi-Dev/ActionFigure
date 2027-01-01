@@ -4,6 +4,7 @@ import { fitClipSupports } from './clip-support.js';
 import { compileMomentum } from './clip-momentum.js';
 import { trackedPose } from './tracked-preview.js';
 import { contactSlopes, flightHeight, flightSegments } from './jump-phases.js';
+import { pathBlend, pathMomentum } from './path-window.js';
 
 export function clipFloor({ landing }, p) {
   return landing && (p.x - landing.edge) * landing.direction >= 0 ? landing.height : 0;
@@ -14,13 +15,16 @@ export function clipFloor({ landing }, p) {
 function curve(keys, { time, spans, windows, flights, travel }, slopes) {
   const points = keys.map((k) => ({
     step: k.step,
+    falloff: k.falloff,
+    pathCenter: k.pathCenter,
     t: time(k.step),
     placed: !!k.offset,
     p: new Vector3().fromArray(k.offset ?? [0, 0, 0]),
     rotationOnly: k.offset ? undefined : k.step,
     active: k.offset && (k.degrees.some(Boolean) || k.offset.some(Boolean) || flights.get(k.step)?.sampled),
   }));
-  const adjust = compileMomentum(points, windows);
+  const path = pathMomentum(points);
+  const adjust = compileMomentum(points, windows ?? path);
   points.unshift({ t: points[0].t - 0.25, p: new Vector3() });
   points.push({ t: points.at(-1).t + 0.25, p: new Vector3() });
   for (let i = 1; i < points.length - 1; i++)
@@ -38,7 +42,7 @@ function curve(keys, { time, spans, windows, flights, travel }, slopes) {
     const a = points[lo],
       b = points[hi];
     if (!a.active && (!b.active || t === a.t)) return;
-    const u = MathUtils.smoothstep(t, a.t, b.t);
+    const u = pathBlend(a, b, t);
     const edge = flights.get(a.step);
     const width = b.t - a.t;
     const elapsed = (t - a.t) / width;

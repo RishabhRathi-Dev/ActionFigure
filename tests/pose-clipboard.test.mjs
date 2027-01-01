@@ -14,6 +14,21 @@ const joints = [
 const turn = (joint, step) => ({ joint, step, degrees: [0, 10, -15] });
 const place = (joint, step) => ({ joint, step, degrees: [0, 0, 0], offset: [0, 0.2, -0.05] });
 
+test('Pasting keeps the curve shape and makes a copied falloff sample independent', () => {
+  const keys = [
+    { ...place(0, 10), pathCenter: 20 },
+    { ...turn(6, 10), pathCenter: 20 },
+    { ...place(0, 20), falloff: 'focused' },
+  ];
+  const pose = copyPoseKeys(keys, 20, [], joints);
+  const pasted = pastePoseKeys(pose, keys, 10, joints, 256);
+  assert.equal(pasted[0].falloff, 'focused');
+  assert.equal(pasted[0].pathCenter, undefined);
+  assert.deepEqual(pasted[1], keys[1]);
+  const sample = copyPoseKeys(keys, 10, [], joints);
+  assert.deepEqual(sample.keys, [place(0, 10), turn(6, 10)]);
+});
+
 test('Copy takes only exact keys in selection order and whole pose includes all channels', () => {
   const frame = [place(0, 5), turn(6, 5), place(4, 5)];
   const keys = [turn(6, 4), ...frame, turn(6, 6)];

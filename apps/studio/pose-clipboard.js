@@ -4,10 +4,11 @@ function layout(joints) {
   return joints.map(({ name, parent, foot }) => ({ name, parent, foot: !!foot }));
 }
 
-function cloneKey({ joint, step, degrees, offset, flight }) {
+function cloneKey({ joint, step, degrees, offset, flight, falloff }) {
   const key = { joint, step, degrees: [...degrees] };
   if (offset) key.offset = [...offset];
   if (flight) key.flight = true;
+  if (falloff) key.falloff = falloff;
   return key;
 }
 
@@ -35,7 +36,7 @@ export function pastePoseKeys(clipboard, keys, step, joints, capacity) {
   )
     throw new Error('This pose belongs to a different rig. Copy from a matching skeleton.');
 
-  const incoming = new Map(clipboard.keys.map((key) => [key.joint, { ...key, step }]));
+  const incoming = new Map(clipboard.keys.map((key) => [key.joint, { ...cloneKey(key), step }]));
   const result = keys.map((key) => {
     if (key.step !== step || !incoming.has(key.joint)) return key;
     const replacement = incoming.get(key.joint);
@@ -54,5 +55,11 @@ export function pastePoseKeys(clipboard, keys, step, joints, capacity) {
       throw new Error(
         'Foot placement conflicts with leg rotation keys. Remove one of the two before pasting.',
       );
-  return result.map(cloneKey);
+  return result.map((key) => {
+    const copy = cloneKey(key);
+    // Pasted keys become independent, but untouched return keys still
+    // belong to the original path edit.
+    if (key.pathCenter !== undefined) copy.pathCenter = key.pathCenter;
+    return copy;
+  });
 }

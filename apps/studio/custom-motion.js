@@ -9,6 +9,7 @@ import { trackedPose } from './tracked-preview.js';
 import { maxRecordingSamples } from './recording-limits.js';
 import { flightSteps } from './motion-path.js';
 import { sampledFlightAt } from './auto-flight.js';
+import { pathChannels } from './path-window.js';
 
 export function motionRig(core, draft) {
   const take = core.load({ ...draft, keys: [], speed: 1, travel: false, plantFeet: false });
@@ -96,7 +97,7 @@ export function trialMotion(core, { take, frames, movement }, step, protectedAt)
 
 // Corrections use real sample times. An edit at either edge stays on that
 // side of the clip, including on variable-rate solves and looped playback.
-export function beginClipAutoPose(core, clip, index, selected, { path } = {}) {
+export function beginClipAutoPose(core, clip, index, selected, { path, falloff, shape } = {}) {
   const { source, keys: initial, evaluator, step, model } = clip;
   const contacts = contactSource(clip);
   const { times, roles } = source;
@@ -109,7 +110,35 @@ export function beginClipAutoPose(core, clip, index, selected, { path } = {}) {
   const first = nearby(-0.32),
     last = nearby(0.32);
   let candidate;
+  const pathClock = path && {
+    times,
+    radius: falloff,
+    shape,
+    pinSteps: source.pinSteps,
+    jump: source.track.trialJump ?? sampledFlightAt(source, step),
+    measuredTrial: !!source.track.trialJump,
+    poseAt: evaluator.pose,
+    floor: (p) => clipFloor(source, p),
+    angles: evaluator.angles,
+    offset: (joint, i) => evaluator.offset?.(joint, i) ?? [0, 0, 0],
+    last: source.count - 1,
+    capacity: maxClipKeys,
+    position: (i) => evaluator.pose(i).joints[0].p,
+    trial: (proposal) => compileClipKeys(source, proposal.keys),
+  };
   function prepare(indices, feet, liftSeconds, reserveGround) {
+    if (pathClock && !liftSeconds) {
+      const result = pathChannels(take, step, indices, feet, pathClock);
+      // Start at the displayed controllers even when a correction pass
+      // has already displaced them from the original recording.
+      const raw = trackedPose(source, step);
+      for (const joint of result.offsets.keys()) {
+        if (!result.offsets[joint]) continue;
+        const displayed = start.joints[joint].p.clone().sub(raw.joints[joint].p);
+        if (displayed.distanceTo(result.offsets[joint]) > 1e-6) result.offsets[joint] = displayed;
+      }
+      return result;
+    }
     const keys = initial.filter((k) => k.step !== step || !indices.has(k.joint));
     const angles = [],
       offsets = [],
@@ -135,7 +164,7 @@ export function beginClipAutoPose(core, clip, index, selected, { path } = {}) {
       const offset = (i) => evaluator.offset?.(joint, i) ?? [0, 0, 0];
       angles[joint] = evaluator.angles(joint, step);
       if (translated) offsets[joint] = new Vector3().fromArray(offset(step));
-      if (pad || liftSeconds || (path && joint === 0)) {
+      if (pad || liftSeconds) {
         // The drag starts at the displayed sole. A pelvis turn may have
         // moved it since capture, but placement keys use the raw world path.
         const raw = trackedPose(source, step).joints[joint].p;
@@ -173,7 +202,7 @@ export function beginClipAutoPose(core, clip, index, selected, { path } = {}) {
           const mid = recordingIndex(source, (times[step] + times[at]) / 2);
           midpoints.get(joint).push(Math.max(Math.min(step, at) + 1, Math.min(Math.max(step, at) - 1, mid)));
         }
-        if (source.selfAnimated && !pad && !liftSeconds && !path) continue;
+        if (source.selfAnimated && !pad && !liftSeconds) continue;
         if (keys.some((k) => k.joint === joint && sign * (k.step - step) > 0 && sign * (at - k.step) >= 0))
           continue;
         const guard = { joint, step: at, degrees: evaluator.angles(joint, at) };
@@ -207,15 +236,7 @@ export function beginClipAutoPose(core, clip, index, selected, { path } = {}) {
     roles,
     {
       start,
-      path: path && {
-        times,
-        jump: source.track.trialJump ?? sampledFlightAt(source, step),
-        measuredTrial: !!source.track.trialJump,
-        offset: (joint, i) => evaluator.offset?.(joint, i) ?? [0, 0, 0],
-        last: source.count - 1,
-        capacity: maxClipKeys,
-        position: (i) => evaluator.pose(i).joints[0].p,
-      },
+      path: pathClock,
       prepare,
       preserveUpper: !source.selfAnimated,
       ground: (p) => clipFloor(source, p),
@@ -226,6 +247,13 @@ export function beginClipAutoPose(core, clip, index, selected, { path } = {}) {
       },
       angles: (j) => candidate.angles(j, step),
       check(proposal, lift) {
+        if (pathClock?.falloff) {
+          candidate = compileClipKeys(source, proposal.keys);
+          if (lift) return candidate.validate?.();
+          const { first, last } = pathClock.falloff;
+          for (let i = first; i <= last; ++i) candidate.pose(i, true);
+          return;
+        }
         if (lift) return candidate.validate?.();
         // The last probe has the final arm and torso. Include all samples
         // between the two guard poses, including the source's terminal row.

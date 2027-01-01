@@ -8,6 +8,23 @@ const place = (step, joint, y) => ({ joint, step, degrees: [0, 0, 0], offset: [0
 const range = (steps, options) =>
   retimePoses({ keys: steps.map((i) => turn(i)), steps, last: 119, anchor: steps.at(-1), ...options });
 
+test('Retiming preserves a complete falloff and detaches individually moved samples', () => {
+  const keys = [
+    { ...turn(0), pathCenter: 10 },
+    { ...turn(10), falloff: 'smooth' },
+    { ...turn(20), pathCenter: 10 },
+  ];
+  const copied = range([0, 10, 20], { keys, target: 70, copy: true });
+  assert.deepEqual(copied.keys.slice(0, 3), keys);
+  assert.deepEqual(
+    copied.keys.slice(3).map((k) => k.pathCenter),
+    [60, undefined, 60],
+  );
+  const moved = range([20], { keys, target: 25 });
+  assert.equal(moved.keys[0].pathCenter, 10);
+  assert.deepEqual(moved.keys[2], turn(25));
+});
+
 test('Preview uses the source clock and holds the last pose for one sample before wrapping', () => {
   const section = { first: 1, last: 3, elapsed: 0 };
   const time = (i) => [0, 1, 1.25, 1.375, 1.5][i];

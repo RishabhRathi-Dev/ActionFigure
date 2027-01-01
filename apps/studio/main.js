@@ -78,7 +78,7 @@ function slider(parent, id, title, min, max, step, format, apply) {
 function start() {
   const bytes = Uint8Array.from(atob(AF_WASM), (c) => c.charCodeAt(0));
   const core = new Core(bytes);
-  let scratch;
+  let scratch, pathSource;
   const guides = createMotionGuides(el, seek, show);
   const view = new Viewport(
     el('view'),
@@ -1277,10 +1277,25 @@ function start() {
         if (review.protectedAt(gesture.step))
           return notify('Protected step. Unlock it in Review before editing.');
         try {
+          // Resizing a drag must start from the same curves. The live
+          // WASM reactor already holds the previous pointer preview.
+          const edit = gesture.pathEdit;
+          if (edit) {
+            gesture.original ??= state.take;
+            edit.resize = () => {
+              gesture.solve = null;
+              dragGesture(e);
+            };
+          }
+          let source = core;
+          if (!gesture.solve && edit && gesture.original !== state.take) {
+            source = pathSource ??= new Core(bytes);
+            source.load(gesture.original);
+          }
           gesture.solve ??= beginAutoPose(
-            core,
+            source,
             (scratch ??= new Core(bytes)),
-            state.take,
+            gesture.original ?? state.take,
             gesture.step,
             selected,
             roles,
@@ -1458,7 +1473,7 @@ function start() {
         return;
       }
       const keys = take.keys.filter((k) => copy || k.step !== step || !channels.has(k.joint));
-      keys.push(...picked.map((key) => ({ ...key, step: target })));
+      keys.push(...picked.map(({ pathCenter, ...key }) => ({ ...key, step: target })));
       seek(commit({ ...take, keys }) ? target : step);
     },
   });

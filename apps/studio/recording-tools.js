@@ -181,7 +181,7 @@ export function createRecordingTools({
     },
     true,
   );
-  canvas.addEventListener('pointermove', (e) => {
+  canvas.addEventListener('pointermove', function movePointer(e) {
     if (!preview) return;
     if (!drag) {
       const ring = guides.handle(e.offsetX, e.offsetY);
@@ -212,6 +212,11 @@ export function createRecordingTools({
         move = drag.move(e.clientX, e.clientY);
       let keys;
       if (auto) {
+        if (drag.pathEdit)
+          drag.pathEdit.resize = () => {
+            drag.solve = null;
+            movePointer(e);
+          };
         drag.solve ??= beginClipAutoPose(core, clip, joint, selection.indices, drag.pathEdit);
         const solution = drag.solve(move);
         keys = solution.take.keys;

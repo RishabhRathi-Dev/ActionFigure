@@ -44,7 +44,9 @@ export function compileMomentum(points, momentum) {
       b = points[i],
       c = points[i + 1];
     if (a.placed !== b.placed || b.placed !== c.placed) continue;
-    const { left, right } = windows.get(b.step);
+    const window = windows.get(b.step);
+    if (!window) continue;
+    const { left, right } = window;
     const l = b.t - left,
       r = right - b.t;
     // If another bone pins the interval, its baseline position lies on

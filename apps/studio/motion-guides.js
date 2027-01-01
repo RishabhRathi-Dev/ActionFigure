@@ -12,6 +12,7 @@ import { secondaryControls } from './secondary-controls.js';
 import { createSelfContact } from './self-contact.js';
 import { createBoneToolbar } from './bone-toolbar.js';
 import { drawPathHandles, pathControls } from './path-controls.js';
+import { brushWindow } from './path-brush.js';
 
 const svg = (name) => document.createElementNS('http://www.w3.org/2000/svg', name);
 // Carry the selected overlays between capture, playback and Studio.
@@ -181,7 +182,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   tools.after(moments);
   const arc = createJumpArc(moments);
   const toolbar = createBoneToolbar(tools, idFor);
-  const editor = pathControls(layer, el('view'), toolbar);
+  const editor = pathControls(layer, el('view'), toolbar, idFor);
   const pencil = toolbar.editPaths;
   const editingPaths = () => pencil.getAttribute('aria-pressed') === 'true';
   pencil.onclick = () => {
@@ -357,6 +358,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
           constraints.keys.filter((key) => key.joint === i || key.joint === wrist).map((key) => key.step),
         );
         const editable = autoPose() && editingPaths() && targets.some((t) => t.i === i);
+        const feet = (group.length ? group : [i]).filter((n) => joints[n].foot);
         const markers = new Set(jumps.map((jump) => jump.apex - (clipView?.first ?? 0)));
         for (const i of ticks) markers.add(i);
         if (clock.cyclic) {
@@ -371,6 +373,18 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
           selected: focus >= 0,
           first: clipView?.first ?? 0,
           frameOffset: clipView ? 1 : 0,
+          count: clock.count,
+          window:
+            editable &&
+            brushWindow(
+              clock,
+              bank,
+              clipView?.keys ?? constraints.keys,
+              feet,
+              i === 0 || feet.length ? jumps : null,
+              clipView?.source,
+              take.review?.lock,
+            ),
         });
       });
     }
@@ -500,6 +514,8 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       );
       const local = keys.map((k) => ({ ...k, step: k.step - first }));
       const view = {
+        source,
+        keys,
         evaluator,
         follow,
         first,
@@ -561,6 +577,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       !showPaths() ||
       !autoPose() ||
       !targets.some((t) => t.i === focus);
+    editor.show(!pencil.hidden && paths.find((p) => p.editable && p.joint === focus), step);
     currentMass = mass?.sample(frame, position);
     el('massHeight').textContent = currentMass ? currentMass.y.toFixed(3) + ' m' : 'Unavailable';
     motion = currentMass && !waiting && !preview ? massMotion(mass.points, step, clock) : null;
@@ -590,7 +607,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
             ? 'Drag the trail to scrub  ·  Turn on the pencil to pose'
             : focus === 0
               ? 'Drag violet to move the hips  ·  Lift the gold ring to jump'
-              : 'Drag the trail to pose  ·  Click to seek  ·  Turn off the pencil to scrub'
+              : 'Drag the trail to pose  ·  Scroll while dragging to adjust falloff  ·  Click to seek'
           : weight && !drag && !secondary.active() && !clipView?.hits.length
             ? 'Gold arrow shows velocity  ·  Diamond estimates pressure  ·  Coral marks gaps'
             : physics
@@ -828,7 +845,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       width,
       height,
     );
-    editor.draw(pose, dx, project);
+    editor.draw(pose, dx, project, paths, drag);
   }
 
   function editTarget(e, ring) {

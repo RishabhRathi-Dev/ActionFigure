@@ -33,7 +33,7 @@ function grounded(take, step, solver, labels, pads, balance) {
     chest = labels.indexOf('Chest'),
     neck = labels.indexOf('Neck');
   const channels = new Set([0, spine, chest, neck].filter((i) => i >= 0));
-  const { angles, offsets, keys, seconds } = solver.prepare(channels, new Set());
+  const { angles, offsets, keys, seconds, shapeKeys } = solver.prepare(channels, new Set());
   const neutral = keys.filter((k) => !k.joint).concat(take.keys.filter((k) => k.joint));
   const leg = Math.min(
     ...pads.map((i) => {
@@ -57,6 +57,7 @@ function grounded(take, step, solver, labels, pads, balance) {
       const actual = balance.measure(trial);
       if (!actual || actual.clone().sub(balance.center).setY(0).length() > transfer + 1e-6) return;
       if (pads.some((i) => [i, i + 1].some((j) => trial.joints[j].p.distanceTo(joints[j].p) > 1e-5))) return;
+      shapeKeys?.(proposal);
       solver.check(proposal);
       return { take: proposal, pose: trial };
     }
@@ -103,7 +104,7 @@ function grounded(take, step, solver, labels, pads, balance) {
 // takeoff, flight and landing tracks byte-for-byte intact.
 function airborneArms(take, step, solver, targets) {
   const indices = new Set(targets.flatMap((t) => [t.bend, t.wrist]));
-  const { keys, angles } = solver.prepare(indices, new Set());
+  const { keys, angles, shapeKeys } = solver.prepare(indices, new Set());
   return (delta, lower) => {
     const active = new Map([...indices].map((j) => [j, { joint: j, step, degrees: angles[j] }]));
     const base = lower
@@ -118,6 +119,7 @@ function airborneArms(take, step, solver, targets) {
     }
     const pose = solver.probe(proposal);
     if (targets.some(({ i, end }) => pose.joints[i].p.clone().sub(end.p).distanceTo(delta) > 0.0005)) return;
+    shapeKeys?.(proposal, targets, pose);
     solver.check(proposal, !!lower);
     return { take: proposal, pose };
   };
@@ -151,7 +153,7 @@ function airborne(take, step, index, solver, targets, pads, flight) {
   // straighten the measured pelvis curve or disturb the other legs.
   if (!whole && raw) {
     const selected = new Set(feet.map((t) => t.i));
-    const { keys: guards, offsets } = solver.prepare(selected, selected);
+    const { keys: guards, offsets, shapeKeys } = solver.prepare(selected, selected);
     for (const joint of selected)
       for (const step of [takeoff, landing])
         if (!guards.some((k) => k.joint === joint && k.step === step))
@@ -165,6 +167,7 @@ function airborne(take, step, index, solver, targets, pads, flight) {
       }));
       const proposal = { ...take, keys: [...guards, ...lifted] };
       if (!withinReach(lifted)) return;
+      shapeKeys?.(proposal);
       const pose = solver.probe(proposal);
       solver.check(proposal, true);
       return { take: proposal, pose };
@@ -292,6 +295,7 @@ export function beginPathPose(take, step, index, solver, labels, targets, pads) 
         start: balance.center,
         supported: !inAir,
         flight: inAir,
+        falloff: solver.path.falloff,
         limited: goals.some(({ i, goal }) => solution.pose.joints[i].p.distanceTo(goal) > 0.002),
       },
     };

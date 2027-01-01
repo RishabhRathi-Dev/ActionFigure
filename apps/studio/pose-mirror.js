@@ -87,7 +87,7 @@ const flip = (value) => (value === 0 ? 0 : -value);
 export function mirrorPoseKeys(keys, joints, roles, bones) {
   const pairs = counterparts(joints, roles, bones);
   const mirrored = [];
-  for (const { joint, step, degrees, offset, flight } of keys) {
+  for (const { joint, step, degrees, offset, flight, falloff } of keys) {
     if (!Number.isInteger(joint)) continue;
     const target = pairs[joint];
     if (target === undefined) continue;
@@ -95,6 +95,7 @@ export function mirrorPoseKeys(keys, joints, roles, bones) {
     const key = { joint: target, step, degrees: [flip(x), y, flip(z)] };
     if (offset) key.offset = [offset[0], offset[1], flip(offset[2])];
     if (flight) key.flight = true;
+    if (falloff) key.falloff = falloff;
     mirrored.push(key);
   }
   return mirrored;

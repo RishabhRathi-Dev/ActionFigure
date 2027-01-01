@@ -3,6 +3,7 @@ import { maxRecordingSamples } from './recording-limits.js';
 import { trackedPose } from './tracked-preview.js';
 import { compilePlacement } from './clip-placement.js';
 import { compileMomentum, momentumWindows } from './clip-momentum.js';
+import { pathBlend, pathMomentum } from './path-window.js';
 
 export const maxClipKeys = 1024;
 const inRange = (i, size) => Number.isInteger(i) && i >= 0 && i < size;
@@ -28,6 +29,12 @@ export function validateClipKeys(keys, jointCount, count, joints) {
     if (seen.has(index)) throw new Error('This bone already has a correction key at this sample.');
     seen.add(index);
     const entry = { joint, step, degrees: [...degrees] };
+    if (key.falloff !== undefined) {
+      if (!['smooth', 'focused', 'broad'].includes(key.falloff))
+        throw new Error('Invalid motion path falloff.');
+      entry.falloff = key.falloff;
+    }
+    if (inRange(key.pathCenter, count) && key.pathCenter !== step) entry.pathCenter = key.pathCenter;
     if (key.offset !== undefined) {
       const v = key.offset;
       if (
@@ -58,14 +65,17 @@ export function validateClipKeys(keys, jointCount, count, joints) {
 function channel(keys, time, windows) {
   const points = keys
     .sort((a, b) => a.step - b.step)
-    .map(({ step, degrees, offset }) => ({
+    .map(({ step, degrees, offset, falloff, pathCenter }) => ({
       step,
+      falloff,
+      pathCenter,
       t: time(step),
       placed: !!offset,
       degrees,
       q: new Quaternion().setFromEuler(new Euler(...degrees.map(MathUtils.degToRad), 'ZYX')),
     }));
-  const adjust = compileMomentum(points, windows);
+  const path = pathMomentum(points);
+  const adjust = compileMomentum(points, windows ?? path);
   points.unshift({ t: points[0].t - 0.25, q: new Quaternion() });
   points.push({ t: points.at(-1).t + 0.25, q: new Quaternion() });
   return (seconds, rotation) => {
@@ -79,7 +89,7 @@ function channel(keys, time, windows) {
     }
     const a = points[lo],
       b = points[hi];
-    rotation.copy(a.q).slerp(b.q, MathUtils.smoothstep(seconds, a.t, b.t));
+    rotation.copy(a.q).slerp(b.q, pathBlend(a, b, seconds));
     adjust?.(a, b, seconds, rotation);
     return a.t === seconds ? a.degrees : null;
   };

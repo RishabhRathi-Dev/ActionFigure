@@ -4,6 +4,7 @@ import { reachHand } from './drag.js';
 import { createPoseBalance } from './pose-balance.js';
 import { beginBodyLift } from './body-lift.js';
 import { beginPathPose } from './path-pose.js';
+import { pathChannels } from './path-window.js';
 
 const clamp = MathUtils.clamp;
 const wrap = (step) => (step + steps) % steps;
@@ -95,10 +96,35 @@ function crouch(joints, feet, delta, shift) {
 // Work in metres in the viewport frame. Only authoring rotations use the
 // model axes (forward, left, up). The scratch reactor is isolated from undo,
 // the active clip and the saved review reference.
-export function beginAutoPose(core, scratch, take, step, index, roles, selected, { path } = {}) {
+export function beginAutoPose(
+  core,
+  scratch,
+  take,
+  step,
+  index,
+  roles,
+  selected,
+  { path, falloff, shape } = {},
+) {
   const phase = step / steps;
   const start = core.sample(phase);
+  const clock = path && {
+    period: steps,
+    duration: start.duration / take.speed,
+    radius: falloff,
+    shape,
+    capacity: 256,
+    position: (i) => core.sample(i / steps).joints[0].p,
+    poseAt: (i) => core.sample(i / steps),
+    angles: (joint, i) => core.angles(joint, i / steps),
+    offset: (joint, i) => core.offset(joint, i / steps),
+    trial(proposal) {
+      scratch.probe(proposal, phase);
+      return { pose: (i) => scratch.sample(i / steps), angles: (j, i) => scratch.angles(j, i / steps) };
+    },
+  };
   function prepare(indices, feet, liftSeconds, reserveGround) {
+    if (clock && !liftSeconds) return pathChannels(take, step, indices, feet, clock);
     if (liftSeconds) {
       // The live core already contains the previous pointer move. Read the
       // original curves for this height's takeoff and landing instead.
@@ -164,7 +190,7 @@ export function beginAutoPose(core, scratch, take, step, index, roles, selected,
     roles,
     {
       start,
-      path: path && { period: steps, position: (i) => core.sample(i / steps).joints[0].p, capacity: 256 },
+      path: clock,
       balance: (feet) => createPoseBalance(core, start, feet),
       prepare,
       probe: (proposal) => scratch.probe(proposal, phase),
@@ -272,7 +298,13 @@ export function beginBodyDrag(take, step, index, roles, solver, selected) {
     if (j.foot || labels[i] === 'Custom' || !autoController(joints, roles, i) || arms.some((t) => t.i === i))
       continue;
     const elbow = joints[j.parent].parent;
-    if (take.keys.some((k) => k.joint === elbow)) continue;
+    if (
+      take.keys.some(
+        (k) =>
+          k.joint === elbow && (!solver.path || (k.pathCenter !== step && !(k.step === step && k.falloff))),
+      )
+    )
+      continue;
     jointsToKey.add(elbow);
     freeArms.push({ elbow, sign: labels[i].startsWith('Left') ? -1 : 1 });
   }
@@ -284,6 +316,9 @@ export function beginBodyDrag(take, step, index, roles, solver, selected) {
     downKeys = keys,
     midpoints,
     capacity,
+    shapeKeys,
+    falloff,
+    own,
   } = solver.prepare(jointsToKey, feet);
   // A cubic ease covering d metres in T seconds has peak acceleration
   // 6d/T². Use available friction to budget the additional horizontal shift.
@@ -345,15 +380,26 @@ export function beginBodyDrag(take, step, index, roles, solver, selected) {
       const mids = midpoints.get(foot);
       if (
         !joints[foot].planted ||
-        take.keys.some((k) => k.joint === foot) ||
+        take.keys.some((k) => k.joint === foot && (!own || (!own(k) && !(k.step === step && k.falloff)))) ||
         proposal.keys.length + mids.length > capacity
       )
         continue;
-      const lift = Math.min(0.045 * leg, 0.25 * Math.hypot(delta.x, delta.z));
-      if (lift > delta.y && lift > 0.002) {
+      const placed = falloff ? offsets[foot].clone().add(delta) : delta;
+      const lift = Math.min(0.045 * leg, 0.25 * Math.hypot(placed.x, placed.z));
+      if (lift > placed.y && lift > 0.002) {
         for (const midpoint of mids) {
-          const offset = delta.clone().multiplyScalar(0.5).setY(lift).toArray();
-          proposal.keys.push({ joint: foot, step: midpoint, degrees: [0, 0, 0], offset });
+          const offset = placed
+            .clone()
+            .multiplyScalar(falloff?.weight(midpoint) ?? 0.5)
+            .setY(lift)
+            .toArray();
+          proposal.keys.push({
+            joint: foot,
+            step: midpoint,
+            degrees: [0, 0, 0],
+            offset,
+            ...(falloff && { pathCenter: step }),
+          });
         }
       }
     }
@@ -407,6 +453,7 @@ export function beginBodyDrag(take, step, index, roles, solver, selected) {
       )
     )
       return null;
+    shapeKeys?.(proposal, arms, pose);
     solver.check(proposal);
     return { take: proposal, pose };
   }
@@ -495,6 +542,7 @@ export function beginBodyDrag(take, step, index, roles, solver, selected) {
           goal: goals.find((t) => t.i === index).goal,
           goals,
           start: balance.center,
+          falloff,
           supported: balance.pads.length > 0,
           limited: goals.some(
             ({ i, goal }, n) => solution.pose.joints[i].p.distanceTo(goal) > 0.012 * targets[n].reach,
