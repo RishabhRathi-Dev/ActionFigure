@@ -86,7 +86,9 @@ export function createClipEditor({
       preview?.frame && follow
         ? { ...frame, joints: frame.joints.map((j) => ({ ...j, p: j.p.clone() })) }
         : frame;
-    const dx = follow ? frame.joints[0].p.x : 0;
+    // A trail grab can seek far ahead. Keep the camera at its original
+    // position until release so the sample stays under the pointer.
+    const dx = follow ? (drag?.pathEdit?.dx ?? frame.joints[0].p.x) : 0;
     guides.selection(
       view,
       clip.selection.indices,
@@ -408,6 +410,7 @@ export function createClipEditor({
   }
   function exit() {
     if (!active()) return;
+    guides.endPath();
     guides.secondary.close();
     guides.toolbar.clear();
     playback(false);
@@ -621,6 +624,17 @@ export function createClipEditor({
         return;
       }
       const handle = guides.handle(e.offsetX, e.offsetY);
+      const target = guides.editTarget(e, handle);
+      if (target) {
+        el('notice').hidden = el('hover').hidden = true;
+        drag = {
+          ...guides.beginPath(view, e, target),
+          index: target.joint,
+          evaluator: clip.evaluator,
+        };
+        select(target.joint, target.step, undefined, true);
+        return;
+      }
       const index = handle ?? view.pick(e.clientX, e.clientY);
       if (index === undefined) {
         const hit = guides.pick(e.offsetX, e.offsetY);
@@ -678,6 +692,7 @@ export function createClipEditor({
           return;
         }
         const index = guides.handle(e.offsetX, e.offsetY);
+        if (guides.hoverPath(guides.editTarget(e, index))) return;
         e.currentTarget.style.cursor =
           index !== undefined ? 'move' : guides.pick(e.offsetX, e.offsetY) ? 'ew-resize' : 'grab';
         return;
@@ -694,7 +709,13 @@ export function createClipEditor({
       const move = drag.move(e.clientX, e.clientY);
       if (drag.auto) {
         try {
-          drag.solve ??= beginClipAutoPose(motionCore(), clip, drag.index, clip.selection.indices);
+          drag.solve ??= beginClipAutoPose(
+            motionCore(),
+            clip,
+            drag.index,
+            clip.selection.indices,
+            drag.pathEdit,
+          );
           const { take, guide } = drag.solve(move);
           if (take.keys === clip.keys) return;
           guides.dragging(guide);
@@ -707,7 +728,8 @@ export function createClipEditor({
     },
     pointerEnd(e) {
       if (drag?.id !== e.pointerId) return;
-      if (drag.groupDrag && !drag.grouped && e.type === 'pointerup') select(drag.index);
+      if (drag.pathEdit) guides.endPath();
+      else if (drag.groupDrag && !drag.grouped && e.type === 'pointerup') select(drag.index);
       drag = null;
       guides.dragging(null);
       tools.endDrag();

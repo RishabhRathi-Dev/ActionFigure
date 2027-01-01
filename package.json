@@ -11,6 +11,7 @@
     "test:walk-parity": "node scripts/check-walk-parity.mjs",
     "test:ui": "node tests/browser.mjs",
     "test:motion": "node tests/motion-window.mjs",
+    "test:paths": "node tests/editable-paths-ui.mjs",
     "test:autopose": "node tests/auto-pose-ui.mjs",
     "test:auto-physics": "node tests/auto-physics-ui.mjs",
     "test:state-graph": "node tests/state-graph-ui.mjs",

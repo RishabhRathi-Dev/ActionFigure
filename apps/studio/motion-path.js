@@ -143,3 +143,74 @@ export function pathHit(paths, x, y, step, radius = 7) {
   }
   return best;
 }
+
+const projected = (p) => p && Number.isFinite(p.x) && Number.isFinite(p.y);
+
+// Reserve the key locations before fitting time ticks in screen space.
+// With a live playhead keep the closest sample in a stationary cluster.
+// Cached traces can omit step and leave coincident keys for hit testing.
+export function pathHandles(screen, ticks, steps = [], spacing = 14, step) {
+  const handles = new Set();
+  const live = Number.isFinite(step);
+  const priority = (indices) =>
+    live ? [...indices].sort((a, b) => Math.abs(step - a) - Math.abs(step - b)) : indices;
+  function separated(p, gap) {
+    for (const i of handles) {
+      const q = screen[i];
+      if ((p.x - q.x) ** 2 + (p.y - q.y) ** 2 < gap * gap) return false;
+    }
+    return true;
+  }
+  for (const i of priority(steps)) {
+    const p = screen[i];
+    if (projected(p) && (!live || separated(p, 1))) handles.add(i);
+  }
+  for (const i of priority(ticks)) {
+    const p = screen[i];
+    if (projected(p) && separated(p, spacing)) handles.add(i);
+  }
+  return handles;
+}
+
+// A plain drag grabs only a visible handle. In whole-path mode, project
+// onto each visible segment but always return a real, editable sample.
+export function editPathHit(paths, x, y, step, radius = 9, anywhere = false) {
+  let best = null,
+    score = Infinity,
+    keyed = false;
+  function consider(path, i, distance, direct) {
+    if (!(distance <= radius)) return;
+    const key = direct && path.steps?.has(i) === true;
+    // Give an actual key a one-pixel advantage over a tick. Do not boost
+    // a long line just because it happens to end at a distant key.
+    const rank = distance - Number(key);
+    if (best && Math.abs(rank - score) < 1e-9) {
+      if (key !== keyed ? !key : Math.abs(step - i) >= Math.abs(step - best.step)) return;
+    } else if (rank > score) return;
+    best = { path, step: i };
+    score = rank;
+    keyed = key;
+  }
+  for (const path of paths) {
+    if (path.editable !== true) continue;
+    const indices = anywhere ? path.screen.keys() : (path.handles ?? []);
+    for (const i of indices) {
+      const p = path.screen[i];
+      if (!projected(p)) continue;
+      consider(path, i, Math.hypot(x - p.x, y - p.y), true);
+      if (!anywhere) continue;
+      const a = path.screen[i - 1];
+      if (!projected(a)) continue;
+      const dx = p.x - a.x,
+        dy = p.y - a.y;
+      const length2 = dx * dx + dy * dy;
+      if (!length2) continue;
+      const u = ((x - a.x) * dx + (y - a.y) * dy) / length2;
+      if (u <= 0 || u >= 1) continue;
+      const distance = Math.hypot(x - a.x - u * dx, y - a.y - u * dy);
+      if (u <= 0.5) consider(path, i - 1, distance, false);
+      if (u >= 0.5) consider(path, i, distance, false);
+    }
+  }
+  return best;
+}

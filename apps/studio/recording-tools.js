@@ -62,6 +62,7 @@ export function createRecordingTools({
     );
   }
   function open(viewport, source, poseAt, authored) {
+    guides.endPath();
     if (drag) guides.dragging(null);
     drag = null;
     core ??= new Core(bytes);
@@ -88,7 +89,7 @@ export function createRecordingTools({
     preview.follow = follow;
     const clip = drag?.draft?.step === step ? drag.draft : preview;
     const pose = playbackPose(clip.source, clip.evaluator.pose, step, seconds);
-    const dx = follow ? pose.joints[0].p.x : 0;
+    const dx = follow ? (drag?.pathEdit?.dx ?? pose.joints[0].p.x) : 0;
     guides.selection(
       view,
       selection.indices,
@@ -106,7 +107,7 @@ export function createRecordingTools({
     );
     guides.showClip(core, clip, pose, dx, invalidate);
     view.pose(pose, step / (clip.source.count - 1), false, clip.joint, dx, null);
-    if (!drag)
+    if (!drag && guides.toolbar.editPaths.hidden)
       get('viewfoot').firstElementChild.textContent = guides.secondary.active()
         ? 'Choose a bone  ·  Mint bends with momentum  ·  Grey stays rigid'
         : guides.autoGroup().length > 1
@@ -123,6 +124,19 @@ export function createRecordingTools({
     (e) => {
       if (!preview || drag || !e.isPrimary || e.button !== 0 || e.altKey) return;
       const handle = guides.handle(e.offsetX, e.offsetY);
+      const target = guides.editTarget(e, handle);
+      if (target) {
+        drag = guides.beginPath(view, e, target);
+        pause();
+        preview.joint = selection.has(target.joint)
+          ? selection.promote(target.joint)
+          : selection.reset(target.joint);
+        // The recording player refreshes on its next animation frame.
+        // Even a short flick must solve at the picked sample.
+        preview.step = target.step;
+        seek(target.step);
+        return;
+      }
       const joint = handle ?? view.pick(e.clientX, e.clientY);
       const hit = joint === undefined && guides.pick(e.offsetX, e.offsetY);
       if (joint === undefined && !hit) return;
@@ -170,12 +184,10 @@ export function createRecordingTools({
   canvas.addEventListener('pointermove', (e) => {
     if (!preview) return;
     if (!drag) {
+      const ring = guides.handle(e.offsetX, e.offsetY);
+      if (guides.hoverPath(guides.editTarget(e, ring))) return;
       canvas.style.cursor =
-        guides.handle(e.offsetX, e.offsetY) !== undefined
-          ? 'move'
-          : guides.pick(e.offsetX, e.offsetY)
-            ? 'ew-resize'
-            : 'grab';
+        ring !== undefined ? 'move' : guides.pick(e.offsetX, e.offsetY) ? 'ew-resize' : 'grab';
       return;
     }
     if (e.pointerId !== drag.id) return;
@@ -200,7 +212,7 @@ export function createRecordingTools({
         move = drag.move(e.clientX, e.clientY);
       let keys;
       if (auto) {
-        drag.solve ??= beginClipAutoPose(core, clip, joint, selection.indices);
+        drag.solve ??= beginClipAutoPose(core, clip, joint, selection.indices, drag.pathEdit);
         const solution = drag.solve(move);
         keys = solution.take.keys;
         guides.dragging(solution.guide);
@@ -229,6 +241,7 @@ export function createRecordingTools({
     }
   });
   canvas.addEventListener('pointercancel', () => {
+    guides.endPath();
     drag = null;
     guides.dragging(null);
     invalidate();
@@ -236,6 +249,7 @@ export function createRecordingTools({
   canvas.addEventListener('lostpointercapture', (e) => {
     if (drag?.id !== e.pointerId) return;
     const draft = drag.draft;
+    if (drag.pathEdit) guides.endPath();
     if (drag.groupDrag && !draft) selection.reset(drag.joint);
     drag = null;
     guides.dragging(null);

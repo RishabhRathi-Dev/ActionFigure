@@ -1097,6 +1097,19 @@ function start() {
       el('hover').hidden = true;
       if (e.button !== 0 || !e.isPrimary || gesture || e.altKey) return;
       const handle = guides.handle(e.offsetX, e.offsetY);
+      const target = !muscles.picking() && (!physics || trial) && guides.editTarget(e, handle);
+      if (target) {
+        const picked = trial ? traces : selection;
+        gesture = {
+          ...guides.beginPath(view, e, target),
+          serial,
+          trial,
+          groupDrag: (posing || !!trial) && picked.size > 1 && picked.has(target.joint),
+        };
+        el('notice').hidden = true;
+        seek(target.step);
+        return;
+      }
       const index = handle ?? view.pick(e.clientX, e.clientY);
       if (index === undefined) {
         const hit = guides.pick(e.offsetX, e.offsetY);
@@ -1156,7 +1169,10 @@ function start() {
     true,
   );
   canvas.addEventListener('pointercancel', (e) => {
-    if (gesture?.trial && gesture.id === e.pointerId) gesture = null;
+    if (gesture?.trial && gesture.id === e.pointerId) {
+      guides.endPath();
+      gesture = null;
+    }
   });
   const pad = el('posePad');
   function startPlan(e, move) {
@@ -1201,7 +1217,12 @@ function start() {
   function finishGesture(e) {
     if (clip.active()) return clip.pointerEnd(e);
     if (gesture?.id !== e.pointerId) return;
-    if (gesture.trial && gesture.trial === trial && gesture.serial === serial) traceJoint(gesture.joint);
+    if (gesture.pathEdit) {
+      guides.endPath();
+      guides.dragging(null);
+      show();
+    } else if (gesture.trial && gesture.trial === trial && gesture.serial === serial)
+      traceJoint(gesture.joint);
     else if (gesture.groupDrag && !gesture.grouped && gesture.serial === serial && e.type === 'pointerup')
       pickPose(gesture.joint);
     else if (gesture.auto) {
@@ -1239,10 +1260,16 @@ function start() {
           const name =
             (source.take.design?.name ?? rigs[source.take.species][0]) + ' ' + movements[trial.movement];
           if (clip.open(source, name, start.step, false, start)) clip.pointerMove(e);
+          else guides.endPath();
         } catch (error) {
+          guides.endPath();
           notify(error.message);
         }
         return;
+      }
+      if (gesture.pathEdit && !gesture.solve) {
+        if (gesture.groupDrag) setPanel(true, selection.promote(gesture.joint));
+        else if (!posing || selected !== gesture.joint) pickPose(gesture.joint);
       }
       if (selected !== gesture.joint || !posing) return;
       const move = gesture.move(e.clientX, e.clientY);
@@ -1258,6 +1285,7 @@ function start() {
             selected,
             roles,
             selection.indices,
+            gesture.pathEdit,
           );
           const { take, guide } = gesture.solve(move);
           if (take === state.take) return;
@@ -1277,6 +1305,10 @@ function start() {
     }
     if (e.buttons) return;
     const handle = guides.handle(e.offsetX, e.offsetY);
+    if (guides.hoverPath(!muscles.picking() && guides.editTarget(e, handle))) {
+      el('hover').hidden = true;
+      return;
+    }
     const index = handle ?? view.pick(e.clientX, e.clientY);
     const hit = index === undefined && guides.pick(e.offsetX, e.offsetY);
     const tag = el('hover');

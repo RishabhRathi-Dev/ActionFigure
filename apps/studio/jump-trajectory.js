@@ -80,18 +80,18 @@ export function carryJump(keys, joints, step, clock, move, [from, to]) {
 
 // The edit is always relative to the pointer-down snapshot. The legs keep
 // their authored fold relative to the pelvis, and the timing stays fixed.
-export function editJump(keys, joints, profile, height, range) {
+export function editJump(keys, joints, profile, height, range, side = 0) {
   const { jump, peak, start, end, fraction, last } = profile;
   const root = keys.find((k) => !k.joint && k.step === jump.apex);
   const high = keys.filter((k) => k.step === jump.apex && k.offset);
   const max = 2 - Math.max(...high.map((k) => k.offset[1]));
   const min = root.flight ? -2 - root.offset[1] : 0.002 - root.offset[1];
   const dy = Math.min(max, Math.max(min, height - profile.height));
-  const straighten = root.flight || range !== profile.range;
+  const straighten = root.flight || range !== profile.range || side !== 0;
   const dx = straighten ? start.x + range * fraction - peak.x : 0;
-  const dz = straighten ? start.z + (end.z - start.z) * fraction - peak.z : 0;
+  const dz = straighten ? start.z + (end.z + side - start.z) * fraction - peak.z : 0;
   const moved = keys.map((k) => (high.includes(k) ? translate(k, dx, dy, dz) : k));
-  const result = shiftLanding(moved, joints, jump, last, range - profile.range, 0);
+  const result = shiftLanding(moved, joints, jump, last, range - profile.range, side);
   if (!withinReach(result)) throw new Error('Shorten the jump to keep position keys within 2 m.');
   return result;
 }

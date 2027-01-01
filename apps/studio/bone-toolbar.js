@@ -12,24 +12,31 @@ export function createBoneToolbar(tools, idFor) {
   bar.append(status);
   function button(id, title, path) {
     const node = document.createElement('button');
-    node.id = idFor('bone' + id);
+    node.id = idFor(id);
     node.title = title;
     node.setAttribute('aria-label', title);
     node.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + path + '"/></svg>';
     bar.append(node);
     return node;
   }
+  const editPaths = button(
+    'editPaths',
+    'Edit motion paths · Drag a trail to pose, click to seek. Turn off to scrub.',
+    'M4 16 16 4l4 4L8 20H4z M13 7l4 4 M13 20h7',
+  );
+  editPaths.hidden = true;
+  editPaths.setAttribute('aria-pressed', 'true');
   const add = button(
-    'Toggle',
+    'boneToggle',
     'Toggle individual bones · Shift-click',
     'M4 6h10v14H4z M8 3h9v5 M14 13h8 M18 9v8',
   );
   const chain = button(
-    'Chain',
+    'boneChain',
     'Ctrl-click selects a path · Ctrl + wheel grows or shrinks it · Turn on for wheel alone',
     'M6 15l4-6m5-1 3 4M3 18a2.5 2.5 0 1 1 5 0 2.5 2.5 0 1 1-5 0M9 6a2.5 2.5 0 1 1 5 0 2.5 2.5 0 1 1-5 0M16 15a2.5 2.5 0 1 1 5 0 2.5 2.5 0 1 1-5 0',
   );
-  const solo = button('Solo', 'Keep only the active bone', 'M6 6l12 12M18 6 6 18');
+  const solo = button('boneSolo', 'Keep only the active bone', 'M6 6l12 12M18 6 6 18');
   tools.after(bar);
   let collapse,
     resize,
@@ -103,6 +110,7 @@ export function createBoneToolbar(tools, idFor) {
     refresh();
   }
   return {
+    editPaths,
     show,
     release,
     dismiss,

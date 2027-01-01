@@ -72,6 +72,31 @@ export function reachHand(pose, hand, angles, goal, wrist = pose.joints[hand].pa
   return solve(model(goal.clone().sub(pose.joints[hand].p)));
 }
 
+// A trail may be grabbed many frames away from the displayed joint.
+// Anchor the plane at that sample before the playhead or Follow moves.
+export function beginTranslation(camera, rect, point, start, vertical) {
+  const normal = camera.getWorldDirection(new Vector3());
+  const upright = vertical && Math.abs(normal.y) < 0.8;
+  if (upright) normal.setY(0).normalize();
+  const plane = new Plane().setFromNormalAndCoplanarPoint(normal, point);
+  const ray = new Raycaster();
+  const project = (x, y) => {
+    ray.setFromCamera(
+      new Vector2((2 * (x - rect.left)) / rect.width - 1, 1 - (2 * (y - rect.top)) / rect.height),
+      camera,
+    );
+    return ray.ray.intersectPlane(plane, new Vector3());
+  };
+  const origin = project(start.x, start.y);
+  return (x, y) => {
+    const p = project(x, y);
+    const move = p && origin ? p.sub(origin) : new Vector3();
+    // Keep a straight lift free of drift along the camera depth axis.
+    if (upright && Math.abs(x - start.x) < 1) move.set(0, move.y, 0);
+    return move;
+  };
+}
+
 // Keep a fixed camera plane and the initial branch for the entire gesture.
 // Using incremental Euler deltas would make the result depend on event rate.
 export function beginDrag(camera, rect, pose, dx, joint, start, angles, reach = false) {
@@ -87,47 +112,28 @@ export function beginDrag(camera, rect, pose, dx, joint, start, angles, reach = 
     ];
   }
 
+  const move = beginTranslation(
+    camera,
+    rect,
+    node.p.clone().add(offset),
+    start,
+    reach === 'auto' && (!joint || node.foot),
+  );
+  if (reach === 'auto') return move;
   const chain = new Quaternion();
   for (let i = parent; i >= 0; i = pose.joints[i].parent) {
     chain.premultiply(rotation(angles(i)));
   }
   const inverse = chain.clone().invert();
   const base = rotation(original);
-  const normal = camera.getWorldDirection(new Vector3());
-  // The front and side cameras look slightly down. A vertical pull on
-  // a jump handle should not add travel along the camera's depth axis.
-  const upright = reach === 'auto' && (!joint || node.foot) && Math.abs(normal.y) < 0.8;
-  if (upright) normal.setY(0).normalize();
-  const plane = new Plane().setFromNormalAndCoplanarPoint(normal, node.p.clone().add(offset));
-  const ray = new Raycaster();
-  const project = (x, y) => {
-    ray.setFromCamera(
-      new Vector2((2 * (x - rect.left)) / rect.width - 1, 1 - (2 * (y - rect.top)) / rect.height),
-      camera,
-    );
-    return ray.ray.intersectPlane(plane, new Vector3());
-  };
-  const origin = project(start.x, start.y);
-  if (reach === 'auto')
-    return (x, y) => {
-      const p = project(x, y);
-      const move = p && origin ? p.sub(origin) : new Vector3();
-      if (upright && Math.abs(x - start.x) < 1) move.set(0, move.y, 0);
-      return move;
-    };
   if (reach) {
     const solve = beginReach(pose, joint, chain, angles);
-    return (x, y) => {
-      const p = project(x, y);
-      return solve(p && origin ? model(p.sub(origin)) : new Vector3());
-    };
+    return (x, y) => solve(model(move(x, y)));
   }
   const initial = model(node.p.clone().sub(pose.joints[parent].p));
   const direction = initial.clone().normalize();
   return (x, y) => {
-    const p = project(x, y);
-    if (!p || !origin) return original;
-    const goal = initial.clone().add(model(p.sub(origin)));
+    const goal = initial.clone().add(model(move(x, y)));
     if (goal.lengthSq() < 1e-10) return original;
     const delta = new Quaternion().setFromUnitVectors(direction, goal.normalize());
     const local = inverse.clone().multiply(delta).multiply(chain).multiply(base).normalize();

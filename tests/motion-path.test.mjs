@@ -9,6 +9,8 @@ import {
   jointPaths,
   flightSteps,
   onionNeighbors,
+  editPathHit,
+  pathHandles,
   pathHit,
   pathTicks,
 } from '../apps/studio/motion-path.js';
@@ -106,6 +108,88 @@ test('Picking a stationary foot favours the nearest time and ignores points behi
   assert.equal(pathHit([path], 12, 13, 2).step, 2);
   assert.equal(pathHit([path], 12, 13, 4).step, 3);
   assert.equal(pathHit([path], 50, 50, 2), null);
+});
+
+const point = (x, y = 0) => ({ x, y });
+const trace = (screen, keys = []) => ({
+  screen,
+  steps: new Set(keys),
+  handles: new Set(screen.keys()),
+  editable: true,
+});
+
+test('Editing grabs only visible handles, leaving hidden samples and weight traces available for scrubbing', () => {
+  const path = trace([point(0), point(30), null, point(60), point(NaN)]);
+  path.handles.delete(1);
+  const weight = { ...trace([point(30)]), editable: false };
+  const paths = [weight, path];
+  assert.equal(editPathHit(paths, 30, 0, 1), null);
+  assert.equal(pathHit([weight], 30, 0, 1).path, weight);
+  assert.deepEqual(editPathHit(paths, 60, 9, 1), { path, step: 3 });
+  assert.equal(editPathHit(paths, 60, 9.01, 1), null);
+  assert.equal(editPathHit([weight], 30, 0, 0, 9, true), null);
+  assert.equal(editPathHit([{ editable: true, screen: [] }], 0, 0, 0), null);
+});
+
+test('A nearby key wins a close pick independent of draw order, without extending the hit radius', () => {
+  const tick = trace([point(3)]);
+  const key = trace([null, point(3.9)], [1]);
+  for (const paths of [
+    [tick, key],
+    [key, tick],
+  ]) {
+    assert.deepEqual(editPathHit(paths, 0, 0, 0), { path: key, step: 1 });
+    assert.deepEqual(editPathHit(paths, 0, 0, 0, 3.5), { path: tick, step: 0 });
+  }
+  key.screen[1] = point(4.5);
+  assert.deepEqual(editPathHit([tick, key], 0, 0, 1), { path: tick, step: 0 });
+});
+
+test('Stationary keys prefer the nearest time, including zero-length segments and duplicate cycle endpoints', () => {
+  const path = trace(
+    Array.from({ length: 121 }, () => point(80, 20)),
+    [0, 20, 41, 120],
+  );
+  for (const anywhere of [false, true]) {
+    assert.equal(editPathHit([path], 80, 20, 35, 9, anywhere).step, 41);
+    assert.equal(editPathHit([path], 80, 20, 118, 9, anywhere).step, 120);
+    assert.equal(editPathHit([path], 80, 20, 1, 9, anywhere).step, 0);
+  }
+});
+
+test('Whole-trajectory picking projects onto sparse sloping segments and snaps to a real endpoint', () => {
+  const path = trace([point(10, 10), point(130, 100), null, point(330, 100)]);
+  path.handles.clear();
+  const hit = (x, y, step = 2) => editPathHit([path], x, y, step, 9, true);
+  assert.equal(editPathHit([path], 40, 32.5, 1), null);
+  assert.deepEqual(hit(40, 32.5), { path, step: 0 });
+  assert.deepEqual(hit(100, 77.5), { path, step: 1 });
+  assert.equal(hit(70, 55, 0).step, 0);
+  assert.equal(hit(70, 55, 1).step, 1);
+  assert.equal(hit(70 - 4.8, 55 + 6.4).step, 1);
+  assert.equal(hit(70 - 6, 55 + 8), null);
+  assert.equal(hit(230, 100), null, 'A clipped point must break the segment');
+  assert.equal(hit(-2, 1), null, 'Do not extend a line past its endpoint');
+  assert.equal(hit(330, 100).step, 3);
+});
+
+test('Crossing trajectories favour the closer time over a key far along a segment', () => {
+  const across = trace([point(-60), point(40)], [1]);
+  const down = trace([null, null, point(0, -40), point(0, 60)]);
+  const hit = (step) => editPathHit([across, down], 0, 0, step, 9, true);
+  assert.deepEqual(hit(1), { path: across, step: 1 });
+  assert.deepEqual(hit(2), { path: down, step: 2 });
+});
+
+test('Path handles reserve keys, thin crowded ticks and keep the nearest time when a live playhead is supplied', () => {
+  const screen = [point(0), point(0), point(0.2), point(8), point(15), point(30), null, point(30)];
+  const ticks = new Set(screen.keys()),
+    steps = new Set([0, 1, 2, 6, -12, 200]);
+  assert.deepEqual(pathHandles(screen, ticks, steps), new Set([0, 1, 2, 4, 5]));
+  assert.deepEqual(pathHandles(screen, ticks, steps, 14, 7), new Set([2, 4, 7]));
+  assert.deepEqual(pathHandles(screen, ticks, steps, 14, 0), new Set([0, 4, 5]));
+  assert.deepEqual(pathHandles(screen, ticks, steps, 6, 0), new Set([0, 3, 4, 5]));
+  assert.deepEqual(steps, new Set([0, 1, 2, 6, -12, 200]));
 });
 
 test('Onion skins follow neighboring pose columns beyond the local trace, including keys on other joints', () => {

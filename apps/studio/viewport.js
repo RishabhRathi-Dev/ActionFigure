@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Shapes, makeProp } from './shapes.js';
-import { beginDrag } from './drag.js';
+import { beginDrag, beginTranslation } from './drag.js';
 import { frameCamera } from './framing.js';
 
 const up = new T.Vector3(0, 1, 0);
@@ -451,6 +451,15 @@ export class Viewport {
   grid(value) {
     this.#grid.visible = value;
     this.#dirty = true;
+  }
+  pathDrag(point, start, vertical) {
+    return beginTranslation(
+      this.#camera,
+      this.#renderer.domElement.getBoundingClientRect(),
+      point,
+      start,
+      vertical,
+    );
   }
   drag(index, start, pose, angles, reach) {
     return beginDrag(

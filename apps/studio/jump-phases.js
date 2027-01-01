@@ -19,13 +19,13 @@ export function flightSegments(groups, joints, cyclic = false) {
     const sampled = !cyclic && !!a.flight !== !!b.flight && low(a.flight ? to : from);
     const rising = sampled ? !!b.flight : low(from) && to > 0.001;
     if (!sampled && !rising && !(low(to) && from > 0.001)) continue;
-    let equal = true,
+    let riding = true,
       tucked = true;
     for (const [n, track] of pads.entries()) {
       const k = lookups[n].get(a.step);
       const last = track[k + 1] ?? (cyclic ? track[0] : undefined);
       if (k === undefined || last?.step !== b.step) {
-        equal = tucked = false;
+        riding = tucked = false;
         break;
       }
       const start = track[k].offset?.[1],
@@ -33,14 +33,16 @@ export function flightSegments(groups, joints, cyclic = false) {
       const contact = rising ? start : end,
         peak = rising ? end : start;
       if (!low(contact) || !low(contact - (rising ? from : to)) || (!sampled && !(peak > 0.001))) {
-        equal = tucked = false;
+        riding = tucked = false;
         break;
       }
       const extra = peak - (rising ? to : from);
-      equal &&= low(extra);
+      // A tagged recording already supplies the flight. Each foot can
+      // change its tuck while the existing root arc remains in effect.
+      riding &&= sampled ? Number.isFinite(peak) : low(extra);
       tucked &&= extra > 0.001;
     }
-    if (equal || tucked)
+    if (riding || tucked)
       flights.set(a.step, {
         end: b.step,
         delta: to - from,
@@ -58,7 +60,7 @@ export function flightSegments(groups, joints, cyclic = false) {
 export function flightHeight(edge, a, b, t) {
   const rise = b - a;
   const arc = edge.rising ? t * (2 - t) : t * t;
-  if (!edge.tucked) return a + rise * arc;
+  if (!edge.tucked && !edge.sampled) return a + rise * arc;
   const tuck = t ** 3 * (10 + t * (6 * t - 15));
   return a + edge.delta * arc + (rise - edge.delta) * tuck;
 }

@@ -3,6 +3,7 @@ import { defaults, PoseFitError, steps } from './core.js';
 import { reachHand } from './drag.js';
 import { createPoseBalance } from './pose-balance.js';
 import { beginBodyLift } from './body-lift.js';
+import { beginPathPose } from './path-pose.js';
 
 const clamp = MathUtils.clamp;
 const wrap = (step) => (step + steps) % steps;
@@ -94,7 +95,7 @@ function crouch(joints, feet, delta, shift) {
 // Work in metres in the viewport frame. Only authoring rotations use the
 // model axes (forward, left, up). The scratch reactor is isolated from undo,
 // the active clip and the saved review reference.
-export function beginAutoPose(core, scratch, take, step, index, roles, selected) {
+export function beginAutoPose(core, scratch, take, step, index, roles, selected, { path } = {}) {
   const phase = step / steps;
   const start = core.sample(phase);
   function prepare(indices, feet, liftSeconds, reserveGround) {
@@ -163,6 +164,7 @@ export function beginAutoPose(core, scratch, take, step, index, roles, selected)
     roles,
     {
       start,
+      path: path && { period: steps, position: (i) => core.sample(i / steps).joints[0].p, capacity: 256 },
       balance: (feet) => createPoseBalance(core, start, feet),
       prepare,
       probe: (proposal) => scratch.probe(proposal, phase),
@@ -203,7 +205,7 @@ export function beginBodyDrag(take, step, index, roles, solver, selected) {
   const labels = roles ?? joints.map((j) => j.name);
   const pads = joints.flatMap((j, i) => (j.foot ? [i] : []));
   const rotated = (foot) => take.keys.some((k) => !k.offset && k.joint >= foot - 2 && k.joint <= foot);
-  if (index === 0)
+  if (index === 0 && !solver.path)
     return beginBodyLift(
       take,
       step,
@@ -213,12 +215,16 @@ export function beginBodyDrag(take, step, index, roles, solver, selected) {
       [0],
       labels,
     );
-  const targets = dragTargets(joints, labels, index, selected);
+  const targets = index === 0 ? [] : dragTargets(joints, labels, index, selected);
   const arms = targets.filter((t) => !t.end.foot);
   const feet = new Set(targets.filter((t) => t.end.foot).map((t) => t.i));
   for (const foot of feet)
     if (rotated(foot))
       throw new Error('This leg has rotation keys. Remove them to steer the foot with Auto pose.');
+  if (solver.path) {
+    const solve = beginPathPose(take, step, index, solver, labels, targets, pads);
+    if (solve) return solve;
+  }
   if (feet.size && feet.size === pads.length)
     return beginBodyLift(
       take,

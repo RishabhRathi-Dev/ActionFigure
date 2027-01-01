@@ -55,6 +55,7 @@ jobs:
       - name: Check pose controls across the editor, trials and recorded clips
         run: |
           npm run test:motion
+          npm run test:paths
           npm run test:autopose
           npm run test:auto-physics
           npm run test:state-graph

@@ -24,6 +24,48 @@ function clearance(s, p, row) {
   return low;
 }
 
+// Recover a local flight from an imported bank without force samples.
+// Require actual sole contacts at both ends, clear space under the whole
+// rig in between, and a visible rise and fall. Never scan across a cut.
+export function sampledFlightAt(source, step) {
+  const {
+    rig,
+    count,
+    times,
+    track: { positions: p },
+  } = source;
+  const stride = p.length / count;
+  const state = { rig, stride, landing: source.landing };
+  if (clearance(state, p, step * stride) <= contact) return;
+  const supports = rig.joints.flatMap((j, i) => (j.foot ? [3 * i, 3 * i + 3] : []));
+  let apex = step;
+  const y = (i) => p[i * stride + 1];
+  function side(sign) {
+    for (let i = step + sign; i >= 0 && i < count; i += sign) {
+      const dt = Math.abs(times[i] - times[i - sign]);
+      if (dt < 0.001 - 1e-10 || dt > 0.15 + 1e-10 || Math.abs(times[i] - times[step]) > 1.5) return;
+      if (clearance(state, p, i * stride) <= contact) {
+        if (
+          supports.some((offset) => {
+            const k = i * stride + offset;
+            return Math.abs(p[k + 1] - clipFloor(state, { x: p[k] })) <= contact;
+          })
+        )
+          return i;
+        return;
+      }
+      if (y(i) > y(apex)) apex = i;
+    }
+  }
+  const takeoff = side(-1),
+    landing = side(1);
+  if (takeoff === undefined || landing === undefined) return;
+  const duration = times[landing] - times[takeoff];
+  if (duration < 0.14 || duration > 1.5 || apex - takeoff < 2 || landing - apex < 2) return;
+  if (y(apex) > Math.max(y(takeoff), y(landing)) + 0.015 && clearance(state, p, apex * stride) > 0.01)
+    return { takeoff, apex, landing };
+}
+
 // The contact impulse per unit mass is a velocity jump plus the gravity
 // integrated over the time cell. Preserve the incoming/outgoing velocity
 // unless the fit reduces the discontinuity without worsening traction.
