@@ -26,6 +26,13 @@ export function createBoneToolbar(tools, idFor) {
   );
   editPaths.hidden = true;
   editPaths.setAttribute('aria-pressed', 'true');
+  const timePaths = button(
+    'timePaths',
+    'Edit timing and spacing · Drag along the trail to retime the whole motion',
+    'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 7v5l3 2',
+  );
+  timePaths.hidden = true;
+  timePaths.setAttribute('aria-pressed', 'false');
   const add = button(
     'boneToggle',
     'Toggle individual bones · Shift-click',
@@ -111,6 +118,7 @@ export function createBoneToolbar(tools, idFor) {
   }
   return {
     editPaths,
+    timePaths,
     show,
     release,
     dismiss,

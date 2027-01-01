@@ -192,6 +192,46 @@ body:not([data-clip]) #clipReport,
   stroke: currentColor;
   opacity: 0.32;
 }
+.spacingDots {
+  stroke: var(--mint);
+  stroke-width: 8;
+  filter: drop-shadow(0 1px 2px #151824);
+}
+.spacingMove {
+  stroke: #fff;
+  stroke-width: 1.5;
+  stroke-dasharray: 2 5;
+}
+.spacingFast,
+.spacingSlow {
+  stroke: var(--mint);
+  stroke-width: 3.5;
+}
+.spacingSlow {
+  stroke: var(--gold);
+}
+.spacingArrows {
+  stroke: #fff;
+  stroke-width: 1.7;
+  filter: drop-shadow(0 1px 2px #151824);
+}
+@container (min-width: 780px) {
+  #timePaths {
+    width: 60px;
+    gap: 4px;
+  }
+  #timePaths::after {
+    content: 'Time';
+    font-size: 11px;
+  }
+}
+.timingDrag .pathHandle,
+.timingDrag .arcDots {
+  opacity: 0.46;
+}
+.timingDrag .pathExtent {
+  fill: var(--mint);
+}
 #pathSpan {
   pointer-events: none;
   position: absolute;
@@ -437,7 +477,7 @@ body:not([data-clip]) #clipReport,
   stroke-width: 2;
 }
 .pathBrush label {
-  width: 104px;
+  width: 98px;
   line-height: 14px;
   color: #dadbe7;
   font-size: 11px;
@@ -490,14 +530,14 @@ body:not([data-clip]) #clipReport,
 }
 @container (max-width: 440px) {
   #boneSelection:has(.pathBrush:not([hidden])) {
-    max-width: calc(100% - 95px);
+    max-width: calc(100% - 82px);
     gap: 1px;
   }
   #boneSelection:has(.pathBrush:not([hidden])) span {
     padding: 0 2px;
   }
   #boneSelection:has(.pathBrush:not([hidden])) button {
-    width: 26px;
+    width: 25px;
   }
   #boneSelection .pathBrush {
     padding-right: 6px;
@@ -505,7 +545,7 @@ body:not([data-clip]) #clipReport,
     gap: 3px;
   }
   #boneSelection .pathBrush label {
-    width: 60px;
+    width: 57px;
     font-size: 0;
   }
   #boneSelection .pathBrush b {

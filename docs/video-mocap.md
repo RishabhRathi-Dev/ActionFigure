@@ -16,11 +16,12 @@ Drag a mint ring in 3D playback to edit a copy of the motion in Studio. **Undo**
 
 - Scrub the main timeline or step with the arrow keys. Use **Follow rig** for long paths. This only changes the camera view.
 - Use **Auto pose** for whole-body adjustments and **Reach** for two-bone bends. The **From above** grid moves a selected mint ring across the floor. Recorded contacts are estimates based on foot height and motion. Verify the result with **Weight**, **Paths**, **Onion skin** and the contact bars.
+- To change the pace, select a hand, foot or the hips and turn on **Paths**. Choose the clock and slide a dot along the trail. The whole body follows the timing change, keeping the same poses and clip length. Wider gaps between dots mean faster movement. Scroll while dragging to adjust **Range**.
 - The 2D rig preview has the same three guides. Keep editing tracking markers on the source image and use the 3D rings to pose the rig. **Data** reveals numerical details in each preview.
 - Drag a bone or select it and adjust the rotation sliders. **K** adds a key and **Delete** removes the current key. Drag a diamond to move it, Ctrl-drag to copy it or Shift-drag to move all keys at that sample.
 - Edits blend between keys on the same bone and return to the capture over a quarter second at the ends. Add a zero-degree key to anchor an unchanged pose. **Before edits** shows the incoming recording. **Before physics** shows the original tracking when included. Manual rotations can change contact, so check the feet before export.
 - **Back to video** retains the split list and per-take settings. **Back to draft** restores the previous project and its undo history. **Resume motion** returns to the most recent clip. Opening a different motion replaces the parked one after a warning if there are unsaved edits.
-- **Save** writes an editable `.afvideo` with up to 1,024 correction keys. **Open → Edit in Studio** restores those keys. Studio saves uniform unedited takes as AFVM v1, key or clock changes as v2 and editor physics results as v3. Use the current Studio build to open corrected takes. **Export GLB** bakes the edits for Godot and Blender. Keep the source movie separately for tracking changes.
+- **Save** writes an editable `.afvideo` with up to 1,024 correction keys. **Open → Edit in Studio** restores those keys. Retimed clips use AFVM v6 to keep both the original pose timing and your new playback timing. Open them in the current Studio build. **Export GLB** bakes the edits and their timing for Godot and Blender. Keep the source movie separately for tracking changes.
 
 ### Edit a performance and settle the contacts
 

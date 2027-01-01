@@ -345,6 +345,12 @@ function start() {
         step,
         review.protectedAt,
       );
+      // Draft pose keys are already in the sampled copy. Only review
+      // locks constrain their arrival times in a new timing edit.
+      if (gesture.timing && source.pinSteps) {
+        source.pinSteps = source.pinSteps.filter((i) => review.protectedAt(i % steps));
+        if (!source.pinSteps.length) delete source.pinSteps;
+      }
       const name = source.take.design?.name ?? rigs[source.take.species][0];
       return clip.open(source, name + ' ' + (trial ? movements[trial.movement] : 'Walk'), step, false, {
         ...gesture,
@@ -357,6 +363,15 @@ function start() {
   }
   el('autoPhysics').onclick = () =>
     clip.active() ? clip.togglePhysics() : applyMotionEffect({ autoPhysics: true });
+  guides.spacing.bind((timing, step, joint) => {
+    try {
+      if (clip.active()) clip.retime(timing);
+      else if (applyMotionEffect({ timing, joint }))
+        notify('Timing applied to an editable copy. The draft is unchanged.');
+    } catch (error) {
+      notify(error.message);
+    }
+  });
   guides.bindArc((profile) => {
     if (gesture || designer.open()) return;
     playback(false);

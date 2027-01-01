@@ -118,7 +118,10 @@ export function compileClipKeys(sequence, keys, { momentum = false, strength = 1
   const clean = validateClipKeys(keys, joints.length, count, joints);
   const groups = joints.map(() => []);
   for (const key of clean) groups[key.joint].push(key);
-  const time = (step) => sequence.times?.[step] ?? (step * duration) / (count - 1);
+  // A timing edit moves each complete pose, including its corrections.
+  // Keep FK, support targets and jump arcs on their original sample clock.
+  const clock = sequence.poseTimes ?? sequence.times;
+  const time = (step) => clock?.[step] ?? (step * duration) / (count - 1);
   const windows = momentum ? momentumWindows(clean, time, sequence.pinSteps, strength) : undefined;
   const channels = groups.map((group) => (group.length ? channel(group, time, windows) : null));
   function angles(joint, step) {

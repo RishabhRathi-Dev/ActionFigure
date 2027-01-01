@@ -25,6 +25,21 @@ export function createRecordingTools({
   const guides = createMotionGuides(get, seek, invalidate, idFor);
   const selection = createBoneSelection();
   let core, view, preview, drag;
+  guides.spacing.bind((timing, step, joint) => {
+    if (!preview || drag) return;
+    try {
+      apply({
+        source: preview.source,
+        step,
+        follow: preview.follow,
+        timing,
+        joint,
+        selection: selection.indices,
+      });
+    } catch (error) {
+      warn(error.message);
+    }
+  });
   guides.secondary.bind((secondary, joint) => {
     if (!preview || drag) return;
     pause();
@@ -89,7 +104,7 @@ export function createRecordingTools({
     preview.follow = follow;
     const clip = drag?.draft?.step === step ? drag.draft : preview;
     const pose = playbackPose(clip.source, clip.evaluator.pose, step, seconds);
-    const dx = follow ? (drag?.pathEdit?.dx ?? pose.joints[0].p.x) : 0;
+    const dx = follow ? (guides.spacing.shift() ?? drag?.pathEdit?.dx ?? pose.joints[0].p.x) : 0;
     guides.selection(
       view,
       selection.indices,
@@ -107,7 +122,11 @@ export function createRecordingTools({
     );
     guides.showClip(core, clip, pose, dx, invalidate);
     view.pose(pose, step / (clip.source.count - 1), false, clip.joint, dx, null);
-    if (!drag && guides.toolbar.editPaths.hidden)
+    if (
+      !drag &&
+      guides.toolbar.editPaths.hidden &&
+      (guides.toolbar.timePaths.hidden || guides.toolbar.timePaths.getAttribute('aria-pressed') !== 'true')
+    )
       get('viewfoot').firstElementChild.textContent = guides.secondary.active()
         ? 'Choose a bone  ·  Mint bends with momentum  ·  Grey stays rigid'
         : guides.autoGroup().length > 1

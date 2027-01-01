@@ -13,6 +13,7 @@ import { createSelfContact } from './self-contact.js';
 import { createBoneToolbar } from './bone-toolbar.js';
 import { drawPathHandles, pathControls } from './path-controls.js';
 import { brushWindow } from './path-brush.js';
+import { timingClock, spacingTrace } from './path-spacing.js';
 
 const svg = (name) => document.createElementNS('http://www.w3.org/2000/svg', name);
 // Carry the selected overlays between capture, playback and Studio.
@@ -52,12 +53,14 @@ function trace(parent, data) {
   if (data.joint !== undefined) group.dataset.joint = data.joint;
   if (data.peer) group.classList.add('peerPath');
   const line = stroke(group, 'arcLine');
+  const spacing = data.timing && spacingTrace(group);
   const dots = stroke(group, 'arcDots');
   const diamonds = stroke(group, 'arcKeys');
   const markers = data.editable && svg('g');
   if (markers) group.append(markers);
   return {
     ...data,
+    spacingTrace: spacing,
     screen: [],
     draw(project) {
       this.screen = this.points.map((p) => project(p));
@@ -72,6 +75,7 @@ function trace(parent, data) {
       });
       this.d = d;
       line(d);
+      if (spacing) spacing(this);
       dots(ticks);
       diamonds(keys);
       if (markers) drawPathHandles(markers, this);
@@ -182,17 +186,28 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   tools.after(moments);
   const arc = createJumpArc(moments);
   const toolbar = createBoneToolbar(tools, idFor);
-  const editor = pathControls(layer, el('view'), toolbar, idFor);
+  const editor = pathControls(layer, el('view'), toolbar, idFor, seek);
   const pencil = toolbar.editPaths;
-  const editingPaths = () => pencil.getAttribute('aria-pressed') === 'true';
-  pencil.onclick = () => {
+  const timer = toolbar.timePaths;
+  const timing = () => timer.getAttribute('aria-pressed') === 'true';
+  const editingPaths = () => timing() || pencil.getAttribute('aria-pressed') === 'true';
+  function chooseTool(button) {
     if (!bank) return;
-    pencil.setAttribute('aria-pressed', !editingPaths());
+    const on = button.getAttribute('aria-pressed') !== 'true';
+    pencil.setAttribute('aria-pressed', button === pencil && on);
+    timer.setAttribute('aria-pressed', button === timer && on);
     preferences.set('editPaths', pencil.getAttribute('aria-pressed'));
+    preferences.set('timePaths', timer.getAttribute('aria-pressed'));
     rebuild();
     if (clipView) clipView.show();
     else redraw();
-  };
+  }
+  pencil.onclick = () => chooseTool(pencil);
+  timer.onclick = () => chooseTool(timer);
+  editor.spacing.pick((e) => {
+    if (timer.hidden || !timing() || blending) return;
+    return editTarget(e);
+  });
   toolbar.bindWheel(el('view'));
   toolbar.bindWheel(layer);
   let selectedBones = [];
@@ -344,6 +359,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       : 'No free limbs. Turn off Plant feet to pose a support.';
     const ticks = pathTicks(bank.length, clipView?.times, clipView?.first);
     if (showPaths()) {
+      const time = focus >= 0 && timing() && timingClock(clock, clipView?.source, take.review?.lock);
       const group =
         autoPose() && focus > 0 && selectedBones.includes(focus) && targets.some((t) => t.i === focus)
           ? targets.map((t) => t.i).filter((i) => i > 0 && selectedBones.includes(i))
@@ -357,7 +373,10 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
         const steps = new Set(
           constraints.keys.filter((key) => key.joint === i || key.joint === wrist).map((key) => key.step),
         );
-        const editable = autoPose() && editingPaths() && targets.some((t) => t.i === i);
+        // Timing moves complete samples, so a traced elbow, tail or
+        // custom attachment works even without an IK controller.
+        const editable =
+          !!time || (autoPose() && !timing() && editingPaths() && targets.some((t) => t.i === i));
         const feet = (group.length ? group : [i]).filter((n) => joints[n].foot);
         const markers = new Set(jumps.map((jump) => jump.apex - (clipView?.first ?? 0)));
         for (const i of ticks) markers.add(i);
@@ -374,17 +393,19 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
           first: clipView?.first ?? 0,
           frameOffset: clipView ? 1 : 0,
           count: clock.count,
+          timing: editable && time,
           window:
             editable &&
-            brushWindow(
-              clock,
-              bank,
-              clipView?.keys ?? constraints.keys,
-              feet,
-              i === 0 || feet.length ? jumps : null,
-              clipView?.source,
-              take.review?.lock,
-            ),
+            (time?.window ??
+              brushWindow(
+                clock,
+                bank,
+                clipView?.keys ?? constraints.keys,
+                feet,
+                i === 0 || feet.length ? jumps : null,
+                clipView?.source,
+                take.review?.lock,
+              )),
         });
       });
     }
@@ -570,14 +591,9 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     blending = preview;
     enabled = !editing;
     const waiting = physics && !frame.stats;
-    pencil.hidden =
-      !enabled ||
-      waiting ||
-      secondary.active() ||
-      !showPaths() ||
-      !autoPose() ||
-      !targets.some((t) => t.i === focus);
-    editor.show(!pencil.hidden && paths.find((p) => p.editable && p.joint === focus), step);
+    timer.hidden = !enabled || waiting || secondary.active() || !showPaths() || focus < 0;
+    pencil.hidden = timer.hidden || !autoPose() || !targets.some((t) => t.i === focus);
+    editor.show(!timer.hidden && paths.find((p) => p.editable && p.joint === focus), step);
     currentMass = mass?.sample(frame, position);
     el('massHeight').textContent = currentMass ? currentMass.y.toFixed(3) + ' m' : 'Unavailable';
     motion = currentMass && !waiting && !preview ? massMotion(mass.points, step, clock) : null;
@@ -602,12 +618,14 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       const hint = el('viewfoot').firstElementChild.lastChild;
       const message = blending
         ? 'Amber shows the earlier pose  ·  Mint shows the later pose  ·  Enter to key  ·  Esc to cancel'
-        : !pencil.hidden && !drag
+        : (!pencil.hidden || (!timer.hidden && timing())) && !drag
           ? !editingPaths()
-            ? 'Drag the trail to scrub  ·  Turn on the pencil to pose'
-            : focus === 0
-              ? 'Drag violet to move the hips  ·  Lift the gold ring to jump'
-              : 'Drag the trail to pose  ·  Scroll while dragging to adjust falloff  ·  Click to seek'
+            ? 'Drag to scrub  ·  Pencil to pose  ·  Clock to retime'
+            : timing()
+              ? 'Slide a dot along the trail  ·  Mint speeds up  ·  Gold slows down  ·  Scroll to resize'
+              : focus === 0
+                ? 'Drag violet to move the hips  ·  Lift the gold ring to jump'
+                : 'Drag the trail to pose  ·  Scroll while dragging to adjust falloff  ·  Click to seek'
           : weight && !drag && !secondary.active() && !clipView?.hits.length
             ? 'Gold arrow shows velocity  ·  Diamond estimates pressure  ·  Coral marks gaps'
             : physics
@@ -767,7 +785,10 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       !projected.equals(projection)
     ) {
       editor.hover(null);
-      for (const path of paths) path.draw((p) => project(p, shift));
+      for (const path of paths) {
+        path.shift = -shift;
+        path.draw((p) => project(p, shift));
+      }
       let d = '',
         pen = 'M';
       if (weight && clipView?.before)
@@ -839,7 +860,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       }
     }
     editor.hips(
-      !pencil.hidden && focus === 0 && paths[0]?.editable ? paths[0] : null,
+      !pencil.hidden && !timing() && focus === 0 && paths[0]?.editable ? paths[0] : null,
       step,
       targets,
       width,
@@ -850,11 +871,12 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
 
   function editTarget(e, ring) {
     if (
-      ring !== undefined ||
+      (ring !== undefined && !timing()) ||
       !enabled ||
       secondary.active() ||
-      handles.hasAttribute('hidden') ||
-      !editingPaths()
+      (!timing() && handles.hasAttribute('hidden')) ||
+      !editingPaths() ||
+      (timing() && (timer.hidden || blending))
     )
       return;
     return editor.hit(e, paths, step, focus, clock.cyclic, take.travel);
@@ -911,6 +933,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     layer.toggleAttribute('hidden', true);
   }
   return {
+    spacing: editor.spacing,
     bindArc(handler) {
       beginEdit = handler;
     },

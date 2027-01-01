@@ -23,6 +23,36 @@ import { contactSource, markClipContacts } from './clip-contacts.js';
 import { createBoneSelection, modifiesSelection } from './bone-selection.js';
 import { boneKeyState, editBoneKeys } from './bone-keys.js';
 import { resizeMotion, resizeMuscles } from './motion-length.js';
+import { retimePath } from './path-retime.js';
+
+// Keep clocks in history, not copies of the joint banks. Retain the
+// parked tail of a trimmed motion so extending it can recover its timing.
+function timeModel(model, source, warp) {
+  const next = retimePath(source, warp);
+  if (next === source) return model;
+  const timing = {};
+  for (const name of ['times', 'poseTimes']) {
+    const prior = model.timing?.[name];
+    if (prior && prior.length > source.count) {
+      timing[name] = prior.slice();
+      timing[name].set(next[name]);
+    } else timing[name] = next[name];
+  }
+  return { ...model, timing };
+}
+
+function timedSource(base, timing) {
+  if (!timing) return base;
+  function fit(values, original) {
+    if (values.length >= base.count) return values.subarray(0, base.count);
+    const clock = original.slice();
+    clock.set(values);
+    return clock;
+  }
+  const times = fit(timing.times, base.times);
+  const poseTimes = fit(timing.poseTimes, base.poseTimes ?? base.times);
+  return { ...base, times, poseTimes, variableTime: true, rig: { ...base.rig, duration: times.at(-1) } };
+}
 
 // One parked clip, independent of the procedural draft. The immutable
 // recording is shared with the player. Undo stores only immutable editing inputs.
@@ -65,7 +95,7 @@ export function createClipEditor({
     show,
     seek,
     notify,
-    dragging: () => !!drag,
+    dragging: () => !!drag || guides.spacing.active(),
   });
   const dirty = () => !!clip && clip.model !== clip.saved;
   const active = () => !!prior;
@@ -88,7 +118,7 @@ export function createClipEditor({
         : frame;
     // A trail grab can seek far ahead. Keep the camera at its original
     // position until release so the sample stays under the pointer.
-    const dx = follow ? (drag?.pathEdit?.dx ?? frame.joints[0].p.x) : 0;
+    const dx = follow ? (guides.spacing.shift() ?? drag?.pathEdit?.dx ?? frame.joints[0].p.x) : 0;
     guides.selection(
       view,
       clip.selection.indices,
@@ -229,17 +259,22 @@ export function createClipEditor({
     playback(false);
     const count = model.count ?? clip.original.count;
     const resized = count !== clip.source.count;
+    const retimed = model.timing !== clip.model.timing;
     let authored, source;
     try {
       if (resized && model.keys.some((k) => k.step >= count))
         throw new Error('Move or remove later pose keys before shortening the motion.');
       // History keeps a count and the editing inputs. Rebuild from the
       // immutable source on Undo instead of retaining a bank per resize.
-      source = resized
-        ? count === clip.original.count
-          ? clip.original
-          : resizeMotion(clip.original, count)
-        : clip.source;
+      source =
+        resized || retimed
+          ? timedSource(
+              count === clip.original.count ? clip.original : resizeMotion(clip.original, count),
+              model.timing,
+            )
+          : clip.source;
+      if (resized && !history && model !== clip.initial && source.rig.duration < 0.2)
+        throw new Error('Keep at least 0.2 seconds of motion.');
       if (resized && !history && model !== clip.initial)
         model = { ...model, take: resizeMuscles(model.take, clip.source.rig.duration, source.rig.duration) };
       source = { ...source, take: model.take };
@@ -260,7 +295,10 @@ export function createClipEditor({
       clip.redo.length = 0;
     }
     tools.cancel();
-    const resolved = model === clip.initial ? clip.openingCorrection : undefined;
+    // A time-only edit preserves the displayed solve at every sample.
+    // Recalculating here would change the path the artist just picked.
+    const resolved =
+      model === clip.initial ? clip.openingCorrection : retimed && !resized ? clip.resolved : undefined;
     Object.assign(clip, {
       source,
       model,
@@ -270,9 +308,11 @@ export function createClipEditor({
       stats: model === clip.initial ? clip.openingStats : undefined,
       evaluator: withCorrection(source, authored, resolved),
     });
-    if (resized) {
+    if (resized || retimed) {
       clip.step = Math.min(clip.step, count - 1);
       clip.time = source.times[clip.step];
+    }
+    if (resized) {
       openTimeline();
       stageLanding(view, { ...source, resolved });
     }
@@ -440,20 +480,22 @@ export function createClipEditor({
   function open(sequence, name, step, follow, gesture) {
     if (active()) return false;
     const incoming = editableRecording(sequence);
-    const { resolved: openingCorrection, editorKeys, ...source } = incoming;
+    const { resolved: openingCorrection, editorKeys, ...original } = incoming;
     const saved = clipModel(incoming);
-    const model =
-      gesture?.secondary !== undefined
+    const model = gesture?.timing
+      ? timeModel(saved, original, gesture.timing)
+      : gesture?.secondary !== undefined
         ? withSecondary(saved, gesture.secondary)
         : gesture?.autoPhysics !== undefined
           ? withAutoPhysics(saved, gesture.autoPhysics)
           : gesture?.keys
             ? { ...saved, keys: gesture.keys }
             : saved;
+    const source = timedSource(original, model.timing);
     const { keys } = model;
     const authored = compileClipKeys(source, keys);
     authored.validate?.();
-    const resolved = model === saved ? openingCorrection : undefined;
+    const resolved = model === saved || gesture?.timing ? openingCorrection : undefined;
     const evaluator = withCorrection(source, authored, resolved);
     // Resolve the incoming pose before parking either editor.
     evaluator.pose(step);
@@ -469,7 +511,7 @@ export function createClipEditor({
     if (!selection.size) selection.reset(gesture?.joint ?? 1);
     clip = {
       source,
-      original: source,
+      original,
       name,
       evaluator,
       authored,
@@ -567,6 +609,10 @@ export function createClipEditor({
     },
     exit,
     active,
+    retime(warp) {
+      const next = timeModel(clip.model, clip.source, warp);
+      return next !== clip.model && change(next);
+    },
     show,
     panel: tools.panel,
     togglePhysics: () => change(withAutoPhysics(clip.model, !clip.model.settings.autoPhysics)),

@@ -1,6 +1,7 @@
 import { editPathHit, pathHandles } from './motion-path.js';
 import { modifiesSelection } from './bone-selection.js';
 import { createPathBrush } from './path-brush.js';
+import { createPathSpacing } from './path-spacing.js';
 import { steps } from './core.js';
 
 function shape(parent, type, name) {
@@ -30,7 +31,7 @@ export function drawPathHandles(group, path) {
   while (group.childElementCount > count) group.lastChild.remove();
 }
 
-export function pathControls(layer, canvas, toolbar, idFor) {
+export function pathControls(layer, canvas, toolbar, idFor, seek) {
   const brush = createPathBrush(layer, canvas, toolbar, idFor);
   const original = shape(layer, 'path', 'pathOriginal');
   // At rest (or on an in-place walk), the entire hip path can fit
@@ -77,6 +78,7 @@ export function pathControls(layer, canvas, toolbar, idFor) {
     grip.setAttribute('cx', best.x);
     grip.setAttribute('cy', best.y);
   }
+  const spacing = createPathSpacing(layer, canvas, brush, seek, mark, hide);
   const cursor = shape(layer, 'g', 'pathCursor');
   const halo = shape(cursor, 'circle', 'pathHalo');
   halo.setAttribute('r', 11);
@@ -89,7 +91,7 @@ export function pathControls(layer, canvas, toolbar, idFor) {
   }
   hide();
   canvas.addEventListener('pointerleave', () => {
-    if (!active) hide();
+    if (!active && !spacing.active()) hide();
   });
   function mark(p, label, window, offset) {
     if (!p) return hide();
@@ -103,13 +105,16 @@ export function pathControls(layer, canvas, toolbar, idFor) {
     badge.setAttribute('y', p.y > 55 ? -29 : 22);
     extent.setAttribute('y', p.y > 55 ? -13 : 38);
     badge.textContent = label;
-    extent.textContent = window
-      ? (window.flight ? 'Jump arc' : offset ? 'Frames' : 'Steps') +
-        '  ' +
-        (window.first + offset) +
-        (window.last < window.first ? '–' + (steps - 1) + '  ↻  0–' : '–') +
-        (window.last + offset)
-      : '';
+    extent.textContent =
+      typeof window === 'string'
+        ? window
+        : window
+          ? (window.flight ? 'Jump arc' : offset ? 'Frames' : 'Steps') +
+            '  ' +
+            (window.first + offset) +
+            (window.last < window.first ? '–' + (steps - 1) + '  ↻  0–' : '–') +
+            (window.last + offset)
+          : '';
   }
   function hit(e, paths, step, focus, cyclic, travel) {
     if (e.altKey || modifiesSelection(toolbar.modifiers(e))) return;
@@ -128,7 +133,7 @@ export function pathControls(layer, canvas, toolbar, idFor) {
     if (!found) return;
     const { path } = found;
     let i = found.step;
-    if (cyclic && i === path.points.length - 1) i = travel ? i - 1 : 0;
+    if (cyclic && !path.timing && i === path.points.length - 1) i = travel ? i - 1 : 0;
     return { path, i, joint: path.joint, step: path.first + i };
   }
   function begin(view, e, target, pose, dx) {
@@ -154,9 +159,13 @@ export function pathControls(layer, canvas, toolbar, idFor) {
     };
   }
   function hover(target) {
-    if (active) return;
+    if (active || spacing.active()) return;
     if (!target) return hide();
     const { path, i, step } = target;
+    if (path.timing) {
+      spacing.hover(target);
+      return true;
+    }
     mark(
       target.grip ?? path.screen[i],
       path.label +
@@ -184,11 +193,12 @@ export function pathControls(layer, canvas, toolbar, idFor) {
     );
   }
   function end() {
+    spacing.cancel();
     brush.end();
     if (active) canvas.style.cursor = 'grab';
     active = null;
     hide();
     original.removeAttribute('d');
   }
-  return { begin, hit, hover, draw, end, hips, show: brush.show };
+  return { begin, hit, hover, draw, end, hips, show: brush.show, spacing };
 }

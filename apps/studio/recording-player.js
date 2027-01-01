@@ -162,8 +162,8 @@ export function createPlayer(el, bytes, download, pauseEditor, edit) {
         get('Status').textContent = message;
         get('Status').dataset.warning = true;
       },
-      apply({ source, step, follow, joint, keys, autoPhysics, secondary, selection }) {
-        if (edit(source, titleStem, step, follow, { joint, keys, autoPhysics, secondary, selection }))
+      apply({ source, step, follow, joint, keys, autoPhysics, secondary, selection, timing }) {
+        if (edit(source, titleStem, step, follow, { joint, keys, autoPhysics, secondary, selection, timing }))
           dialog.close();
       },
     });

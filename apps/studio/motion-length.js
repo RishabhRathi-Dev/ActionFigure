@@ -1,5 +1,6 @@
 import { checkRecording, checkedLanding } from './glb.js';
 import { maxRecordingSamples } from './recording-limits.js';
+import { checkPoseTimes } from './path-retime.js';
 
 // AFVM can omit the clock only when reconstructing it from the duration
 // would reproduce every timestamp, including the original terminal row.
@@ -9,13 +10,12 @@ function uniform(times) {
   return times.every((t, i) => i === last || t === i * dt);
 }
 
-function resizeClock(source, count) {
+function resizeClock(source, count, clock = source.times) {
   const last = source.count - 1;
-  const seconds = source.rig.duration;
+  const seconds = clock?.[last] ?? source.rig.duration;
   const dt = seconds / last;
   const original =
-    source.times ?? Float64Array.from({ length: source.count }, (_, i) => (i === last ? seconds : i * dt));
-  if (original[last] !== seconds) throw new Error('Invalid motion duration.');
+    clock ?? Float64Array.from({ length: source.count }, (_, i) => (i === last ? seconds : i * dt));
   const times = new Float64Array(count);
   times.set(original.subarray(0, count));
   if (count > source.count) {
@@ -50,6 +50,9 @@ export function resizeMotion(source, count) {
   )
     throw new Error('Expected an editable motion and its sample clock.');
   checkRecording(source);
+  if (source.times && source.times.at(-1) !== source.rig.duration)
+    throw new Error('Invalid motion duration.');
+  checkPoseTimes(source);
   const { resolved, ...base } = source;
   const { track, before, pinSteps = [], editorKeys = [], landing } = base;
   const stride = (base.rig.joints.length + Number(!!base.rig.prop)) * 3;
@@ -64,16 +67,19 @@ export function resizeMotion(source, count) {
   if (checkedLanding(landing, base.count)?.last >= count)
     throw new Error('Keep the entire landing when shortening the motion.');
   const times = resizeClock(base, count);
+  const poseTimes = base.poseTimes && resizeClock(base, count, base.poseTimes);
   const rig = { ...base.rig, duration: times[count - 1] };
   if (rig.duration < 0.2) throw new Error('Keep at least 0.2 seconds of motion.');
   // Check the duration and glTF float32 precision before allocating banks.
   checkRecording({ take: base.take, rig, count, times });
+  if (poseTimes) checkPoseTimes({ ...base, count, poseTimes });
   const size = count * stride;
   return {
     ...base,
     count,
     rig,
     times,
+    ...(poseTimes && { poseTimes }),
     ...(!uniform(times) && { variableTime: true }),
     track: { ...track, positions: resizeBank(track.positions, size, stride) },
     ...(before && { before: resizeBank(before, size, stride) }),

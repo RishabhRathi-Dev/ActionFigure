@@ -93,7 +93,7 @@ function makeControl(toolbar, idFor, change) {
   const box = document.createElement('div');
   box.className = 'pathBrush';
   box.hidden = true;
-  toolbar.editPaths.after(box);
+  toolbar.timePaths.after(box);
   const profile = document.createElement('button');
   profile.id = idFor('falloffShape');
   profile.innerHTML = '<svg viewBox="0 0 32 20" aria-hidden="true"><path/></svg>';
@@ -111,10 +111,18 @@ function makeControl(toolbar, idFor, change) {
   box.append(profile, label);
   function sync() {
     const { shape, falloff } = settings;
-    if (profile.dataset.shape !== shape) {
+    const timing = toolbar.timePaths.getAttribute('aria-pressed') === 'true';
+    if (profile.dataset.shape !== shape || profile.hidden !== timing) {
+      profile.hidden = timing;
       const name = shape[0].toUpperCase() + shape.slice(1);
       profile.dataset.shape = shape;
-      label.firstChild.data = shape === 'smooth' ? 'Falloff' : name;
+      label.firstChild.data = timing ? 'Range' : shape === 'smooth' ? 'Falloff' : name;
+      label.title =
+        (timing ? 'Timing range' : 'Falloff') + ' on each side of the pose · Scroll while dragging to resize';
+      radius.setAttribute(
+        'aria-label',
+        (timing ? 'Timing range' : 'Motion path falloff') + ' in seconds on each side',
+      );
       profile.title = name + ' falloff · Click to cycle smooth, focused and broad curves';
       profile.setAttribute('aria-label', profile.title);
       const points = Array.from(
@@ -213,7 +221,7 @@ export function createPathBrush(layer, canvas, toolbar, idFor) {
     if (!active) return preview(current);
     Object.assign(active.edit, settings);
     active.window = active.target.path.window(active.target.step, settings);
-    active.edit.resize?.();
+    active.edit.resize?.(active.window);
     paint(active.target, active.window, active.display);
   });
   control.box.onpointerenter = () => preview(current);
