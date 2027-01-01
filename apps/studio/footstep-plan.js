@@ -79,6 +79,7 @@ function context(clip, joint) {
       if (source.selfAnimated) k.footstep = true;
       const same =
         previous &&
+        !k.route &&
         previous.heading === k.heading &&
         Math.abs(angle((k.yaw ?? 0) - (previous.yaw ?? 0))) < 1e-9 &&
         offset.every((v, n) => Math.abs(v - previous.offset[n]) < 1e-9);

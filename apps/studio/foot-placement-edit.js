@@ -200,6 +200,7 @@ export function beginFootPlacement(clip, interval, step) {
       // sole retains a sample wherever its required offset changes.
       const same =
         previous &&
+        !next.route &&
         previous.yaw === next.yaw &&
         previous.heading === next.heading &&
         moved.every((v, k) => Math.abs(v - previous.offset[k]) < 1e-9);

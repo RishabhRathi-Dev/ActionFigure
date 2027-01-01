@@ -119,7 +119,13 @@ export function solveEditedClip(core, { source, keys, settings, mute, previewAt 
       const route = authored.route && ((i) => authored.route(i + (window?.first ?? 0)));
       Object.assign(
         result.stats,
-        balanceMotion(source, result.positions, { ...options, contacts, footprints, route }),
+        balanceMotion(source, result.positions, {
+          ...options,
+          contacts,
+          footprints,
+          route,
+          sampleOrigin: window?.first,
+        }),
       );
       Object.assign(result.stats, resolveSelfCollisions(source, result.positions, options));
     }

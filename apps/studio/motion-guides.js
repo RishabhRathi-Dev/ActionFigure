@@ -676,9 +676,13 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     if (enabled) {
       const hint = el('viewfoot').firstElementChild.lastChild;
       const message = feet
-        ? contacts.drawing()
-          ? 'Draw on the floor from the ring  ·  Scroll for stride  ·  Release to apply  ·  Esc cancels'
-          : 'Draw a route  ·  + Add step   − Remove  ·  Drag footprints to move or gold to turn'
+        ? contacts.reshaping()
+          ? 'Bend the path  ·  Scroll for range  ·  Release to apply  ·  Esc cancels'
+          : contacts.drawing()
+            ? 'Draw on the floor from the ring  ·  Scroll for stride  ·  Release to apply  ·  Esc cancels'
+            : contacts.hasRoute()
+              ? 'Drag violet points to bend the path  ·  Square moves the end  ·  Scroll during a drag for range'
+              : 'Draw a route  ·  + Add step   − Remove  ·  Drag footprints to move or gold to turn'
         : blending
           ? 'Amber shows the earlier pose  ·  Mint shows the later pose  ·  Enter to key  ·  Esc to cancel'
           : drag?.mass

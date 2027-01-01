@@ -2,6 +2,7 @@ import { beginFootContact } from './foot-contact-edit.js';
 import { beginFootPlacement } from './foot-placement-edit.js';
 import { beginFootstep } from './footstep-plan.js';
 import { beginFootstepRoute } from './footstep-route.js';
+import { beginFootstepReshape } from './footstep-reshape.js';
 import { compileClipKeys } from './clip-keys.js';
 import { clipModel, withAutoPhysics } from './clip-tools.js';
 import { correctionPreview } from './clip-results.js';
@@ -13,17 +14,21 @@ import { createStudioWorker } from './recording-job.js';
 export function contactPreview({ bytes, clip, apply }, interval, edge, redraw, at, joint) {
   const { source } = clip;
   const drawing = edge === 'route';
+  const reshaping = edge === 'reshape';
   const plan = drawing
     ? beginFootstepRoute(clip, joint, at)
-    : edge === 'add' || edge === 'remove'
-      ? beginFootstep(clip, joint, at, edge, interval)
-      : null;
+    : reshaping
+      ? beginFootstepReshape(clip, interval.joint, interval.step)
+      : edge === 'add' || edge === 'remove'
+        ? beginFootstep(clip, joint, at, edge, interval)
+        : null;
   const placing = edge === 'move' || edge === 'turn';
   const adjust =
     plan?.adjust ??
     (placing ? beginFootPlacement(clip, interval, at) : beginFootContact(clip, interval, edge));
   const { settings } = withAutoPhysics(clip.model ?? clipModel(source), true);
-  const origin = drawing ? at : (plan?.step ?? (edge === 'plant' ? interval.first : interval.last));
+  const origin =
+    drawing || reshaping ? at : (plan?.step ?? (edge === 'plant' ? interval.first : interval.last));
   let worker, running, latest, failed;
   function close() {
     worker?.terminate();
@@ -66,16 +71,24 @@ export function contactPreview({ bytes, clip, apply }, interval, edge, redraw, a
   }
   return {
     plan,
+    // At a hard reach limit the planner returns the original keys. The
+    // preview still needs the existing planted poses to draw its soles.
+    landingPose: (step) => (latest?.authored ?? clip.authored ?? clip.evaluator).pose(step),
     move(target) {
       latest = undefined;
       if (!plan && (placing ? !(target.dx || target.dz || target.yaw) : target === origin)) return;
-      const edit = drawing ? adjust(target.points, { stride: target.stride }) : adjust(target);
+      if (reshaping && !(target.dx || target.dz)) return;
+      const edit = drawing
+        ? adjust(target.points, { stride: target.stride })
+        : reshaping
+          ? adjust(target.index, target)
+          : adjust(target);
       if (
         (drawing && !edit.landings.length) ||
-        edit.keys === clip.keys ||
+        edit.keys === (clip.keys ?? source.editorKeys) ||
         (!plan && (placing ? !(edit.dx || edit.dz || edit.yaw) : edit.step === origin))
       )
-        return edit;
+        return reshaping ? { ...edit, step: at } : edit;
       const authored = compileClipKeys(source, edit.keys);
       latest = { ...edit, authored };
       send();

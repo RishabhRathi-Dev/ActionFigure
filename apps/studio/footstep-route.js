@@ -491,7 +491,17 @@ export function beginFootstepRoute(clip, joint, step) {
         const path = curve.path(plan.distance);
         if (gain < 1) for (const p of path) p.lerp(origin, 1 - gain);
         const { measured, ...result } = edit;
-        return { ...result, path: measured ?? path, limited, reason };
+        // Persist the accepted centerline, including its fixed origin.
+        // Subsequent edits start from this geometry without filtering
+        // a saved stroke through the freehand smoother a second time.
+        const line = measured ?? path;
+        const accepted =
+          line.length <= 129
+            ? line
+            : Array.from({ length: 129 }, (_, i) => line[Math.round((i * (line.length - 1)) / 128)]);
+        const anchor = edit.keys.find((k) => k.step === step && k.joint === joint);
+        anchor.route = { points: accepted.map((p) => [p.x, p.z]), stride, end: edit.last };
+        return { ...result, path: accepted, limited, reason };
       }
       throw new Error('The feet cannot reach this route. Try a gentler turn.');
     },

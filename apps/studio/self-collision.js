@@ -47,7 +47,8 @@ function response(row, hits, joints, chain, pivots) {
   for (const { a, b, u, v, depth, nx, ny, nz } of hits) {
     const normal = new Vector3(nx, ny, nz);
     const terms = [];
-    let denom = 0;
+    let denom = 0,
+      swivelOnly = true;
     for (const [i, t, sign, other] of [
       [a, u, 1, b],
       [b, v, -1, a],
@@ -60,13 +61,18 @@ function response(row, hits, joints, chain, pivots) {
         const base = point(row, parent);
         const gradient = site.clone().sub(base).cross(normal).multiplyScalar(sign);
         if (ankle !== undefined) gradient.projectOnVector(point(row, ankle).sub(base));
+        else swivelOnly = false;
         if (!turns.has(j)) turns.set(j, new Vector3());
         const turn = turns.get(j);
         denom += gradient.lengthSq();
         terms.push({ turn, gradient });
       }
     }
-    if (denom > 0) constraints.push({ depth, denom, terms });
+    // A knee locked between a hip and planted ankle can only swivel.
+    // Near the axis of that swivel a tiny footprint adjustment can
+    // reverse the lever arm. Use penetration depth as the damping
+    // length so the response goes smoothly through zero at that point.
+    if (denom > 0) constraints.push({ depth, denom: denom + (swivelOnly ? depth ** 2 : 0), terms });
   }
   // Simultaneous contacts share joints. Revisit earlier constraints
   // after resolving their neighbours and regularize short lever arms.

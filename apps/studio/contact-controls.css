@@ -301,6 +301,11 @@
     gap: 3px;
   }
 }
+@container (max-width: 460px) {
+  .recordingStage:has(.footControls:not([hidden]) .routeHandles:not([hidden])) #recordingViewfoot {
+    display: none;
+  }
+}
 .routeStride output {
   min-width: 4ch;
   text-align: right;
@@ -355,6 +360,66 @@
 .routeSole:nth-child(even) {
   fill: #c5b1ff50;
   stroke: #d2c2ff;
+}
+.routeHandles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.contactBar[data-draw]:not([data-drag='reshape']) ~ .routeHandles {
+  display: none;
+}
+.routeCurve {
+  stroke: #b9a5ff;
+  stroke-width: 2.5;
+}
+.routeOriginal {
+  stroke: #e7e2f4a3;
+  stroke-width: 1.5;
+  stroke-dasharray: 4 5;
+}
+.routeLeaders {
+  stroke: #d7c9ffa8;
+  stroke-width: 1.25;
+}
+.routeStart {
+  stroke: #b9a5ff;
+  fill: #242338;
+}
+.footControls .routePoint {
+  transform: translate(-50%, -50%);
+  color: #e0d7ff;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  cursor: grab;
+}
+.routePoint::before {
+  content: '';
+  position: absolute;
+  inset: 8px;
+  border-radius: 50%;
+  background: #8260d7;
+  border: 2px solid currentColor;
+  box-shadow: 0 0 0 2px #252038bd;
+}
+.routePoint.endpoint::before {
+  inset: 7px;
+  border-radius: 4px;
+}
+.routePoint:is(:hover, :focus-visible, .moving)::before {
+  inset: 6px;
+  background: #c9b8ff;
+  border-color: white;
+}
+.footControls .routePoint.moving {
+  pointer-events: none;
+}
+.contactBar[data-drag='reshape'] ~ .routeCanvas {
+  cursor: grabbing;
+}
+.contactBar[data-limited] ~ .routeHandles .routeCurve {
+  stroke: var(--weight);
 }
 .contactActions .planButton:hover,
 .contactActions .planButton:active {

@@ -391,6 +391,7 @@ export function balanceMotion(
     contacts,
     footprints,
     route,
+    sampleOrigin = 0,
   },
 ) {
   const { rig, count } = source;
@@ -404,11 +405,20 @@ export function balanceMotion(
       bend = rig.joints[ankle].parent;
     return { ankle, bend, mount: rig.joints[bend].parent };
   });
+  let routeStart = Infinity,
+    routeEnd = -Infinity;
+  if (route && contacts) {
+    for (const key of contacts) {
+      if (key.heading === undefined) continue;
+      routeStart = Math.min(routeStart, key.step - sampleOrigin);
+      routeEnd = Math.max(routeEnd, key.step - sampleOrigin);
+    }
+  }
   const s = {
     rig,
     count,
     route,
-    turn: route && contacts?.some((k) => k.heading !== undefined) ? new Float64Array(count) : undefined,
+    turn: routeStart <= routeEnd ? new Float64Array(count) : undefined,
     stride,
     positions,
     masses,
@@ -465,7 +475,12 @@ export function balanceMotion(
       // Keep the original equilibrium error of a still pose. Otherwise
       // even a tiny footprint adjustment can abruptly recenter the rig.
       const weight = transfer?.[i] ?? 0;
-      if (weight || s.follow?.[2 * i] || s.follow?.[2 * i + 1]) {
+      // Keep the same boundary condition while reshaping a route.
+      // A tiny change in a landing can move the residual load across
+      // zero. Pinning the pelvis there abruptly truncates the settling
+      // motion several samples earlier. Explicit poses stay protected.
+      const onRoute = i >= routeStart && i <= routeEnd;
+      if (onRoute || weight || s.follow?.[2 * i] || s.follow?.[2 * i + 1]) {
         for (const j of [2 * i, 2 * i + 1]) {
           const carry = s.follow?.[j] ?? 0;
           s.shift[j] = MathUtils.lerp(carry, s.shift[j], weight);

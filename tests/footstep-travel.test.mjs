@@ -3,13 +3,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Core, fresh } from '../apps/studio/core.js';
 import { newMotion } from '../apps/studio/custom-motion.js';
-import { compileClipKeys } from '../apps/studio/clip-keys.js';
+import { compileClipKeys, validateClipKeys } from '../apps/studio/clip-keys.js';
 import { withCorrection } from '../apps/studio/clip-results.js';
 import { solveEditedClip } from '../apps/studio/clip-solve.js';
 import { footContacts } from '../apps/studio/foot-contact-edit.js';
 import { beginFootPlacement } from '../apps/studio/foot-placement-edit.js';
 import { beginFootstep } from '../apps/studio/footstep-plan.js';
 import { beginFootstepRoute } from '../apps/studio/footstep-route.js';
+import { beginFootstepReshape, listFootstepRoutes } from '../apps/studio/footstep-reshape.js';
 import { openVideoMotion, saveVideoMotion } from '../apps/studio/video-file.js';
 
 const core = new Core(readFileSync(new URL('../build/studio.wasm', import.meta.url)));
@@ -91,9 +92,10 @@ test('Reopened walks keep body headings independent of footprint turns and later
   const clip = solve(source, edit.keys);
   const file = saveVideoMotion({ ...source, editorKeys: clip.keys, resolved: clip.resolved }, 'Bend');
   const size = new DataView(await file.slice(0, 8).arrayBuffer()).getUint32(4, true);
-  assert.equal(JSON.parse(await file.slice(8, 8 + size).text()).version, 10);
+  assert.equal(JSON.parse(await file.slice(8, 8 + size).text()).version, 11);
   const { sequence } = await openVideoMotion(core, file);
   const opened = solve(sequence, sequence.editorKeys);
+  assert.deepEqual(opened.keys.find((k) => k.route).route, clip.keys.find((k) => k.route).route);
   assert.deepEqual(opened.resolved.positions, clip.resolved.positions);
   const hold = footContacts(sequence, { pose: opened.evaluator.pose })[5];
   const moved = beginFootPlacement(opened, hold, hold.first)({ yaw: 0.12, dz: 0.012 });
@@ -127,4 +129,102 @@ test('Footstep headings require planned feet and cannot be dropped from a redire
   ];
   assert.throws(() => compileClipKeys(capture, mixed), /heading/);
   assert.throws(() => saveVideoMotion({ ...capture, editorKeys: mixed }, 'Invalid'));
+});
+
+test('Path anchors are bounded, checked and copied separately from pose corrections', () => {
+  const source = newMotion(core, fresh(), 3);
+  const anchor = {
+    joint: 6,
+    step: 0,
+    degrees: [0, 0, 0],
+    offset: [0, 0, 0],
+    footstep: true,
+    contact: true,
+    heading: 0,
+  };
+  const route = {
+    points: [
+      [0, 0],
+      [0.4, 0.1],
+    ],
+    end: 34,
+    stride: 1,
+  };
+  const clean = validateClipKeys(
+    [{ ...anchor, route }],
+    source.rig.joints.length,
+    source.count,
+    source.rig.joints,
+  );
+  assert.deepEqual(clean[0].route, route);
+  clean[0].route.points[1][0] = 5;
+  assert.equal(route.points[1][0], 0.4);
+  for (const invalid of [
+    null,
+    {},
+    { ...route, points: [[0, 0]] },
+    {
+      ...route,
+      points: [
+        [0, 0],
+        [0, 0],
+      ],
+    },
+    {
+      ...route,
+      points: [
+        [0, 0],
+        [NaN, 0],
+      ],
+    },
+    {
+      ...route,
+      points: [
+        [0, 0],
+        [0, Infinity],
+      ],
+    },
+    {
+      ...route,
+      points: [
+        [0, 0],
+        [0, 1, 2],
+      ],
+    },
+    { ...route, points: Array.from({ length: 130 }, (_, i) => [i, 0]) },
+    { ...route, end: 0 },
+    { ...route, end: source.count },
+    { ...route, stride: 0 },
+    { ...route, stride: 1.4 },
+  ])
+    assert.throws(() => compileClipKeys(source, [{ ...anchor, route: invalid }]), /path/);
+  assert.throws(() => compileClipKeys(source, [{ ...anchor, route, heading: undefined }]), /path/);
+  assert.throws(
+    () =>
+      compileClipKeys(source, [
+        { ...anchor, route },
+        { ...anchor, route, step: 12 },
+      ]),
+    /Overlapping/,
+  );
+});
+
+test('Version 10 walks reopen with a reconstructed path and keep editable points after the first bend', async () => {
+  const source = newMotion(core, fresh(), 4);
+  const plan = beginFootstepRoute({ source }, 6, 0);
+  const { keys } = plan.adjust([plan.origin.clone().add({ x: 1, y: 0, z: 0.22 })]);
+  const previous = keys.map(({ route, ...k }) => k);
+  const legacy = saveVideoMotion({ ...source, editorKeys: previous }, 'Legacy path');
+  const size = new DataView(await legacy.slice(0, 8).arrayBuffer()).getUint32(4, true);
+  assert.equal(JSON.parse(await legacy.slice(8, 8 + size).text()).version, 10);
+  const { sequence } = await openVideoMotion(core, legacy);
+  const clip = solve(sequence, sequence.editorKeys);
+  const [stroke] = listFootstepRoutes(clip);
+  const edit = beginFootstepReshape(clip, stroke.joint, stroke.step).adjust(0, { dx: 0, dz: 0.025 });
+  const result = solve(sequence, edit.keys);
+  const file = saveVideoMotion({ ...sequence, editorKeys: edit.keys, resolved: result.resolved }, 'Bent');
+  const loaded = (await openVideoMotion(core, file)).sequence;
+  assert.ok(loaded.editorKeys.some((k) => k.route));
+  assert.deepEqual(loaded.resolved.positions, result.resolved.positions);
+  assert.deepEqual(loaded.editorKeys.find((k) => k.route).route, edit.keys.find((k) => k.route).route);
 });

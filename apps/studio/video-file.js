@@ -19,10 +19,12 @@ import { checkPoseTimes } from './path-retime.js';
 // Version 8 saves the yaw of a planted foot in radians about world up.
 // Version 9 includes steps that drive travel on a self-animated clip.
 // Version 10 separates the path heading from the local footprint yaw.
+// Version 11 stores the editable centreline on the first key of each stroke.
 // Both input banks stay untouched. Older readers reject clips with new data.
 // No video, media URLs, decoder state or externally supplied hierarchy.
 const magic = 0x4d564641;
-const maxHeader = 256 * 1024;
+const legacyHeader = 256 * 1024;
+const maxHeader = 512 * 1024;
 const maxBytes = 8 + maxHeader + maxRecordingSamples * (81 * 3 * 4 * 3 + 16);
 const littleEndian = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
 const align = (n) => Math.ceil(n / 4) * 4;
@@ -71,6 +73,7 @@ function resolutionSettings(value, source) {
   };
 }
 function versionFor(settings, pins, edited, retimed, keys) {
+  if (keys.some((k) => k.route)) return 11;
   if (keys.some((k) => k.heading !== undefined)) return 10;
   if (keys.some((k) => k.footstep)) return 9;
   if (keys.some((k) => k.yaw !== undefined)) return 8;
@@ -188,7 +191,7 @@ export function saveVideoMotion(sequence, name) {
       ...(settings && { resolved: settings }),
     }),
   );
-  requireValid(header.length <= maxHeader);
+  requireValid(header.length <= (editorKeys.some((k) => k.route) ? maxHeader : legacyHeader));
   const prefix = new Uint8Array(8 + align(header.length));
   const view = new DataView(prefix.buffer);
   view.setUint32(0, magic, true);
@@ -237,8 +240,9 @@ export async function openVideoMotion(core, file) {
     new TextDecoder('utf-8', { fatal: true }).decode(await file.slice(8, 8 + length).arrayBuffer()),
   );
   requireValid(
-    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].includes(header?.version) && typeof header.corrected === 'boolean',
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].includes(header?.version) && typeof header.corrected === 'boolean',
   );
+  requireValid(header.version === 11 || length <= legacyHeader);
   const { count, seconds, corrected, mode = 'body', loop = false, variableTime = false } = header;
   requireValid(['body', 'upper', 'side', 'front'].includes(mode) && typeof loop === 'boolean');
   requireValid(header.variableTime === undefined || variableTime === true);

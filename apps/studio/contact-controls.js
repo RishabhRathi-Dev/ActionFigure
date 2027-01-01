@@ -1,6 +1,6 @@
 import { footContacts } from './foot-contact-edit.js';
 import { contactPreview } from './contact-preview.js';
-import { createStepMarkers } from './footstep-markers.js';
+import { createStepMarkers, labelPoint } from './footstep-markers.js';
 import { createRouteTool } from './footstep-draw.js';
 import { createFootprint, footprintDrag } from './footprint-controls.js';
 
@@ -47,6 +47,7 @@ export function createContactControls(tools, idFor, seek, redraw) {
   const footprint = createFootprint(overlay, controls, icon);
   const pins = new Map();
   const ruler = idFor('view') === 'view' && document.getElementById('scrub');
+  const footer = document.getElementById(idFor('viewfoot'));
   // Preview each touchdown on its existing foot lane, keeping the current
   // contact strips visible underneath until the whole gesture is accepted.
   function markLandings(edit) {
@@ -166,12 +167,18 @@ export function createContactControls(tools, idFor, seek, redraw) {
       bar.dataset.physics = state;
       bar.dataset.steps = count;
       bar.toggleAttribute('data-limited', !!edit?.limited || !!drag?.error);
-      name.textContent = count ? count + (count === 1 ? ' step' : ' steps') : 'Draw path';
+      name.textContent = count
+        ? count + (count === 1 ? ' step' : ' steps')
+        : drag?.edge === 'reshape'
+          ? 'Bend path'
+          : 'Draw path';
       range.textContent = count ? edit.first + offset + ' → ' + (edit.last + offset) : '';
       status.textContent = drag?.error
         ? 'Limit'
         : !count
-          ? 'Drag from ring'
+          ? drag?.edge === 'reshape'
+            ? 'Drag a point'
+            : 'Drag from ring'
           : edit.limited
             ? 'Limit'
             : state === 'live'
@@ -237,6 +244,7 @@ export function createContactControls(tools, idFor, seek, redraw) {
   }
   function rebuild(frames, clock, view) {
     bank = frames;
+    route.load(view);
     const { count, duration, first } = clock;
     const cache = new Map();
     sample = (i, world = false) => {
@@ -297,6 +305,7 @@ export function createContactControls(tools, idFor, seek, redraw) {
     if (!enabled) {
       if (drag) finish(false, true);
       if (route.active()) route.close();
+      route.load();
       overlay.hidden = true;
       bank = chosen = selected = sample = cameraView = undefined;
       footprint.hide();
@@ -318,14 +327,20 @@ export function createContactControls(tools, idFor, seek, redraw) {
     // The rail sits beside the feet on short landscape displays.
     // Allow room for the full touch target, including its outer edge.
     let covered = () => false;
-    if (height <= 216) {
+    const paths = route.available();
+    if (height <= 216 || paths) {
       const canvas = overlay.getBoundingClientRect();
-      const box = bar.getBoundingClientRect();
+      const boxes = [bar, tools, footer]
+        .filter((el) => el?.offsetHeight)
+        .map((el) => el.getBoundingClientRect());
       covered = (x, y) =>
-        x + canvas.left > box.left - 16 &&
-        x + canvas.left < box.right + 16 &&
-        y + canvas.top > box.top - 16 &&
-        y + canvas.top < box.bottom + 16;
+        boxes.some(
+          (box) =>
+            x + canvas.left > box.left - 16 &&
+            x + canvas.left < box.right + 16 &&
+            y + canvas.top > box.top - 16 &&
+            y + canvas.top < box.bottom + 16,
+        );
     }
     const sites = [];
     for (const [joint, pin] of pins) {
@@ -337,17 +352,21 @@ export function createContactControls(tools, idFor, seek, redraw) {
     const used = [];
     for (const [i, { p, pin }] of sites.entries()) {
       const side = i < sites.length / 2 ? -1 : 1;
-      const x = clamp(p.x + side * 32, 16, width - 16);
+      let x = clamp(p.x + side * 32, 16, width - 16);
       let y = clamp(p.y - 24, 16, height - 16);
       if (covered(x, y) && p.y + 27 < height - 16 && !covered(x, p.y + 27)) y = p.y + 27;
       while (y > 40 && used.some((q) => Math.abs(q.x - x) < 31 && Math.abs(q.y - y) < 30)) y -= 31;
+      if (covered(x, y)) {
+        const open = labelPoint({ x, y }, { width, height, covered }, [...used, p]);
+        if (open) ({ x, y } = open);
+      }
       used.push({ x, y });
       pin.style.left = x + 'px';
       pin.style.top = y + 'px';
       pin.style.setProperty('--length', Math.hypot(x - p.x, y - p.y) + 'px');
       pin.style.setProperty('--angle', Math.atan2(p.y - y, p.x - x) + 'rad');
     }
-    cameraView = { camera, width, height, project, covered };
+    cameraView = { camera, width, height, project, covered, paths };
     if (drag?.edge === 'add') {
       footprint.draw(pose, foot, dx, false, project, width, height, camera, drag, used, covered);
     } else if (!current || (drag && !drag.placement)) footprint.hide();
@@ -370,11 +389,12 @@ export function createContactControls(tools, idFor, seek, redraw) {
         covered,
       );
     }
+    route.handles(cameraView, step, drag, used);
     markers.draw(cameraView, sample, current, step, offset, drag, used);
   }
-  function start(edge, event, marker) {
+  function start(edge, event, marker, stroke) {
     if (drag) return;
-    const drawing = edge === 'route';
+    const drawing = edge === 'route' || edge === 'reshape';
     const planning = drawing || edge === 'add' || edge === 'remove';
     const previous = chosen;
     if (marker) {
@@ -400,7 +420,7 @@ export function createContactControls(tools, idFor, seek, redraw) {
         if (marker) selectStep(marker.part);
         return;
       }
-      const session = contactPreview(input, current, edge, redraw, origin, foot);
+      const session = contactPreview(input, stroke ?? current, edge, redraw, origin, foot);
       const { plan } = session;
       if (plan && edge === 'add') {
         rail.hidden = false;
@@ -410,7 +430,7 @@ export function createContactControls(tools, idFor, seek, redraw) {
       drag = {
         session,
         plan,
-        origin: plan?.step ?? origin,
+        origin: drawing ? origin : (plan?.step ?? origin),
         travel: input.travel,
         dx: input.dx,
         from: step,
@@ -454,7 +474,7 @@ export function createContactControls(tools, idFor, seek, redraw) {
   function move(target) {
     if (!drag || drag.target === target) return;
     drag.target = target;
-    drag.edit = drag.error = undefined;
+    drag.edit = drag.error = drag.reason = undefined;
     try {
       drag.edit = drag.session.move(target);
     } catch (error) {
@@ -518,7 +538,7 @@ export function createContactControls(tools, idFor, seek, redraw) {
   }
   const route = createRouteTool(overlay, bar, row, icon, {
     arm: () => seek(step),
-    start: () => start('route'),
+    start: (stroke) => (stroke ? start('reshape', undefined, undefined, stroke) : start('route')),
     move,
     finish,
   });
@@ -592,6 +612,8 @@ export function createContactControls(tools, idFor, seek, redraw) {
     show,
     draw,
     drawing: route.active,
+    reshaping: () => drag?.edge === 'reshape',
+    hasRoute: route.available,
     active: () => !!drag,
     solving: () => !!drag?.session.status(),
     shift: () => drag?.dx,

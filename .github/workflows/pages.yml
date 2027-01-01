@@ -65,6 +65,7 @@ jobs:
           npm run test:foot-placement
           npm run test:footsteps
           npm run test:footstep-route
+          npm run test:footstep-reshape
           npm run test:autopose
           npm run test:auto-physics
           npm run test:state-graph

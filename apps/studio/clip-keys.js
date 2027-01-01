@@ -9,6 +9,37 @@ import { pathAnchors } from './path-retime.js';
 export const maxClipKeys = 1024;
 const inRange = (i, size) => Number.isInteger(i) && i >= 0 && i < size;
 
+// The first foot key owns the drawn centreline. Copy each pair so an
+// interactive deformation cannot mutate an earlier Undo state or a file.
+function checkedRoute(value, key, count) {
+  const { points, stride, end } = value ?? {};
+  if (
+    key.heading === undefined ||
+    !inRange(end, count) ||
+    end <= key.step ||
+    !Number.isFinite(stride) ||
+    stride < 0.7 ||
+    stride > 1.3 ||
+    !Array.isArray(points) ||
+    points.length < 2 ||
+    points.length > 129
+  )
+    throw new Error('Invalid footstep path.');
+  const path = [];
+  for (const pair of points) {
+    if (
+      !Array.isArray(pair) ||
+      pair.length !== 2 ||
+      ![0, 1].every((i) => Number.isFinite(pair[i]) && Math.abs(pair[i]) <= 1100)
+    )
+      throw new Error('Invalid footstep path point.');
+    path.push([pair[0], pair[1]]);
+  }
+  if (!path.some(([x, z]) => x !== path[0][0] || z !== path[0][1]))
+    throw new Error('Footstep path has no length.');
+  return { points: path, stride, end };
+}
+
 // A step is stored relative to the original stance. Only its horizontal
 // route can accumulate across footsteps. Vertical and ordinary corrections
 // retain their two-metre envelope, and IK still checks each leg's reach.
@@ -28,6 +59,7 @@ export function validateClipKeys(keys, jointCount, count, joints) {
   if (!inRange(jointCount, 81) || jointCount < 1 || !inRange(count, maxRecordingSamples + 1) || count < 2)
     throw new Error('Invalid video motion dimensions.');
   const seen = new Set();
+  const strokes = [];
   const route = keys.some((k) => k?.footstep === true);
   const result = [];
   for (const key of keys) {
@@ -81,6 +113,10 @@ export function validateClipKeys(keys, jointCount, count, joints) {
         throw new Error('Invalid footstep heading.');
       entry.heading = key.heading;
     }
+    if (key.route !== undefined) {
+      entry.route = checkedRoute(key.route, entry, count);
+      strokes.push(entry);
+    }
     // A copied simulation already contains its original jump and tuck.
     // Its apex correction can therefore be zero or even negative.
     if (key.flight !== undefined) {
@@ -89,6 +125,9 @@ export function validateClipKeys(keys, jointCount, count, joints) {
     }
     result.push(entry);
   }
+  strokes.sort((a, b) => a.step - b.step);
+  if (strokes.some((k, i) => i && k.step < strokes[i - 1].route.end))
+    throw new Error('Overlapping footstep paths.');
   for (const { joint, offset } of result)
     if (offset && joint && result.some((k) => !k.offset && k.joint >= joint - 2 && k.joint <= joint))
       throw new Error('Remove leg rotation keys before moving the foot.');

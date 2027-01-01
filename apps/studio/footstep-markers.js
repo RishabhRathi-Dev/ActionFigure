@@ -5,7 +5,7 @@ const coord = (p) => p.x + ',' + p.y;
 
 // The small landing labels are also handles. Leave the active footprint,
 // pins and timing controls clear even when several steps share a location.
-function labelPoint(p, view, used) {
+export function labelPoint(p, view, used) {
   const { width, height, covered } = view;
   for (const radius of [0, 32, 56, 80]) {
     const n = radius ? 12 : 1;
@@ -66,7 +66,7 @@ export function createStepMarkers(overlay, select, pickup) {
   }
   function draw(view, sample, current, step, offset, drag, used) {
     const { width, height, project, camera } = view;
-    const limit = height < 210 || width < 430 ? 2 : 5;
+    const limit = height < 210 || width < 430 ? (view.paths ? 1 : 2) : 5;
     let count = 0;
     const route = [];
     const projectStep = (part) => {

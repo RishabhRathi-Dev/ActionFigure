@@ -126,6 +126,7 @@ export function contactChannel(source, keys, joint, authored) {
   const prior = keys.filter((k) => k.joint === joint).sort((a, b) => a.step - b.step);
   const planned = prior.some((k) => k.footstep);
   const routed = prior.some((k) => k.heading !== undefined);
+  const strokes = new Map(prior.filter((k) => k.route).map((k) => [k.step, k.route]));
   const yaw = (step) => authored.yaw?.(joint, step) ?? 0;
   const heading = (step) =>
     authored.heading?.(joint, step) ?? (planned && !source.selfAnimated ? 0 : undefined);
@@ -137,6 +138,7 @@ export function contactChannel(source, keys, joint, authored) {
     contact: true,
     ...(planned && { footstep: true }),
     ...(routed && { heading: heading(step) }),
+    ...(strokes.has(step) && { route: strokes.get(step) }),
     ...(angle && { yaw: Math.atan2(Math.sin(angle), Math.cos(angle)) }),
   });
 

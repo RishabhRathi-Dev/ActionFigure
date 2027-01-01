@@ -1,13 +1,6 @@
 import { MathUtils, Vector3 } from 'three';
 import { outline } from './footprint-controls.js';
-
-const ns = 'http://www.w3.org/2000/svg';
-function shape(parent, tag, name) {
-  const node = document.createElementNS(ns, tag);
-  node.setAttribute('class', name);
-  parent.append(node);
-  return node;
-}
+import { createRouteHandles, shape, trace } from './footstep-handles.js';
 
 // Freeze the floor projection at pickup. Clip the ray short of the horizon
 // so a stroke that passes behind the camera can't double back under the rig.
@@ -33,17 +26,6 @@ function floorPoint(view, origin, dx, rect) {
     p.x += dx;
     return p;
   };
-}
-
-function trace(points, project) {
-  let pen = 'M',
-    d = '';
-  for (const point of points) {
-    const p = project(point);
-    if (p) d += pen + p.x + ',' + p.y;
-    pen = p ? 'L' : 'M';
-  }
-  return d;
 }
 
 export function createRouteTool(overlay, bar, row, icon, { arm, start, move, finish }) {
@@ -78,8 +60,11 @@ export function createRouteTool(overlay, bar, row, icon, { arm, start, move, fin
   const end = shape(svg, 'circle', 'routeEnd');
   end.setAttribute('r', '4');
   const active = () => !canvas.hidden;
+  const handles = createRouteHandles(overlay, pickup);
   let view, stroke, frame, rendered, sites;
-  function set(value) {
+  const amounts = { stride: 100, radius: 100 };
+  let setting;
+  function set(value, editing = false) {
     canvas.hidden = !value;
     bar.toggleAttribute('data-draw', value);
     toggle.setAttribute('aria-pressed', value);
@@ -87,7 +72,13 @@ export function createRouteTool(overlay, bar, row, icon, { arm, start, move, fin
     toggle.title = value ? 'Cancel drawing · Esc' : 'Draw a footstep path on the floor';
     toggle.setAttribute('aria-label', value ? 'Cancel drawing' : 'Draw footsteps');
     if (value) {
-      refreshStride();
+      setting = editing ? 'radius' : 'stride';
+      stride.firstElementChild.textContent = editing ? 'Range' : 'Stride';
+      control.setAttribute('aria-label', editing ? 'Path edit range' : 'Footstep stride');
+      control.min = editing ? 50 : 70;
+      control.max = editing ? 200 : 130;
+      control.value = amounts[setting];
+      refreshAmount();
       bar.dataset.steps = '0';
       return;
     }
@@ -96,6 +87,7 @@ export function createRouteTool(overlay, bar, row, icon, { arm, start, move, fin
     cancelAnimationFrame(frame);
     if (pointer !== undefined && canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
     delete bar.dataset.stride;
+    delete bar.dataset.radius;
     delete bar.dataset.steps;
     delete bar.dataset.limited;
     soles.replaceChildren();
@@ -109,21 +101,29 @@ export function createRouteTool(overlay, bar, row, icon, { arm, start, move, fin
       arm();
     }
   };
-  function refreshStride() {
-    bar.dataset.stride = control.value;
-    control.style.setProperty('--value', ((control.value - 70) / 60) * 100 + '%');
+  function refreshAmount() {
+    amounts[setting] = Number(control.value);
+    bar.dataset[setting] = control.value;
+    control.style.setProperty(
+      '--value',
+      ((control.value - control.min) / (control.max - control.min)) * 100 + '%',
+    );
     stride.lastElementChild.value = control.value + '%';
     if (stroke?.moved) schedule();
   }
-  control.oninput = refreshStride;
+  control.oninput = refreshAmount;
   canvas.addEventListener(
     'wheel',
     (e) => {
       if (!e.deltaY) return;
       e.preventDefault();
       e.stopPropagation();
-      control.value = MathUtils.clamp(Number(control.value) - 10 * Math.sign(e.deltaY), 70, 130);
-      refreshStride();
+      control.value = MathUtils.clamp(
+        Number(control.value) - 10 * Math.sign(e.deltaY),
+        Number(control.min),
+        Number(control.max),
+      );
+      refreshAmount();
     },
     { passive: false },
   );
@@ -133,12 +133,28 @@ export function createRouteTool(overlay, bar, row, icon, { arm, start, move, fin
     cancelAnimationFrame(frame);
     if (!stroke?.pending) return;
     stroke.pending = false;
-    move({ points: stroke.points.slice(), stride: Number(control.value) / 100 });
+    if (stroke.plane) move({ index: stroke.index, ...stroke.delta, radius: amounts.radius / 100 });
+    else move({ points: stroke.points.slice(), stride: amounts.stride / 100 });
   }
   function schedule() {
     if (stroke.pending) return;
     stroke.pending = true;
     frame = requestAnimationFrame(flush);
+  }
+  function pickup(e, route, index, plane, nudge) {
+    if (active()) return;
+    const drag = start(route);
+    if (!drag) return;
+    drag.point = index;
+    set(true, true);
+    if (nudge) {
+      move({ index, ...plane.nudge(e.key, e.shiftKey ? 5 : 1), radius: amounts.radius / 100 });
+      finish(true);
+      return;
+    }
+    stroke = { plane, index, pointer: e.pointerId, x: e.clientX, y: e.clientY };
+    canvas.setPointerCapture(e.pointerId);
+    arm();
   }
   canvas.onpointerdown = (e) => {
     if (!e.isPrimary || e.button !== 0 || stroke || !view) return;
@@ -162,6 +178,14 @@ export function createRouteTool(overlay, bar, row, icon, { arm, start, move, fin
   function collect(e) {
     if (stroke?.pointer !== e.pointerId) return;
     if (!stroke.moved && Math.hypot(e.clientX - stroke.x, e.clientY - stroke.y) < 4) return;
+    if (stroke.plane) {
+      const { dx, dz } = stroke.plane.pointer(e.clientX - stroke.x, e.clientY - stroke.y);
+      if (dx === stroke.delta?.dx && dz === stroke.delta?.dz) return;
+      stroke.moved = true;
+      stroke.delta = { dx, dz };
+      schedule();
+      return;
+    }
     const sample = stroke.read(e);
     if (!sample) return;
     const { points, tolerance } = stroke;
@@ -209,17 +233,18 @@ export function createRouteTool(overlay, bar, row, icon, { arm, start, move, fin
     place(dot, p);
     const edit = drag?.edit;
     const route = edit?.path ?? [];
-    sketch.setAttribute('d', stroke?.moved ? trace([center, ...stroke.points], projectSite) : '');
-    path.setAttribute('d', trace(route, projectSite));
-    place(end, route.length ? projectSite(route.at(-1)) : null);
+    const editing = drag?.edge === 'reshape';
+    if (editing) handles.draw(view, drag.from, drag, []);
+    sketch.setAttribute('d', !editing && stroke?.moved ? trace([center, ...stroke.points], projectSite) : '');
+    path.setAttribute('d', editing ? '' : trace(route, projectSite));
+    place(end, !editing && route.length ? projectSite(route.at(-1)) : null);
     // Reuse world-space landings when a worker update or a camera resize
     // requests another redraw. The soles are taken from the actual IK fit.
     if (rendered !== edit) {
       rendered = edit;
       soles.replaceChildren();
-      const authored = drag.session.display({}).authored;
       sites = (edit?.landings ?? []).map(({ joint, step }) => {
-        const { joints } = authored.pose(step);
+        const { joints } = drag.session.landingPose(step);
         const heel = joints[joint].p.clone(),
           toe = joints[joint + 1].p.clone();
         heel.y = toe.y = Math.min(heel.y, toe.y);
@@ -231,5 +256,13 @@ export function createRouteTool(overlay, bar, row, icon, { arm, start, move, fin
     }
     for (const { node, heel, toe } of sites ?? []) node.setAttribute('d', outline(heel, toe, projectSite));
   }
-  return { active, draw, close: () => set(false), toggle };
+  return {
+    active,
+    draw,
+    close: () => set(false),
+    toggle,
+    load: handles.load,
+    handles: handles.draw,
+    available: handles.available,
+  };
 }
