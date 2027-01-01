@@ -203,10 +203,37 @@ function capacity(s, i, shift) {
   return lo;
 }
 
+// An edited step out of a still pose needs time to load the opposite
+// leg before lift and settle after touchdown. Relax only the idle guard,
+// never a protected pose, and only around changes on the edited pad.
+function transferWindow(s, contacts, original) {
+  if (!contacts?.length) return;
+  const { count, times, positions, stride, floor, continuous } = s;
+  const moving = new Uint8Array(count);
+  const grounded = (p, k) =>
+    Math.abs(p[k + 1] - floor({ x: p[k] })) <= 0.0005 ||
+    Math.abs(p[k + 4] - floor({ x: p[k + 3] })) <= 0.0005;
+  // Compare the actual paths so a long, sparsely keyed one-foot hold
+  // sustains its weight shift even when both keys are outside a preview.
+  for (const pad of new Set(contacts.map((k) => k.joint))) {
+    for (let i = 0, k = 3 * pad; i < count; i++, k += stride)
+      if (grounded(original, k) !== grounded(positions, k)) moving[i] = 2;
+  }
+  for (const direction of [-1, 1]) {
+    let near = Infinity;
+    for (let i = direction < 0 ? count - 1 : 0; i >= 0 && i < count; i += direction) {
+      if (moving[i] === 2) near = times[i];
+      else if (!continuous(Math.abs(times[i] - times[i - direction]))) near = Infinity;
+      else if (Math.abs(times[i] - near) <= 0.2) moving[i] = 1;
+    }
+  }
+  return moving;
+}
+
 export function balanceMotion(
   source,
   positions,
-  { masses, times, stance, pin: protectedSteps, strength, gravity, friction, poseOrigin = 0 },
+  { masses, times, stance, pin: protectedSteps, strength, gravity, friction, poseOrigin = 0, contacts },
 ) {
   const { rig, count } = source;
   const pads = rig.joints.flatMap((j, i) => (j.foot ? [i] : []));
@@ -264,9 +291,11 @@ export function balanceMotion(
     ),
   );
   // An intentional still pose must not drift toward a new equilibrium.
+  const transfer = transferWindow(s, contacts, source.track?.positions);
   for (let i = 1; i < count - 1; i++) {
     const k = 3 * i;
     if (
+      !transfer?.[i] &&
       stance[i] === stance[i - 1] &&
       stance[i] === stance[i + 1] &&
       [k, k + 1, k + 2].every((j) => centers[j] === centers[j - 3] && centers[j] === centers[j + 3])

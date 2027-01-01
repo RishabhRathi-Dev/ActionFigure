@@ -1,0 +1,194 @@
+.motionTools [data-tool='contacts'][aria-pressed='true'] {
+  background: #223e3f;
+  color: var(--mint);
+}
+.footControls {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+#tracks [data-adjust]::after {
+  content: '';
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  left: var(--start);
+  width: var(--span);
+  min-width: 2px;
+  background: var(--mint);
+  border-radius: 2px;
+  pointer-events: none;
+}
+#tracks [data-adjust='release']::after {
+  background: repeating-linear-gradient(120deg, #191c26 0 3px, #ff957b 3px 4px);
+}
+:is(#viewport, .graphViewer, .recordingStage):has(.footControls:not([hidden]))
+  :is(.boneSelection, #graphBranches, #jumpArc) {
+  display: none;
+}
+.footControls button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  min-height: 0;
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+  border: 1.5px solid currentColor;
+  background: #191c27;
+  color: var(--mint);
+  box-shadow: 0 1px 5px #0008;
+  border-radius: 50%;
+}
+.footControls button svg {
+  width: 19px;
+  height: 19px;
+  stroke: currentColor;
+  stroke-width: 2;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.footPin {
+  transform: translate(-50%, -50%);
+}
+.footPin::after {
+  pointer-events: none;
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform-origin: left center;
+  transform: rotate(var(--angle)) translateX(13px);
+  width: calc(var(--length) - 13px);
+  border-bottom: 1.5px dashed var(--mint);
+}
+.footControls .footPin[aria-pressed='true'] {
+  background: var(--mint);
+  border-color: #defdfa;
+  color: #152226;
+}
+.contactBar {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: clamp(235px, 38%, 366px);
+  max-width: calc(100% - 18px);
+  padding: 7px 12px 4px;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  background: #171a24f5;
+  border: 1px solid #ffffff21;
+  box-shadow: 0 3px 12px #0a0e1d40;
+  border-radius: 10px;
+  pointer-events: auto;
+  user-select: none;
+  z-index: 1;
+}
+.contactInfo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  white-space: nowrap;
+}
+.contactFoot {
+  color: white;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.contactBar[data-physics='live'] .contactState {
+  color: var(--mint);
+}
+.contactRange {
+  color: #e3e2f1;
+  white-space: pre;
+}
+.contactRail {
+  margin: 0 22px;
+  position: relative;
+  height: 32px;
+}
+.contactRail::before,
+.contactHold {
+  content: '';
+  position: absolute;
+  inset: 13px 0 auto;
+  height: 6px;
+  background: #464756;
+  border-radius: 3px;
+}
+.contactHold {
+  background: var(--mint);
+}
+.contactPlayhead {
+  position: absolute;
+  inset: 8px auto 8px;
+  border-left: 2px solid white;
+}
+.contactRail button {
+  top: 2px;
+  cursor: ew-resize;
+  border-radius: 7px;
+  transform: translateX(-95%);
+}
+.contactRail [data-edge='lift'] {
+  color: var(--weight);
+  transform: translateX(-5%);
+}
+.contactRail button:active,
+.contactRail button:hover {
+  background: #323746;
+  border-width: 2px;
+}
+.graphViewer .contactBar,
+.recordingStage .contactBar {
+  top: 42px;
+}
+@container (max-width: 660px) {
+  .contactBar {
+    top: 52px;
+    left: auto;
+    right: 9px;
+    transform: none;
+    width: min(276px, 100% - 100px);
+    padding-inline: 6px;
+  }
+  .contactInfo {
+    font-size: 10px;
+  }
+}
+@container ((max-width: 660px) and (min-height: 217px)) or (max-width: 525px) {
+  #viewport:has(.footControls:not([hidden])) :is(#view, #motionGuides) {
+    height: calc(100% - 64px);
+  }
+  #viewport:has(.footControls:not([hidden])) :is(#axes, #viewfoot) {
+    display: none;
+  }
+  #contactBar {
+    top: auto;
+    bottom: 5px;
+    width: min(320px, 100% - 20px);
+  }
+}
+@container (max-width: 660px) and (max-height: 327px) {
+  #viewport:has(.footControls:not([hidden])) #motionTools {
+    grid-template-columns: repeat(2, auto);
+  }
+  #viewport:has(.footControls:not([hidden]))
+    #motionTools
+    :is([data-tool='autoPose'], [data-tool='reach'], [data-tool='paths'], [data-tool='secondary']) {
+    display: none;
+  }
+}
+@container (max-height: 216px) {
+  .contactBar {
+    top: 45px;
+    left: auto;
+    right: 8px;
+    width: min(238px, 100% - 166px);
+    transform: none;
+  }
+}

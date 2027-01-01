@@ -1,0 +1,85 @@
+import { beginFootContact } from './foot-contact-edit.js';
+import { compileClipKeys } from './clip-keys.js';
+import { clipModel, withAutoPhysics } from './clip-tools.js';
+import { correctionPreview } from './clip-results.js';
+import { createStudioWorker } from './recording-job.js';
+
+// Work from the same authored channels for every pointer event. Display
+// the leg immediately, then replace it with the matching whole-body solve.
+// At most one request can be in flight. Intermediate targets are coalesced.
+export function contactPreview({ bytes, clip, apply }, interval, edge, redraw) {
+  const { source } = clip;
+  const adjust = beginFootContact(clip, interval, edge);
+  const { settings } = withAutoPhysics(clip.model ?? clipModel(source), true);
+  const origin = edge === 'plant' ? interval.first : interval.last;
+  let worker, running, latest, failed;
+  function close() {
+    worker?.terminate();
+    worker = running = undefined;
+  }
+  function fail() {
+    close();
+    failed = true;
+    redraw();
+  }
+  function send() {
+    if (failed || running || !latest) return;
+    try {
+      const message = { keys: latest.keys, step: latest.step };
+      if (!worker) {
+        worker = createStudioWorker();
+        worker.onerror = worker.onmessageerror = fail;
+        worker.onmessage = receive;
+        const { resolved, editorKeys, before, ...input } = source;
+        message.bytes = bytes;
+        message.clip = { source: input, settings };
+      }
+      running = latest;
+      worker.postMessage(message);
+    } catch {
+      fail();
+    }
+  }
+  function receive({ data }) {
+    if (!running) return;
+    const request = running;
+    running = undefined;
+    if (request !== latest) return send();
+    if (!data.recording) return fail();
+    const { first, positions } = data.recording;
+    const resolved = { ...settings, first, positions };
+    latest.correction = correctionPreview(source, latest.authored, resolved);
+    if (first === undefined) latest.result = data.recording;
+    redraw();
+  }
+  return {
+    move(step) {
+      latest = undefined;
+      if (step === origin) return;
+      const edit = adjust(step);
+      if (edit.step === origin || edit.keys === clip.keys) return edit;
+      const authored = compileClipKeys(source, edit.keys);
+      latest = { ...edit, authored };
+      send();
+      return edit;
+    },
+    status: () => (!latest ? '' : failed ? 'deferred' : latest.correction ? 'live' : 'pending'),
+    display(base) {
+      if (!latest) return base;
+      return {
+        ...base,
+        keys: latest.keys,
+        authored: latest.authored,
+        resolved: undefined,
+        evaluator: latest.authored,
+        ...latest.correction,
+      };
+    },
+    finish(save) {
+      close();
+      if (!save || !latest) return;
+      const { step, keys, result, correction } = latest;
+      apply(keys, step, { settings, result, preview: correction?.resolved, contact: true });
+    },
+  };
+}

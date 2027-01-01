@@ -14,6 +14,7 @@ import { createBoneToolbar } from './bone-toolbar.js';
 import { drawPathHandles, pathControls } from './path-controls.js';
 import { brushWindow } from './path-brush.js';
 import { timingClock, spacingTrace } from './path-spacing.js';
+import { createContactControls } from './contact-controls.js';
 
 const svg = (name) => document.createElementNS('http://www.w3.org/2000/svg', name);
 // Carry the selected overlays between capture, playback and Studio.
@@ -192,6 +193,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   const arc = createJumpArc(moments);
   const toolbar = createBoneToolbar(tools, idFor);
   const editor = pathControls(layer, el('view'), toolbar, idFor, seek);
+  const contacts = createContactControls(tools, idFor, seek, redraw);
   const pencil = toolbar.editPaths;
   const timer = toolbar.timePaths;
   const timing = () => timer.getAttribute('aria-pressed') === 'true';
@@ -300,6 +302,13 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     'M12 2v4m0 12v4M2 12h4m12 0h4M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0M13 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0',
     false,
   );
+  const showContacts = toggle(
+    'contacts',
+    'Contacts',
+    'Pick a foot and drag the down or up arrow to change plant or lift. Each edit enables live Auto physics.',
+    'M4 21h16M7 4v12m-4-4 4 4 4-4M17 16V4m-4 4 4-4 4 4',
+    false,
+  );
   const showOnions = toggle(
     'onions',
     'Onion skin',
@@ -365,10 +374,10 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     const ticks = pathTicks(bank.length, clipView?.times, clipView?.first);
     // Every trajectory is a different handle for the same body clock.
     const time =
-      timing() && ((showPaths() && focus >= 0) || (mass && showWeight()))
+      !showContacts() && timing() && ((showPaths() && focus >= 0) || (mass && showWeight()))
         ? timingClock(clock, clipView?.source, take.review?.lock)
         : null;
-    if (showPaths()) {
+    if (showPaths() && !showContacts()) {
       const boneTime = focus >= 0 ? time : null;
       const group =
         autoPose() && focus > 0 && selectedBones.includes(focus) && targets.some((t) => t.i === focus)
@@ -521,7 +530,8 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     clipView = view;
     for (const [tool, state] of preferences) el(tool).setAttribute('aria-pressed', state);
     if (bank !== frames) {
-      columns = trial || frames[0].stats ? [] : poseSteps(clipKeys ?? active.keys);
+      columns =
+        trial || frames[0].stats ? [] : poseSteps((clipKeys ?? active.keys).filter((k) => !k.contact));
       clock = {
         times: clipView?.times,
         poseTimes: clipView?.source.poseTimes,
@@ -568,7 +578,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       const samples = Array.from({ length: Math.min(181, source.count) }, (_, n) =>
         evaluator.pose(first + n),
       );
-      const local = keys.map((k) => ({ ...k, step: k.step - first }));
+      const local = keys.filter((k) => !k.contact).map((k) => ({ ...k, step: k.step - first }));
       const view = {
         source,
         keys,
@@ -615,7 +625,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     const auto = clip.model
       ? clip.model.solve && clip.model.settings.autoPhysics
       : source.resolved?.autoPhysics;
-    el('autoPhysics').setAttribute('aria-pressed', !!auto);
+    el('autoPhysics').setAttribute('aria-pressed', contacts.solving() || !!auto);
   }
 
   let massEditable = false;
@@ -627,11 +637,20 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     blending = preview;
     enabled = !editing;
     const waiting = physics && !frame.stats;
+    const feet = enabled && !waiting && !secondary.active() && !blending && showContacts();
+    el('contacts').disabled = waiting || secondary.active() || blending;
+    contacts.show(feet, bank, clock, clipView, focus, step + clock.first);
     const bonePath = showPaths() && focus >= 0;
-    toolbar.showClock(enabled && !waiting && !secondary.active() && (bonePath || !!weight));
+    toolbar.showClock(!feet && enabled && !waiting && !secondary.active() && (bonePath || !!weight));
     pencil.hidden = timer.hidden || !bonePath || !autoPose() || !targets.some((t) => t.i === focus);
     massEditable =
-      !!weight && enabled && !waiting && !blending && !secondary.active() && (timer.hidden || !timing());
+      !!weight &&
+      !feet &&
+      enabled &&
+      !waiting &&
+      !blending &&
+      !secondary.active() &&
+      (timer.hidden || !timing());
     const activePath = paths.find((p) => p.editable && p.joint === focus) ?? (weight?.timing && weight);
     editor.show(drag?.mass ? weight : !timer.hidden && activePath, step);
     currentMass = mass?.sample(frame, position);
@@ -656,57 +675,59 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
         : '—';
     if (enabled) {
       const hint = el('viewfoot').firstElementChild.lastChild;
-      const message = blending
-        ? 'Amber shows the earlier pose  ·  Mint shows the later pose  ·  Enter to key  ·  Esc to cancel'
-        : drag?.mass
-          ? (drag.limited ? 'Reach limit  ·  ' : '') +
-            (drag.flight ? 'Shaping flight' : drag.supported ? 'Keeping feet planted' : 'Shifting weight') +
-            '  ·  Scroll for falloff  ·  Esc cancels'
-          : massEditable && !drag
-            ? 'Drag the gold trail to shift weight  ·  Choose the clock to retime it'
-            : (!pencil.hidden || (!timer.hidden && timing())) && !drag
-              ? !editingPaths()
-                ? 'Drag to scrub  ·  Pencil to pose  ·  Clock to retime'
-                : timing()
-                  ? 'Slide a dot along the trail  ·  Mint speeds up  ·  Gold slows down  ·  Scroll to resize'
-                  : focus === 0
-                    ? 'Drag violet to move the hips  ·  Lift the gold ring to jump'
-                    : 'Drag the trail to pose  ·  Scroll while dragging to adjust falloff  ·  Click to seek'
-              : weight && !drag && !secondary.active() && !clipView?.hits.length
-                ? 'Gold arrow shows velocity  ·  Diamond estimates pressure  ·  Coral marks gaps'
-                : physics
-                  ? !waiting && (reach() || autoPose())
-                    ? 'Drag a ring to edit a copy  ·  Click a bone to trace its path'
-                    : 'Click a bone to trace its path  ·  Drag a path to scrub'
-                  : drag
-                    ? (drag.limited ? 'Reach limit  ·  ' : '') +
-                      (drag.flight
-                        ? 'In flight  ·  Drag to adjust jump height'
-                        : drag.supported
-                          ? 'Gold shows weight shift  ·  Mint shows support'
-                          : 'No other planted support')
-                    : secondary.active()
-                      ? 'Choose a bone  ·  Mint bends with momentum  ·  Grey stays rigid'
-                      : clipView?.hits.length
-                        ? 'Coral rings show overlapping bones  ·  Gold shows the centre of mass'
-                        : auto(0) && focus === 0
-                          ? 'Lift the pelvis to jump  ·  Pull down to crouch'
-                          : autoGroup().length > 1
-                            ? 'Drag a selected ring to move the group  ·  Esc keeps one'
-                            : selectedBones.length > 1
-                              ? 'Ctrl + scroll adjusts the chain  ·  Shift-click toggles a bone  ·  Esc keeps one'
-                              : weight && clipView?.before
-                                ? 'Gold shows weight after Auto physics  ·  The dashed line shows the original path'
-                                : autoPose()
-                                  ? 'Drag mint rings to pose  ·  Lift gold to jump  ·  Shift-click to select more'
-                                  : reach()
-                                    ? 'Drag a ring to reach  ·  Shift-drag a diamond to move the paired keys'
-                                    : 'Drag a bone to pose  ·  Drag empty space to orbit  ·  Scroll to zoom';
+      const message = feet
+        ? 'Pick a foot  ·  Drag ↓ to plant or ↑ to lift  ·  Esc cancels'
+        : blending
+          ? 'Amber shows the earlier pose  ·  Mint shows the later pose  ·  Enter to key  ·  Esc to cancel'
+          : drag?.mass
+            ? (drag.limited ? 'Reach limit  ·  ' : '') +
+              (drag.flight ? 'Shaping flight' : drag.supported ? 'Keeping feet planted' : 'Shifting weight') +
+              '  ·  Scroll for falloff  ·  Esc cancels'
+            : massEditable && !drag
+              ? 'Drag the gold trail to shift weight  ·  Choose the clock to retime it'
+              : (!pencil.hidden || (!timer.hidden && timing())) && !drag
+                ? !editingPaths()
+                  ? 'Drag to scrub  ·  Pencil to pose  ·  Clock to retime'
+                  : timing()
+                    ? 'Slide a dot along the trail  ·  Mint speeds up  ·  Gold slows down  ·  Scroll to resize'
+                    : focus === 0
+                      ? 'Drag violet to move the hips  ·  Lift the gold ring to jump'
+                      : 'Drag the trail to pose  ·  Scroll while dragging to adjust falloff  ·  Click to seek'
+                : weight && !drag && !secondary.active() && !clipView?.hits.length
+                  ? 'Gold arrow shows velocity  ·  Diamond estimates pressure  ·  Coral marks gaps'
+                  : physics
+                    ? !waiting && (reach() || autoPose())
+                      ? 'Drag a ring to edit a copy  ·  Click a bone to trace its path'
+                      : 'Click a bone to trace its path  ·  Drag a path to scrub'
+                    : drag
+                      ? (drag.limited ? 'Reach limit  ·  ' : '') +
+                        (drag.flight
+                          ? 'In flight  ·  Drag to adjust jump height'
+                          : drag.supported
+                            ? 'Gold shows weight shift  ·  Mint shows support'
+                            : 'No other planted support')
+                      : secondary.active()
+                        ? 'Choose a bone  ·  Mint bends with momentum  ·  Grey stays rigid'
+                        : clipView?.hits.length
+                          ? 'Coral rings show overlapping bones  ·  Gold shows the centre of mass'
+                          : auto(0) && focus === 0
+                            ? 'Lift the pelvis to jump  ·  Pull down to crouch'
+                            : autoGroup().length > 1
+                              ? 'Drag a selected ring to move the group  ·  Esc keeps one'
+                              : selectedBones.length > 1
+                                ? 'Ctrl + scroll adjusts the chain  ·  Shift-click toggles a bone  ·  Esc keeps one'
+                                : weight && clipView?.before
+                                  ? 'Gold shows weight after Auto physics  ·  The dashed line shows the original path'
+                                  : autoPose()
+                                    ? 'Drag mint rings to pose  ·  Lift gold to jump  ·  Shift-click to select more'
+                                    : reach()
+                                      ? 'Drag a ring to reach  ·  Shift-drag a diamond to move the paired keys'
+                                      : 'Drag a bone to pose  ·  Drag empty space to orbit  ·  Scroll to zoom';
       if (hint.textContent !== message) hint.textContent = message;
     }
     tools.hidden = !enabled;
     showMoments(i + (clipView?.first ?? 0));
-    moments.hidden = !enabled || !moments.childElementCount;
+    moments.hidden = feet || !enabled || !moments.childElementCount;
     if (!beginEdit || moments.hidden || waiting) profile = null;
     else if (profile?.jump !== displayed) profile = profileFor(displayed);
     arc.show(profile);
@@ -715,8 +736,8 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     el('autoPhysics').disabled = waiting;
     secondary.set({ rig: bank[0], roles, take }, clipView?.secondary, focus, selectedBones);
     if (waiting) el('secondary').disabled = true;
-    if (!clipView) el('autoPhysics').setAttribute('aria-pressed', 'false');
-    handles.toggleAttribute('hidden', waiting || (!autoPose() && !reach()));
+    if (!clipView) el('autoPhysics').setAttribute('aria-pressed', contacts.solving());
+    handles.toggleAttribute('hidden', feet || waiting || (!autoPose() && !reach()));
     if (plan) {
       const joint =
         !physics && selectedBones.includes(focus) && !el('pose').hidden && auto(focus) ? focus : -1;
@@ -737,6 +758,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       'hidden',
       !enabled ||
         (!profile &&
+          !feet &&
           !secondary.active() &&
           !paths.length &&
           !showOnions() &&
@@ -851,6 +873,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       projected.copy(projection);
     } else if (weight?.timing && !editor.spacing.active()) weight.updatePlayhead(step);
     const dx = take.travel ? pose.travel * phase : 0;
+    contacts.draw(pose, dx, project, width, height);
     secondary.draw(pose, project, dx);
     let rings = '';
     if (weight && clipView?.hits.length) {
@@ -981,6 +1004,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     drag = info;
   }
   function clear() {
+    contacts.clear();
     editor.end();
     moments.hidden = true;
     profile = null;
@@ -998,6 +1022,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   }
   return {
     spacing: editor.spacing,
+    contacts,
     canMoveMass: () => massEditable,
     bindArc(handler) {
       beginEdit = handler;

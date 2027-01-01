@@ -47,6 +47,13 @@ export function validateClipKeys(keys, jointCount, count, joints) {
         throw new Error('Invalid motion position key.');
       entry.offset = [...v];
     }
+    // A contact correction constrains this foot, leaving the rest of
+    // the pose free to transfer weight over the support.
+    if (key.contact !== undefined) {
+      if (key.contact !== true || !joint || !entry.offset)
+        throw new Error('Invalid foot contact correction.');
+      entry.contact = true;
+    }
     // A copied simulation already contains its original jump and tuck.
     // Its apex correction can therefore be zero or even negative.
     if (key.flight !== undefined) {
@@ -125,7 +132,13 @@ export function compileClipKeys(sequence, keys, { momentum = false, strength = 1
   const time = (step) => clock?.[step] ?? (step * duration) / (count - 1);
   const playback = sequence.poseTimes && sequence.times;
   const windows = momentum
-    ? momentumWindows(clean, time, playback ? pathAnchors(sequence) : sequence.pinSteps, strength, playback)
+    ? momentumWindows(
+        clean.filter((k) => !k.contact),
+        time,
+        playback ? pathAnchors(sequence) : sequence.pinSteps,
+        strength,
+        playback,
+      )
     : undefined;
   const channels = groups.map((group) => (group.length ? channel(group, time, windows) : null));
   function angles(joint, step) {

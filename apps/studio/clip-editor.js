@@ -96,10 +96,22 @@ export function createClipEditor({
     show,
     seek,
     notify,
-    dragging: () => !!drag || guides.spacing.active(),
+    dragging: () => !!drag || guides.spacing.active() || guides.contacts.active(),
   });
   const dirty = () => !!clip && clip.model !== clip.saved;
   const active = () => !!prior;
+  // Generated foot samples are local constraints. Keep their dense
+  // channels out of the filmstrip, pose clipboard and pose drags. The
+  // strip uses stable array identity to recognize the original gesture.
+  const channels = new WeakMap();
+  function splitKeys(keys) {
+    if (!channels.has(keys)) {
+      const contacts = keys.filter((k) => k.contact);
+      const poses = contacts.length ? keys.filter((k) => !k.contact) : keys;
+      channels.set(keys, { contacts, poses });
+    }
+    return channels.get(keys);
+  }
   guides.spacing.physics(() => {
     if (active() && clip.model.solve && clip.model.settings.autoPhysics)
       return { bytes, clip, settings: clip.model.settings, redraw: show };
@@ -109,11 +121,11 @@ export function createClipEditor({
     e.preventDefault();
     seek(clip.source.count - 1);
   });
-  const here = (k) => k.step === clip.step && clip.selection.has(k.joint);
+  const here = (k) => !k.contact && k.step === clip.step && clip.selection.has(k.joint);
   const pinned = (joint = clip.joint) => plantedJoint({ keys: clip.keys }, clip.source.rig.joints, joint);
   function show(seconds) {
     const base = clip.preview && tools.busy() ? { ...clip, ...clip.preview } : clip;
-    const shown = drag?.draft ?? guides.spacing.display(base);
+    const shown = drag?.draft ?? guides.contacts.display(guides.spacing.display(base));
     const { source, evaluator, step, joint, keys, follow } = shown;
     const preview = poseStrip.previewAt(evaluator, step);
     const frame = preview?.frame ?? playbackPose(source, evaluator.pose, step, seconds);
@@ -125,7 +137,9 @@ export function createClipEditor({
         : frame;
     // A trail grab can seek far ahead. Keep the camera at its original
     // position until release so the sample stays under the pointer.
-    const dx = follow ? (guides.spacing.shift() ?? drag?.pathEdit?.dx ?? frame.joints[0].p.x) : 0;
+    const dx = follow
+      ? (guides.contacts.shift() ?? guides.spacing.shift() ?? drag?.pathEdit?.dx ?? frame.joints[0].p.x)
+      : 0;
     guides.selection(
       view,
       clip.selection.indices,
@@ -162,7 +176,8 @@ export function createClipEditor({
       preview?.keys?.find((k) => k.step === step && k.joint === joint)?.degrees ??
       evaluator.angles(joint, step);
     rotation.forEach((set, axis) => set(angles[axis]));
-    const { keyed, canAdd, locked } = boneKeyState(keys, step, clip.selection, pinned);
+    const { poses: poseKeys, contacts } = splitKeys(keys);
+    const { keyed, canAdd, locked } = boneKeyState(poseKeys, step, clip.selection, pinned);
     rotation.forEach((_, i) => (el('axis' + i).disabled = locked));
     el('addKey').disabled = !canAdd;
     el('addKey').lastChild.textContent = !clip.selection.size
@@ -180,13 +195,13 @@ export function createClipEditor({
       last: source.count - 1,
       intervals: source.count - 1,
       times: source.times,
-      keys,
+      keys: poseKeys,
       pose: evaluator.pose,
       selection: clip.selection.indices,
-      evaluate: (keys) => compileClipKeys(source, keys).pose(step, true),
+      evaluate: (next) => compileClipKeys(source, [...next, ...contacts]).pose(step, true),
       jump: guides.jump(),
       roles: source.roles,
-      capacity: maxClipKeys,
+      capacity: maxClipKeys - contacts.length,
       blank: source.selfAnimated,
     });
     el('clipHint').textContent = !clip.selection.size
@@ -210,7 +225,8 @@ export function createClipEditor({
     show();
   }
   function update() {
-    const { source, joint, keys } = clip;
+    const { source, joint } = clip;
+    const { poses: keys, contacts } = splitKeys(clip.keys);
     const { joints } = source.rig;
     el('joint').value = clip.selection.active;
     const parent = joints[joint].parent;
@@ -225,6 +241,7 @@ export function createClipEditor({
     el('clipCount').textContent =
       keys.length +
       (keys.length === 1 ? ' pose key' : ' pose keys') +
+      (contacts.length ? ' · Foot contacts edited' : '') +
       (protectedCount ? ' · ' + protectedCount + ' protected' : '');
     el('clipNext').disabled = el('clipPrev').disabled = !keys.length;
     timeline.draw(keys, joints, clip.selection.active, clip.selection, (first, visible) => {
@@ -324,7 +341,9 @@ export function createClipEditor({
       resolved,
       stats,
       preview:
-        live && !resolved ? correctionPreview(source, authored, live.preview ?? clip.resolved) : undefined,
+        live && !resolved
+          ? correctionPreview(source, authored, live.preview ?? (live.contact ? undefined : clip.resolved))
+          : undefined,
       evaluator: withCorrection(source, authored, resolved),
     });
     if (resized || retimed) {
@@ -379,12 +398,14 @@ export function createClipEditor({
   }
   function move({ key, step, copy, all }) {
     if (!clip.keys.includes(key)) return;
-    const picked = clip.keys.filter((k) => k.step === key.step && (all || clip.selection.has(k.joint)));
+    const picked = clip.keys.filter(
+      (k) => !k.contact && k.step === key.step && (all || clip.selection.has(k.joint)),
+    );
     const keep = copy ? clip.keys : clip.keys.filter((k) => !picked.includes(k));
     if (!commit([...keep, ...picked.map(({ pathCenter, ...k }) => ({ ...k, step }))])) seek(key.step);
   }
   function jump(direction) {
-    const sorted = clip.keys.slice().sort((a, b) => direction * (a.step - b.step));
+    const sorted = clip.keys.filter((k) => !k.contact).sort((a, b) => direction * (a.step - b.step));
     const k = sorted.find((k) => direction * (k.step - clip.step) > 0) ?? sorted[0];
     if (k) seek(k.step);
   }
@@ -509,7 +530,7 @@ export function createClipEditor({
         : gesture?.autoPhysics !== undefined
           ? withAutoPhysics(saved, gesture.autoPhysics)
           : gesture?.keys
-            ? { ...saved, keys: gesture.keys }
+            ? { ...(live ? withAutoPhysics(saved, true) : saved), keys: gesture.keys }
             : saved;
     const source = timedSource(original, model.timing);
     const { keys } = model;
@@ -545,7 +566,11 @@ export function createClipEditor({
       stats: preserve ? gesture?.stats : live?.result?.stats,
       preview:
         live && !resolved
-          ? correctionPreview(source, authored, live.preview ?? openingCorrection)
+          ? correctionPreview(
+              source,
+              authored,
+              live.preview ?? (live.contact ? undefined : openingCorrection),
+            )
           : undefined,
       initial: saved,
       keys,
@@ -614,14 +639,16 @@ export function createClipEditor({
     },
     keyContext() {
       if (drag) throw new Error('Finish the drag before copying or pasting keys.');
+      const { poses, contacts } = splitKeys(clip.keys);
       return {
-        keys: clip.keys,
+        keys: poses,
+        capacity: maxClipKeys - contacts.length,
         step: clip.step,
         joints: clip.source.rig.joints,
         roles: clip.source.roles,
         bones: clip.source.take.design?.bones,
         selected: clip.selection.indices,
-        commit,
+        commit: (keys, grouped) => commit(contacts.length ? [...keys, ...contacts] : keys, grouped),
       };
     },
     snapshot() {
@@ -636,6 +663,19 @@ export function createClipEditor({
     },
     exit,
     active,
+    contactSession() {
+      if (tools.busy() || drag) throw new Error('Wait for the current pose to finish.');
+      const before = clip.model;
+      return {
+        bytes,
+        clip,
+        dx: clip.follow ? clip.evaluator.pose(clip.step).joints[0].p.x : 0,
+        apply(keys, step, live) {
+          if (!active() || clip.model !== before || clip.step !== step) return;
+          change({ ...withAutoPhysics(before, true), keys }, false, false, live);
+        },
+      };
+    },
     retime(warp, live) {
       const next = timeModel(clip.model, clip.source, warp);
       return next !== clip.model && change(next, false, false, live);

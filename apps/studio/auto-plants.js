@@ -25,8 +25,10 @@ function continuity(s, k, i) {
   if (s.cut[i]) return 0;
   const limit = Math.max(Math.min(0.004, 0.012 * s.scale), 0.18 * s.scale * dt) + 1e-6;
   let distance = 0;
-  for (const p of s.banks)
+  for (const p of s.banks) {
+    if (p !== s.input && (s.edits?.has(i) || s.edits?.has(i - 1))) continue;
     distance = Math.max(distance, travel(p, k, k - s.stride), travel(p, k + 3, k + 3 - s.stride));
+  }
   if (distance <= limit) return 1;
   return distance <= Math.min(0.01, 0.024 * s.scale) ? 2 : 0;
 }
@@ -253,8 +255,14 @@ function applyFit(s, a, b, target, vertical = false) {
 }
 
 function plant(s, first, last, bit, cuts) {
-  if (last - first < 3 || s.poseTimes[last] - s.poseTimes[first] < 0.08) return;
-  if (!s.banks.every((p) => station(s, p, first, last, cuts?.length))) {
+  if (first === last) return;
+  // The artist can advance touchdown into an originally airborne run.
+  // Test its actual stationarity on the new path, including short holds.
+  let edited = false;
+  if (s.edits) for (let i = first; i <= last && !edited; ++i) edited = s.edits.has(i);
+  if (!edited && (last - first < 3 || s.poseTimes[last] - s.poseTimes[first] < 0.08)) return;
+  const banks = edited ? [s.input] : s.banks;
+  if (!banks.every((p) => station(s, p, first, last, cuts?.length))) {
     // A genuine step between two quiet periods must keep its own path.
     // Retry the original quiet runs separately, excluding the fast edges.
     if (cuts?.length) {
@@ -271,7 +279,7 @@ function plant(s, first, last, bit, cuts) {
   if (!s.strength) return;
   let a = first;
   for (let i = first + 1; i <= last; i++) {
-    if (i !== last && !s.pin[i]) continue;
+    if (i !== last && !s.pin[i] && !s.edits?.has(i)) continue;
     const b = i;
     const target = b > a + 1 && anchor(s, a, b);
     if (target) applyFit(s, a, b, target);
@@ -287,7 +295,12 @@ function clearFloor(s) {
   for (let i = 1; i < times.length; i++) {
     const k = i * stride + 3 * pad;
     const plane = s.floor({ x: p[k] });
-    if (!s.pin[i] && plane === s.floor({ x: p[k + 3] }) && Math.max(p[k + 1], p[k + 4]) < plane - contact) {
+    if (
+      !s.pin[i] &&
+      !s.edits?.has(i) &&
+      plane === s.floor({ x: p[k + 3] }) &&
+      Math.max(p[k + 1], p[k + 4]) < plane - contact
+    ) {
       lift[i] = Math.min(0.018 * s.scale, plane - Math.min(p[k + 1], p[k + 4]));
       continue;
     }
@@ -326,9 +339,13 @@ export function stabilizePlants(source, input = source.track.positions, keys = [
   pin[0] = pin[count - 1] = 1;
   if (landing) pin.fill(1, landing.first, landing.last + 1);
   for (const i of source.pinSteps ?? []) pin[i] = 1;
-  for (const { step } of keys) {
+  const edits = new Map();
+  for (const { step, joint, contact } of keys) {
     if (!Number.isInteger(step) || step < 0 || step >= count) throw new Error('Invalid protected pose.');
-    pin[step] = 1;
+    if (contact && rig.joints[joint]?.foot) {
+      if (!edits.has(joint)) edits.set(joint, new Set());
+      edits.get(joint).add(step);
+    } else pin[step] = 1;
   }
   const positions = input.slice(),
     stance = new Uint8Array(count);
@@ -375,6 +392,7 @@ export function stabilizePlants(source, input = source.track.positions, keys = [
     const link = (a, b) => new Vector3().copy(rig.joints[a].p).distanceTo(rig.joints[b].p);
     s.scale = Math.max(0.25, Math.min(2, (link(ankle, bend) + link(bend, mount)) / 0.927));
     s.pad = pad;
+    s.edits = edits.get(pad);
     s.offsets[pad] = new Vector3();
     s.released = new Set(pads.filter((j) => j !== pad));
     s.members = new Set([bend]);
@@ -386,7 +404,7 @@ export function stabilizePlants(source, input = source.track.positions, keys = [
       const k = i * stride + 3 * pad;
       let level =
         i === count || (landing && i > landing.first && i < landing.last) ? 0 : surface(s, input, k);
-      if (level && surface(s, track.positions, k) !== level) level = 0;
+      if (level && !s.edits?.has(i) && surface(s, track.positions, k) !== level) level = 0;
       const edge = previous && previous === level ? continuity(s, k, i) : 0;
       if (!edge) {
         if (previous) plant(s, first, i - 1, 1 << slot, cuts);

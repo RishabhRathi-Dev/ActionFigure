@@ -51,6 +51,6 @@ export function timingWindow(source, step) {
     muscles: { offset: source.times[first], duration: source.rig.duration },
     bake,
     pins: (keys) =>
-      keys.filter((k) => k.step >= first && k.step < end).map((k) => ({ step: k.step - first })),
+      keys.filter((k) => k.step >= first && k.step < end).map((k) => ({ ...k, step: k.step - first })),
   };
 }

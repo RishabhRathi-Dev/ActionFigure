@@ -40,17 +40,24 @@ export function solveEditedClip(core, { source, keys, settings, mute, previewAt 
   const window = timingWindow(source, previewAt);
   if (!window) authored.validate?.();
   const edited = window ? (keys.length ? window.bake(authored) : window.source) : authored.bake();
+  // Contact samples describe a foot trajectory. Keep that path exact in
+  // the limb solve, but allow the pelvis and secondary bones to respond
+  // even on a densely keyed swing.
+  const contacts = keys.filter((key) => key.contact);
+  const bodyKeys = contacts.length ? keys.filter((key) => !key.contact) : keys;
   // Both sides of a playback cut must stay at their authored positions
   // through all stages, including muscle pulls and secondary motion.
-  const pins = source.poseTimes ? pathAnchors(source) : source.pinSteps;
-  const protectedSamples = pins ? [...keys, ...pins.map((step) => ({ step }))] : keys;
+  const pins = source.poseTimes || (contacts.length && source.times) ? pathAnchors(source) : source.pinSteps;
+  const protectedSamples = pins ? [...bodyKeys, ...pins.map((step) => ({ step }))] : bodyKeys;
   const protectedKeys = window ? window.pins(protectedSamples) : protectedSamples;
+  const feet = window ? window.pins(contacts) : contacts;
   const auto = settings?.autoPhysics === true;
   const secondary = settings?.secondary;
   const only = settings?.secondaryOnly === true;
   if (only && (auto || !secondary)) throw new Error('Invalid secondary motion mode.');
   const strength = settings?.strength ?? 1;
-  const motion = auto ? carryMomentum(source, keys, edited, strength, window) : edited;
+  const motionSource = contacts.length && !source.poseTimes ? { ...source, pinSteps: pins } : source;
+  const motion = auto ? carryMomentum(motionSource, keys, edited, strength, window) : edited;
   if (window) source = window.source;
   const pulls = only
     ? { sequence: edited, affected: 0, maxCorrection: 0 }
@@ -59,7 +66,7 @@ export function solveEditedClip(core, { source, keys, settings, mute, previewAt 
     core,
     source,
     pulls.sequence,
-    protectedKeys,
+    feet.length ? [...protectedKeys, ...feet] : protectedKeys,
     only ? { ...settings, strength: 0 } : settings,
   );
   if (auto || secondary) {
@@ -80,7 +87,7 @@ export function solveEditedClip(core, { source, keys, settings, mute, previewAt 
       poseOrigin: window?.poseOrigin,
     };
     if (auto) {
-      const plants = stabilizePlants(source, result.positions, [], { pin, strength, clearFloor: true });
+      const plants = stabilizePlants(source, result.positions, feet, { pin, strength, clearFloor: true });
       result.positions = plants.positions;
       result.stats.plants = plants.stats.plants;
       result.stats.lifted = plants.stats.lifted;
@@ -91,16 +98,17 @@ export function solveEditedClip(core, { source, keys, settings, mute, previewAt 
       // the centre of mass would move the pelvis as the legs tuck. Keep
       // these pins local to the flight fit so follow-through still runs.
       let flightPin = pin;
-      if (authored.flightSpans?.length) {
+      if (authored.flightSpans?.length || feet.length) {
         flightPin = pin.slice();
+        for (const { step } of feet) flightPin[step] = 1;
         const first = window?.first ?? 0;
-        for (const [start, end] of authored.flightSpans)
+        for (const [start, end] of authored.flightSpans ?? [])
           if (end >= first && start < first + source.count)
             flightPin.fill(1, Math.max(0, start - first), end - first + 1);
       }
       result.stats.flights =
         strength && gravity ? fitAutoFlights(source, result.positions, { ...options, pin: flightPin }) : 0;
-      Object.assign(result.stats, balanceMotion(source, result.positions, options));
+      Object.assign(result.stats, balanceMotion(source, result.positions, { ...options, contacts }));
       Object.assign(result.stats, resolveSelfCollisions(source, result.positions, options));
     }
     if (secondary) {

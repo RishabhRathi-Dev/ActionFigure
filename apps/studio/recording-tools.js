@@ -38,6 +38,22 @@ export function createRecordingTools({
   );
   const selection = createBoneSelection();
   let core, view, preview, drag;
+  guides.contacts.bind(() => {
+    if (!preview || drag) return;
+    pause();
+    const original = preview;
+    const source = editableRecording(preview.source);
+    const { follow, step, evaluator } = preview;
+    return {
+      bytes,
+      clip: { ...preview, source },
+      dx: follow ? evaluator.pose(step).joints[0].p.x : 0,
+      apply(keys, step, live) {
+        if (preview !== original) return;
+        apply({ source, step, follow, keys, live, selection: selection.indices });
+      },
+    };
+  }, warn);
   guides.spacing.physics(() => {
     if (!preview || get('autoPhysics').getAttribute('aria-pressed') !== 'true') return;
     const { settings } = withAutoPhysics(clipModel(preview.source), true);
@@ -123,9 +139,12 @@ export function createRecordingTools({
   function show(step, follow, seconds) {
     preview.step = step;
     preview.follow = follow;
-    const clip = drag?.draft?.step === step ? drag.draft : guides.spacing.display(preview);
+    const clip =
+      drag?.draft?.step === step ? drag.draft : guides.contacts.display(guides.spacing.display(preview));
     const pose = playbackPose(clip.source, clip.evaluator.pose, step, seconds);
-    const dx = follow ? (guides.spacing.shift() ?? drag?.pathEdit?.dx ?? pose.joints[0].p.x) : 0;
+    const dx = follow
+      ? (guides.contacts.shift() ?? guides.spacing.shift() ?? drag?.pathEdit?.dx ?? pose.joints[0].p.x)
+      : 0;
     guides.selection(
       view,
       selection.indices,
@@ -145,6 +164,7 @@ export function createRecordingTools({
     view.pose(pose, step / (clip.source.count - 1), false, clip.joint, dx, null);
     if (
       !drag &&
+      get('contacts').getAttribute('aria-pressed') !== 'true' &&
       !guides.canMoveMass() &&
       guides.toolbar.editPaths.hidden &&
       (guides.toolbar.timePaths.hidden || guides.toolbar.timePaths.getAttribute('aria-pressed') !== 'true')

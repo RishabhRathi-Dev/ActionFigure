@@ -15,6 +15,7 @@ import { checkPoseTimes } from './path-retime.js';
 // Version 5 adds editable follow-through settings in the correction.
 // Version 6 stores the original interpolation clock immediately after
 // the retimed playback clock. Both contain count little-endian float64s.
+// Version 7 distinguishes local foot constraints from whole-pose pins.
 // Both input banks stay untouched. Older readers reject clips with new data.
 // No video, media URLs, decoder state or externally supplied hierarchy.
 const magic = 0x4d564641;
@@ -66,7 +67,8 @@ function resolutionSettings(value, source) {
     ...(value.secondaryOnly && { secondaryOnly: true }),
   };
 }
-function versionFor(settings, pins, edited, retimed) {
+function versionFor(settings, pins, edited, retimed, keys) {
+  if (keys.some((k) => k.contact)) return 7;
   if (retimed) return 6;
   return settings?.secondary ? 5 : settings?.autoPhysics || pins ? 4 : settings ? 3 : edited ? 2 : 1;
 }
@@ -93,7 +95,7 @@ function validatePinnedSteps(sequence, keys, positions) {
     0,
     sequence.count - 1,
     ...(sequence.pinSteps ?? []),
-    ...keys.map((key) => key.step),
+    ...keys.filter((key) => !key.contact).map((key) => key.step),
   ])) {
     const { joints, prop } = authored.pose(step, true);
     let cursor = step * stride;
@@ -105,6 +107,15 @@ function validatePinnedSteps(sequence, keys, positions) {
     };
     for (const { p } of joints) check(p);
     if (prop) check(prop.axis);
+  }
+  for (const { contact, joint, step } of keys) {
+    if (!contact) continue;
+    const { joints } = authored.pose(step, true);
+    for (const i of [joint, joint + 1]) {
+      const k = step * stride + i * 3;
+      const { x, y, z } = joints[i].p;
+      requireValid(Math.hypot(x - positions[k], y - positions[k + 1], z - positions[k + 2]) < 0.0002);
+    }
   }
 }
 
@@ -141,7 +152,7 @@ export function saveVideoMotion(sequence, name) {
   }
   const header = new TextEncoder().encode(
     JSON.stringify({
-      version: versionFor(settings, pinSteps, editorKeys.length || variableTime, poseTimes),
+      version: versionFor(settings, pinSteps, editorKeys.length || variableTime, poseTimes, editorKeys),
       pinSteps,
       name: recordingStem(take.species, name),
       ...(sequence.selfAnimated === true && { selfAnimated: true }),
@@ -206,7 +217,7 @@ export async function openVideoMotion(core, file) {
   const header = JSON.parse(
     new TextDecoder('utf-8', { fatal: true }).decode(await file.slice(8, 8 + length).arrayBuffer()),
   );
-  requireValid([1, 2, 3, 4, 5, 6].includes(header?.version) && typeof header.corrected === 'boolean');
+  requireValid([1, 2, 3, 4, 5, 6, 7].includes(header?.version) && typeof header.corrected === 'boolean');
   const { count, seconds, corrected, mode = 'body', loop = false, variableTime = false } = header;
   requireValid(['body', 'upper', 'side', 'front'].includes(mode) && typeof loop === 'boolean');
   requireValid(header.variableTime === undefined || variableTime === true);
@@ -233,7 +244,13 @@ export async function openVideoMotion(core, file) {
       : validateClipKeys(header.editorKeys, rig.joints.length, count, rig.joints);
   requireValid(header.editorKeys === undefined || editorKeys.length > 0);
   const pinSteps = checkedPins(header.pinSteps, count);
-  const version = versionFor(settings, pinSteps, editorKeys.length || variableTime, header.poseTimes);
+  const version = versionFor(
+    settings,
+    pinSteps,
+    editorKeys.length || variableTime,
+    header.poseTimes,
+    editorKeys,
+  );
   requireValid(header.version === version);
   const size = count * (rig.joints.length + Number(!!rig.prop)) * 3 * 4;
   const afterTimes = start + (variableTime ? 8 * count : 0);

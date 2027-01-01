@@ -7,12 +7,13 @@ import { recordingInterval } from './recording-limits.js';
 // plant from a foot passing the floor, including a roll about just the toe.
 const tolerance = 0.0005; // Match the video flight fitter's near-contact band.
 
-// Contact speed follows the visible physics result. Original height
-// still decides whether a foot could have been on the floor here.
+// Contact speed follows the visible physics result. Only an explicit
+// contact edit can bring touchdown forward into a captured swing.
 export function contactSource({ source, resolved, evaluator, keys = source.editorKeys }) {
+  if (keys !== source.editorKeys) source = { ...source, editorKeys: keys };
   if (resolved) return { ...source, resolved };
   if (!evaluator?.pose || source.resolved) return source;
-  const placed = keys?.some((k) => k.joint && k.offset && (k.offset[0] || k.offset[2]));
+  const placed = keys?.some((k) => k.joint && k.offset && (k.contact || k.offset[0] || k.offset[2]));
   return placed || evaluator.flightSpans?.length ? { ...source, posed: evaluator.pose } : source;
 }
 
@@ -38,27 +39,19 @@ function clipContacts(sequence, step, pose, released) {
   const continuous = recordingInterval(sequence);
   const nearby = new Map();
 
-  function site(index, scale) {
+  function site(index, scale, edited) {
     const k = (step - first) * stride + index * 3;
     const raw = step * stride + index * 3;
-    const x = bank[k],
-      y = bank[k + 1],
-      z = bank[k + 2];
-    const level = clipFloor(sequence, { x });
     const p = pose.joints[index].p;
-    // A correction may lift or slide a previously planted site. A low
-    // swing edited onto the floor cannot establish a new hold by itself.
-    if (
-      !(
-        Math.abs(original[raw + 1] - level) <= tolerance &&
-        clipFloor(sequence, { x: original[raw] }) === level &&
-        Math.abs(y - level) <= tolerance &&
-        Math.abs(p.y - level) <= tolerance &&
-        clipFloor(sequence, p) === level &&
-        (sequence.posed || Math.hypot(p.x - x, p.z - z) <= tolerance)
-      )
-    )
+    const override = edited && sequence.posed;
+    const level = clipFloor(sequence, override ? p : { x: bank[k] });
+    const onFloor = (height) => Math.abs(height - level) <= tolerance;
+    if (!onFloor(p.y) || clipFloor(sequence, p) !== level) return;
+    if (!edited && (!onFloor(original[raw + 1]) || clipFloor(sequence, { x: original[raw] }) !== level))
       return;
+    if (!override && !onFloor(bank[k + 1])) return;
+    if (!sequence.posed && !(Math.hypot(p.x - bank[k], p.z - bank[k + 2]) <= tolerance)) return;
+    const adjacent = edited ? tolerance : 0.002;
     for (const next of [step - 1, step + 1]) {
       if (next < 0 || next >= count || (landing && next > landing.first && next < landing.last)) continue;
       const t = times ? Math.abs(times[next] - times[step]) : dt;
@@ -68,18 +61,20 @@ function clipContacts(sequence, step, pose, released) {
       if (!continuous(t) || !continuous(capture)) continue;
       const h = (next - first) * stride + index * 3;
       if (h < 0 || h >= bank.length) continue;
-      if (clipFloor(sequence, { x: bank[h] }) !== level || !(Math.abs(bank[h + 1] - level) <= 0.002))
-        continue;
       // Bound both speed and distance on sparse captures. Never connect
       // opposite ends of a loop or borrow the other side of a landing.
       const limit = scale * Math.min(0.025, 0.18 * t, 0.18 * capture) + 0.0002;
-      if (Math.hypot(bank[h] - x, bank[h + 2] - z) > limit) continue;
+      if (!override) {
+        if (clipFloor(sequence, { x: bank[h] }) !== level || !(Math.abs(bank[h + 1] - level) <= adjacent))
+          continue;
+        if (Math.hypot(bank[h] - bank[k], bank[h + 2] - bank[k + 2]) > limit) continue;
+      }
       // A foot can settle in a new location, with or without a jump.
       // Verify the edited neighbour before counting an offset hold.
       if (sequence.posed) {
         if (!nearby.has(next)) nearby.set(next, sequence.posed(next));
         const other = nearby.get(next).joints[index].p;
-        if (clipFloor(sequence, other) !== level || Math.abs(other.y - level) > 0.002) continue;
+        if (clipFloor(sequence, other) !== level || Math.abs(other.y - level) > adjacent) continue;
         if (Math.hypot(other.x - p.x, other.z - p.z) > limit) continue;
       }
       return new Vector3(p.x, level, p.z);
@@ -94,8 +89,9 @@ function clipContacts(sequence, step, pose, released) {
     const scale = mount
       ? Math.max(0.25, (ankle.p.distanceTo(bend.p) + bend.p.distanceTo(mount.p)) / 0.927)
       : 1;
-    const pad = site(i, scale);
-    const toe = rig.joints[i + 1]?.parent === i && site(i + 1, scale);
+    const edited = sequence.editorKeys?.some((k) => k.contact && k.joint === i && k.step === step);
+    const pad = site(i, scale, edited);
+    const toe = rig.joints[i + 1]?.parent === i && site(i + 1, scale, edited);
     if (!pad && !toe) continue;
     if (released?.has(i)) {
       result.loaded.push(i);

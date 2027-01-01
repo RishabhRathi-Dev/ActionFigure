@@ -162,6 +162,7 @@ export function drawSupportTracks(tracks, frames, roles, mass, sampleIndex = (i)
     if (!joint.foot) return;
     const role = roles?.[j] ?? joint.name;
     const bar = lane(joint.name, role.startsWith('Left') ? 'var(--mint)' : 'var(--gold)', true);
+    bar.dataset.foot = j;
     let start = -1;
     for (let i = 0; i <= intervals; ++i) {
       const contact = i < intervals && frames[i].joints[j].planted;

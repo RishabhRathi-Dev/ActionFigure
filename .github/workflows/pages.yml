@@ -61,6 +61,7 @@ jobs:
           npm run test:live-timing
           npm run test:mass-path
           npm run test:mass-timing
+          npm run test:foot-contacts
           npm run test:autopose
           npm run test:auto-physics
           npm run test:state-graph

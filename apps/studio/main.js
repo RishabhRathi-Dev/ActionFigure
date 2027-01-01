@@ -9,7 +9,6 @@ import { createWorkspace } from './workspace.js';
 import { createCapture } from './capture.js';
 import { openVideoMotion } from './video-file.js';
 import { createClipEditor } from './clip-editor.js';
-import { maxClipKeys } from './clip-keys.js';
 import { bindFrameControls } from './frame-controls.js';
 import { createPoseStrip } from './pose-strip.js';
 import { previewTime } from './pose-timing.js';
@@ -363,6 +362,35 @@ function start() {
   }
   el('autoPhysics').onclick = () =>
     clip.active() ? clip.togglePhysics() : applyMotionEffect({ autoPhysics: true });
+  guides.contacts.bind((origin) => {
+    if (clip.active()) return clip.contactSession();
+    if (gesture || (physics && !trial)) return;
+    const original = frames;
+    const source = trialMotion(
+      motionCore(),
+      trial ?? { take: state.take, frames },
+      origin,
+      review.protectedAt,
+    );
+    const name =
+      (source.take.design?.name ?? rigs[source.take.species][0]) +
+      ' ' +
+      (trial ? movements[trial.movement] : state.take.acting ? 'Action' : 'Walk');
+    return {
+      bytes,
+      clip: { source, keys: [] },
+      travel: state.take.travel,
+      apply(keys, step, live) {
+        if (original !== frames || clip.active()) return;
+        clip.open(source, name, step, false, {
+          keys,
+          live,
+          keepCamera: true,
+          selection: (posing ? selection : traces).indices,
+        });
+      },
+    };
+  }, notify);
   guides.spacing.bind((timing, step, joint, live) => {
     try {
       if (clip.active()) clip.retime(timing, live);
@@ -441,7 +469,7 @@ function start() {
       }
     },
     context() {
-      if (clip.active()) return { ...clip.keyContext(), capacity: maxClipKeys };
+      if (clip.active()) return clip.keyContext();
       if (physics || designer.open()) throw new Error('Open Pose to copy or paste pose keys.');
       const step = authoredStep();
       return {
@@ -524,7 +552,7 @@ function start() {
     const i = currentStep();
     const position = trial ? i / intervals() : phase;
     const preview = poseStrip.previewAt(frames, i);
-    const pose = trial ? frames[i] : (preview?.frame ?? core.sample(phase));
+    const pose = guides.contacts.trialPose(trial ? frames[i] : (preview?.frame ?? core.sample(phase)), i);
     if (trial) panel.show(pose, trial.movement, i);
     const route = physics ? muscles.show(pose, i) : null;
     view.compare(physics ? comparison.show(i) : review.show(pose, phase, selected));

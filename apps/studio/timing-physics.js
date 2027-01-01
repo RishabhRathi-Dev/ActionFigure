@@ -54,7 +54,11 @@ export function timingPhysics({ bytes, clip, settings, redraw, status, createWor
     if (latest !== warp) send();
     else {
       const step = Math.round(warp.target);
-      const pose = markClipContacts(contactSource(displayed.view), step, displayed.view.evaluator.pose(step));
+      const pose = markClipContacts(
+        contactSource({ ...displayed.view, keys }),
+        step,
+        displayed.view.evaluator.pose(step),
+      );
       const plants = pose.joints.filter((joint) => joint.planted).length;
       status(
         'live',
