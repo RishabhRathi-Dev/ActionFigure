@@ -650,11 +650,16 @@ option {
   box-shadow: 0 6px 20px #0003;
 }
 #notice {
-  bottom: 54px;
-  max-width: 85%;
-  left: 50%;
-  transform: translateX(-50%);
-  text-align: center;
+  bottom: 10px;
+  left: 12px;
+  max-width: min(460px, 100% - 96px);
+  padding: 5px 9px;
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+#viewport:has(#notice:not([hidden])) #viewfoot span {
+  visibility: hidden;
 }
 #hover {
   padding: 4px 9px;
@@ -2025,5 +2030,297 @@ dialog dl {
   .trace strong,
   #cases button {
     font-size: 12px;
+  }
+}
+
+/* Compact studio. Keep the same actions in Focus and when rotating a phone. */
+main > #viewport {
+  container-type: size;
+}
+@media (max-width: 680px) {
+  body.focus {
+    height: 100dvh;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    overflow: hidden;
+  }
+  .focus #viewport {
+    height: 100%;
+    min-height: 0;
+  }
+  #viewport {
+    height: min(52dvh, 100dvh - 346px);
+    min-height: 242px;
+  }
+  #viewport #notice {
+    bottom: 3px;
+    left: 6px;
+    max-width: calc(100% - 12px);
+    padding: 3px 8px;
+  }
+  body[data-clip]:not(.focus) #clipPanel {
+    display: flex;
+    flex-direction: column;
+  }
+  #clipPanel #clipExit {
+    order: -1;
+    margin-top: 7px;
+  }
+}
+/* Bring the existing blank take action ahead of the rig thumbnails. */
+@media (max-width: 810px), (max-height: 675px) {
+  #library #performance {
+    display: contents;
+  }
+  #library #performance h3 {
+    margin-top: 14px;
+  }
+  #library #blankMotion {
+    order: -1;
+    margin-top: 7px;
+    gap: 4px;
+  }
+}
+@media (max-width: 510px), (min-width: 681px) and (max-width: 1050px) {
+  #library #blankMotion {
+    gap: 3px;
+  }
+  #library #newMotion {
+    min-width: 0;
+    font-size: 12px;
+    padding: 0 2px;
+  }
+  #library #newMotion svg {
+    display: none;
+  }
+  #library #motionDuration {
+    width: 56px;
+    font-size: 12px;
+    padding-inline: 2px;
+  }
+}
+@media (max-width: 374px) {
+  #library {
+    padding-inline: 6px;
+  }
+  #library #newMotion,
+  #library #motionDuration {
+    font-size: 11px;
+  }
+}
+@media (max-width: 374px), (max-width: 680px) and (max-height: 599px) {
+  #viewport {
+    height: min(52dvh, 100dvh - 304px);
+  }
+  header {
+    min-height: 42px;
+    padding: 3px 5px;
+    justify-content: space-between;
+    flex-wrap: nowrap;
+  }
+  header::before,
+  #help span {
+    display: none;
+  }
+  header .brand,
+  header #help,
+  header #reviewTab {
+    font-size: 0;
+    padding: 0;
+    gap: 0;
+    width: 34px;
+    margin: 0;
+  }
+  header #reviewTab svg {
+    display: block;
+  }
+  header :is(#open, #save, #export) {
+    margin: 0;
+    font-size: 12px;
+    padding: 0 6px;
+    gap: 4px;
+  }
+}
+@media (max-width: 374px), (max-width: 459px) and (max-height: 599px) {
+  header :is(#open, #save, #export) {
+    font-size: 0;
+    padding: 0;
+    width: 34px;
+    gap: 0;
+  }
+}
+@container (max-height: 355px) {
+  #viewport #motionTools {
+    display: grid;
+    grid-template-columns: repeat(2, auto);
+    gap: 2px;
+    top: 51px;
+  }
+  #viewport #jumpArc {
+    bottom: 46px;
+    right: 5px;
+    width: 122px;
+    padding: 1px 2px 0;
+  }
+  #viewport #jumpArc .jumpAxis,
+  #viewport:has(#jumpArc:not([hidden])) #axes {
+    display: none;
+  }
+  #viewport #jumpArc .jumpMeasures {
+    font-size: 10px;
+  }
+  #viewport #flightSteps {
+    bottom: 5px;
+  }
+  #viewport #flightSteps button {
+    min-height: 26px;
+    padding-inline: 6px;
+  }
+  body #viewport:has(#flightSteps:not([hidden])) #notice {
+    bottom: 44px;
+    font-size: 11px;
+    padding: 2px 5px;
+    max-width: calc(100% - 138px);
+  }
+}
+@container (max-height: 248px) {
+  #viewport #notice {
+    bottom: 2px;
+    left: 6px;
+    padding: 2px 6px;
+  }
+  #viewport .viewbar {
+    inset: 4px 8px auto;
+  }
+  #viewport #motionTools {
+    top: 45px;
+    left: 8px;
+  }
+  #viewport #motionTools button {
+    min-height: 28px;
+  }
+}
+@container (max-height: 216px) {
+  #viewport #motionTools {
+    grid-template-columns: repeat(4, auto);
+  }
+  #viewport #jumpArc {
+    top: 43px;
+    bottom: auto;
+    margin-top: 0;
+  }
+  #viewport #flightSteps button {
+    padding-inline: 4px;
+  }
+}
+@container (max-height: 216px) and (max-width: 660px) {
+  #viewport:has(#jumpArc:not([hidden])) #boneSelection {
+    top: auto;
+    right: 5px;
+    bottom: 0;
+    padding: 1px;
+  }
+}
+/* Keep the landing and crouch visible even with the filmstrip open. */
+@container (min-width: 430px) and (min-height: 185px) and (max-height: 355px) {
+  #viewport:has(#flightSteps:not([hidden])) #motionTools {
+    grid-template-columns: repeat(4, auto);
+    left: 8px;
+  }
+  #viewport #flightSteps {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 140px;
+    left: 8px;
+    bottom: 4px;
+    transform: none;
+    gap: 0;
+    padding: 2px;
+  }
+  #viewport #flightSteps button {
+    min-height: clamp(20px, 33cqh - 41px, 28px);
+  }
+  body #viewport:has(#flightSteps:not([hidden])) #notice {
+    bottom: 3px;
+    left: auto;
+    right: 6px;
+    max-width: 122px;
+  }
+}
+@container (min-width: 430px) and (max-width: 660px) and (min-height: 185px) and (max-height: 216px) {
+  body #viewport:has(#flightSteps:not([hidden])) #notice {
+    bottom: 38px;
+  }
+}
+@container (min-width: 530px) and (max-height: 184px) {
+  #viewport #flightSteps {
+    transform: none;
+    left: 7px;
+    bottom: 4px;
+    gap: 0;
+    padding: 2px;
+  }
+  #viewport #flightSteps button {
+    padding-inline: 3px;
+    font-size: 10px;
+  }
+  body #viewport:has(#flightSteps:not([hidden])) #notice {
+    top: 45px;
+    bottom: auto;
+    left: 150px;
+    max-width: 115px;
+  }
+}
+@container (max-height: 160px) {
+  #viewport #jumpArc {
+    width: 111px;
+  }
+}
+@media (min-width: 460px) and (max-height: 549px) {
+  body {
+    grid-template-rows: 42px minmax(0, 1fr) auto;
+  }
+  footer {
+    grid-template-columns: var(--left) minmax(0, 1fr);
+    min-height: 0;
+  }
+  footer #transport {
+    flex-direction: column;
+    padding: 0;
+    gap: 2px;
+  }
+  #transport .row {
+    margin: 0;
+  }
+  #time {
+    display: none;
+  }
+  #timeline {
+    padding-block: 0 3px;
+  }
+  #scrub {
+    top: 0;
+    bottom: 3px;
+  }
+  #timeline > .lane {
+    height: 22px;
+    margin-bottom: 2px;
+  }
+  #timeline #ticks {
+    height: 22px;
+  }
+  #timeline #tracks .lane {
+    height: 16px;
+  }
+}
+@media (min-width: 460px) and (max-width: 680px) and (max-height: 549px) {
+  body:not(.focus) {
+    grid-template-rows: auto auto auto;
+  }
+  body:not(.focus) #viewport {
+    height: calc(100dvh - 166px);
+    min-height: 130px;
+  }
+  body:not(.focus):has(#poseStrip:not(.folded)) #viewport {
+    height: calc(100dvh - 190px);
   }
 }

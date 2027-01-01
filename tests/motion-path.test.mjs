@@ -4,7 +4,15 @@ import { readFileSync } from 'node:fs';
 import { PerspectiveCamera, Vector3 } from 'three';
 import { Core, fresh, rigs } from '../apps/studio/core.js';
 import { beginDrag } from '../apps/studio/drag.js';
-import { massPath, jointPaths, flightSteps, pathHit } from '../apps/studio/motion-path.js';
+import {
+  massPath,
+  jointPaths,
+  flightSteps,
+  onionNeighbors,
+  pathHit,
+  pathTicks,
+} from '../apps/studio/motion-path.js';
+import { poseSteps } from '../apps/studio/pose-timing.js';
 
 const bytes = readFileSync(new URL('../build/studio.wasm', import.meta.url));
 
@@ -98,6 +106,88 @@ test('Picking a stationary foot favours the nearest time and ignores points behi
   assert.equal(pathHit([path], 12, 13, 2).step, 2);
   assert.equal(pathHit([path], 12, 13, 4).step, 3);
   assert.equal(pathHit([path], 50, 50, 2), null);
+});
+
+test('Onion skins follow neighboring pose columns beyond the local trace, including keys on other joints', () => {
+  const steps = poseSteps([
+    { step: 550, joint: 0 },
+    { step: 108000, joint: 2 },
+    { step: 3, joint: 5 },
+    { step: 550, joint: 8 },
+  ]);
+  const clip = { count: 108001, duration: 1800 };
+  assert.deepEqual(onionNeighbors(clip, 550, steps), [
+    { index: 3, unwrapped: 3, keyed: true },
+    { index: 108000, unwrapped: 108000, keyed: true },
+  ]);
+  assert.deepEqual(onionNeighbors(clip, 0, steps), [null, { index: 3, unwrapped: 3, keyed: true }]);
+  assert.equal(onionNeighbors(clip, 108000, steps)[1], null);
+});
+
+test('Time fallback respects irregular recording clocks and never wraps a trial', () => {
+  const times = Float64Array.of(0, 0.03, 0.2, 0.24, 0.275, 0.41, 0.52, 0.9);
+  const clip = { count: times.length, times };
+  assert.deepEqual(onionNeighbors(clip, 3, []), [
+    { index: 1, unwrapped: 1, keyed: false },
+    { index: 5, unwrapped: 5, keyed: false },
+  ]);
+  assert.equal(onionNeighbors(clip, 6, [4])[1].index, 7);
+  assert.deepEqual(onionNeighbors({ count: 241, duration: 2 }, 12, []), [
+    { index: 0, unwrapped: 0, keyed: false },
+    { index: 36, unwrapped: 36, keyed: false },
+  ]);
+});
+
+test('Onion neighbors retain the direction of travel across an authored cycle seam', () => {
+  const cycle = { count: 121, duration: 2, cyclic: true };
+  assert.deepEqual(onionNeighbors(cycle, 3, [8, 119]), [
+    { index: 119, unwrapped: -1, keyed: true },
+    { index: 8, unwrapped: 8, keyed: true },
+  ]);
+  assert.deepEqual(onionNeighbors(cycle, 119, [8, 119])[1], { index: 8, unwrapped: 128, keyed: true });
+  assert.deepEqual(onionNeighbors(cycle, 0, []), [
+    { index: 108, unwrapped: -12, keyed: false },
+    { index: 12, unwrapped: 12, keyed: false },
+  ]);
+});
+
+test('Path marks land on integer samples across arbitrary spans and nonuniform time windows', () => {
+  for (const count of [121, 143, 181]) {
+    const ticks = pathTicks(count);
+    assert.equal(ticks.size, 13);
+    for (let i = 0; i <= 12; i++) assert.ok(ticks.has(Math.round((i * (count - 1)) / 12)));
+  }
+  const times = Float64Array.from({ length: 80 }, (_, i) => (i * i) / 1000);
+  const ticks = pathTicks(21, times, 10);
+  assert.deepEqual(ticks, new Set([0, 12, 20])); // midpoint 0.5 s, nearest frame 22
+});
+
+test('Selected tips keep independent paths, shared world travel and active ring styling', () => {
+  const frames = [0, 1, 2].map((i) => ({
+    travel: 6,
+    joints: ['Root', 'Left hand', 'Right hand', 'Elbow'].map((name, j) => ({
+      name,
+      p: new Vector3(i, j, 0),
+    })),
+  }));
+  const [left, right] = jointPaths(frames, true, 2, null, [1, 2]);
+  assert.equal(left.joint, 1);
+  assert.equal(left.peer, true);
+  assert.equal(right.joint, 2);
+  assert.equal(right.peer, false);
+  assert.equal(jointPaths(frames, false, 2).length, 1);
+  assert.deepEqual(
+    left.points.map((p) => p.x),
+    [0, 4, 8],
+  );
+  assert.deepEqual(
+    right.points.map((p) => p.x),
+    [0, 4, 8],
+  );
+  assert.deepEqual(
+    frames.map((f) => f.joints[1].p.x),
+    [0, 1, 2],
+  );
 });
 
 test('Reach fits an edited arm in the camera plane, preserves lengths and clamps an unreachable target', () => {

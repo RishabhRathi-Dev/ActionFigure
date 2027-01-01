@@ -1,6 +1,6 @@
 // The viewport uses inclusive sample indices. Keys, selections, the
 // playhead and all callbacks keep absolute indices even when zoomed.
-export function createClipTimeline(el, { select, move, seek }) {
+export function createClipTimeline(el, { select, move, seek, onZoom }) {
   const ticks = el('ticks');
   const tracks = el('tracks');
   const scrub = el('scrub');
@@ -65,7 +65,10 @@ export function createClipTimeline(el, { select, move, seek }) {
   function zoom(width) {
     if (controls.hidden || drag) return;
     const next = Math.max(minimum, Math.min(end, width));
-    if (next !== span) range(next);
+    if (next !== span) {
+      range(next);
+      onZoom();
+    }
   }
   // Aggregate fine touchpad events. A short swipe should not skip from
   // the entire motion straight to the closest zoom level.

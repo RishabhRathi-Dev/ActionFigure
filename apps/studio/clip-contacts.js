@@ -8,9 +8,11 @@ const tolerance = 0.0005; // Match the video flight fitter's near-contact band.
 
 // Contact speed follows the visible physics result. Original height
 // still decides whether a foot could have been on the floor here.
-export function contactSource({ source, resolved, evaluator }) {
-  if (!resolved && evaluator?.flightSpans?.length) return { ...source, posed: evaluator.pose };
-  return resolved ? { ...source, resolved } : source;
+export function contactSource({ source, resolved, evaluator, keys = source.editorKeys }) {
+  if (resolved) return { ...source, resolved };
+  if (!evaluator?.pose || source.resolved) return source;
+  const placed = keys?.some((k) => k.joint && k.offset && (k.offset[0] || k.offset[2]));
+  return placed || evaluator.flightSpans?.length ? { ...source, posed: evaluator.pose } : source;
 }
 
 function clipContacts(sequence, step, pose, released) {
@@ -63,13 +65,13 @@ function clipContacts(sequence, step, pose, released) {
       // opposite ends of a loop or borrow the other side of a landing.
       const limit = scale * Math.min(0.025, 0.18 * t) + 0.0002;
       if (Math.hypot(bank[h] - x, bank[h + 2] - z) > limit) continue;
-      // A travelling jump moves the entire stance. Measure the actual
-      // neighbouring sole in the edited frame of reference so that an
-      // offset hold counts as support, while a sliding foot stays free.
+      // A foot can settle in a new location, with or without a jump.
+      // Verify the edited neighbour before counting an offset hold.
       if (sequence.posed) {
         if (!nearby.has(next)) nearby.set(next, sequence.posed(next));
         const other = nearby.get(next).joints[index].p;
-        if (Math.abs(other.y - level) > 0.002 || Math.hypot(other.x - p.x, other.z - p.z) > limit) continue;
+        if (clipFloor(sequence, other) !== level || Math.abs(other.y - level) > 0.002) continue;
+        if (Math.hypot(other.x - p.x, other.z - p.z) > limit) continue;
       }
       return new Vector3(p.x, level, p.z);
     }

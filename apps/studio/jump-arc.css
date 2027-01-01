@@ -17,11 +17,29 @@
   display: none;
 }
 .jumpMeasures {
+  cursor: grab;
+  touch-action: none;
+  pointer-events: auto;
+  border-radius: 4px;
+  min-height: 20px;
   display: flex;
   justify-content: space-around;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.jumpMeasures:active {
+  cursor: grabbing;
+}
+.jumpMeasures:focus-visible {
+  outline: 1px solid var(--violet);
+}
+.jumpMeasures::before {
+  content: '';
+  align-self: center;
+  width: 6px;
+  height: 12px;
+  background: radial-gradient(circle, #9599ae 1px, transparent 1.1px) center / 3px 4px;
 }
 .jumpMeasures > span {
   display: flex;
@@ -131,5 +149,12 @@
   }
   .jumpMeasures {
     font-size: 10px;
+  }
+}
+@container (max-width: 480px) and (min-height: 360px) {
+  .jumpArc {
+    top: 98px;
+    bottom: auto;
+    width: clamp(116px, 31%, 144px);
   }
 }

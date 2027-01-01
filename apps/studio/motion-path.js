@@ -1,5 +1,6 @@
 import { Vector3 } from 'three';
 import { massCenter } from './video-flight-fit.js';
+import { recordingIndex } from './recording.js';
 
 // Use the same compiled point masses and prop midpoint as video correction.
 // A legal authored rig can still be outside the solver's mass limits. Do not
@@ -54,14 +55,67 @@ export function flightSteps(frames) {
   return best;
 }
 
-export function jointPaths(frames, travel, selected, roles) {
+// The pose strip and onion skins use the same sorted, unique key columns.
+// Keep an unwrapped index for forward travel across an authored gait seam.
+// Recorded clips and trials stop at their actual endpoints.
+export function onionNeighbors({ times, count, duration, cyclic }, current, steps) {
+  const last = count - 1;
+  let previous, next;
+  for (const i of steps) {
+    if (i < current) previous = i;
+    if (i > current) {
+      next = i;
+      break;
+    }
+  }
+  if (cyclic && steps.length > 1) {
+    previous ??= steps.at(-1) - last;
+    next ??= steps[0] + last;
+  }
+  return [previous, next].map((key, i) => {
+    const side = i ? 1 : -1;
+    if (!cyclic && (i ? current === last : current === 0)) return null;
+    let at = key;
+    if (at === undefined) {
+      if (times) {
+        at = recordingIndex({ times, count }, times[current] + side * 0.2);
+        if (at === current) at += side;
+      } else {
+        const distance = Math.max(1, Math.round((0.2 * last) / duration));
+        at = current + side * (cyclic ? Math.min(distance, Math.floor(last / 2)) : distance);
+        if (!cyclic) at = Math.max(0, Math.min(last, at));
+      }
+    }
+    return { index: cyclic ? (at + last) % last : at, unwrapped: at, keyed: key !== undefined };
+  });
+}
+
+// Choose integer samples at evenly spaced times. Testing a fractional
+// sample stride with % can leave almost every dot missing on short clips.
+export function pathTicks(count, times, first = 0) {
+  const last = count - 1;
+  const intervals = Math.min(12, Math.ceil(last / 10));
+  const ticks = new Set([0, last]);
+  for (let i = 1; i < intervals; ++i) {
+    if (times) {
+      const t = times[first] + ((times[first + last] - times[first]) * i) / intervals;
+      ticks.add(recordingIndex({ times, count: times.length }, t) - first);
+    } else ticks.add(Math.round((i * last) / intervals));
+  }
+  return ticks;
+}
+
+export function jointPaths(frames, travel, selected, roles, peers = []) {
   const paths = [];
   frames[0].joints.forEach((joint, index) => {
-    if (selected < 0 ? !joint.foot : selected !== index) return;
+    const peer = selected >= 0 && selected !== index && peers.includes(index);
+    if (selected < 0 ? !joint.foot : selected !== index && !peer) return;
     const left = (roles?.[index] ?? joint.name).startsWith('Left');
     paths.push({
+      joint: index,
+      peer,
       label: joint.name,
-      color: selected < 0 ? (left ? 'var(--mint)' : 'var(--gold)') : 'var(--violet)',
+      color: selected < 0 ? (left ? 'var(--mint)' : 'var(--gold)') : peer ? 'var(--mint)' : 'var(--violet)',
       points: frames.map((pose, i) => {
         const p = pose.joints[index].p.clone();
         if (travel) p.x += (pose.travel * i) / (frames.length - 1);

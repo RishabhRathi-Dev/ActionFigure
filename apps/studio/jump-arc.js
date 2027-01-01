@@ -7,6 +7,49 @@ const vertical = (metres) => 20 + (48 * metres) / (0.4 + metres);
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const metric = (value) => (Math.abs(value) < 0.005 ? 0 : value).toFixed(2) + ' m';
 
+// Move only the overlay. Position it relative to the responsive CSS dock,
+// so a change in viewport size can always restore the default layout.
+function movableProfile(panel, grip) {
+  let drag,
+    dx = 0,
+    dy = 0;
+  const stage = panel.parentElement;
+  function reset() {
+    dx = dy = 0;
+    panel.style.translate = '';
+  }
+  function move(x, y) {
+    const bounds = stage.getBoundingClientRect();
+    const rect = panel.getBoundingClientRect();
+    dx += clamp(x, bounds.left + 3 - rect.left, bounds.right - 3 - rect.right);
+    dy += clamp(y, bounds.top + 3 - rect.top, bounds.bottom - 3 - rect.bottom);
+    panel.style.translate = dx + 'px ' + dy + 'px';
+  }
+  new ResizeObserver(reset).observe(stage);
+  grip.onpointerdown = (e) => {
+    if (e.button || !e.isPrimary) return;
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    drag = { id: e.pointerId, x: e.clientX - dx, y: e.clientY - dy };
+  };
+  grip.onpointermove = grip.onpointerup = (e) => {
+    if (drag?.id === e.pointerId) move(e.clientX - drag.x - dx, e.clientY - drag.y - dy);
+  };
+  grip.onlostpointercapture = () => (drag = null);
+  grip.ondblclick = reset;
+  grip.onkeydown = (e) => {
+    if (e.key === 'Home') reset();
+    else if (['ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp'].includes(e.key))
+      move(
+        12 * ((e.key === 'ArrowRight') - (e.key === 'ArrowLeft')),
+        12 * ((e.key === 'ArrowDown') - (e.key === 'ArrowUp')),
+      );
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+}
+
 export function createJumpArc(moments) {
   const panel = document.createElement('section');
   panel.id = moments.id.replace(/flightSteps$/i, (part) => (part === 'flightSteps' ? 'jumpArc' : 'JumpArc'));
@@ -14,11 +57,12 @@ export function createJumpArc(moments) {
   panel.hidden = true;
   panel.setAttribute('aria-label', 'Jump trajectory');
   panel.innerHTML = `
-    <div class="jumpMeasures">
+    <div class="jumpMeasures" tabindex="0" role="group" aria-label="Move jump graph" title="Drag or use arrow keys to move graph · Double-click or press Home to reset">
       <span><b aria-hidden="true">↕</b><span class="jumpAxis">Rise</span><span class="jumpHeight"></span></span>
       <span><b aria-hidden="true">↔</b><span class="jumpAxis">Range</span><span class="jumpRange"></span></span>
     </div>
     <svg viewBox="0 0 192 100" aria-label="Side view of jump">
+      <defs><clipPath id="${panel.id}LandingZone"><rect y="-30" width="60" height="60"/></clipPath></defs>
       <path class="jumpGrid" d="M8 22H184M8 50H184M20 12V82M58 12V82M96 12V82M134 12V82M172 12V82"/>
       <path class="jumpGround"/>
       <g class="jumpTime">
@@ -34,7 +78,7 @@ export function createJumpArc(moments) {
         <circle class="jumpKnob" r="8"/>
         <path class="jumpArrows" d="M-3 -1L0 -4L3 -1M-3 1L0 4L3 1"/>
       </g>
-      <g data-handle="landing" tabindex="0" role="slider" aria-label="Landing distance" aria-orientation="horizontal">
+      <g data-handle="landing" clip-path="url(#${panel.id}LandingZone)" tabindex="0" role="slider" aria-label="Landing distance" aria-orientation="horizontal">
         <title>Drag left or right to place the landing · Arrow keys move 1 cm, Shift moves 5 cm · Home clears distance</title>
         <circle r="19" fill="transparent"/>
         <circle class="jumpKnob" r="8"/>
@@ -44,6 +88,8 @@ export function createJumpArc(moments) {
   moments.after(panel);
   const get = (selector) => panel.querySelector(selector);
   const graph = get('svg');
+  movableProfile(panel, get('.jumpMeasures'));
+  const hitZone = get('clipPath rect');
   const apex = get('[data-handle="apex"]'),
     landing = get('[data-handle="landing"]');
   let begin, info, drag;
@@ -109,6 +155,12 @@ export function createJumpArc(moments) {
     get('.jumpRange').textContent = (range >= 0.005 ? '+' : '') + metric(range);
     position(apex, peakX, top, height, 0.01);
     position(landing, last, end, range, -2);
+    // The later SVG element wins an overlapping hit. Divide the target
+    // at the perpendicular bisector to keep both knobs usable on low hops.
+    const dx = last - peakX,
+      dy = end - top;
+    hitZone.setAttribute('x', -Math.min(30, Math.hypot(dx, dy) / 2));
+    hitZone.setAttribute('transform', 'rotate(' + (Math.atan2(dy, dx) * 180) / Math.PI + ')');
   }
   function change(edit, initial, high, value) {
     if (high) edit(clamp(value, 0.01, 2), initial.range);

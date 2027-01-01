@@ -95,6 +95,14 @@ try {
   await view(0, 108000, 100000);
   await click('addKey');
   assert.equal(await point.getAttribute('data-step'), '100000');
+  const thumbnail = page.locator('#poseCards .poseCard');
+  assert.equal(await thumbnail.locator('.poseNumber').textContent(), '100001');
+  await thumbnail.click();
+  await page.keyboard.press('.');
+  assert.equal(await point.getAttribute('data-step'), '100001');
+  await click('undo');
+  await thumbnail.click();
+  await view(0, 108000, 100000);
   for (let i = 0; i < 16 && (await el('timelineZoomIn').isEnabled()); i++) await click('timelineZoomIn');
   await view(99994, 12, 100000);
   assert.equal(await page.locator('#tracks .strip').count(), 2);

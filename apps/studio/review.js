@@ -13,6 +13,19 @@ function channel(take, joint) {
   return take.keys.filter((key) => key.joint === joint).sort((a, b) => a.step - b.step);
 }
 
+function poseDiffers(a, b, dx, tolerance) {
+  return (
+    a.prop?.kind !== b.prop?.kind ||
+    (a.prop && a.prop.axis.distanceTo(b.prop.axis) > tolerance) ||
+    a.joints.some((j, index) => {
+      const k = b.joints[index];
+      return (
+        j.planted !== k.planted || Math.hypot(j.p.x + dx - k.p.x, j.p.y - k.p.y, j.p.z - k.p.z) > tolerance
+      );
+    })
+  );
+}
+
 function preserve(old, next, active, candidate) {
   const lock = old.review?.lock;
   if (!lock) return next;
@@ -56,9 +69,21 @@ function preserve(old, next, active, candidate) {
     }
     return false;
   }
+  // Tucked jumps also compensate for the gait between their endpoints.
+  // Retiming the jump or inserting a boundary pin can therefore displace
+  // the entire pose even when the local channels agree at a locked step.
+  function verified(result) {
+    if (!edited.some((joint) => translated.has(joint))) return result;
+    for (let i = 3 * lock.start; i <= 3 * lock.end; ++i) {
+      const phase = i / (3 * steps);
+      if (poseDiffers(active.sample(phase), candidate.sample(phase), 0, 1e-9))
+        throw new Error('This edit would move protected ' + span(lock).toLowerCase() + '. Try another key.');
+    }
+    return result;
+  }
   candidate.load(next);
   const affected = edited.filter(changes);
-  if (!affected.length) return next;
+  if (!affected.length) return verified(next);
   // Revert must be exact. A modified copy of A would misrepresent the
   // original performance even if a few extra keys could preserve the lock.
   if (next.keys === old.review.reference?.keys)
@@ -80,7 +105,7 @@ function preserve(old, next, active, candidate) {
   candidate.load(pinned);
   if (affected.some(changes))
     throw new Error('This edit would move protected ' + span(lock).toLowerCase() + '. Try another key.');
-  return pinned;
+  return verified(pinned);
 }
 
 // Review is project data. No simulated samples or viewport state enter the
@@ -271,16 +296,7 @@ export function createReview({ el, bytes, core, take, step, commit, redraw, noti
       const a = referenceFrames.frames[i];
       const b = frames[i];
       const dx = ((reference.travel ? a.travel : 0) - (t.travel ? b.travel : 0)) * (i / steps);
-      if (
-        a.prop?.kind !== b.prop?.kind ||
-        (a.prop && a.prop.axis.distanceTo(b.prop.axis) > 1e-6) ||
-        a.joints.some((j, index) => {
-          const k = b.joints[index];
-          return (
-            j.planted !== k.planted || Math.hypot(j.p.x + dx - k.p.x, j.p.y - k.p.y, j.p.z - k.p.z) > 1e-6
-          );
-        })
-      ) {
+      if (poseDiffers(a, b, dx, 1e-6)) {
         bars += 'M' + i + ' 0.5h1';
         count++;
       }

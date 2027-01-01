@@ -5,7 +5,13 @@ import { Vector3 } from 'three';
 import { Core, fresh, rigs } from '../apps/studio/core.js';
 import { newSkeleton } from '../apps/studio/designer.js';
 import { trackedPose } from '../apps/studio/tracked-preview.js';
-import { clipSupportHull, createClipBalance, markClipContacts } from '../apps/studio/clip-contacts.js';
+import {
+  clipSupportHull,
+  contactSource,
+  createClipBalance,
+  markClipContacts,
+} from '../apps/studio/clip-contacts.js';
+import { compileClipKeys } from '../apps/studio/clip-keys.js';
 
 const bytes = readFileSync(new URL('../build/studio.wasm', import.meta.url));
 const planted = (pose) => pose.joints.flatMap((j, i) => (j.planted ? [i] : []));
@@ -77,6 +83,36 @@ test('Only quiet contacts on the real capture clock carry weight, including a to
   pose.joints[toe].p.x += 0.05;
   assert.deepEqual(planted(markClipContacts(source, step, pose)), []);
   assert.deepEqual(clipSupportHull(source, step, pose), []);
+});
+
+test('A horizontal edit carries support to a new hold but never turns a slide into a plant', () => {
+  const core = new Core(bytes);
+  for (const species of rigs.keys()) {
+    const source = capture(core, fresh(species));
+    const pads = source.rig.joints.flatMap((j, i) => (j.foot ? [i] : []));
+    const keys = [0, ...pads].flatMap((joint) =>
+      [0, 2, 6, 8].map((step) => ({
+        joint,
+        step,
+        degrees: [0, 0, 0],
+        offset: [step < 4 ? 0 : 0.24, 0, 0.04],
+      })),
+    );
+    const evaluator = compileClipKeys(source, keys);
+    const contacts = contactSource({ source, evaluator, keys });
+    const at = (i) => markClipContacts(contacts, i, evaluator.pose(i, true));
+    assert.deepEqual(planted(at(1)), pads);
+    assert.deepEqual(planted(at(4)), []);
+    assert.deepEqual(planted(at(7)), pads);
+    const hull = clipSupportHull(contacts, 7, at(7));
+    assert.ok(hull.length >= 2);
+    const home = clipSupportHull(source, 7, trackedPose(source, 7));
+    for (const p of home) {
+      const moved = p.clone().add(new Vector3(0.24, 0, 0.04));
+      assert.ok(hull.some((q) => q.distanceTo(moved) < 1e-6));
+    }
+    assert.deepEqual(createClipBalance(core, contacts, 7, at(7)).pads, pads);
+  }
 });
 
 test('A mirrored raised landing moves weight to the remaining planted foot at world height', () => {

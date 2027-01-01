@@ -8,7 +8,8 @@ import {
   withCorrectionPass,
 } from './clip-tools.js';
 import { withCorrection } from './clip-results.js';
-import { compileClipKeys } from './clip-keys.js';
+import { compileClipKeys, maxClipKeys } from './clip-keys.js';
+import { previewTime } from './pose-timing.js';
 import { editableRecording, clipBounds, stageLanding } from './clip-source.js';
 import { createClipTimeline } from './clip-timeline.js';
 import { trackedPose } from './tracked-preview.js';
@@ -26,6 +27,7 @@ import { resizeMotion, resizeMuscles } from './motion-length.js';
 // One parked clip, independent of the procedural draft. The immutable
 // recording is shared with the player. Undo stores only immutable editing inputs.
 export function createClipEditor({
+  poseStrip,
   el,
   view,
   rotation,
@@ -46,6 +48,7 @@ export function createClipEditor({
   el('performance').after(controls.querySelector('#clipResume'));
   el('pose').prepend(controls.querySelector('#clipHint'));
   const timeline = createClipTimeline(el, {
+    onZoom: poseStrip.highlightRange,
     select: (k) => select(k.joint, k.step, undefined, true),
     move,
     seek,
@@ -122,6 +125,20 @@ export function createClipEditor({
           ? 'Add keys'
           : 'Add key';
     el('removeKey').disabled = !keyed;
+    poseStrip.show({
+      owner: clip,
+      revision: evaluator,
+      step,
+      last: source.count - 1,
+      intervals: source.count - 1,
+      times: source.times,
+      keys,
+      pose: evaluator.pose,
+      jump: guides.jump(),
+      roles: source.roles,
+      capacity: maxClipKeys,
+      blank: source.selfAnimated,
+    });
     el('clipHint').textContent = !clip.selection.size
       ? 'Select a bone on the figure.'
       : joint === 0 && guides.auto(joint)
@@ -297,7 +314,7 @@ export function createClipEditor({
   function jump(direction) {
     const sorted = clip.keys.slice().sort((a, b) => direction * (a.step - b.step));
     const k = sorted.find((k) => direction * (k.step - clip.step) > 0) ?? sorted[0];
-    if (k) select(k.joint, k.step);
+    if (k) seek(k.step);
   }
   function fit(keepCamera = false) {
     const { source, evaluator, step, keys, follow } = clip;
@@ -564,10 +581,11 @@ export function createClipEditor({
       clip.loop = !clip.loop;
       el('loop').setAttribute('aria-pressed', clip.loop);
     },
-    advance(seconds) {
+    advance(seconds, section) {
       const { source, loop } = clip;
-      clip.time += Math.max(0, seconds) * clip.speed;
-      if (clip.time >= source.rig.duration) {
+      if (section) clip.time = previewTime(section, seconds * clip.speed, (i) => source.times[i]);
+      else clip.time += Math.max(0, seconds) * clip.speed;
+      if (!section && clip.time >= source.rig.duration) {
         if (loop) clip.time %= source.rig.duration;
         else {
           seek(source.count - 1);

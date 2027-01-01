@@ -11,6 +11,8 @@ import { openVideoMotion } from './video-file.js';
 import { createClipEditor } from './clip-editor.js';
 import { maxClipKeys } from './clip-keys.js';
 import { bindFrameControls } from './frame-controls.js';
+import { createPoseStrip } from './pose-strip.js';
+import { previewTime } from './pose-timing.js';
 import { newMotion, trialMotion } from './custom-motion.js';
 import { createAnimationGraph } from './animation-graph.js';
 import { createPlayer } from './recording-player.js';
@@ -249,6 +251,25 @@ function start() {
 
   let clipCore;
   const motionCore = () => (clipCore ??= new Core(bytes));
+  let section;
+  const poseStrip = createPoseStrip(el, {
+    notify,
+    seek,
+    pause: () => playback(false),
+    preview(first, last) {
+      seek(first);
+      section = { first, last, elapsed: 0 };
+      poseStrip.previewing(true);
+      playback(true);
+    },
+    commit(keys) {
+      if (clip.active()) return clip.keyContext().commit(keys);
+      if (physics || designer.open() || gesture) return false;
+      const next = { ...state.take, keys };
+      if (keys.some((k) => k.offset)) (scratch ??= new Core(bytes)).checkAutoPose(next);
+      return commit(next);
+    },
+  });
   // A preview may close without opening a clip. Apply guide changes on
   // return too, without replacing the current take or resetting its clock.
   for (const dialog of [el('recording'), el('capture'), el('stateGraph')])
@@ -258,6 +279,7 @@ function start() {
       show();
     });
   clip = createClipEditor({
+    poseStrip,
     bytes,
     muscles,
     guides,
@@ -429,6 +451,10 @@ function start() {
     el('draft').textContent = changed(state) ? 'Unsaved edits' : '';
   }
   function playback(value) {
+    if (!value && section) {
+      section = null;
+      poseStrip.previewing(false);
+    }
     if (playing && !value && clip.active()) clip.show();
     playing = value;
     last = performance.now();
@@ -519,6 +545,20 @@ function start() {
     showTime(position, seconds, i);
     workspace.show(i);
     updateKeys();
+    poseStrip.show({
+      owner: trial ?? state,
+      revision: frames,
+      step: i,
+      last: finalStep(),
+      intervals: intervals(),
+      keys: physics || designer.open() ? [] : t.keys,
+      jump: guides.jump(),
+      pose: (step) => frames[step],
+      roles,
+      capacity: 256,
+      protectedAt: review.protectedAt,
+      readOnly: physics || designer.open(),
+    });
   }
 
   function seek(step) {
@@ -969,7 +1009,7 @@ function start() {
     download(filename() + '.af.json', new Blob([text], { type: 'application/json' }));
     state.saved = JSON.stringify(state.take);
     updateHistory();
-    notify('Editable take sent to Downloads.');
+    notify('Sent to Downloads');
   };
   el('open').onclick = () => el('file').click();
   el('file').onchange = async (e) => {
@@ -1289,7 +1329,7 @@ function start() {
       return;
     }
     if (e.target.matches('input[type=text],input[type=number]')) return;
-    if (frameShortcut(e)) return;
+    if (poseStrip.shortcut(e) || frameShortcut(e)) return;
     const k = e.key.toLowerCase();
     if (k === 'escape' && guides.toolbar.dismiss()) return e.preventDefault();
     if (designer.open()) {
@@ -1387,12 +1427,17 @@ function start() {
     // Freeze at the exact subframe. A trial that finishes under the dialog
     // still owns its normal pause and playhead reset.
     if (clip.active()) {
-      if (playing && !el('guide').open) clip.advance((now - last) / 1000);
+      if (playing && !el('guide').open) clip.advance((now - last) / 1000, section);
     } else if (playing && !el('guide').open && !el('newRig').open) {
-      const next = advancePhase(phase, (now - last) / 1000, seconds, looping);
-      if (next.wrapped) walked = view.wrapGrid(walked + frames[0].travel);
-      if (next.ended) playback(false);
-      phase = next.ended && trial ? 1 : next.phase;
+      const elapsed = (now - last) / 1000;
+      if (section) {
+        phase = previewTime(section, elapsed, (i) => (i * seconds) / intervals()) / seconds;
+      } else {
+        const next = advancePhase(phase, elapsed, seconds, looping);
+        if (next.wrapped) walked = view.wrapGrid(walked + frames[0].travel);
+        if (next.ended) playback(false);
+        phase = next.ended && trial ? 1 : next.phase;
+      }
       show();
     }
     last = now;

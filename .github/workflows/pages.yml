@@ -60,6 +60,8 @@ jobs:
           npm run test:state-graph
           npm run test:secondary
           npm run test:selection
+          npm run test:pose-strip
+          npm run test:responsive
           npm run test:custom-motion
       - name: Check video playback and exports on all stock and custom skeletons
         run: npm run test:video:rigs

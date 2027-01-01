@@ -183,11 +183,15 @@ try {
   await page.goto(studioURL);
   await page.locator('#rig5').waitFor();
   await capture('pose-start');
-  // Drag the near upper arm in the default projection.
-  await page.mouse.move(662, 320);
+  // Measure from the fitted camera centre. The pose strip can change
+  // the available height, which also changes the projected bone length.
+  const stage = await page.locator('#viewport').boundingBox();
+  const armX = stage.x + stage.width / 2 - stage.height * 0.063;
+  const armY = stage.y + stage.height * 0.376;
+  await page.mouse.move(armX, armY);
   assert.equal(await text('hover'), 'Right elbow');
   await page.mouse.down();
-  await page.mouse.move(610, 286, { steps: 5 });
+  await page.mouse.move(armX - 52, armY - 34, { steps: 5 });
   await page.mouse.up();
   assert.equal(await text('keyCount'), '1');
   const dragged = JSON.parse((await download('save')).toString());

@@ -132,6 +132,19 @@ body:not([data-clip]) #clipReport,
 .motionGuides .nextPose {
   stroke: var(--mint);
 }
+.motionGuides .onionLabel {
+  text-anchor: middle;
+  paint-order: stroke fill;
+  stroke: #141922;
+  stroke-width: 4;
+  fill: var(--gold);
+  font-size: 12px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.motionGuides .onionLabel.next {
+  fill: var(--mint);
+}
 .arcLine {
   stroke: currentColor;
   stroke-width: 1.6;
@@ -145,6 +158,12 @@ body:not([data-clip]) #clipReport,
   fill: var(--violet);
   stroke: #28223e;
   stroke-width: 1.4;
+}
+.peerPath .arcLine {
+  stroke-dasharray: 4 4;
+}
+.peerPath .arcKeys {
+  fill: currentColor;
 }
 .weightCentre,
 .weightFoot,

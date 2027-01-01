@@ -3,7 +3,8 @@ import { plantedJoint } from './core.js';
 import { supportHull } from './pose-balance.js';
 import { contactSource, clipSupportHull } from './clip-contacts.js';
 import { autoController } from './auto-pose.js';
-import { flightSteps, jointPaths, massPath, pathHit } from './motion-path.js';
+import { flightSteps, jointPaths, massPath, onionNeighbors, pathHit, pathTicks } from './motion-path.js';
+import { poseSteps } from './pose-timing.js';
 import { jumpMoments } from './jump-phases.js';
 import { createJumpArc } from './jump-arc.js';
 import { secondaryControls } from './secondary-controls.js';
@@ -28,10 +29,11 @@ function trace(parent, data) {
   const group = svg('g');
   parent.append(group);
   group.style.color = data.color;
+  if (data.joint !== undefined) group.dataset.joint = data.joint;
+  if (data.peer) group.classList.add('peerPath');
   const line = stroke(group, 'arcLine');
   const dots = stroke(group, 'arcDots');
   const diamonds = stroke(group, 'arcKeys');
-  const spacing = Math.max(10, (data.points.length - 1) / 12);
   return {
     ...data,
     screen: [],
@@ -43,7 +45,7 @@ function trace(parent, data) {
       this.screen.forEach((p, i, points) => {
         if (!p) return;
         d += (points[i - 1] ? 'L' : 'M') + coords(p);
-        if (i % spacing === 0) ticks += point(p);
+        if (this.ticks.has(i)) ticks += point(p);
         if (this.steps?.has(i)) keys += 'M' + coords(p) + 'm0 -5 5 5 -5 5 -5 -5z';
       });
       line(d);
@@ -121,6 +123,12 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   el('view').after(layer);
   const previous = stroke(layer, 'previousPose');
   const next = stroke(layer, 'nextPose');
+  const onionLabels = ['previous', 'next'].map((side) => {
+    const label = svg('text');
+    label.setAttribute('class', 'onionLabel ' + side);
+    layer.append(label);
+    return label;
+  });
   const beforeWeight = stroke(layer, 'weightBefore');
   const traces = svg('g');
   layer.append(traces);
@@ -147,9 +155,14 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   toolbar.bindWheel(el('view'));
   toolbar.bindWheel(layer);
   let selectedBones = [];
+  let selectionChanged = false;
   function selection(view, indices, joints, collapse, stepChain) {
     view.selection(indices);
-    selectedBones = indices ?? [];
+    const group = indices ?? [];
+    if (group.length !== selectedBones.length || group.some((i, k) => i !== selectedBones[k])) {
+      selectionChanged = group.length > 1 || selectedBones.length > 1;
+      selectedBones = group.slice();
+    }
     const many = selectedBones.length > 1;
     if (!secondary.active()) toolbar.show(selectedBones, joints, collapse, stepChain);
     if (idFor('view') === 'view') {
@@ -215,7 +228,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   const showPaths = toggle(
     'paths',
     'Paths',
-    'Follow the feet or selected bone. Drag a trace to scrub.',
+    'Follow the feet or selected bone. Dashed mint traces follow other selected rings. Drag a path to scrub.',
     'M3 18C6 18 6 6 12 6S18 18 21 18 M3 17v2m18-2v2M10 4h4v4h-4z',
     true,
   );
@@ -229,7 +242,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   const showOnions = toggle(
     'onions',
     'Onion skin',
-    'See 12 steps earlier in amber and 12 steps later in mint.',
+    'See the previous key in amber and the next in mint. Without a key, look 0.2 seconds away.',
     'M6 6H3v12h3 M10 4H7v16h3 M11 3h10v18H11z',
     false,
   );
@@ -246,9 +259,12 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   const projection = new Matrix4(),
     projected = new Matrix4();
   let projectedWidth = 0,
-    projectedHeight = 0;
+    projectedHeight = 0,
+    projectedShift = 0;
+  let clock, columns;
 
   function rebuild() {
+    selectionChanged = false;
     projectedWidth = 0;
     traces.replaceChildren();
     paths = [];
@@ -284,25 +300,26 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     el('reach').title = free
       ? 'Drag a wrist or ankle ring to bend two bones together.'
       : 'No free limbs. Turn off Plant feet to pose a support.';
+    const ticks = pathTicks(bank.length, clipView?.times, clipView?.first);
     if (showPaths()) {
-      const wrist =
-        autoPose() &&
-        autoController(joints, roles, focus) &&
-        !joints[focus].foot &&
-        roles?.[focus] !== 'Custom'
-          ? joints[focus].parent
-          : -1;
-      const keys = new Set(
-        bank[0].stats
-          ? []
-          : take.keys.filter((key) => key.joint === focus || key.joint === wrist).map((key) => key.step),
-      );
-      paths = jointPaths(bank, take.travel, focus, roles).map((path) =>
-        trace(traces, { ...path, steps: keys }),
-      );
+      const group =
+        autoPose() && focus > 0 && selectedBones.includes(focus) && targets.some((t) => t.i === focus)
+          ? targets.map((t) => t.i).filter((i) => i > 0 && selectedBones.includes(i))
+          : [];
+      paths = jointPaths(bank, take.travel, focus, roles, group).map((path) => {
+        const i = path.joint;
+        const wrist =
+          autoPose() && autoController(joints, roles, i) && !joints[i].foot && roles?.[i] !== 'Custom'
+            ? joints[i].parent
+            : -1;
+        const steps = new Set(
+          constraints.keys.filter((key) => key.joint === i || key.joint === wrist).map((key) => key.step),
+        );
+        return trace(traces, { ...path, ticks, steps });
+      });
     }
     if (mass && showWeight()) {
-      weight = trace(traces, { label: 'Centre of mass', color: 'var(--weight)', points: mass.points });
+      weight = trace(traces, { label: 'Centre of mass', color: 'var(--weight)', points: mass.points, ticks });
       paths.push(weight);
     }
   }
@@ -365,7 +382,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       for (const [name, i] of Object.entries(nearest ?? {})) {
         const button = document.createElement('button');
         button.textContent = name[0].toUpperCase() + name.slice(1);
-        button.title = 'Go to ' + name + ' · step ' + i;
+        button.title = 'Go to ' + name + (clipView ? ' · frame ' + (i + 1) : ' · step ' + i);
         button.dataset.step = i;
         button.onclick = () => seek(i);
         moments.append(button);
@@ -375,10 +392,17 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       button.setAttribute('aria-current', Number(button.dataset.step) === current);
   }
 
-  function refresh(core, frames, active, selected, labels, trial, clipKeys) {
-    clipView = null;
+  function refresh(core, frames, active, selected, labels, trial, clipKeys, view) {
+    clipView = view;
     for (const [tool, state] of preferences) el(tool).setAttribute('aria-pressed', state);
     if (bank !== frames) {
+      columns = trial || frames[0].stats ? [] : poseSteps(clipKeys ?? active.keys);
+      clock = {
+        times: clipView?.times,
+        count: clipView?.count ?? frames.length,
+        duration: clipView?.duration ?? frames[0].duration / (trial ? 1 : active.speed),
+        cyclic: !clipView && !trial && !frames[0].stats,
+      };
       mass = massPath(core, frames, active.travel);
       el('weight').disabled = !mass;
       const flight = trial?.movement && flightSteps(frames);
@@ -409,34 +433,38 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       i >= clipView.first + bank.length
     ) {
       const first = Math.max(0, Math.min(i - 90, source.count - 181));
-      const samples = Array.from({ length: Math.min(181, source.count) }, (_, n) => {
-        const sample = evaluator.pose(first + n);
-        if (follow) {
-          const origin = sample.joints[0].p.x;
-          for (const j of sample.joints) j.p.x -= origin;
-        }
-        return sample;
-      });
+      // Keep every guide in world space. Follow shifts the entire trail by
+      // the current pelvis, so planted feet and forward travel stay visible.
+      const samples = Array.from({ length: Math.min(181, source.count) }, (_, n) =>
+        evaluator.pose(first + n),
+      );
       const local = keys.map((k) => ({ ...k, step: k.step - first }));
-      refresh(core, samples, { ...source.take, keys: local }, joint, source.roles, null, keys);
-      clipView = {
+      const view = {
         evaluator,
         follow,
         first,
         times: source.times,
+        count: source.count,
+        duration: source.rig.duration,
+        ghosts: [],
         show: render,
         contacts: createSelfContact(source),
       };
+      refresh(
+        core,
+        samples,
+        { ...source.take, travel: false, keys: local },
+        joint,
+        source.roles,
+        null,
+        keys,
+        view,
+      );
     }
     // Compare both mass paths in the same camera frame. Keep only the
     // visible neighborhood even when the capture contains hours of samples.
     if (weight && !clipView.before && clip.authored && (clip.resolved ?? source.resolved)?.autoPhysics) {
-      clipView.before = bank.map((_, n) => {
-        const index = clipView.first + n;
-        const point = mass.sample(clip.authored.pose(index), 0);
-        if (follow) point.x -= evaluator.pose(index).joints[0].p.x;
-        return point;
-      });
+      clipView.before = bank.map((_, n) => mass.sample(clip.authored.pose(clipView.first + n), 0));
       projectedWidth = 0;
     }
     clipView.dx = dx;
@@ -459,6 +487,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   }
 
   function show(frame, position, i, editing, physics) {
+    if (selectionChanged) rebuild();
     pose = frame;
     phase = position;
     step = i;
@@ -492,7 +521,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
                     : weight && clipView?.before
                       ? 'Gold shows weight after Auto physics  ·  The dashed line shows the original path'
                       : autoPose()
-                        ? 'Lift the gold ring to jump  ·  Shift-click to select more  ·  Ctrl-click for a chain'
+                        ? 'Drag mint rings to pose  ·  Lift gold to jump  ·  Shift-click to select more'
                         : reach()
                           ? 'Drag a ring to reach  ·  Shift-drag a diamond to move the paired keys'
                           : 'Drag a bone to pose  ·  Drag empty space to orbit  ·  Scroll to zoom';
@@ -546,17 +575,48 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       if (!(v.z >= -1 && v.z <= 1)) return null;
       return { x: Math.round((1 + v.x) * width * 5) / 10, y: Math.round((1 - v.y) * height * 5) / 10 };
     }
-    const neighbor = (offset) => {
-      if (!showOnions()) return '';
-      const i = step + offset;
-      const intervals = bank.length - 1;
-      // A simulated clip has actual endpoints. Only authored poses repeat.
-      if ((clipView || pose.stats) && (i < 0 || i > intervals)) return '';
-      const sample = bank[clipView || pose.stats ? i : (i + intervals) % intervals];
-      return skeleton(sample, take.travel ? (i * sample.travel) / intervals : 0, project);
+    const shift = clipView ? -clipView.dx : 0;
+    const first = clipView?.first ?? 0;
+    const neighbors = showOnions() ? onionNeighbors(clock, first + step, columns) : [];
+    let priorLabel;
+    const neighbor = (side) => {
+      const label = onionLabels[side];
+      const ghost = neighbors[side];
+      if (!ghost) {
+        label.textContent = '';
+        return '';
+      }
+      // Keep at most two extra poses for keys beyond the 181-sample
+      // trace. Orbiting the camera should never run the pose solver.
+      let sample = bank[ghost.index - first];
+      if (!sample) {
+        const { ghosts, evaluator } = clipView;
+        if (ghosts[side]?.index !== ghost.index)
+          ghosts[side] = { index: ghost.index, sample: evaluator.pose(ghost.index) };
+        sample = ghosts[side].sample;
+      }
+      const offset = take.travel ? (ghost.unwrapped * sample.travel) / (bank.length - 1) : shift;
+      let top;
+      const outline = skeleton(sample, offset, (p, dx) => {
+        const q = project(p, dx);
+        if (q && q.x >= 0 && q.x <= width && q.y >= 0 && q.y <= height && (!top || q.y < top.y)) top = q;
+        return q;
+      });
+      if (top) {
+        const x = Math.max(45, Math.min(width - 45, top.x + (side ? 46 : -46)));
+        let y = Math.max(24, top.y - 12);
+        if (priorLabel && Math.abs(x - priorLabel.x) < 90 && Math.abs(y - priorLabel.y) < 18)
+          y = priorLabel.y + 18;
+        priorLabel = { x, y };
+        label.setAttribute('x', x);
+        label.setAttribute('y', y);
+        const frame = (ghost.keyed ? 'Key ' : '') + (ghost.index + (clipView ? 1 : 0));
+        label.textContent = side ? frame + ' ›' : '‹ ' + frame;
+      } else label.textContent = '';
+      return outline;
     };
-    previous(neighbor(-12));
-    next(neighbor(12));
+    previous(neighbor(0));
+    next(neighbor(1));
     let flight = '';
     if (profile) {
       const cycle = take.travel && !clipView ? Math.round(phase - profile.jump.apex / (bank.length - 1)) : 0;
@@ -578,19 +638,25 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     // A five-cycle trial can have thousands of samples. Moving the
     // playhead alone never changes their projected paths.
     projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    if (projectedWidth !== width || projectedHeight !== height || !projected.equals(projection)) {
-      for (const path of paths) path.draw(project);
+    if (
+      projectedWidth !== width ||
+      projectedHeight !== height ||
+      projectedShift !== shift ||
+      !projected.equals(projection)
+    ) {
+      for (const path of paths) path.draw((p) => project(p, shift));
       let d = '',
         pen = 'M';
       if (weight && clipView?.before)
         for (const sample of clipView.before) {
-          const p = project(sample);
+          const p = project(sample, shift);
           if (p) d += pen + coords(p);
           pen = p ? 'L' : 'M';
         }
       beforeWeight(d);
       projectedWidth = width;
       projectedHeight = height;
+      projectedShift = shift;
       projected.copy(projection);
     }
     const dx = take.travel ? pose.travel * phase : 0;
@@ -696,6 +762,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     refresh,
     show,
     showClip,
+    jump: () => (moments.hidden ? null : displayed),
     draw,
     pick,
     handle,

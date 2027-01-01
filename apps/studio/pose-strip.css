@@ -1,0 +1,332 @@
+#poseStrip {
+  grid-column: 1 / -1;
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 68px;
+  gap: 10px;
+  padding-right: 16px;
+  border-bottom: 1px solid var(--edge);
+  background: var(--surface);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+#poseNav,
+#poseActions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+#poseNav {
+  width: var(--left);
+  justify-content: center;
+  border-right: 1px solid var(--edge);
+  height: 100%;
+  flex-shrink: 0;
+}
+#poseActions {
+  margin-left: auto;
+}
+#poseStrip button {
+  min-height: 30px;
+  min-width: 30px;
+  padding: 0 6px;
+  gap: 4px;
+  font-size: inherit;
+  color: #c6c9d6;
+}
+#poseStrip button:focus-visible {
+  outline-offset: -2px;
+}
+#poseNav svg,
+#poseActions svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#poseStrip #keySelection {
+  color: var(--mint);
+  background: #203936;
+}
+#poseStrip #keySelection:hover {
+  background: #2c4f48;
+}
+#poseStrip #previewPoses,
+#poseStrip #selectPoses[aria-pressed='true'] {
+  color: var(--violet);
+  background: #302943;
+}
+#poseStrip #previewPoses[aria-pressed='true'] {
+  color: #201c30;
+  background: var(--violet);
+}
+#poseStrip #poseStripToggle {
+  font-weight: 600;
+}
+#poseStripToggle[aria-expanded='false'] svg {
+  transform: rotate(-90deg);
+}
+#poseStrip.folded {
+  height: 32px;
+}
+#poseTip {
+  color: var(--muted);
+  white-space: nowrap;
+}
+#poseStrip.noKeys :is(#selectPoses, #stampPoses),
+#poseStrip.empty :is(#previewPoses, #poseFilm) {
+  display: none;
+}
+#poseFilm {
+  --card-size: 80px;
+  flex: 1;
+  min-width: 0;
+  overflow: auto hidden;
+  scrollbar-width: thin;
+  scrollbar-color: #4c4e5f transparent;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+}
+#poseCards {
+  height: 55px;
+  position: relative;
+}
+#poseStrip .poseCard {
+  position: absolute;
+  width: calc(var(--card-size) - 5px);
+  height: 100%;
+  display: block;
+  padding: 0;
+  background: #252732;
+  border: 1px solid #383b48;
+  color: #b4b7c7;
+  cursor: ew-resize;
+}
+#poseStrip.noKeys .poseCard {
+  background: #22242d;
+  cursor: pointer;
+}
+#poseStrip .poseCard:hover {
+  background: #303340;
+  border-color: #777988;
+}
+#poseStrip .poseCard[aria-pressed='true'] {
+  background: #343046;
+  border-color: #8971be;
+}
+#poseStrip .poseCard[aria-current='true'] {
+  background: #3b3259;
+  border-color: var(--violet);
+  color: white;
+}
+#poseStrip .poseCard::after {
+  content: '';
+  inset: auto auto 0 0;
+  width: var(--exposure, 0);
+  position: absolute;
+  height: 2px;
+  background: var(--mint);
+  border-radius: 1px;
+}
+#poseStrip .poseCard[aria-current='true']::after {
+  left: 25%;
+  width: 50%;
+  background: var(--violet);
+}
+.poseSketch {
+  position: absolute;
+  height: 94%;
+  width: 76%;
+  top: 2%;
+  right: 1%;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2.3;
+  pointer-events: none;
+}
+.poseSketch .limb0 {
+  stroke: var(--gold);
+}
+.poseSketch .limb1 {
+  stroke: #d8daeb;
+  stroke-width: 3;
+}
+.poseSketch .limb2 {
+  stroke: var(--mint);
+}
+.poseSketch .limb3 {
+  stroke: var(--violet);
+}
+.poseSketch .sketchHead {
+  stroke: #ebedff;
+  stroke-width: 5;
+}
+.poseNumber,
+.poseCount {
+  position: absolute;
+  left: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  text-shadow: 0 1px 3px #15161e;
+}
+.poseNumber {
+  top: 5px;
+  text-align: left;
+  min-width: 22px;
+  min-height: 22px;
+  touch-action: none;
+}
+.poseCount {
+  font-weight: 400;
+  color: #c4adff;
+  font-style: normal;
+  bottom: 6px;
+  font-size: 10px;
+  touch-action: none;
+}
+.poseCount::before {
+  content: '◆';
+  font-size: 8px;
+  margin-right: 2px;
+}
+.poseGrip {
+  display: none;
+  position: absolute;
+  width: 13px;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  background: #604f8b;
+  border-radius: 0 5px 5px 0;
+  cursor: col-resize;
+  touch-action: none;
+}
+.poseGrip::before {
+  content: '';
+  position: absolute;
+  inset: 31% 4px;
+  border-inline: 1px solid #d8c9ff;
+}
+.poseCard:is(.start, .end) .poseGrip {
+  display: block;
+}
+.poseCard.start .poseGrip {
+  left: 0;
+  right: auto;
+  border-radius: 5px 0 0 5px;
+}
+.poseCard.start :is(.poseCount, .poseNumber) {
+  left: 15px;
+}
+.poseCard.end .poseSketch {
+  right: 10%;
+}
+.poseGrip:hover {
+  background: #8064c3;
+}
+#poseBand,
+#posePins {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+#poseBand {
+  right: auto;
+  background: #b39aff18;
+  border-inline: 1px solid #b39affa6;
+}
+#posePins b {
+  position: absolute;
+  top: 0;
+  bottom: -2px;
+  border-left: 2px dashed var(--mint);
+}
+#poseDrop {
+  position: absolute;
+  z-index: 6;
+  bottom: calc(100% + 6px);
+  background: var(--mint);
+  color: #15171e;
+  font-weight: 600;
+  text-align: center;
+  padding: 5px 10px;
+  max-width: 190px;
+  border-radius: 6px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+#poseDrop.invalid {
+  background: #ffac91;
+}
+
+@media (max-width: 1120px) {
+  #poseStrip {
+    padding-right: 6px;
+    gap: 5px;
+  }
+  #poseTip {
+    display: none;
+  }
+  #poseStrip.empty #poseTip {
+    display: inline;
+  }
+  #poseStrip button {
+    padding-inline: 3px;
+  }
+}
+@media (max-width: 900px) {
+  #poseActions button span,
+  #poseNav #keySelection span {
+    display: none;
+  }
+  #poseNav {
+    gap: 0;
+  }
+}
+@media (max-width: 810px) {
+  #poseStripToggle span {
+    display: none;
+  }
+}
+@media (max-width: 680px) {
+  #poseStrip {
+    height: 56px;
+    gap: 3px;
+  }
+  #poseFilm {
+    --card-size: 65px;
+    scrollbar-width: none;
+  }
+  #poseCards {
+    height: 48px;
+  }
+  #poseNav {
+    width: auto;
+    padding-inline: 2px;
+  }
+  #poseActions {
+    gap: 0;
+  }
+  #poseStrip.empty #poseTip {
+    font-size: 11px;
+    white-space: normal;
+  }
+  #poseStrip .poseNumber,
+  #poseStrip .poseCount {
+    font-size: 10px;
+  }
+  #poseStrip button {
+    min-width: 28px;
+  }
+  #poseStrip.folded #poseStripToggle span {
+    display: inline;
+  }
+}
