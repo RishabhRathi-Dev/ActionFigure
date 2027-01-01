@@ -83,10 +83,12 @@ function cable(m, joints) {
   };
 }
 
-function compile(core, sequence) {
+function compile(core, sequence, clock) {
   checkRecording(sequence);
   const { rig, times, count, track } = sequence;
-  const { duration } = rig;
+  // Cropping a drag preview must not restart or compress a timed pull.
+  const duration = clock?.duration ?? rig.duration;
+  const offset = clock?.offset ?? 0;
   const { muscles = [], physics } = core.load(sequence.take);
   // A worker message may contain plain coordinates instead of Vector3s.
   // Rebuild the authoritative topology and segment lengths with the take.
@@ -110,8 +112,8 @@ function compile(core, sequence) {
   const routes = muscles.map((m) => cable(m, joints));
   function sample(step) {
     if (!Number.isInteger(step) || step < 0 || step >= count) throw new Error('Invalid muscle sample.');
-    const end = times[step],
-      start = step ? times[step - 1] : end;
+    const end = offset + times[step],
+      start = step ? offset + times[step - 1] : end;
     const dt = end - start;
     for (let j = 0; j < joints.length; ++j) {
       const k = step * stride + 3 * j;
@@ -263,10 +265,15 @@ function projector(joints, inverse) {
 // A 25 rad/s restoring spring, k = m * omega²,
 // converts cable force into a bounded offset. The recorded root, feet,
 // toes and prop bearing are boundary conditions of this local solve.
-export function applyClipMuscles(core, sequence, keys = [], { influence = 1, source = sequence } = {}) {
+export function applyClipMuscles(
+  core,
+  sequence,
+  keys = [],
+  { influence = 1, source = sequence, clock } = {},
+) {
   if (!(Number.isFinite(influence) && influence >= 0 && influence <= 1))
     throw new Error('Invalid muscle influence.');
-  const { sample, masses, position, force, stride, routes, joints, prop } = compile(core, sequence);
+  const { sample, masses, position, force, stride, routes, joints, prop } = compile(core, sequence, clock);
   const { track, count } = sequence;
   const landing = checkedLanding(sequence.landing, count);
   const result = { sequence, maxCorrection: 0, affected: 0 };

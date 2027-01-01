@@ -9,6 +9,21 @@ export function withCorrection(source, authored, resolved) {
   return { ...authored, pose: (i) => trackedPose(result, i), bake: () => result };
 }
 
+// A local solve can drive the viewport while the complete motion is
+// pending. Keep the host's own key controls and never bake a partial bank.
+export function correctionPreview(source, evaluator, resolved) {
+  if (!resolved) return;
+  const { positions, first } = resolved;
+  if (first === undefined) return { resolved, evaluator: withCorrection(source, evaluator, resolved) };
+  const stride = source.track.positions.length / source.count;
+  const local = { rig: source.rig, track: { positions }, count: positions.length / stride };
+  // A strip thumbnail or onion skin outside the window still uses the
+  // original evaluator.
+  const pose = (i) =>
+    i >= first && i < first + local.count ? trackedPose(local, i - first) : evaluator.pose(i);
+  return { resolved, evaluator: { ...evaluator, pose } };
+}
+
 // Compare xyz positions only. The optional final vector is a unit axis.
 export function peakShift(source, a, b, curve) {
   const size = source.rig.joints.length * 3;

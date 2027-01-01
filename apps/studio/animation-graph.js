@@ -74,9 +74,10 @@ export function createAnimationGraph({ el, bytes, pause, current, edit, download
   }
   const fail = (error) => status(error.message, true);
   let showing;
-  function poseInStudio({ source, step, joint, keys, selection: bones, timing }) {
+  function poseInStudio({ source, step, joint, keys, selection: bones, timing, live }) {
     const name = previewing ? graph.name : (asset(selection.node)?.name ?? get('Now').textContent);
-    if (edit(source, name, step, { generated: true, keys, joint, selection: bones, timing })) dialog.close();
+    if (edit(source, name, step, { generated: true, keys, joint, selection: bones, timing, live }))
+      dialog.close();
   }
   const preview = createGraphPreview(
     el,

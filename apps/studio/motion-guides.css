@@ -232,6 +232,18 @@ body:not([data-clip]) #clipReport,
 .timingDrag .pathExtent {
   fill: var(--mint);
 }
+.timingBackdrop {
+  display: none;
+  fill: #151824ef;
+  stroke: #ffffff30;
+  stroke-width: 1px;
+}
+[data-timing-physics] .timingBackdrop {
+  display: block;
+}
+[data-timing-physics] .pathLabel text {
+  stroke: none;
+}
 #pathSpan {
   pointer-events: none;
   position: absolute;
@@ -242,6 +254,7 @@ body:not([data-clip]) #clipReport,
   opacity: 0.62;
 }
 .pathFrame,
+.timingPhysics,
 .pathExtent {
   paint-order: stroke fill;
   stroke: #151824;
@@ -251,7 +264,8 @@ body:not([data-clip]) #clipReport,
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
-.pathExtent {
+.pathExtent,
+.timingPhysics {
   fill: #dfd4ff;
   font-size: 11px;
 }

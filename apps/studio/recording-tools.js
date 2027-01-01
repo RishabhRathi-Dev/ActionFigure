@@ -1,5 +1,6 @@
 import { Core, plantedJoint } from './core.js';
 import { compileClipKeys } from './clip-keys.js';
+import { clipModel, withAutoPhysics } from './clip-tools.js';
 import { editableRecording } from './clip-source.js';
 import { beginClipAutoPose } from './custom-motion.js';
 import { createMotionGuides } from './motion-guides.js';
@@ -22,10 +23,26 @@ export function createRecordingTools({
 }) {
   const idFor = (id) => prefix + id[0].toUpperCase() + id.slice(1);
   const get = (id) => (id === 'view' ? canvas : el(idFor(id)));
-  const guides = createMotionGuides(get, seek, invalidate, idFor);
+  const guides = createMotionGuides(
+    get,
+    (i) => {
+      // A fractional drag can cancel back to the same sample. The player
+      // normally skips identical seeks, leaving a transient solve visible.
+      const same = preview?.step === i;
+      seek(i);
+      if (same) invalidate();
+    },
+    invalidate,
+    idFor,
+  );
   const selection = createBoneSelection();
   let core, view, preview, drag;
-  guides.spacing.bind((timing, step, joint) => {
+  guides.spacing.physics(() => {
+    if (!preview || get('autoPhysics').getAttribute('aria-pressed') !== 'true') return;
+    const { settings } = withAutoPhysics(clipModel(preview.source), true);
+    return { bytes, clip: preview, settings, redraw: invalidate };
+  });
+  guides.spacing.bind((timing, step, joint, live) => {
     if (!preview || drag) return;
     try {
       apply({
@@ -33,11 +50,14 @@ export function createRecordingTools({
         step,
         follow: preview.follow,
         timing,
+        live,
         joint,
         selection: selection.indices,
       });
     } catch (error) {
       warn(error.message);
+    } finally {
+      if (live) invalidate();
     }
   });
   guides.secondary.bind((secondary, joint) => {
@@ -102,7 +122,7 @@ export function createRecordingTools({
   function show(step, follow, seconds) {
     preview.step = step;
     preview.follow = follow;
-    const clip = drag?.draft?.step === step ? drag.draft : preview;
+    const clip = drag?.draft?.step === step ? drag.draft : guides.spacing.display(preview);
     const pose = playbackPose(clip.source, clip.evaluator.pose, step, seconds);
     const dx = follow ? (guides.spacing.shift() ?? drag?.pathEdit?.dx ?? pose.joints[0].p.x) : 0;
     guides.selection(

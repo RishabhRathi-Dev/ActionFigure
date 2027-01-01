@@ -7,7 +7,7 @@ import {
   withSecondary,
   withCorrectionPass,
 } from './clip-tools.js';
-import { withCorrection } from './clip-results.js';
+import { correctionPreview, withCorrection } from './clip-results.js';
 import { compileClipKeys, maxClipKeys } from './clip-keys.js';
 import { previewTime } from './pose-timing.js';
 import { editableRecording, clipBounds, stageLanding } from './clip-source.js';
@@ -99,6 +99,10 @@ export function createClipEditor({
   });
   const dirty = () => !!clip && clip.model !== clip.saved;
   const active = () => !!prior;
+  guides.spacing.physics(() => {
+    if (active() && clip.model.solve && clip.model.settings.autoPhysics)
+      return { bytes, clip, settings: clip.model.settings, redraw: show };
+  });
   el('scrub').addEventListener('keydown', (e) => {
     if (!active() || e.key !== 'End') return;
     e.preventDefault();
@@ -107,7 +111,9 @@ export function createClipEditor({
   const here = (k) => k.step === clip.step && clip.selection.has(k.joint);
   const pinned = (joint = clip.joint) => plantedJoint({ keys: clip.keys }, clip.source.rig.joints, joint);
   function show(seconds) {
-    const { source, evaluator, step, joint, keys, follow } = clip;
+    const base = clip.preview && tools.busy() ? { ...clip, ...clip.preview } : clip;
+    const shown = guides.spacing.display(base);
+    const { source, evaluator, step, joint, keys, follow } = shown;
     const preview = poseStrip.previewAt(evaluator, step);
     const frame = preview?.frame ?? playbackPose(source, evaluator.pose, step, seconds);
     // Follow transforms the displayed joints in place. Keep the reusable
@@ -129,7 +135,7 @@ export function createClipEditor({
           select(clip.selection.active, clip.step, undefined, true);
       },
     );
-    guides.showClip(motionCore(), clip, display, dx, show, !!preview);
+    guides.showClip(motionCore(), shown, display, dx, show, !!preview);
     const reference = el('clipCompare').checked
       ? source
       : el('clipBefore').checked && source.before
@@ -255,7 +261,7 @@ export function createClipEditor({
     seek(step);
     update();
   }
-  function change(model, grouped = false, history = false) {
+  function change(model, grouped = false, history = false, live) {
     playback(false);
     const count = model.count ?? clip.original.count;
     const resized = count !== clip.source.count;
@@ -295,17 +301,29 @@ export function createClipEditor({
       clip.redo.length = 0;
     }
     tools.cancel();
-    // A time-only edit preserves the displayed solve at every sample.
-    // Recalculating here would change the path the artist just picked.
-    const resolved =
-      model === clip.initial ? clip.openingCorrection : retimed && !resized ? clip.resolved : undefined;
+    // Manual corrections move with their samples. Auto physics depends on
+    // the playback clock, so Undo/Redo and an unfinished preview need a
+    // new solve. The original recording always has its own exact bank.
+    let resolved, stats;
+    if (model === clip.initial) {
+      resolved = clip.openingCorrection;
+      stats = clip.openingStats;
+    } else if (live?.result) {
+      resolved = { ...model.settings, positions: live.result.positions };
+      stats = live.result.stats;
+    } else if (retimed && !resized && !model.settings.autoPhysics && model.settings === clip.model.settings) {
+      resolved = clip.resolved;
+      stats = clip.stats;
+    }
     Object.assign(clip, {
       source,
       model,
       authored,
       keys: model.keys,
       resolved,
-      stats: model === clip.initial ? clip.openingStats : undefined,
+      stats,
+      preview:
+        live && !resolved ? correctionPreview(source, authored, live.preview ?? clip.resolved) : undefined,
       evaluator: withCorrection(source, authored, resolved),
     });
     if (resized || retimed) {
@@ -482,8 +500,9 @@ export function createClipEditor({
     const incoming = editableRecording(sequence);
     const { resolved: openingCorrection, editorKeys, ...original } = incoming;
     const saved = clipModel(incoming);
+    const live = gesture?.live;
     const model = gesture?.timing
-      ? timeModel(saved, original, gesture.timing)
+      ? timeModel(live ? { ...saved, solve: true, settings: live.settings } : saved, original, gesture.timing)
       : gesture?.secondary !== undefined
         ? withSecondary(saved, gesture.secondary)
         : gesture?.autoPhysics !== undefined
@@ -495,7 +514,10 @@ export function createClipEditor({
     const { keys } = model;
     const authored = compileClipKeys(source, keys);
     authored.validate?.();
-    const resolved = model === saved || gesture?.timing ? openingCorrection : undefined;
+    const preserve = model === saved || (gesture?.timing && !model.settings.autoPhysics);
+    const resolved = preserve
+      ? openingCorrection
+      : live?.result && { ...model.settings, positions: live.result.positions };
     const evaluator = withCorrection(source, authored, resolved);
     // Resolve the incoming pose before parking either editor.
     evaluator.pose(step);
@@ -519,7 +541,11 @@ export function createClipEditor({
       resolved,
       openingCorrection,
       openingStats: gesture?.stats,
-      stats: gesture?.stats,
+      stats: preserve ? gesture?.stats : live?.result?.stats,
+      preview:
+        live && !resolved
+          ? correctionPreview(source, authored, live.preview ?? openingCorrection)
+          : undefined,
       initial: saved,
       keys,
       saved: gesture?.generated ? null : saved,
@@ -609,9 +635,9 @@ export function createClipEditor({
     },
     exit,
     active,
-    retime(warp) {
+    retime(warp, live) {
       const next = timeModel(clip.model, clip.source, warp);
-      return next !== clip.model && change(next);
+      return next !== clip.model && change(next, false, false, live);
     },
     show,
     panel: tools.panel,

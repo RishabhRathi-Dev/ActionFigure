@@ -1,6 +1,7 @@
 import { Vector3 } from 'three';
 import { clipFloor } from './clip-placement.js';
 import { massCenter } from './video-flight-fit.js';
+import { recordingInterval } from './recording-limits.js';
 
 const contact = 0.0005;
 const center = (s, i) => new Vector3().fromArray(massCenter(s, i));
@@ -36,6 +37,7 @@ export function sampledFlightAt(source, step) {
   } = source;
   const stride = p.length / count;
   const state = { rig, stride, landing: source.landing };
+  const continuous = recordingInterval(source);
   if (clearance(state, p, step * stride) <= contact) return;
   const supports = rig.joints.flatMap((j, i) => (j.foot ? [3 * i, 3 * i + 3] : []));
   let apex = step;
@@ -43,7 +45,7 @@ export function sampledFlightAt(source, step) {
   function side(sign) {
     for (let i = step + sign; i >= 0 && i < count; i += sign) {
       const dt = Math.abs(times[i] - times[i - sign]);
-      if (dt < 0.001 - 1e-10 || dt > 0.15 + 1e-10 || Math.abs(times[i] - times[step]) > 1.5) return;
+      if (!continuous(dt) || Math.abs(times[i] - times[step]) > 1.5) return;
       if (clearance(state, p, i * stride) <= contact) {
         if (
           supports.some((offset) => {
@@ -75,7 +77,7 @@ function freeEdge(s, i, side, shift) {
   const point = center(s, i);
   const a = Math.abs(s.times[i] - s.times[outside]),
     b = Math.abs(s.times[i] - s.times[i + side]);
-  if (a > 0.15) return false;
+  if (!s.continuous(a)) return false;
   const jump = velocity(point, center(s, outside), a).add(velocity(point, center(s, i + side), b));
   const next = jump.clone().addScaledVector(shift, 1 / b);
   const deficit = (v) => {
@@ -286,6 +288,7 @@ export function fitAutoFlights(
     pin,
     masses,
     times,
+    continuous: recordingInterval(source),
     strength,
     gravity,
     friction,
@@ -295,7 +298,7 @@ export function fitAutoFlights(
     corrected = 0;
   for (let i = 0; i < count; i++) {
     const dt = times[i] - times[i - 1];
-    if (!(dt >= 0.001 - 1e-10 && dt <= 0.15 + 1e-10)) first = undefined;
+    if (!s.continuous(dt)) first = undefined;
     const row = i * stride;
     if (
       pads.some((offset) => {

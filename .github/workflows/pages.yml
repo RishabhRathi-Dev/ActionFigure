@@ -58,6 +58,7 @@ jobs:
           npm run test:paths
           npm run test:falloff
           npm run test:path-timing
+          npm run test:live-timing
           npm run test:autopose
           npm run test:auto-physics
           npm run test:state-graph

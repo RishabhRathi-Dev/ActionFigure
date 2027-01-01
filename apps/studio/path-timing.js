@@ -1,4 +1,7 @@
 import { falloffWeight, pathFalloff } from './path-falloff.js';
+import { timingInterval } from './recording-limits.js';
+
+export { timingInterval };
 
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 const visible = (p) => p && Number.isFinite(p.x) && Number.isFinite(p.y);
@@ -59,9 +62,6 @@ export function projectPathTime(
   return hit;
 }
 
-// The contact solver needs at least 1 ms. Playback holds rather than
-// interpolating samples more than 100 ms apart.
-export const timingInterval = (dt) => dt >= 0.001 - 1e-10 && dt <= 0.1;
 function interpolate(i, at) {
   const a = Math.floor(i);
   return i === a ? at(a) : at(a) + (i - a) * (at(a + 1) - at(a));

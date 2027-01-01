@@ -162,9 +162,8 @@ export function createPlayer(el, bytes, download, pauseEditor, edit) {
         get('Status').textContent = message;
         get('Status').dataset.warning = true;
       },
-      apply({ source, step, follow, joint, keys, autoPhysics, secondary, selection, timing }) {
-        if (edit(source, titleStem, step, follow, { joint, keys, autoPhysics, secondary, selection, timing }))
-          dialog.close();
+      apply({ source, step, follow, ...gesture }) {
+        if (edit(source, titleStem, step, follow, gesture)) dialog.close();
       },
     });
   function viewingAngle() {

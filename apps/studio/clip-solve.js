@@ -9,11 +9,14 @@ import { fitAutoFlights } from './auto-flight.js';
 import { applySecondaryMotion } from './secondary-motion.js';
 import { secondaryWeights } from './secondary-settings.js';
 import { resolveSelfCollisions } from './self-collision.js';
+import { pathAnchors } from './path-retime.js';
+import { timingWindow } from './timing-window.js';
 
-function carryMomentum(source, keys, edited, strength) {
+function carryMomentum(source, keys, edited, strength, window) {
   if (!keys.length || !strength) return edited;
   try {
     const curve = compileClipKeys(source, keys, { momentum: true, strength });
+    if (window) return window.bake(curve);
     curve.validate?.();
     return curve.bake();
   } catch (error) {
@@ -26,7 +29,7 @@ function carryMomentum(source, keys, edited, strength) {
 
 // Rebuild from the source on every pass. In particular, muting one pull
 // must not start from the result that already contains its displacement.
-export function solveEditedClip(core, { source, keys, settings, mute }) {
+export function solveEditedClip(core, { source, keys, settings, mute, previewAt }) {
   if (mute !== undefined) {
     const { take } = source;
     if (!Number.isInteger(mute) || !take.muscles?.[mute]) throw new Error('Unknown muscle.');
@@ -34,18 +37,24 @@ export function solveEditedClip(core, { source, keys, settings, mute }) {
     source = { ...source, take: { ...take, muscles } };
   }
   const authored = compileClipKeys(source, keys);
-  authored.validate?.();
-  const edited = authored.bake();
-  const protectedKeys = source.pinSteps ? [...keys, ...source.pinSteps.map((step) => ({ step }))] : keys;
+  const window = timingWindow(source, previewAt);
+  if (!window) authored.validate?.();
+  const edited = window ? (keys.length ? window.bake(authored) : window.source) : authored.bake();
+  // Both sides of a playback cut must stay at their authored positions
+  // through all stages, including muscle pulls and secondary motion.
+  const pins = source.poseTimes ? pathAnchors(source) : source.pinSteps;
+  const protectedSamples = pins ? [...keys, ...pins.map((step) => ({ step }))] : keys;
+  const protectedKeys = window ? window.pins(protectedSamples) : protectedSamples;
   const auto = settings?.autoPhysics === true;
   const secondary = settings?.secondary;
   const only = settings?.secondaryOnly === true;
   if (only && (auto || !secondary)) throw new Error('Invalid secondary motion mode.');
   const strength = settings?.strength ?? 1;
-  const motion = auto ? carryMomentum(source, keys, edited, strength) : edited;
+  const motion = auto ? carryMomentum(source, keys, edited, strength, window) : edited;
+  if (window) source = window.source;
   const pulls = only
     ? { sequence: edited, affected: 0, maxCorrection: 0 }
-    : applyClipMuscles(core, motion, protectedKeys, { ...settings, source });
+    : applyClipMuscles(core, motion, protectedKeys, { ...settings, source, clock: window?.muscles });
   const result = correctClipPhysics(
     core,
     source,
@@ -68,6 +77,7 @@ export function solveEditedClip(core, { source, keys, settings, mute }) {
       gravity,
       friction: settings.friction ?? friction,
       masses: core.mocapMasses(),
+      poseOrigin: window?.poseOrigin,
     };
     if (auto) {
       const plants = stabilizePlants(source, result.positions, [], { pin, strength, clearFloor: true });
@@ -83,7 +93,10 @@ export function solveEditedClip(core, { source, keys, settings, mute }) {
       let flightPin = pin;
       if (authored.flightSpans?.length) {
         flightPin = pin.slice();
-        for (const [start, end] of authored.flightSpans) flightPin.fill(1, start, end + 1);
+        const first = window?.first ?? 0;
+        for (const [start, end] of authored.flightSpans)
+          if (end >= first && start < first + source.count)
+            flightPin.fill(1, Math.max(0, start - first), end - first + 1);
       }
       result.stats.flights =
         strength && gravity ? fitAutoFlights(source, result.positions, { ...options, pin: flightPin }) : 0;
@@ -105,5 +118,6 @@ export function solveEditedClip(core, { source, keys, settings, mute }) {
   result.stats.peak = peakShift(source, edited.track.positions, result.positions);
   result.stats.pulled = pulls.affected;
   result.stats.pullShift = pulls.maxCorrection;
+  if (window) result.first = window.first;
   return result;
 }

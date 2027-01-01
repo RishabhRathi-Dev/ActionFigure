@@ -1,5 +1,6 @@
 import { projectPathTime, pathTiming } from './path-timing.js';
 import { pathAnchors } from './path-retime.js';
+import { timingPhysics } from './timing-physics.js';
 import { steps } from './core.js';
 
 // Timing edits use a single, finite playback clock, even for a looping
@@ -88,13 +89,13 @@ function interpolate(values, frame) {
 
 // Keep the captured projection stable. Follow, a moving 181-sample cache
 // and self-crossing trajectories must not change what the cursor picks.
-export function createPathSpacing(layer, canvas, brush, seek, mark, hide) {
+export function createPathSpacing(layer, canvas, brush, seek, mark, hide, status) {
   const dots = document.createElementNS(layer.namespaceURI, 'path');
   dots.setAttribute('class', 'spacingDots');
   const arc = document.createElementNS(layer.namespaceURI, 'path');
   arc.setAttribute('class', 'spacingMove');
   layer.append(arc, dots);
-  let pick, commit, drag;
+  let pick, commit, drag, physics;
   const fixed = (span, target) => !span.before || !span.after || target.path.timing.stops.has(target.step);
   function hover(target) {
     const { path, step, i } = target;
@@ -177,6 +178,17 @@ export function createPathSpacing(layer, canvas, brush, seek, mark, hide) {
     const frame = hit && Math.hypot(x, y) >= 3 ? hit.frame : step;
     const warp = path.window(step, edit, frame);
     drag.warp = warp;
+    if (Math.abs(warp.target - step) > 1e-4) {
+      if (!drag.live && physics) {
+        const inputs = physics();
+        if (inputs) drag.live = timingPhysics({ ...inputs, status });
+      }
+      drag.live?.request(warp);
+    } else if (drag.live) {
+      drag.live.finish();
+      drag.live = null;
+      drag.sample = undefined;
+    }
     const sample = Math.round(warp.target);
     if (sample !== drag.sample) {
       drag.sample = sample;
@@ -187,6 +199,7 @@ export function createPathSpacing(layer, canvas, brush, seek, mark, hide) {
   function finish(save) {
     if (!drag) return;
     const { target, warp, id, sample } = drag;
+    const live = drag.live?.finish(warp);
     drag = null;
     target.path.spacingTrace(target.path);
     layer.classList.remove('timingDrag');
@@ -197,7 +210,7 @@ export function createPathSpacing(layer, canvas, brush, seek, mark, hide) {
     canvas.style.cursor = 'grab';
     if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
     if (save && warp && Math.abs(warp.target - target.step) > 1e-4) {
-      commit(warp, sample, target.joint);
+      commit(warp, sample, target.joint, live);
     } else seek(target.step);
   }
   canvas.addEventListener(
@@ -286,6 +299,12 @@ export function createPathSpacing(layer, canvas, brush, seek, mark, hide) {
     },
     bind(fn) {
       commit = fn;
+    },
+    physics(fn) {
+      physics = fn;
+    },
+    display(clip) {
+      return drag?.live?.display(clip) ?? clip;
     },
     hover,
     active: () => !!drag,

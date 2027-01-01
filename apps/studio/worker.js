@@ -3,8 +3,28 @@ import { Core, defaults, RecordingError, restoreVectors } from './core.js';
 import { composeGraph } from './state-graph.js';
 import { videoMotion } from './video-motion.js';
 
+// A timing drag owns its worker. Keep the original bank and WASM instance
+// there, and replace just the playback clock on subsequent pointer moves.
+let timingCore, timingClip;
 self.onmessage = ({ data }) => {
   try {
+    if (data.timing) {
+      if (data.clip) {
+        timingCore = new Core(data.bytes);
+        timingClip = data.clip;
+        restoreVectors({ frames: [timingClip.source.rig] });
+      }
+      const source = timingClip.source;
+      const timed = {
+        ...source,
+        variableTime: true,
+        times: data.timing,
+        poseTimes: source.poseTimes ?? source.times,
+      };
+      const recording = solveEditedClip(timingCore, { ...timingClip, source: timed, previewAt: data.step });
+      self.postMessage({ recording }, [recording.positions.buffer]);
+      return;
+    }
     const core = new Core(data.bytes);
     if (data.graph) {
       restoreVectors({ frames: data.graph.clips.map((clip) => clip.source.rig) });

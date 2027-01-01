@@ -363,13 +363,14 @@ function start() {
   }
   el('autoPhysics').onclick = () =>
     clip.active() ? clip.togglePhysics() : applyMotionEffect({ autoPhysics: true });
-  guides.spacing.bind((timing, step, joint) => {
+  guides.spacing.bind((timing, step, joint, live) => {
     try {
-      if (clip.active()) clip.retime(timing);
+      if (clip.active()) clip.retime(timing, live);
       else if (applyMotionEffect({ timing, joint }))
         notify('Timing applied to an editable copy. The draft is unchanged.');
     } catch (error) {
       notify(error.message);
+      if (clip.active()) clip.show();
     }
   });
   guides.bindArc((profile) => {

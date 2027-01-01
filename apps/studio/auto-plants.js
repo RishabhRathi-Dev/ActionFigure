@@ -1,6 +1,7 @@
 import { Vector3 } from 'three';
 import { clipFloor } from './clip-placement.js';
 import { fitClipSupports } from './clip-support.js';
+import { recordingInterval } from './recording-limits.js';
 
 const contact = 0.0005;
 const travel = (p, a, b) => Math.hypot(p[a] - p[b], p[a + 2] - p[b + 2]);
@@ -19,8 +20,9 @@ function surface(s, p, k) {
 // A pair of opposite measurement errors can exceed the quiet speed by
 // several times. Classify edges as a break (0), quiet (1) or provisional
 // (2) until the whole hold is known.
-function continuity(s, k, dt) {
-  if (dt < 0.001 - 1e-10 || dt > 0.15 + 1e-10) return 0;
+function continuity(s, k, i) {
+  const dt = s.poseTimes[i] - s.poseTimes[i - 1];
+  if (s.cut[i]) return 0;
   const limit = Math.max(Math.min(0.004, 0.012 * s.scale), 0.18 * s.scale * dt) + 1e-6;
   let distance = 0;
   for (const p of s.banks)
@@ -61,9 +63,10 @@ function localCentres(bins, n, xx, xz, zz) {
 
 // Test the whole hold in both banks. A steady slide with small alternating
 // noise can pass every local speed test. Fit a linear trend on the actual
-// clock and reject directional travel, rolling and pivoting.
+// capture clock and reject directional travel, rolling and pivoting.
+// Sliding a timing dot must not change which samples count as a hold.
 function station(s, p, first, last, noisy) {
-  const { stride, times, pad, scale } = s;
+  const { stride, poseTimes: times, pad, scale } = s;
   const start = first * stride + 3 * pad;
   const n = last - first + 1;
   if (noisy && n < 8) return false;
@@ -125,7 +128,7 @@ function station(s, p, first, last, noisy) {
 // zero length stays still, even in the ramps. Smoothstep's maximum slope
 // of 1.5 sets the minimum distance budget for an eased trip to the anchor.
 function anchor(s, a, b) {
-  const { input: p, stride, pad, times, distance, pace } = s;
+  const { input: p, stride, pad, times, poseTimes, distance, pace } = s;
   const first = a * stride + 3 * pad,
     last = b * stride + 3 * pad;
   distance[a] = 0;
@@ -133,8 +136,10 @@ function anchor(s, a, b) {
     right = 0,
     x = 0,
     z = 0;
-  const duration = times[b] - times[a];
-  const fade = Math.min(0.08, 0.3 * duration);
+  // Estimate the world anchor once in capture time. The easing ramps
+  // use playback time, so compressed steps still obey the speed budget.
+  const duration = poseTimes[b] - poseTimes[a];
+  const fade = Math.min(0.08, 0.3 * (times[b] - times[a]));
   for (let i = a + 1; i <= b; i++) {
     const k = i * stride + 3 * pad;
     const dt = times[i] - times[i - 1];
@@ -142,8 +147,9 @@ function anchor(s, a, b) {
     distance[i] = distance[i - 1] + d;
     left += d * Math.min(1, Math.max(0, (times[a] + fade - times[i - 1]) / dt));
     right += d * Math.min(1, Math.max(0, (times[i] - times[b] + fade) / dt));
-    x += (dt * (p[k - stride] + p[k])) / 2;
-    z += (dt * (p[k + 2 - stride] + p[k + 2])) / 2;
+    const weight = poseTimes[i] - poseTimes[i - 1];
+    x += (weight * (p[k - stride] + p[k])) / 2;
+    z += (weight * (p[k + 2 - stride] + p[k + 2])) / 2;
   }
   if (distance[b] < 0.00001) return;
   // Coincident locked ends already define a unique world anchor.
@@ -247,7 +253,7 @@ function applyFit(s, a, b, target, vertical = false) {
 }
 
 function plant(s, first, last, bit, cuts) {
-  if (last - first < 3 || s.times[last] - s.times[first] < 0.08) return;
+  if (last - first < 3 || s.poseTimes[last] - s.poseTimes[first] < 0.08) return;
   if (!s.banks.every((p) => station(s, p, first, last, cuts?.length))) {
     // A genuine step between two quiet periods must keep its own path.
     // Retry the original quiet runs separately, excluding the fast edges.
@@ -304,14 +310,16 @@ export function stabilizePlants(source, input = source.track.positions, keys = [
   const stride = 3 * (rig.joints.length + Number(!!rig.prop));
   const times =
     source.times ?? Float64Array.from({ length: count }, (_, i) => (i * rig.duration) / (count - 1));
+  const poseTimes = source.poseTimes ?? times;
+  const clock = (t) => t.length === count && t.every((v, i) => Number.isFinite(v) && (!i || v > t[i - 1]));
   if (
     !(input instanceof Float32Array && track.positions instanceof Float32Array) ||
     input.length !== stride * count ||
     track.positions.length !== input.length ||
     !(Number.isFinite(strength) && strength >= 0 && strength <= 1) ||
     (mask !== undefined && (!(mask instanceof Uint8Array) || mask.length !== count)) ||
-    times.length !== count ||
-    !times.every((t, i) => Number.isFinite(t) && (!i || t > times[i - 1]))
+    !clock(times) ||
+    (poseTimes !== times && !clock(poseTimes))
   )
     throw new Error('Invalid contact samples.');
   const pin = new Uint8Array(mask ?? count);
@@ -326,17 +334,18 @@ export function stabilizePlants(source, input = source.track.positions, keys = [
     stance = new Uint8Array(count);
   const stats = { plants: 0, changed: 0, lifted: 0, maxCorrection: 0, slipBefore: 0, slipAfter: 0 };
   // Keep repeated pose holds and both sides of a clock gap immutable.
-  if (options.clearFloor)
-    for (let i = 1; i < count; i++) {
-      const dt = times[i] - times[i - 1],
-        row = i * stride;
-      if (
-        dt < 0.001 - 1e-10 ||
-        dt > 0.15 + 1e-10 ||
-        input.subarray(row, row + stride).every((v, j) => v === input[row - stride + j])
-      )
-        pin[i - 1] = pin[i] = 1;
-    }
+  const cut = new Uint8Array(count);
+  const continuous = recordingInterval(source);
+  for (let i = 1; i < count; i++) {
+    const dt = times[i] - times[i - 1],
+      row = i * stride;
+    cut[i] = !continuous(dt) || !continuous(poseTimes[i] - poseTimes[i - 1]);
+    if (
+      cut[i] ||
+      (options.clearFloor && input.subarray(row, row + stride).every((v, j) => v === input[row - stride + j]))
+    )
+      pin[i - 1] = pin[i] = 1;
+  }
   const banks = input === track.positions ? [input] : [input, track.positions];
   const base = { joints: rig.joints.map((j) => ({ ...j, p: new Vector3() })) };
   const pads = rig.joints.flatMap((j, i) => (j.foot ? [i] : []));
@@ -345,6 +354,8 @@ export function stabilizePlants(source, input = source.track.positions, keys = [
     positions,
     banks,
     times,
+    poseTimes,
+    cut,
     stride,
     pin,
     stance,
@@ -376,7 +387,7 @@ export function stabilizePlants(source, input = source.track.positions, keys = [
       let level =
         i === count || (landing && i > landing.first && i < landing.last) ? 0 : surface(s, input, k);
       if (level && surface(s, track.positions, k) !== level) level = 0;
-      const edge = previous && previous === level ? continuity(s, k, times[i] - times[i - 1]) : 0;
+      const edge = previous && previous === level ? continuity(s, k, i) : 0;
       if (!edge) {
         if (previous) plant(s, first, i - 1, 1 << slot, cuts);
         cuts.length = 0;
@@ -390,7 +401,7 @@ export function stabilizePlants(source, input = source.track.positions, keys = [
     const row = i * stride;
     stats.lifted += s.lifted[i];
     if (positions.subarray(row, row + stride).some((v, k) => v !== input[row + k])) stats.changed++;
-    if (!i) continue;
+    if (!i || cut[i]) continue;
     for (const pad of pads)
       for (const k of [row + 3 * pad, row + 3 * pad + 3]) {
         const ground = s.floor({ x: input[k] });

@@ -3,8 +3,7 @@ import { clipFloor } from './clip-placement.js';
 import { fitClipSupports } from './clip-support.js';
 import { contactHull, pressureArm, project } from './pose-balance.js';
 import { massCenter } from './video-flight-fit.js';
-
-const continuous = (dt) => dt >= 0.001 - 1e-10 && dt <= 0.15 + 1e-10;
+import { recordingInterval } from './recording-limits.js';
 
 // Each observation touches at most three consecutive samples. Accumulate
 // the normal equations in three diagonals, then solve with band Cholesky.
@@ -83,6 +82,7 @@ function support(s, i) {
   if (!i || i === s.count - 1 || !s.gravity) return;
   const l = s.times[i] - s.times[i - 1],
     r = s.times[i + 1] - s.times[i];
+  if (!s.continuous(l) || !s.continuous(r)) return;
   const arm = pressureArm(s.height[i], s.gravity);
   const pressure = center.clone();
   for (const axis of [0, 2]) {
@@ -108,7 +108,7 @@ function solveAxis(s, axis) {
   for (let i = 1; i < count - 1; i++) {
     const l = times[i] - times[i - 1],
       r = times[i + 1] - times[i];
-    if (!continuous(l) || !continuous(r)) continue;
+    if (!s.continuous(l) || !s.continuous(r)) continue;
     const dt = (l + r) / 2;
     row(i, 0, 1, 0, 0, dt);
     const a = 1 / (l * dt),
@@ -206,7 +206,7 @@ function capacity(s, i, shift) {
 export function balanceMotion(
   source,
   positions,
-  { masses, times, stance, pin: protectedSteps, strength, gravity, friction },
+  { masses, times, stance, pin: protectedSteps, strength, gravity, friction, poseOrigin = 0 },
 ) {
   const { rig, count } = source;
   const pads = rig.joints.flatMap((j, i) => (j.foot ? [i] : []));
@@ -226,6 +226,7 @@ export function balanceMotion(
     positions,
     masses,
     times,
+    continuous: recordingInterval(source),
     pads,
     stance,
     pin,
@@ -250,7 +251,7 @@ export function balanceMotion(
   for (let i = 0; i < count; i++) {
     support(s, i);
     if (air[i]) pin.fill(1, Math.max(0, i - 1), i + 2);
-    if (i && !continuous(times[i] - times[i - 1])) pin[i] = pin[i - 1] = 1;
+    if (i && !s.continuous(times[i] - times[i - 1])) pin[i] = pin[i - 1] = 1;
   }
   const rest = (j) => new Vector3().copy(rig.joints[j].p);
   s.scale = Math.max(
@@ -289,15 +290,22 @@ export function balanceMotion(
   const width = 0.22;
   const cap = new Map();
   const limit = (i) => cap.get(i) ?? 1;
+  // Keep neighbours of a reach limit stable as the artist changes the
+  // clock. Do not let an unreachable pose cap the other side of a cut.
+  const cells = new Float64Array(count);
+  const clock = source.poseTimes ?? times;
+  let segment = 0;
   for (let i = 1; i < count - 1; i++) {
+    if (!s.continuous(times[i] - times[i - 1])) segment += 2;
+    cells[i] = (poseOrigin + clock[i]) / width + segment;
     if (pin[i] || shift(i).lengthSq() <= 1e-12) continue;
     const gain = capacity(s, i, v);
     if (gain >= 1) continue;
-    const cell = Math.floor(times[i] / width);
+    const cell = Math.floor(cells[i]);
     for (const j of [cell, cell + 1]) cap.set(j, Math.min(gain, limit(j)));
   }
   for (let i = 1; i < count - 1; i++) {
-    const u = times[i] / width,
+    const u = cells[i],
       cell = Math.floor(u);
     const gain = MathUtils.lerp(limit(cell), limit(cell + 1), MathUtils.smoothstep(u - cell, 0, 1));
     if (pin[i] || !(shift(i).lengthSq() * gain * gain > 1e-12) || !fit(s, i, v, gain, true)) continue;

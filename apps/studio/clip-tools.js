@@ -281,6 +281,7 @@ export function createClipTools({
         if (worker !== job) return;
         worker = undefined;
         if (job.compare) return displayComparison(result.positions);
+        clip.preview = undefined;
         clip.resolved = { ...model.settings, positions: result.positions };
         clip.stats = result.stats;
         clip.evaluator = withCorrection(source, clip.authored, clip.resolved);
@@ -291,6 +292,7 @@ export function createClipTools({
         worker = undefined;
         if (job.compare) el('muscleCompareStatus').textContent = error.message;
         else {
+          clip.preview = undefined;
           status('Showing edited poses. ' + error.message);
           refreshButtons();
           muscles.refresh(clip.source.rig.joints);

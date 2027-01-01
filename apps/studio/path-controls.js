@@ -78,12 +78,25 @@ export function pathControls(layer, canvas, toolbar, idFor, seek) {
     grip.setAttribute('cx', best.x);
     grip.setAttribute('cy', best.y);
   }
-  const spacing = createPathSpacing(layer, canvas, brush, seek, mark, hide);
+  let alignLeft;
+  const spacing = createPathSpacing(layer, canvas, brush, seek, mark, hide, (state, label) => {
+    if (state) layer.dataset.timingPhysics = state;
+    else {
+      delete layer.dataset.timingPhysics;
+      alignLeft = undefined;
+    }
+    physics.textContent = label ?? '';
+  });
   const cursor = shape(layer, 'g', 'pathCursor');
   const halo = shape(cursor, 'circle', 'pathHalo');
   halo.setAttribute('r', 11);
-  const badge = shape(cursor, 'text', 'pathFrame');
-  const extent = shape(cursor, 'text', 'pathExtent');
+  const labelGroup = shape(cursor, 'g', 'pathLabel');
+  const backdrop = shape(labelGroup, 'rect', 'timingBackdrop');
+  backdrop.setAttribute('rx', 7);
+  backdrop.setAttribute('height', 56);
+  const badge = shape(labelGroup, 'text', 'pathFrame');
+  const extent = shape(labelGroup, 'text', 'pathExtent');
+  const physics = shape(labelGroup, 'text', 'timingPhysics');
   let active;
   function hide() {
     brush.preview(null);
@@ -93,17 +106,46 @@ export function pathControls(layer, canvas, toolbar, idFor, seek) {
   canvas.addEventListener('pointerleave', () => {
     if (!active && !spacing.active()) hide();
   });
+  // On a compact canvas the path toolbar sits above the rig and the
+  // motion tools cover its left edge. Keep all three lines together in
+  // the remaining space, even when a dot runs underneath either toolbar.
+  function timingLabel(p) {
+    const rect = canvas.getBoundingClientRect();
+    const tools = document.getElementById(idFor('motionTools')).getBoundingClientRect();
+    const bar = toolbar.timePaths.parentElement.getBoundingClientRect();
+    const min = Math.max(6, tools.right - rect.left + 6);
+    const width = Math.max(1, Math.min(192, rect.width - min - 6));
+    // In landscape the range slider can hang below the toolbar. Use the
+    // gap between the two toolbars and keep the same side for the drag.
+    const gap = bar.left - rect.left - width - 6;
+    const right = rect.height < 220 && gap >= min ? gap : rect.width - width - 6;
+    alignLeft ??= p.x + 16 > right;
+    const x = Math.max(min, Math.min(right, alignLeft ? p.x - width - 16 : p.x + 16));
+    const top = x <= gap || x > bar.right - rect.left ? 6 : bar.bottom - rect.top + 6;
+    const y = Math.min(rect.height - 62, p.y - 74 >= top ? p.y - 74 : Math.max(top, p.y + 18));
+    labelGroup.setAttribute('transform', 'translate(' + (x - p.x) + ',' + (y - p.y) + ')');
+    backdrop.setAttribute('width', width);
+    for (const [i, text] of [badge, extent, physics].entries()) {
+      text.setAttribute('text-anchor', 'start');
+      text.setAttribute('x', 9);
+      text.setAttribute('y', 16 + 16 * i);
+    }
+  }
   function mark(p, label, window, offset) {
     if (!p) return hide();
     cursor.toggleAttribute('hidden', false);
     cursor.setAttribute('transform', 'translate(' + p.x + ',' + p.y + ')');
-    const left = p.x > canvas.clientWidth / 2;
-    for (const text of [badge, extent]) {
-      text.setAttribute('text-anchor', left ? 'end' : 'start');
-      text.setAttribute('x', left ? -14 : 14);
+    if (physics.textContent) timingLabel(p);
+    else {
+      labelGroup.removeAttribute('transform');
+      const left = p.x > canvas.clientWidth / 2;
+      for (const text of [badge, extent]) {
+        text.setAttribute('text-anchor', left ? 'end' : 'start');
+        text.setAttribute('x', left ? -14 : 14);
+      }
+      badge.setAttribute('y', p.y > 55 ? -29 : 22);
+      extent.setAttribute('y', p.y > 55 ? -13 : 38);
     }
-    badge.setAttribute('y', p.y > 55 ? -29 : 22);
-    extent.setAttribute('y', p.y > 55 ? -13 : 38);
     badge.textContent = label;
     extent.textContent =
       typeof window === 'string'

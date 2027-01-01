@@ -19,14 +19,16 @@ function clipContacts(sequence, step, pose, released) {
   const { rig, count, times, landing, track } = sequence;
   const original = track?.positions;
   const bank = sequence.resolved?.positions ?? original;
+  const first = sequence.resolved?.first ?? 0;
   const stride = 3 * (rig.joints.length + Number(!!rig.prop));
+  const rows = bank?.length / stride;
   const result = { pads: [], sites: [], loaded: [] };
   if (
     !Number.isInteger(step) ||
     step < 0 ||
     step >= count ||
     pose.joints.length !== rig.joints.length ||
-    bank?.length !== count * stride ||
+    (sequence.resolved?.first === undefined ? rows !== count : step < first || step >= first + rows) ||
     original?.length !== count * stride ||
     (landing && step > landing.first && step < landing.last)
   )
@@ -35,7 +37,8 @@ function clipContacts(sequence, step, pose, released) {
   const nearby = new Map();
 
   function site(index, scale) {
-    const k = step * stride + index * 3;
+    const k = (step - first) * stride + index * 3;
+    const raw = step * stride + index * 3;
     const x = bank[k],
       y = bank[k + 1],
       z = bank[k + 2];
@@ -45,8 +48,8 @@ function clipContacts(sequence, step, pose, released) {
     // swing edited onto the floor cannot establish a new hold by itself.
     if (
       !(
-        Math.abs(original[k + 1] - level) <= tolerance &&
-        clipFloor(sequence, { x: original[k] }) === level &&
+        Math.abs(original[raw + 1] - level) <= tolerance &&
+        clipFloor(sequence, { x: original[raw] }) === level &&
         Math.abs(y - level) <= tolerance &&
         Math.abs(p.y - level) <= tolerance &&
         clipFloor(sequence, p) === level &&
@@ -58,7 +61,8 @@ function clipContacts(sequence, step, pose, released) {
       if (next < 0 || next >= count || (landing && next > landing.first && next < landing.last)) continue;
       const t = times ? Math.abs(times[next] - times[step]) : dt;
       if (!(t > 0 && Number.isFinite(t))) continue;
-      const h = next * stride + index * 3;
+      const h = (next - first) * stride + index * 3;
+      if (h < 0 || h >= bank.length) continue;
       if (clipFloor(sequence, { x: bank[h] }) !== level || !(Math.abs(bank[h + 1] - level) <= 0.002))
         continue;
       // Bound both speed and distance on sparse captures. Never connect

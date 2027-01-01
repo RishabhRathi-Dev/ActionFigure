@@ -1,6 +1,7 @@
 import { defaults, MocapCorrectionError } from './core.js';
 import { checkRecording, checkedLanding } from './glb.js';
 import { massCenter } from './video-flight-fit.js';
+import { recordingInterval } from './recording-limits.js';
 
 const contact = 0.0005;
 const timeTolerance = 1e-10;
@@ -61,6 +62,11 @@ function prepare(core, source, edited, keys, options) {
   const s = {
     rig,
     pads,
+    // A retimed automatic pass will fit the complete plant interval.
+    // Local anchors on a variable clock can alternate which heel wins,
+    // leaving a false step in what was one stationary contact.
+    deferAnchors: !!source.poseTimes && options.autoPhysics === true,
+    continuous: recordingInterval(source),
     stance,
     times,
     stride,
@@ -106,8 +112,6 @@ function prepare(core, source, edited, keys, options) {
   return s;
 }
 
-const continuous = (dt) => dt >= 0.001 - timeTolerance && dt <= 0.15 + timeTolerance;
-
 // Minimize the time integral of squared acceleration added by the edits.
 // Each interior time cell measures the difference in incoming and outgoing
 // residual velocity. Its row of coefficients is [1/L, -1/L-1/R, 1/R].
@@ -119,7 +123,7 @@ function relaxation(s, i) {
   for (let q = Math.max(1, i - 1); q <= Math.min(s.count - 2, i + 1); q++) {
     const left = times[q] - times[q - 1],
       right = times[q + 1] - times[q];
-    if (!continuous(left) || !continuous(right)) continue;
+    if (!s.continuous(left) || !s.continuous(right)) continue;
     const gain = q === i ? -1 / left - 1 / right : q < i ? 1 / right : 1 / left;
     const scale = gain / (left + right);
     const index = q - i + 2;
@@ -179,7 +183,7 @@ function guide(s, i, p, row, anchors, base, affected) {
   const at = i * d,
     left = times[i] - times[i - 1],
     right = times[i + 1] - times[i];
-  if (!continuous(left) || !continuous(right)) return false;
+  if (!s.continuous(left) || !s.continuous(right)) return false;
   // Keep the entire support chain intact while allowing residual
   // correction on a swinging leg (including quadruped forelimbs).
   stance.fill(0);
@@ -188,7 +192,6 @@ function guide(s, i, p, row, anchors, base, affected) {
     if (b[k + 1] - floorAt(s, b[k]) <= contact || b[k + 4] - floorAt(s, b[k + 3]) <= contact)
       for (let j = pad + 1; j >= 0; j = rig.joints[j].parent) stance[j] = 1;
   }
-  const f = left / (left + right);
   const residual = relaxation(s, i);
   let active = false;
   for (let j = 1; j < rig.joints.length; j++) {
@@ -222,6 +225,8 @@ function guide(s, i, p, row, anchors, base, affected) {
     }
     active ||= changed;
   }
+  if (s.deferAnchors) return active;
+  const f = left / (left + right);
   // Require a planted pad and a quiet toe. A raised toe is valid on a
   // planted heel. Preserve its measured pitch, even when the solver
   // suggests flattening it. Native anchors live only on the low plane.
@@ -259,11 +264,13 @@ function slip(s, p, i, reference) {
       if (p[k + 1] - floorAt(s, p[k]) > contact) return Infinity;
       for (const side of reference ? [-1, 1] : [-1]) {
         if (i + side < 0 || i + side >= s.count) continue;
+        const dt = Math.abs(times[i + side] - times[i]);
+        if (!s.continuous(dt)) continue;
         const a = k + side * d;
         if (b[a + 1] - floorAt(s, b[a]) > contact) continue;
         const travelNow = travel(p, k, a);
         if (reference && travelNow > travel(b, k, a)) return Infinity;
-        peak = Math.max(peak, travelNow / Math.abs(times[i + side] - times[i]));
+        peak = Math.max(peak, travelNow / dt);
       }
     }
   }
@@ -275,6 +282,7 @@ function slip(s, p, i, reference) {
 function deficit(s, centers, i) {
   const a = s.times[i] - s.times[i - 1],
     b = s.times[i + 1] - s.times[i];
+  if (!s.continuous(a) || !s.continuous(b)) return 0;
   const impulse = (j) => (centers[j + 3] - centers[j]) / b - (centers[j] - centers[j - 3]) / a;
   const k = 3 * i,
     normal = impulse(k + 1) + (9.81 * (a + b)) / 2;

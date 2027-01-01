@@ -1,13 +1,16 @@
+export function createStudioWorker() {
+  const url = URL.createObjectURL(new Blob([AF_WORKER], { type: 'text/javascript' }));
+  try {
+    return new Worker(url);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 export function runWorker(request, signal, onProgress) {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
-    const url = URL.createObjectURL(new Blob([AF_WORKER], { type: 'text/javascript' }));
-    let worker;
-    try {
-      worker = new Worker(url);
-    } finally {
-      URL.revokeObjectURL(url);
-    }
+    const worker = createStudioWorker();
     const abort = () => finish(signal.reason);
     let timer;
     function refreshTimeout() {

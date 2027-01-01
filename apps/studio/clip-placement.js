@@ -24,7 +24,7 @@ function curve(keys, { time, spans, windows, flights, travel }, slopes) {
     active: k.offset && (k.degrees.some(Boolean) || k.offset.some(Boolean) || flights.get(k.step)?.sampled),
   }));
   const path = pathMomentum(points);
-  const adjust = compileMomentum(points, windows ?? path);
+  const adjust = compileMomentum(points, windows, path);
   points.unshift({ t: points[0].t - 0.25, p: new Vector3() });
   points.push({ t: points.at(-1).t + 0.25, p: new Vector3() });
   for (let i = 1; i < points.length - 1; i++)
@@ -47,7 +47,7 @@ function curve(keys, { time, spans, windows, flights, travel }, slopes) {
     const width = b.t - a.t;
     const elapsed = (t - a.t) / width;
     const offset = a.p.clone().lerp(b.p, edge?.world ? elapsed : u);
-    if (!edge?.world) adjust?.(a, b, t, offset);
+    if (!edge?.world) adjust?.(a, b, t, offset, step);
     let drop = 0;
     if (edge) {
       offset.y = flightHeight(edge, a.p.y, b.p.y, elapsed);

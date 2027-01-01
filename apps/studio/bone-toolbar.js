@@ -28,7 +28,7 @@ export function createBoneToolbar(tools, idFor) {
   editPaths.setAttribute('aria-pressed', 'true');
   const timePaths = button(
     'timePaths',
-    'Edit timing and spacing · Drag along the trail to retime the whole motion',
+    'Edit timing and spacing · Slide a dot along the trail. Auto physics updates balance and foot plants as you drag.',
     'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 7v5l3 2',
   );
   timePaths.hidden = true;

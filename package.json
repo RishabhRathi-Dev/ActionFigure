@@ -14,6 +14,7 @@
     "test:paths": "node tests/editable-paths-ui.mjs",
     "test:falloff": "node tests/path-falloff-ui.mjs",
     "test:path-timing": "node tests/path-timing-ui.mjs",
+    "test:live-timing": "node tests/live-timing-ui.mjs",
     "test:autopose": "node tests/auto-pose-ui.mjs",
     "test:auto-physics": "node tests/auto-physics-ui.mjs",
     "test:state-graph": "node tests/state-graph-ui.mjs",

@@ -4,6 +4,7 @@ import { trackedPose } from './tracked-preview.js';
 import { compilePlacement } from './clip-placement.js';
 import { compileMomentum, momentumWindows } from './clip-momentum.js';
 import { pathBlend, pathMomentum } from './path-window.js';
+import { pathAnchors } from './path-retime.js';
 
 export const maxClipKeys = 1024;
 const inRange = (i, size) => Number.isInteger(i) && i >= 0 && i < size;
@@ -75,10 +76,10 @@ function channel(keys, time, windows) {
       q: new Quaternion().setFromEuler(new Euler(...degrees.map(MathUtils.degToRad), 'ZYX')),
     }));
   const path = pathMomentum(points);
-  const adjust = compileMomentum(points, windows ?? path);
+  const adjust = compileMomentum(points, windows, path);
   points.unshift({ t: points[0].t - 0.25, q: new Quaternion() });
   points.push({ t: points.at(-1).t + 0.25, q: new Quaternion() });
-  return (seconds, rotation) => {
+  return (seconds, rotation, step) => {
     if (seconds <= points[0].t || seconds >= points.at(-1).t) return;
     let lo = 0,
       hi = points.length - 1;
@@ -90,7 +91,7 @@ function channel(keys, time, windows) {
     const a = points[lo],
       b = points[hi];
     rotation.copy(a.q).slerp(b.q, pathBlend(a, b, seconds));
-    adjust?.(a, b, seconds, rotation);
+    adjust?.(a, b, seconds, rotation, step);
     return a.t === seconds ? a.degrees : null;
   };
 }
@@ -122,13 +123,16 @@ export function compileClipKeys(sequence, keys, { momentum = false, strength = 1
   // Keep FK, support targets and jump arcs on their original sample clock.
   const clock = sequence.poseTimes ?? sequence.times;
   const time = (step) => clock?.[step] ?? (step * duration) / (count - 1);
-  const windows = momentum ? momentumWindows(clean, time, sequence.pinSteps, strength) : undefined;
+  const playback = sequence.poseTimes && sequence.times;
+  const windows = momentum
+    ? momentumWindows(clean, time, playback ? pathAnchors(sequence) : sequence.pinSteps, strength, playback)
+    : undefined;
   const channels = groups.map((group) => (group.length ? channel(group, time, windows) : null));
   function angles(joint, step) {
     if (!inRange(joint, joints.length) || !inRange(step, count))
       throw new Error('Video correction sample or bone out of range.');
     const q = new Quaternion();
-    const exact = channels[joint]?.(time(step), q);
+    const exact = channels[joint]?.(time(step), q, step);
     if (exact === undefined) return [0, 0, 0];
     if (exact) return [...exact];
     const { x, y, z } = new Euler().setFromQuaternion(q, 'ZYX');
@@ -146,7 +150,7 @@ export function compileClipKeys(sequence, keys, { momentum = false, strength = 1
       const parent = joints[i].parent;
       const p = points[i].fromArray(track.positions, base + 3 * i);
       const q = rotations[i];
-      const local = channels[i]?.(seconds, q) !== undefined && (q.x !== 0 || q.y !== 0 || q.z !== 0);
+      const local = channels[i]?.(seconds, q, step) !== undefined && (q.x !== 0 || q.y !== 0 || q.z !== 0);
       const inherited = parent >= 0 && active[parent];
       active[i] = Number(local || inherited);
       if (!active[i]) continue;
