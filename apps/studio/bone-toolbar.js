@@ -28,7 +28,7 @@ export function createBoneToolbar(tools, idFor) {
   editPaths.setAttribute('aria-pressed', 'true');
   const timePaths = button(
     'timePaths',
-    'Edit timing and spacing · Slide a dot along the trail. Auto physics updates balance and foot plants as you drag.',
+    'Edit timing and spacing · Slide a dot along a bone or gold weight trail. Auto physics updates balance and foot plants as you drag.',
     'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M12 7v5l3 2',
   );
   timePaths.hidden = true;
@@ -52,7 +52,9 @@ export function createBoneToolbar(tools, idFor) {
   const pressed = (b) => b.getAttribute('aria-pressed') === 'true';
   const latched = () => pressed(add) || pressed(chain);
   function refresh() {
-    bar.hidden = !count && !latched();
+    const empty = !count && !latched();
+    bar.hidden = empty && timePaths.hidden;
+    add.hidden = chain.hidden = empty;
     solo.hidden = count < 2 && !latched();
   }
   function release() {
@@ -119,12 +121,20 @@ export function createBoneToolbar(tools, idFor) {
   return {
     editPaths,
     timePaths,
+    // Weight can expose the clock without a bone selection. Keep the
+    // selection controls tucked away until there is a bone to edit.
+    showClock(visible) {
+      if (timePaths.hidden === !visible) return;
+      timePaths.hidden = !visible;
+      refresh();
+    },
     show,
     release,
     dismiss,
     bindWheel,
     clear() {
       count = 0;
+      timePaths.hidden = true;
       signature = undefined;
       resize = collapse = null;
       release();

@@ -1,6 +1,7 @@
 import { Vector3 } from 'three';
 import { clipFloor } from './clip-placement.js';
 import { contactHull, createPoseBalance, releasedPads } from './pose-balance.js';
+import { recordingInterval } from './recording-limits.js';
 
 // A clip stores world positions without contact flags. Distinguish a quiet
 // plant from a foot passing the floor, including a roll about just the toe.
@@ -16,7 +17,7 @@ export function contactSource({ source, resolved, evaluator, keys = source.edito
 }
 
 function clipContacts(sequence, step, pose, released) {
-  const { rig, count, times, landing, track } = sequence;
+  const { rig, count, times, poseTimes, landing, track } = sequence;
   const original = track?.positions;
   const bank = sequence.resolved?.positions ?? original;
   const first = sequence.resolved?.first ?? 0;
@@ -34,6 +35,7 @@ function clipContacts(sequence, step, pose, released) {
   )
     return result;
   const dt = rig.duration / (count - 1);
+  const continuous = recordingInterval(sequence);
   const nearby = new Map();
 
   function site(index, scale) {
@@ -60,14 +62,17 @@ function clipContacts(sequence, step, pose, released) {
     for (const next of [step - 1, step + 1]) {
       if (next < 0 || next >= count || (landing && next > landing.first && next < landing.last)) continue;
       const t = times ? Math.abs(times[next] - times[step]) : dt;
-      if (!(t > 0 && Number.isFinite(t))) continue;
+      // Match the plant solver at cuts. A slow replay must not turn
+      // motion in the captured poses into an apparent hold.
+      const capture = poseTimes ? Math.abs(poseTimes[next] - poseTimes[step]) : t;
+      if (!continuous(t) || !continuous(capture)) continue;
       const h = (next - first) * stride + index * 3;
       if (h < 0 || h >= bank.length) continue;
       if (clipFloor(sequence, { x: bank[h] }) !== level || !(Math.abs(bank[h + 1] - level) <= 0.002))
         continue;
       // Bound both speed and distance on sparse captures. Never connect
       // opposite ends of a loop or borrow the other side of a landing.
-      const limit = scale * Math.min(0.025, 0.18 * t) + 0.0002;
+      const limit = scale * Math.min(0.025, 0.18 * t, 0.18 * capture) + 0.0002;
       if (Math.hypot(bank[h] - x, bank[h + 2] - z) > limit) continue;
       // A foot can settle in a new location, with or without a jump.
       // Verify the edited neighbour before counting an offset hold.

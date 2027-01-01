@@ -63,14 +63,15 @@ function trace(parent, data) {
     ...data,
     spacingTrace: spacing,
     screen: [],
-    draw(project) {
+    draw(project, step) {
       this.screen = this.points.map((p) => project(p));
       let d = '',
         ticks = '',
         keys = '';
       this.screen.forEach((p, i, points) => {
         if (!p) return;
-        d += (points[i - 1] ? 'L' : 'M') + coords(p);
+        const linked = points[i - 1] && (!this.timing || this.timing.connected(this.first + i));
+        d += (linked ? 'L' : 'M') + coords(p);
         if (this.ticks.has(i)) ticks += point(p);
         if (this.steps?.has(i)) keys += 'M' + coords(p) + 'm0 -5 5 5 -5 5 -5 -5z';
       });
@@ -79,7 +80,10 @@ function trace(parent, data) {
       if (spacing) spacing(this);
       dots(ticks);
       diamonds(keys);
-      if (markers) drawPathHandles(markers, this);
+      if (markers) drawPathHandles(markers, this, step);
+    },
+    updatePlayhead(step) {
+      if (markers && this.markerStep !== step) drawPathHandles(markers, this, step);
     },
   };
 }
@@ -292,7 +296,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   const showWeight = toggle(
     'weight',
     'Weight',
-    'Drag the gold centre or trail to shift weight. Scroll while dragging to adjust falloff. The arrow shows velocity and the diamond estimates pressure.',
+    'Drag the gold trail to shift weight. Choose the clock to retime it. The arrow shows velocity and the diamond estimates pressure.',
     'M12 2v4m0 12v4M2 12h4m12 0h4M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0M13 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0',
     false,
   );
@@ -359,8 +363,13 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       ? 'Drag a wrist or ankle ring to bend two bones together.'
       : 'No free limbs. Turn off Plant feet to pose a support.';
     const ticks = pathTicks(bank.length, clipView?.times, clipView?.first);
+    // Every trajectory is a different handle for the same body clock.
+    const time =
+      timing() && ((showPaths() && focus >= 0) || (mass && showWeight()))
+        ? timingClock(clock, clipView?.source, take.review?.lock)
+        : null;
     if (showPaths()) {
-      const time = focus >= 0 && timing() && timingClock(clock, clipView?.source, take.review?.lock);
+      const boneTime = focus >= 0 ? time : null;
       const group =
         autoPose() && focus > 0 && selectedBones.includes(focus) && targets.some((t) => t.i === focus)
           ? targets.map((t) => t.i).filter((i) => i > 0 && selectedBones.includes(i))
@@ -377,7 +386,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
         // Timing moves complete samples, so a traced elbow, tail or
         // custom attachment works even without an IK controller.
         const editable =
-          !!time || (autoPose() && !timing() && editingPaths() && targets.some((t) => t.i === i));
+          !!boneTime || (autoPose() && !timing() && editingPaths() && targets.some((t) => t.i === i));
         const feet = (group.length ? group : [i]).filter((n) => joints[n].foot);
         const markers = new Set(jumps.map((jump) => jump.apex - (clipView?.first ?? 0)));
         for (const i of ticks) markers.add(i);
@@ -394,10 +403,10 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
           first: clipView?.first ?? 0,
           frameOffset: clipView ? 1 : 0,
           count: clock.count,
-          timing: editable && time,
+          timing: boneTime,
           window:
             editable &&
-            (time?.window ??
+            (boneTime?.window ??
               brushWindow(
                 clock,
                 bank,
@@ -413,22 +422,28 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     if (mass && showWeight()) {
       weight = trace(traces, {
         mass: true,
-        label: 'Centre of mass',
+        label: time ? 'Weight' : 'Centre of mass',
         color: 'var(--weight)',
         points: mass.points,
         ticks,
+        timing: time,
+        editable: !!time,
+        selected: true,
+        steps: new Set(),
         first: clock.first,
         count: clock.count,
         frameOffset: clipView ? 1 : 0,
-        window: brushWindow(
-          clock,
-          bank,
-          clipView?.keys ?? constraints.keys,
-          [],
-          jumps,
-          clipView?.source,
-          take.review?.lock,
-        ),
+        window:
+          time?.window ??
+          brushWindow(
+            clock,
+            bank,
+            clipView?.keys ?? constraints.keys,
+            [],
+            jumps,
+            clipView?.source,
+            take.review?.lock,
+          ),
       });
       paths.push(weight);
     }
@@ -509,6 +524,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       columns = trial || frames[0].stats ? [] : poseSteps(clipKeys ?? active.keys);
       clock = {
         times: clipView?.times,
+        poseTimes: clipView?.source.poseTimes,
         count: clipView?.count ?? frames.length,
         duration: clipView?.duration ?? frames[0].duration / (trial ? 1 : active.speed),
         cyclic: !clipView && !trial && !frames[0].stats,
@@ -611,14 +627,13 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     blending = preview;
     enabled = !editing;
     const waiting = physics && !frame.stats;
-    timer.hidden = !enabled || waiting || secondary.active() || !showPaths() || focus < 0;
-    pencil.hidden = timer.hidden || !autoPose() || !targets.some((t) => t.i === focus);
+    const bonePath = showPaths() && focus >= 0;
+    toolbar.showClock(enabled && !waiting && !secondary.active() && (bonePath || !!weight));
+    pencil.hidden = timer.hidden || !bonePath || !autoPose() || !targets.some((t) => t.i === focus);
     massEditable =
       !!weight && enabled && !waiting && !blending && !secondary.active() && (timer.hidden || !timing());
-    editor.show(
-      drag?.mass ? weight : !timer.hidden && paths.find((p) => p.editable && p.joint === focus),
-      step,
-    );
+    const activePath = paths.find((p) => p.editable && p.joint === focus) ?? (weight?.timing && weight);
+    editor.show(drag?.mass ? weight : !timer.hidden && activePath, step);
     currentMass = mass?.sample(frame, position);
     el('massHeight').textContent = currentMass ? currentMass.y.toFixed(3) + ' m' : 'Unavailable';
     motion = currentMass && !waiting && !preview ? massMotion(mass.points, step, clock) : null;
@@ -648,7 +663,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
             (drag.flight ? 'Shaping flight' : drag.supported ? 'Keeping feet planted' : 'Shifting weight') +
             '  ·  Scroll for falloff  ·  Esc cancels'
           : massEditable && !drag
-            ? 'Drag the gold trail to shift weight  ·  Scroll while dragging for falloff'
+            ? 'Drag the gold trail to shift weight  ·  Choose the clock to retime it'
             : (!pencil.hidden || (!timer.hidden && timing())) && !drag
               ? !editingPaths()
                 ? 'Drag to scrub  ·  Pencil to pose  ·  Clock to retime'
@@ -818,8 +833,9 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       editor.hover(null);
       for (const path of paths) {
         path.shift = -shift;
-        path.draw((p) => project(p, shift));
+        path.draw((p) => project(p, shift), step);
       }
+      editor.spacing.project(weight);
       let d = '',
         pen = 'M';
       if (weight && clipView?.before)
@@ -833,7 +849,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       projectedHeight = height;
       projectedShift = shift;
       projected.copy(projection);
-    }
+    } else if (weight?.timing && !editor.spacing.active()) weight.updatePlayhead(step);
     const dx = take.travel ? pose.travel * phase : 0;
     secondary.draw(pose, project, dx);
     let rings = '';

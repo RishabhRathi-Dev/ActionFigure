@@ -206,23 +206,20 @@ body:not([data-clip]) #clipReport,
   stroke-width: 2.25;
   opacity: 0.9;
 }
-.massDrag
-  :is(
-    g[data-joint],
-    .previousPose,
-    .nextPose,
-    .onionLabel,
-    .weightBefore,
-    .weightVelocity,
-    .autoHandle,
-    .reachHandle
-  ) {
+:is(.massDrag, .massTimingDrag)
+  :is(g[data-joint], .previousPose, .nextPose, .onionLabel, .weightBefore, .autoHandle, .reachHandle) {
   opacity: 0.14;
+}
+.massDrag .weightVelocity {
+  opacity: 0.14;
+}
+.massTimingDrag .massPath :is(.pathHandle, .arcDots) {
+  opacity: 0.12;
 }
 .massDrag .pathOriginal {
   stroke: var(--weight);
 }
-.massCursor .pathFrame {
+:is(.massCursor, .massTimingCursor) .pathFrame {
   fill: var(--weight);
 }
 .pathInfluence {
@@ -276,12 +273,15 @@ body:not([data-clip]) #clipReport,
   stroke-width: 1px;
 }
 [data-timing-physics] .timingBackdrop,
-.massCursor .timingBackdrop {
+:is(.massCursor, .massTimingCursor) .timingBackdrop {
   display: block;
 }
 [data-timing-physics] .pathLabel text,
-.massCursor .pathLabel text {
+:is(.massCursor, .massTimingCursor) .pathLabel text {
   stroke: none;
+}
+.massTimingCursor .compactTime text {
+  font-size: 10px;
 }
 #pathSpan {
   pointer-events: none;

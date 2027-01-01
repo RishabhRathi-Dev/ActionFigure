@@ -13,15 +13,31 @@ function shape(parent, type, name) {
 
 // Reuse markers while the camera follows the rig. Steps in a long clip
 // belong to a moving window, but the displayed numbers are absolute.
-export function drawPathHandles(group, path) {
-  const indices = pathHandles(path.screen, path.ticks, path.steps, path.selected ? 14 : 30);
+export function drawPathHandles(group, path, step) {
+  let ticks = path.ticks;
+  if (path.mass) {
+    // The current gold centre is itself a handle. Prioritize it when
+    // samples coincide, then interior dots before fixed or cache edges.
+    const last = path.screen.length - 1;
+    const interior = (i) => i > 0 && i < last && !path.timing.stops.has(path.first + i);
+    const available = [...ticks].filter(interior);
+    if (!available.length) {
+      const middle = Math.floor(last / 2);
+      if (interior(middle)) available.push(middle);
+    }
+    available.sort((a, b) => Math.abs(a - step) - Math.abs(b - step));
+    if (interior(step)) available.unshift(step);
+    ticks = new Set([...available, ...ticks]);
+    path.markerStep = step;
+  }
+  const indices = pathHandles(path.screen, ticks, path.steps, path.selected ? 14 : 30);
   path.handles = indices;
   let count = 0;
   for (const i of indices) {
     const marker = group.children[count++] ?? shape(group, 'circle', 'pathHandle');
     const p = path.screen[i];
     const key = path.steps.has(i);
-    marker.dataset.joint = path.joint;
+    if (!path.mass) marker.dataset.joint = path.joint;
     marker.dataset.step = i + path.first;
     marker.classList.toggle('keyed', key);
     marker.setAttribute('r', key ? 7 : path.selected ? 4.5 : 3.5);
@@ -145,14 +161,15 @@ export function pathControls(layer, canvas, toolbar, idFor, seek) {
     if (cyclic && i === path.points.length - 1) i = travel ? i - 1 : 0;
     return { path, joint: 0, mass: true, i, step: path.first + i, grip: direct ? massHandle : null };
   }
-  let alignLeft;
+  let alignLeft,
+    physicsLabel = '';
   const spacing = createPathSpacing(layer, canvas, brush, seek, mark, hide, (state, label) => {
     if (state) layer.dataset.timingPhysics = state;
     else {
       delete layer.dataset.timingPhysics;
       alignLeft = undefined;
     }
-    physics.textContent = label ?? '';
+    physics.textContent = physicsLabel = label ?? '';
   });
   const cursor = shape(layer, 'g', 'pathCursor');
   const halo = shape(cursor, 'circle', 'pathHalo');
@@ -168,7 +185,7 @@ export function pathControls(layer, canvas, toolbar, idFor, seek) {
   function hide() {
     brush.preview(null);
     if (!active) alignLeft = undefined;
-    cursor.classList.remove('massCursor');
+    cursor.classList.remove('massCursor', 'massTimingCursor');
     cursor.toggleAttribute('hidden', true);
   }
   hide();
@@ -178,41 +195,72 @@ export function pathControls(layer, canvas, toolbar, idFor, seek) {
   // On a compact canvas the path toolbar sits above the rig and the
   // motion tools cover its left edge. On phones keep the weight distance
   // below the tools so it never covers the grip or support line.
-  function fitLabel(p, mass, label) {
+  function fitLabel(p, mass, label, massTiming) {
     const rect = canvas.getBoundingClientRect();
     const tools = document.getElementById(idFor('motionTools')).getBoundingClientRect();
     const bar = toolbar.timePaths.parentElement.getBoundingClientRect();
     const min = Math.max(6, tools.right - rect.left + 6);
-    const width = Math.max(1, Math.min(mass ? (label.length > 18 ? 162 : 121) : 192, rect.width - min - 6));
-    const height = mass ? 24 : 56;
+    const strip = massTiming && rect.width < 430 && rect.height < 500;
+    const compact = strip || (massTiming && rect.height < 330 && rect.width < 660);
+    labelGroup.classList.toggle('compactTime', compact);
+    if (strip) {
+      // Keep both support feet visible on short portrait screens. A
+      // single line fits below the ground plane, even at 320 px wide.
+      const width = rect.width - 12;
+      labelGroup.setAttribute('transform', 'translate(' + (6 - p.x) + ',' + (rect.height - 27 - p.y) + ')');
+      backdrop.setAttribute('width', width);
+      backdrop.setAttribute('height', 20);
+      badge.textContent = label.replace(/^Weight · /, '');
+      physics.textContent = physicsLabel
+        .replace('Live physics', 'Live')
+        .replace('Updating physics', 'Updating');
+      const middle = physicsLabel ? width * 0.46 : width - 6;
+      for (const [text, x, anchor] of [
+        [badge, 6, 'start'],
+        [extent, middle, physicsLabel ? 'middle' : 'end'],
+        [physics, width - 6, 'end'],
+      ]) {
+        text.setAttribute('text-anchor', anchor);
+        text.setAttribute('x', x);
+        text.setAttribute('y', 14);
+      }
+      return;
+    }
+    if (physics.textContent !== physicsLabel) physics.textContent = physicsLabel;
+    const preferred = compact ? 146 : mass ? (label.length > 18 ? 162 : 121) : 192;
+    const width = Math.max(1, Math.min(preferred, rect.width - min - 6));
+    const height = compact ? (physics.textContent ? 39 : 27) : mass ? 24 : physics.textContent ? 56 : 40;
     // In landscape the range slider can hang below the toolbar. Use the
     // gap between the two toolbars and keep the same side for the drag.
     const gap = bar.left - rect.left - width - 6;
     const right = rect.height < 220 && gap >= min ? gap : rect.width - width - 6;
     if (!active && mass) alignLeft = undefined;
     alignLeft ??= p.x + 16 > right;
-    const corner = mass && rect.width < 600 && rect.bottom - tools.bottom >= height + 12;
+    const corner =
+      (mass || massTiming) && rect.width < 660 && rect.bottom - tools.bottom >= height + (compact ? 2 : 12);
     const x = corner ? 9 : Math.max(min, Math.min(right, alignLeft ? p.x - width - 16 : p.x + 16));
     const top = x <= gap || x > bar.right - rect.left ? 6 : bar.bottom - rect.top + 6;
     const above = p.y - height - 18;
     const y = corner
-      ? rect.height - height - 9
+      ? rect.height - height - (compact ? 2 : 9)
       : Math.min(rect.height - height - 6, above >= top ? above : Math.max(top, p.y + 18));
     labelGroup.setAttribute('transform', 'translate(' + (x - p.x) + ',' + (y - p.y) + ')');
     backdrop.setAttribute('width', width);
     backdrop.setAttribute('height', height);
     for (const [i, text] of [badge, extent, physics].entries()) {
       text.setAttribute('text-anchor', 'start');
-      text.setAttribute('x', 9);
-      text.setAttribute('y', 16 + 16 * i);
+      text.setAttribute('x', compact ? 6 : 9);
+      text.setAttribute('y', compact ? 11 + 12 * i : 16 + 16 * i);
     }
   }
-  function mark(p, label, window, offset) {
+  function mark(p, label, window, offset, massTiming = false) {
     if (!p) return hide();
+    cursor.classList.toggle('massTimingCursor', massTiming);
     cursor.toggleAttribute('hidden', false);
     cursor.setAttribute('transform', 'translate(' + p.x + ',' + p.y + ')');
-    if (physics.textContent) fitLabel(p, false);
-    else if (cursor.classList.contains('massCursor')) fitLabel(p, true, label);
+    badge.textContent = label;
+    const mass = cursor.classList.contains('massCursor');
+    if (physics.textContent || massTiming || mass) fitLabel(p, mass, label, massTiming);
     else {
       labelGroup.removeAttribute('transform');
       const left = p.x > canvas.clientWidth / 2;
@@ -223,7 +271,6 @@ export function pathControls(layer, canvas, toolbar, idFor, seek) {
       badge.setAttribute('y', p.y > 55 ? -29 : 22);
       extent.setAttribute('y', p.y > 55 ? -13 : 38);
     }
-    badge.textContent = label;
     extent.textContent =
       typeof window === 'string'
         ? window
@@ -248,12 +295,12 @@ export function pathControls(layer, canvas, toolbar, idFor, seek) {
     }
     // A dot must remain easy to grab even on a densely sampled curve.
     const pick = (anywhere) => editPathHit(paths, e.offsetX, e.offsetY, step, radius, anywhere);
-    const found = pick(false) ?? (focus >= 0 && pick(true));
+    const found = pick(false) ?? ((focus >= 0 || paths.some((p) => p.mass && p.timing)) && pick(true));
     if (!found) return;
     const { path } = found;
     let i = found.step;
     if (cyclic && !path.timing && i === path.points.length - 1) i = travel ? i - 1 : 0;
-    return { path, i, joint: path.joint, step: path.first + i };
+    return { path, i, joint: path.joint, mass: path.mass, step: path.first + i };
   }
   function begin(view, e, target, pose, dx) {
     const { path, i, joint, step } = target;
@@ -284,15 +331,15 @@ export function pathControls(layer, canvas, toolbar, idFor, seek) {
     if (active || spacing.active()) return;
     if (!target) return hide();
     const { path, i, step } = target;
-    cursor.classList.toggle('massCursor', !!target.mass);
+    cursor.classList.toggle('massCursor', !!target.mass && !path.timing);
+    if (path.timing) {
+      spacing.hover(target);
+      return true;
+    }
     if (target.mass) {
       brush.preview(target);
       mark(target.grip ?? path.screen[i], 'Shift weight · ' + (step + path.frameOffset));
       canvas.style.cursor = 'grab';
-      return true;
-    }
-    if (path.timing) {
-      spacing.hover(target);
       return true;
     }
     mark(

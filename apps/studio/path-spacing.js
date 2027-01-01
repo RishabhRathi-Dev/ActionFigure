@@ -1,4 +1,4 @@
-import { projectPathTime, pathTiming } from './path-timing.js';
+import { massTimeScrub, projectPathTime, pathTiming, timingInterval } from './path-timing.js';
 import { pathAnchors } from './path-retime.js';
 import { timingPhysics } from './timing-physics.js';
 import { steps } from './core.js';
@@ -17,7 +17,8 @@ export function timingClock(clock, source, lock) {
     for (let i = 0; i < count; i++) if (i % steps >= lock.start && i % steps <= lock.end) stops.add(i);
   const plan = (step, { falloff: radius }, target = step) =>
     pathTiming({ step, target, radius, times, stops });
-  return { times, original: source?.poseTimes, window: plan, stops };
+  const connected = (i) => timingInterval(times[i] - times[i - 1]);
+  return { times, original: source?.poseTimes, window: plan, stops, connected };
 }
 
 // A chevron shows which way a dot will travel. Colour intervals by their
@@ -41,8 +42,8 @@ export function spacingTrace(group) {
     for (let i = 1; i < screen.length; ++i) {
       const a = screen[i - 1],
         b = screen[i];
-      if (!a || !b) continue;
       const j = first + i;
+      if (!a || !b || !timing.connected(j)) continue;
       if (warp || original) {
         const base = original ?? times;
         const dt = warp ? warp.time(j) - warp.time(j - 1) : times[j] - times[j - 1];
@@ -97,39 +98,49 @@ export function createPathSpacing(layer, canvas, brush, seek, mark, hide, status
   layer.append(arc, dots);
   let pick, commit, drag, physics;
   const fixed = (span, target) => !span.before || !span.after || target.path.timing.stops.has(target.step);
+  function projection({ path, step }, { before, after }) {
+    return { step, first: path.first, before, after, mass: path.mass, times: path.timing.times };
+  }
   function hover(target) {
     const { path, step, i } = target;
     const span = brush.preview(target);
     const time = path.timing.times[step];
     const delta = Math.round(1000 * (time - (path.timing.original?.[step] ?? time)));
     const locked = fixed(span, target);
+    const scrub = path.mass && massTimeScrub(path.screen, projection(target, span));
     mark(
       path.screen[i],
       path.label + ' · ' + time.toFixed(3) + ' s',
       locked
         ? 'Fixed time · Pick another dot'
-        : delta
-          ? Math.abs(delta) + ' ms ' + (delta < 0 ? 'earlier' : 'later') + ' · Drag to adjust'
-          : 'Slide along path to retime',
+        : scrub
+          ? 'Drag left or right to retime'
+          : delta
+            ? Math.abs(delta) + ' ms ' + (delta < 0 ? 'earlier' : 'later') + ' · Drag to adjust'
+            : 'Slide along path to retime',
+      undefined,
+      path.mass,
     );
-    canvas.style.cursor = locked ? 'not-allowed' : 'grab';
+    canvas.style.cursor = locked ? 'not-allowed' : scrub ? 'ew-resize' : 'grab';
   }
-  function paint(warp, limited) {
-    const { target, screen } = drag;
+  function paint() {
+    const { target, screen, warp, limited, display } = drag;
     const { path, step, i } = target;
     const { times } = path.timing;
-    const point = (frame) => {
-      const index = frame - path.first;
+    const point = (frame, points = screen, first = path.first) => {
+      const index = frame - first;
       const lo = Math.floor(index);
-      const a = screen[lo],
-        b = screen[Math.ceil(index)];
+      const a = points[lo],
+        b = points[Math.ceil(index)];
       if (!a || !b) return;
       return { x: a.x + (b.x - a.x) * (index - lo), y: a.y + (b.y - a.y) * (index - lo) };
     };
     const position = point(warp.target);
     if (!position) return;
-    path.spacingTrace(path, warp);
-    brush.draw([path], { falloff: warp });
+    // Physics can move the mass trail under a captured pointer. Keep the
+    // picked projection fixed, but draw the spacing on the solved path.
+    display.spacingTrace({ ...display, timing: path.timing }, warp);
+    brush.draw([display], { falloff: warp });
     let d = '';
     // Equal time intervals remain readable even when the range is much
     // shorter than the spacing of the normal path handles.
@@ -141,7 +152,7 @@ export function createPathSpacing(layer, canvas, brush, seek, mark, hide, status
       const time = start + n * interval;
       while (row + 1 < warp.last && times[row + 1] < time) ++row;
       const frame = n === count ? warp.last : row + (time - times[row]) / (times[row + 1] - times[row]);
-      const p = point(warp.source(frame));
+      const p = point(warp.source(frame), display.screen, display.first);
       if (p) d += 'M' + p.x + ',' + p.y + 'h0';
     }
     dots.setAttribute('d', d);
@@ -161,23 +172,30 @@ export function createPathSpacing(layer, canvas, brush, seek, mark, hide, status
     const delta = Math.round(Math.abs(picked - t) * 1000);
     mark(
       position,
-      path.label + ' · ' + (delta ? delta + ' ms ' + (sign > 0 ? 'earlier' : 'later') : 'Original timing'),
+      path.label +
+        ' · ' +
+        (delta
+          ? delta + ' ms ' + (sign > 0 ? 'earlier' : 'later')
+          : drag.scrub
+            ? 'Drag left or right'
+            : 'Original timing'),
       'In ' + incoming.toFixed(2) + '×  ·  Out ' + outgoing.toFixed(2) + '×' + (limited ? '  ·  Limit' : ''),
+      undefined,
+      path.mass,
     );
   }
   function preview() {
     const { target, screen, x, y, edit, span } = drag;
     const { step, path, i } = target;
     const hit = projectPathTime(screen, screen[i].x + x, screen[i].y + y, {
-      step,
+      ...projection(target, span),
       previous: drag.warp?.target ?? step,
-      first: path.first,
-      before: span.before,
-      after: span.after,
     });
-    const frame = hit && Math.hypot(x, y) >= 3 ? hit.frame : step;
+    const frame = hit && (hit.scrub ? Math.abs(x) : Math.hypot(x, y)) >= 3 ? hit.frame : step;
     const warp = path.window(step, edit, frame);
     drag.warp = warp;
+    drag.limited = Math.abs(warp.target - frame) > 0.1;
+    drag.scrub = hit?.scrub;
     if (Math.abs(warp.target - step) > 1e-4) {
       if (!drag.live && physics) {
         const inputs = physics();
@@ -194,15 +212,15 @@ export function createPathSpacing(layer, canvas, brush, seek, mark, hide, status
       drag.sample = sample;
       seek(sample);
     }
-    paint(warp, Math.abs(warp.target - frame) > 0.1);
+    paint();
   }
   function finish(save) {
     if (!drag) return;
-    const { target, warp, id, sample } = drag;
+    const { target, warp, id, sample, display } = drag;
     const live = drag.live?.finish(warp);
     drag = null;
-    target.path.spacingTrace(target.path);
-    layer.classList.remove('timingDrag');
+    display.spacingTrace(display);
+    layer.classList.remove('timingDrag', 'massTimingDrag');
     dots.removeAttribute('d');
     arc.removeAttribute('d');
     brush.end();
@@ -230,6 +248,7 @@ export function createPathSpacing(layer, canvas, brush, seek, mark, hide, status
       drag = {
         id: e.pointerId,
         target,
+        display: target.path,
         edit,
         span,
         screen: target.path.screen,
@@ -247,6 +266,7 @@ export function createPathSpacing(layer, canvas, brush, seek, mark, hide, status
       canvas.setPointerCapture(e.pointerId);
       canvas.style.cursor = 'grabbing';
       layer.classList.add('timingDrag');
+      layer.classList.toggle('massTimingDrag', !!target.mass);
       seek(target.step);
       preview();
     },
@@ -305,6 +325,11 @@ export function createPathSpacing(layer, canvas, brush, seek, mark, hide, status
     },
     display(clip) {
       return drag?.live?.display(clip) ?? clip;
+    },
+    project(weight) {
+      if (!drag?.target.mass || !drag.warp || !weight?.timing) return;
+      drag.display = weight;
+      paint();
     },
     hover,
     active: () => !!drag,

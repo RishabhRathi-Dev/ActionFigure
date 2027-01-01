@@ -1,10 +1,12 @@
 import { pressureArm, project } from './pose-balance.js';
+import { recordingInterval } from './recording-limits.js';
 
 // Estimate world velocity and acceleration over a short time window on
 // either side of the playhead. The fit is exact for a quadratic trajectory
-// on irregular clocks. Break the fit at gaps longer than 150 ms.
+// on irregular clocks. Never estimate an impulse across a playback cut.
 export function massMotion(points, step, clock) {
-  const { count, duration, times, cyclic, first = 0, travel = 0, inPlace = false } = clock;
+  const { count, duration, times, poseTimes, cyclic, first = 0, travel = 0, inPlace = false } = clock;
+  const continuous = recordingInterval(clock);
   const period = count - 1;
   const center = points[step];
   if (!center || !(duration > 0) || period < 1) return;
@@ -15,7 +17,11 @@ export function massMotion(points, step, clock) {
       const next = i + direction;
       if (!cyclic && !points[next]) break;
       const dt = direction * (at(next) - at(i));
-      if (!(dt > 0 && dt <= 0.15 + 1e-9)) break;
+      if (
+        !continuous(dt) ||
+        (poseTimes && !continuous(direction * (poseTimes[first + next] - poseTimes[first + i])))
+      )
+        break;
       if (n && Math.abs(at(next) - at(step)) > 0.05 + dt / 2) break;
       i = next;
     }

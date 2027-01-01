@@ -198,7 +198,7 @@ export function editPathHit(paths, x, y, step, radius = 9, anywhere = false) {
       const p = path.screen[i];
       if (!projected(p)) continue;
       consider(path, i, Math.hypot(x - p.x, y - p.y), true);
-      if (!anywhere) continue;
+      if (!anywhere || (path.timing && !path.timing.connected(path.first + i))) continue;
       const a = path.screen[i - 1];
       if (!projected(a)) continue;
       const dx = p.x - a.x,
