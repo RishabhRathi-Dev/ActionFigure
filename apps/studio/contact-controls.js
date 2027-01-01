@@ -1,6 +1,7 @@
 import { footContacts } from './foot-contact-edit.js';
 import { contactPreview } from './contact-preview.js';
-import { createFootprint } from './footprint-controls.js';
+import { createStepMarkers } from './footstep-markers.js';
+import { createFootprint, footprintDrag } from './footprint-controls.js';
 
 function node(parent, tag, name) {
   const child = document.createElement(tag);
@@ -26,18 +27,30 @@ export function createContactControls(tools, idFor, seek, redraw) {
   const name = node(title, 'strong', 'contactFoot');
   const status = node(title, 'span', 'contactState');
   const range = node(title, 'span', 'contactRange');
-  const rail = node(bar, 'div', 'contactRail');
+  const row = node(bar, 'div', 'contactActions');
+  const rail = node(row, 'div', 'contactRail');
+  rail.title = 'Click to set the playhead for a step';
+  rail.onclick = (e) => {
+    if (drag || e.target.closest('button')) return;
+    const box = rail.getBoundingClientRect();
+    const fraction = clamp((e.clientX - box.left) / box.width, 0, 1);
+    chosen = foot;
+    seek(Math.round(bounds.start + fraction * (bounds.end - bounds.start)));
+  };
   const fill = node(rail, 'div', 'contactHold');
   const cursor = node(rail, 'div', 'contactPlayhead');
   const controls = {};
+  const markers = createStepMarkers(overlay, selectStep, (event, part, plane) => {
+    start('move', event, { part, plane });
+  });
   const footprint = createFootprint(overlay, controls, icon);
   const pins = new Map();
   const ruler = idFor('view') === 'view' && document.getElementById('scrub');
   function highlight(edit) {
     if (!ruler) return;
-    const lane = document.querySelector('#tracks [data-foot="' + current.joint + '"]');
+    const lane = document.querySelector('#tracks [data-foot="' + foot + '"]');
     if (!lane) return;
-    if (!edit || edit.step === drag.origin) {
+    if (!edit || (!drag.plan && edit.step === drag.origin)) {
       delete lane.dataset.adjust;
       return;
     }
@@ -45,13 +58,28 @@ export function createContactControls(tools, idFor, seek, redraw) {
     const span = Number(ruler.dataset.clipSpan ?? bounds.count - 1);
     const shift = drag.edge === 'plant' ? 0 : 1;
     const at = (i) => clamp((i + shift - first) / span, 0, 1);
-    const start = at(drag.origin),
-      end = at(edit.step);
-    lane.dataset.adjust = start < end === (drag.edge === 'plant') ? 'release' : 'plant';
+    const interval = drag.edge === 'remove' ? current : edit;
+    const start = at(drag.plan ? interval.first : drag.origin),
+      end = at(drag.plan ? interval.last : edit.step);
+    const release = drag.plan ? drag.edge === 'remove' : start < end === (drag.edge === 'plant');
+    lane.dataset.adjust = release ? 'release' : 'plant';
     lane.style.setProperty('--start', 100 * Math.min(start, end) + '%');
     lane.style.setProperty('--span', 100 * Math.abs(end - start) + '%');
   }
-  let open, warn, bank, intervals, chosen, current, bounds, step, offset, drag, selected, sample;
+  let open,
+    warn,
+    bank,
+    intervals,
+    chosen,
+    current,
+    bounds,
+    step,
+    offset,
+    drag,
+    selected,
+    sample,
+    cameraView,
+    foot;
   function bind(start, notify) {
     open = start;
     warn = notify;
@@ -70,21 +98,35 @@ export function createContactControls(tools, idFor, seek, redraw) {
     }
     return best;
   }
-  function displayInterval() {
-    current = nearest(chosen) ?? nearest();
-    for (const [joint, pin] of pins) {
-      pin.disabled = !nearest(joint);
-      pin.setAttribute('aria-pressed', joint === current?.joint);
-    }
+  function selectStep(part) {
+    if (drag || !part) return;
+    chosen = part.joint;
+    seek(part.first);
+  }
+  function displayInterval(picked) {
+    if (!pins.has(chosen)) chosen = undefined;
+    current = picked ?? nearest(chosen);
+    foot = current?.joint ?? chosen ?? pins.keys().next().value;
+    markers.choose(intervals, current, step, bounds.left);
+    controls.add.disabled = foot === undefined;
+    controls.remove.disabled = !current;
+    for (const [joint, pin] of pins) pin.setAttribute('aria-pressed', joint === foot);
+    bar.dataset.joint = foot ?? '';
+    name.textContent = bank[0].joints[foot]?.name ?? 'No feet';
+    rail.hidden = !current;
     if (!current) {
-      name.textContent = 'No foot contact';
-      status.textContent = 'Seek to a planted pose';
+      status.textContent = foot === undefined ? 'No foot contact' : 'No step here';
       range.textContent = '';
-      rail.hidden = true;
+      delete bar.dataset.first;
+      delete bar.dataset.last;
+      bar.dataset.physics = '';
       return;
     }
-    rail.hidden = false;
-    const { joint, first, last } = current;
+    for (const edge of ['plant', 'lift']) controls[edge].disabled = !current[edge];
+    fitInterval(current);
+    render();
+  }
+  function fitInterval({ first, last }) {
     const pad = clamp(Math.round((last - first) * 0.5), 12, 50);
     bounds = {
       start: Math.max(0, first - pad),
@@ -93,13 +135,17 @@ export function createContactControls(tools, idFor, seek, redraw) {
       left: bounds.left,
       right: bounds.right,
     };
-    Object.assign(bar.dataset, { joint, start: bounds.start, end: bounds.end });
-    name.textContent = bank[0].joints[joint].name;
-    for (const edge of ['plant', 'lift']) controls[edge].disabled = !current[edge];
-    render();
+    Object.assign(bar.dataset, { start: bounds.start, end: bounds.end });
   }
   function render() {
-    const { first, last } = drag?.placement ? current : (drag?.edit ?? current);
+    const shown =
+      drag?.edge === 'add'
+        ? (drag.edit ?? drag.plan)
+        : drag?.placement || drag?.plan
+          ? current
+          : (drag?.edit ?? current);
+    if (!shown) return;
+    const { first, last } = shown;
     const { start, end } = bounds;
     const percent = (i) => 100 * clamp((i - start) / (end - start), 0, 1) + '%';
     Object.assign(bar.dataset, { first, last });
@@ -118,11 +164,11 @@ export function createContactControls(tools, idFor, seek, redraw) {
     }
     const state = drag?.session.status() ?? '';
     bar.dataset.physics = state;
-    const clippedStart = current.first === bounds.left && bounds.left > 0;
-    const clippedEnd = current.last === bounds.right && bounds.right < bounds.count - 1;
+    const clippedStart = first === bounds.left && bounds.left > 0;
+    const clippedEnd = last === bounds.right && bounds.right < bounds.count - 1;
     range.textContent =
       '↓ ' + (clippedStart ? '…' : first + offset) + '   ↑ ' + (clippedEnd ? '…' : last + offset);
-    if (drag?.placement) {
+    if (drag?.placement && !drag.plan) {
       const { dx = 0, dz = 0, yaw = 0 } = drag.edit ?? {};
       range.textContent =
         drag.edge === 'turn'
@@ -133,20 +179,30 @@ export function createContactControls(tools, idFor, seek, redraw) {
     status.textContent =
       drag?.error ??
       (drag?.edit?.limited ? 'Limit' : msg[state]) ??
-      (clippedStart || clippedEnd
-        ? 'Seek to edge'
-        : !current.plant && !current.lift
-          ? 'Fixed edges'
-          : 'Plant  →  Lift');
-    if (drag && !drag.placement) highlight(drag.edit);
+      (drag?.plan
+        ? drag.edge === 'add'
+          ? 'Adding step'
+          : 'Removing step'
+        : clippedStart || clippedEnd
+          ? 'Seek to edge'
+          : !current.plant && !current.lift
+            ? 'Fixed edges'
+            : 'Plant  →  Lift');
+    if (drag && (!drag.placement || drag.plan)) highlight(drag.edit);
   }
   function rebuild(frames, clock, view) {
     bank = frames;
     const { count, duration, first } = clock;
-    sample = (i) => ({
-      frame: frames[i - first] ?? view.evaluator.pose(i),
-      dx: view ? -view.dx : clock.inPlace ? 0 : (i * clock.travel) / (count - 1),
-    });
+    const cache = new Map();
+    sample = (i, world = false) => {
+      if (!frames[i - first] && !cache.has(i)) {
+        if (cache.size >= 16) cache.clear();
+        cache.set(i, view.evaluator.pose(i));
+      }
+      const frame = frames[i - first] ?? cache.get(i);
+      const anchor = clock.inPlace ? (world ? step : i) : 0;
+      return { frame, dx: view ? -view.dx : ((i - anchor) * frame.travel) / (count - 1) };
+    };
     const source = view?.source ?? {
       count,
       rig: frames[0],
@@ -196,7 +252,7 @@ export function createContactControls(tools, idFor, seek, redraw) {
     if (!enabled) {
       if (drag) finish(false, true);
       overlay.hidden = true;
-      bank = chosen = selected = sample = undefined;
+      bank = chosen = selected = sample = cameraView = undefined;
       footprint.hide();
       return;
     }
@@ -244,45 +300,73 @@ export function createContactControls(tools, idFor, seek, redraw) {
       pin.style.setProperty('--length', Math.hypot(x - p.x, y - p.y) + 'px');
       pin.style.setProperty('--angle', Math.atan2(p.y - y, p.x - x) + 'rad');
     }
-    if (!current || (drag && !drag.placement)) return footprint.hide();
-    const at = clamp(step, current.first, current.last);
-    // While swinging, show the destination in the same camera frame
-    // that the editor will use on pickup. Keep timing clicks seek-free.
-    const site = at === step ? { frame: pose, dx } : sample(at);
-    footprint.draw(
-      site.frame,
-      current.joint,
-      site.dx,
-      at !== step,
-      project,
-      width,
-      height,
-      camera,
-      drag,
-      used,
-      covered,
-    );
+    cameraView = { camera, width, height, project, covered };
+    if (drag?.edge === 'add') {
+      footprint.draw(pose, foot, dx, false, project, width, height, camera, drag, used, covered);
+    } else if (!current || (drag && !drag.placement)) footprint.hide();
+    else {
+      const at = clamp(step, current.first, current.last);
+      // While swinging, show the destination in the same camera frame
+      // that the editor will use on pickup. Keep timing clicks seek-free.
+      const site = at === step ? { frame: pose, dx } : sample(at);
+      footprint.draw(
+        site.frame,
+        current.joint,
+        site.dx,
+        at !== step,
+        project,
+        width,
+        height,
+        camera,
+        drag,
+        used,
+        covered,
+      );
+    }
+    markers.draw(cameraView, sample, current, step, offset, drag, used);
   }
-  function start(edge, event) {
-    if (drag || !current) return;
-    const placement = (edge === 'move' || edge === 'turn') && footprint.begin(edge);
-    if (!placement && !current[edge]) return;
-    const origin = placement
-      ? clamp(step, current.first, current.last)
-      : edge === 'plant'
+  function start(edge, event, marker) {
+    if (drag) return;
+    const planning = edge === 'add' || edge === 'remove';
+    const previous = chosen;
+    if (marker) {
+      chosen = marker.part.joint;
+      displayInterval(marker.part);
+    }
+    const placement = marker?.plane ?? ((edge === 'move' || edge === 'turn') && footprint.begin(edge));
+    if (!planning && !placement && !current?.[edge]) return;
+    const origin = planning
+      ? step
+      : marker
         ? current.first
-        : current.last;
+        : placement
+          ? clamp(step, current.first, current.last)
+          : edge === 'plant'
+            ? current.first
+            : current.last;
     try {
-      const input = open(origin);
-      if (!input) return;
-      const session = contactPreview(input, current, edge, redraw, origin);
-      chosen = current.joint;
+      // All numbered steps share the playhead's world origin. In an
+      // in-place preview hold that origin fixed when reaching ahead.
+      const input = open(marker ? step : origin);
+      if (!input) {
+        if (marker) selectStep(marker.part);
+        return;
+      }
+      const session = contactPreview(input, current, edge, redraw, origin, foot);
+      const { plan } = session;
+      if (plan && edge === 'add') {
+        rail.hidden = false;
+        fitInterval(plan);
+      }
+      chosen = foot;
       drag = {
         session,
-        origin,
+        plan,
+        origin: plan?.step ?? origin,
         travel: input.travel,
         dx: input.dx,
         from: step,
+        previous,
         edge,
         placement,
         pointer: event?.pointerId,
@@ -292,9 +376,28 @@ export function createContactControls(tools, idFor, seek, redraw) {
       };
       if (event) controls[edge].setPointerCapture(event.pointerId);
       bar.dataset.drag = edge;
-      seek(origin);
+      if (plan) {
+        move({});
+        if (edge === 'add' && drag && event && !drag.error) {
+          // A small drag on the button nudges the suggested landing.
+          // Dragging it out into the scene drops the sole under the pointer.
+          const preview = session.display({}).evaluator?.pose(drag.edit.step);
+          if (!preview) return;
+          const a = preview.joints[foot].p,
+            b = preview.joints[foot + 1].p;
+          const centre = a.clone().lerp(b, 0.5).setY(Math.min(a.y, b.y));
+          centre.x -= input.dx ?? 0;
+          drag.placement = footprintDrag({ ...cameraView, centre, camera: cameraView.camera.clone() }, false);
+          const p = cameraView.project(centre);
+          if (p) {
+            const rect = overlay.getBoundingClientRect();
+            drag.landing = { x: rect.left + p.x, y: rect.top + p.y };
+          }
+        }
+      } else seek(origin);
     } catch (error) {
       finish(false);
+      if (marker) selectStep(marker.part);
       warn(error.message);
     }
   }
@@ -324,7 +427,10 @@ export function createContactControls(tools, idFor, seek, redraw) {
     try {
       last.session.finish(save && !last.error);
       if (closing) return;
-      if (!save) seek(last.from);
+      if (!save || last.error) {
+        chosen = last.previous;
+        seek(last.from);
+      }
       if (save && last.error) warn(last.reason);
     } catch (error) {
       warn(error.message);
@@ -339,6 +445,22 @@ export function createContactControls(tools, idFor, seek, redraw) {
       edge === 'plant' ? 'M4 19h16M12 4v11m-5-5 5 5 5-5' : 'M4 19h16M12 15V4m-5 5 5-5 5 5',
     );
   }
+  for (const action of ['add', 'remove']) {
+    const button = (controls[action] = node(row, 'button', 'planButton'));
+    button.dataset.plan = action;
+    const add = action === 'add';
+    button.setAttribute('aria-label', add ? 'Add footstep' : 'Remove footstep');
+    button.title = add
+      ? 'Add a step near the playhead · Hold to preview or drag to place'
+      : 'Remove this step · Hold to preview';
+    button.innerHTML = icon(add ? 'M4 12h16M12 4v16' : 'M4 12h16');
+    // Keyboard and assistive activation have no preceding pointer drag.
+    button.onclick = (e) => {
+      if (e.detail || drag) return;
+      start(action);
+      if (drag) finish(true);
+    };
+  }
   for (const [edge, button] of Object.entries(controls)) {
     button.onpointerdown = (e) => {
       if (!e.isPrimary || e.button !== 0) return;
@@ -347,11 +469,18 @@ export function createContactControls(tools, idFor, seek, redraw) {
       start(edge, e);
     };
     button.onpointermove = (e) => {
-      if (drag?.pointer !== e.pointerId) return;
+      if (drag?.pointer !== e.pointerId || (drag.plan && !drag.placement)) return;
       const dx = e.clientX - drag.x,
         dy = e.clientY - drag.y;
       if (drag.placement) {
-        move(drag.placement.pointer(dx, dy));
+        if (drag.plan && !drag.moved && Math.hypot(dx, dy) < 3) return;
+        drag.moved = true;
+        if (drag.landing && (Math.abs(dy) > 24 || Math.abs(dx) > 80)) drag.dropping = true;
+        move(
+          drag.dropping
+            ? drag.placement.pointer(e.clientX - drag.landing.x, e.clientY - drag.landing.y)
+            : drag.placement.pointer(dx, dy),
+        );
       } else move(drag.origin + Math.round(dx * drag.scale));
     };
     button.onpointerup = (e) => {
@@ -361,6 +490,7 @@ export function createContactControls(tools, idFor, seek, redraw) {
       if (drag?.pointer === e.pointerId) finish(false);
     };
     button.onkeydown = (e) => {
+      if (button.dataset.plan) return;
       if (
         !['ArrowLeft', 'ArrowRight'].includes(e.key) &&
         !(edge === 'move' && ['ArrowUp', 'ArrowDown'].includes(e.key))

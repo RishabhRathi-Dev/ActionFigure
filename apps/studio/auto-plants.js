@@ -1,4 +1,5 @@
 import { Vector3 } from 'three';
+import { heldContact } from './clip-contacts.js';
 import { clipFloor } from './clip-placement.js';
 import { fitClipSupports } from './clip-support.js';
 import { recordingInterval } from './recording-limits.js';
@@ -26,7 +27,7 @@ function continuity(s, k, i) {
   const limit = Math.max(Math.min(0.004, 0.012 * s.scale), 0.18 * s.scale * dt) + 1e-6;
   let distance = 0;
   for (const p of s.banks) {
-    if (p !== s.input && (s.edits?.has(i) || s.edits?.has(i - 1))) continue;
+    if (p !== s.input && (s.edits?.[i] || s.edits?.[i - 1])) continue;
     distance = Math.max(distance, travel(p, k, k - s.stride), travel(p, k + 3, k + 3 - s.stride));
   }
   if (distance <= limit) return 1;
@@ -272,7 +273,7 @@ function plant(s, first, last, bit, cuts) {
   // The artist can advance touchdown into an originally airborne run.
   // Test its actual stationarity on the new path, including short holds.
   let edited = false;
-  if (s.edits) for (let i = first; i <= last && !edited; ++i) edited = s.edits.has(i);
+  if (s.edits) for (let i = first; i <= last && !edited; ++i) edited = s.edits[i];
   if (!edited && (last - first < 3 || s.poseTimes[last] - s.poseTimes[first] < 0.08)) return;
   const banks = edited ? [s.input] : s.banks;
   if (!banks.every((p) => station(s, p, first, last, cuts?.length))) {
@@ -296,7 +297,7 @@ function plant(s, first, last, bit, cuts) {
   if (!s.strength) return;
   let a = first;
   for (let i = first + 1; i <= last; i++) {
-    if (i !== last && !s.pin[i] && !s.edits?.has(i)) continue;
+    if (i !== last && !s.pin[i] && !s.edits?.[i]) continue;
     const b = i;
     const target = b > a + 1 && anchor(s, a, b);
     if (target) applyFit(s, a, b, target);
@@ -314,7 +315,7 @@ function clearFloor(s) {
     const plane = s.floor({ x: p[k] });
     if (
       !s.pin[i] &&
-      !s.edits?.has(i) &&
+      !s.edits?.[i] &&
       plane === s.floor({ x: p[k + 3] }) &&
       Math.max(p[k + 1], p[k + 4]) < plane - contact
     ) {
@@ -338,6 +339,25 @@ export function footprintPads(keys) {
   return new Set(
     keys.filter((k) => k.contact && (k.yaw || k.offset?.[0] || k.offset?.[2])).map((k) => k.joint),
   );
+}
+
+// Build the masks from complete channels, then clip to the local solve.
+// Both ends of an authored hold may lie outside a worker preview.
+function contactMasks(keys, first, count) {
+  const result = new Map();
+  if (!keys.some((k) => k.contact)) return result;
+  const previous = new Map();
+  for (const key of [...keys].sort((a, b) => a.step - b.step)) {
+    const { joint, step } = key;
+    const prior = previous.get(joint);
+    previous.set(joint, key);
+    if (!key.contact || step < first) continue;
+    const start = heldContact(prior, key) ? prior.step : step;
+    if (start >= first + count) continue;
+    if (!result.has(joint)) result.set(joint, new Uint8Array(count));
+    result.get(joint).fill(1, Math.max(0, start - first), 1 + step - first);
+  }
+  return result;
 }
 
 // Input rows are packed world-space joint xyz triples, followed by the
@@ -364,14 +384,11 @@ export function stabilizePlants(source, input = source.track.positions, keys = [
   pin[0] = pin[count - 1] = 1;
   if (landing) pin.fill(1, landing.first, landing.last + 1);
   for (const i of source.pinSteps ?? []) pin[i] = 1;
-  const edits = new Map();
+  const edits = contactMasks(options.fullKeys ?? keys, options.first ?? 0, count);
   const footprints = options.footprints ?? footprintPads(keys);
   for (const { step, joint, contact } of keys) {
     if (!Number.isInteger(step) || step < 0 || step >= count) throw new Error('Invalid protected pose.');
-    if (contact && rig.joints[joint]?.foot) {
-      if (!edits.has(joint)) edits.set(joint, new Set());
-      edits.get(joint).add(step);
-    } else pin[step] = 1;
+    if (!contact || !rig.joints[joint]?.foot) pin[step] = 1;
   }
   const positions = input.slice(),
     stance = new Uint8Array(count);
@@ -431,7 +448,7 @@ export function stabilizePlants(source, input = source.track.positions, keys = [
       const k = i * stride + 3 * pad;
       let level =
         i === count || (landing && i > landing.first && i < landing.last) ? 0 : surface(s, input, k);
-      if (level && !s.edits?.has(i) && surface(s, track.positions, k) !== level) level = 0;
+      if (level && !s.edits?.[i] && surface(s, track.positions, k) !== level) level = 0;
       const edge = previous && previous === level ? continuity(s, k, i) : 0;
       if (!edge) {
         if (previous) plant(s, first, i - 1, 1 << slot, cuts);

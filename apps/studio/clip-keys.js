@@ -9,12 +9,26 @@ import { pathAnchors } from './path-retime.js';
 export const maxClipKeys = 1024;
 const inRange = (i, size) => Number.isInteger(i) && i >= 0 && i < size;
 
+// A step is stored relative to the original stance. Only its horizontal
+// route can accumulate across footsteps. Vertical and ordinary corrections
+// retain their two-metre envelope, and IK still checks each leg's reach.
+export function validClipOffset(offset, planned = false) {
+  return (
+    Array.isArray(offset) &&
+    offset.length === 3 &&
+    [0, 1, 2].every(
+      (i) => Number.isFinite(offset[i]) && Math.abs(offset[i]) <= (planned && i !== 1 ? 100 : 2),
+    )
+  );
+}
+
 export function validateClipKeys(keys, jointCount, count, joints) {
   if (!Array.isArray(keys) || keys.length > maxClipKeys)
     throw new Error('Video motion supports up to ' + maxClipKeys + ' correction keys.');
   if (!inRange(jointCount, 81) || jointCount < 1 || !inRange(count, maxRecordingSamples + 1) || count < 2)
     throw new Error('Invalid video motion dimensions.');
   const seen = new Set();
+  const route = keys.some((k) => k?.footstep === true);
   const result = [];
   for (const key of keys) {
     const { joint, step, degrees } = key ?? {};
@@ -39,9 +53,7 @@ export function validateClipKeys(keys, jointCount, count, joints) {
     if (key.offset !== undefined) {
       const v = key.offset;
       if (
-        !Array.isArray(v) ||
-        v.length !== 3 ||
-        ![0, 1, 2].every((i) => Number.isFinite(v[i]) && Math.abs(v[i]) <= 2) ||
+        !validClipOffset(v, key.footstep === true || (joint === 0 && route)) ||
         (joint !== 0 && ((joints && !joints[joint]?.foot) || degrees.some(Boolean)))
       )
         throw new Error('Invalid motion position key.');
@@ -58,6 +70,10 @@ export function validateClipKeys(keys, jointCount, count, joints) {
       if (!entry.contact || !Number.isFinite(key.yaw) || Math.abs(key.yaw) > Math.PI)
         throw new Error('Invalid footprint rotation.');
       entry.yaw = key.yaw;
+    }
+    if (key.footstep !== undefined) {
+      if (!entry.contact || key.footstep !== true) throw new Error('Invalid planned footstep.');
+      entry.footstep = true;
     }
     // A copied simulation already contains its original jump and tuck.
     // Its apex correction can therefore be zero or even negative.
@@ -129,6 +145,8 @@ export function compileClipKeys(sequence, keys, { momentum = false, strength = 1
   )
     throw new Error('Expected a full video motion.');
   const clean = validateClipKeys(keys, joints.length, count, joints);
+  if (!sequence.selfAnimated && clean.some((k) => k.footstep))
+    throw new Error('Planned travel needs a custom motion.');
   const groups = joints.map(() => []);
   for (const key of clean) groups[key.joint].push(key);
   // A timing edit moves each complete pose, including its corrections.

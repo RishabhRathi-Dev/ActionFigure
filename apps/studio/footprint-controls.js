@@ -51,7 +51,7 @@ export function footprintDrag({ camera, width, height, centre }, turn) {
 
 // A flattened sole, wider at the toe. Project the actual ground geometry
 // rather than rotating a screen-space icon as the camera moves.
-function outline(heel, toe, project) {
+export function outline(heel, toe, project) {
   const along = toe.clone().sub(heel);
   along.y = 0;
   if (along.lengthSq() < 1e-8) return '';
@@ -168,7 +168,7 @@ export function createFootprint(overlay, controls, icon) {
     sole.setAttribute('d', d);
     target.setAttribute('d', d);
     const from = drag?.placement;
-    before.setAttribute('d', from ? outline(from.heel, from.toe, project) : '');
+    before.setAttribute('d', from?.heel ? outline(from.heel, from.toe, project) : '');
     axis.setAttribute('d', heading(p, tip));
     position(move, p);
     const side = p.x < width / 2 ? -1 : 1;
@@ -189,6 +189,7 @@ export function createFootprint(overlay, controls, icon) {
     position(turn, grip);
     const mid = (p.x + grip.x) / 2 + ',' + ((p.y + grip.y) / 2 - 10);
     link.setAttribute('d', 'M' + p.x + ',' + p.y + 'Q' + mid + ' ' + grip.x + ',' + grip.y);
+    pins.push(p, grip);
   }
   return {
     hide,

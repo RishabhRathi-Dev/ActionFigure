@@ -7,6 +7,31 @@ import { recordingInterval } from './recording-limits.js';
 // plant from a foot passing the floor, including a roll about just the toe.
 const tolerance = 0.0005; // Match the video flight fitter's near-contact band.
 
+// A stationary leg can be lowered onto the floor for hundreds of samples
+// with just two contact keys. Keep the whole hold eligible for support.
+// A regular placement between the keys ends the artist's override.
+export function heldContact(a, b) {
+  return (
+    a?.contact &&
+    b?.contact &&
+    a.offset?.[1] < 0 &&
+    (a.yaw ?? 0) === (b.yaw ?? 0) &&
+    a.offset.every((v, i) => Math.abs(v - b.offset?.[i]) < 1e-9)
+  );
+}
+
+function editedContact(keys, joint, step) {
+  if (!keys?.length) return false;
+  let before, after;
+  for (const key of keys) {
+    if (key.joint !== joint) continue;
+    if (key.step === step) return key.contact;
+    if (key.step < step && (!before || before.step < key.step)) before = key;
+    if (key.step > step && (!after || after.step > key.step)) after = key;
+  }
+  return heldContact(before, after);
+}
+
 // Contact speed follows the visible physics result. Only an explicit
 // contact edit can bring touchdown forward into a captured swing.
 export function contactSource({ source, resolved, evaluator, keys = source.editorKeys }) {
@@ -89,7 +114,7 @@ function clipContacts(sequence, step, pose, released) {
     const scale = mount
       ? Math.max(0.25, (ankle.p.distanceTo(bend.p) + bend.p.distanceTo(mount.p)) / 0.927)
       : 1;
-    const edited = sequence.editorKeys?.some((k) => k.contact && k.joint === i && k.step === step);
+    const edited = editedContact(sequence.editorKeys, i, step);
     const pad = site(i, scale, edited);
     const toe = rig.joints[i + 1]?.parent === i && site(i + 1, scale, edited);
     if (!pad && !toe) continue;

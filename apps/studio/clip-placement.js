@@ -172,7 +172,48 @@ export function compilePlacement(sequence, groups, rotations, time, windows) {
       return key;
     };
   }
-  const curves = groups.map(placement);
+  // On a neutral take each new step advances the stance. Carry the
+  // body along the mean horizontal displacement of the feet, including
+  // the swinging foot as it travels. The balance solve adds the smaller
+  // side-to-side shifts. Captured motion already contains world travel.
+  const planned = sequence.selfAnimated && groups.some((g) => g.some((k) => k.footstep));
+  const strides = [];
+  if (planned) {
+    for (const [i, joint] of rig.joints.entries()) {
+      if (!joint.foot) continue;
+      const points = groups[i].map((k) => ({ ...k, offset: k.footstep ? k.offset : [0, 0, 0] }));
+      strides.push(
+        points.some((k) => k.footstep) ? curve(points, { time, spans: [], flights: new Map() }) : null,
+      );
+    }
+  }
+  function progress(step) {
+    const p = new Vector3();
+    for (const channel of strides) {
+      const point = channel?.(step);
+      if (point) p.add(point.offset);
+    }
+    return p.setY(0).divideScalar(strides.length);
+  }
+  // User pelvis placements are absolute offsets from the unedited take.
+  // Interpolate their residual in the moving stance frame so a key
+  // remains exact and releasing it resumes the planned route.
+  const curves = groups.map((keys, i) => {
+    if (!planned || i !== 0) return placement(keys, i);
+    const residual = keys.map((k) =>
+      k.offset ? { ...k, offset: new Vector3().fromArray(k.offset).sub(progress(k.step)).toArray() } : k,
+    );
+    const root = placement(residual, 0);
+    return (step) => {
+      const point = root?.(step);
+      const delta = progress(step);
+      if (point) {
+        point.offset.add(delta);
+        return point;
+      }
+      if (delta.lengthSq()) return { offset: delta };
+    };
+  });
   const hasFreeRoot = groups[0].some((k) => !k.offset);
   const released = new Set();
   const pads = [];
@@ -184,7 +225,7 @@ export function compilePlacement(sequence, groups, rotations, time, windows) {
   // rigid hold cannot change reach or clearance. Stop validation only
   // after the last rotation has also returned to the source pose.
   function holdStart() {
-    if (sequence.landing?.height || released.size) return Infinity;
+    if (planned || sequence.landing?.height || released.size) return Infinity;
     const shift = groups[0].at(-1)?.offset;
     if (!shift || shift[1] !== 0 || flights.has(groups[0].at(-2)?.step)) return Infinity;
     let start = 0;
@@ -262,6 +303,7 @@ export function compilePlacement(sequence, groups, rotations, time, windows) {
   }
   return {
     angles: rotations.angles,
+    progress: planned ? progress : undefined,
     yaw: (i, step) => curves[i]?.(step)?.yaw ?? 0,
     offset(i, step) {
       const key = curves[i]?.(step);

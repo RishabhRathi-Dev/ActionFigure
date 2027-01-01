@@ -1,5 +1,5 @@
 import { MathUtils } from 'three';
-import { compileClipKeys, maxClipKeys } from './clip-keys.js';
+import { compileClipKeys, maxClipKeys, validClipOffset } from './clip-keys.js';
 import { clipFloor } from './clip-placement.js';
 import { PoseFitError } from './core.js';
 import { timingInterval } from './recording-limits.js';
@@ -123,6 +123,7 @@ export function stillLeg(source, joint, prior) {
 
 export function contactChannel(source, keys, joint, authored) {
   const prior = keys.filter((k) => k.joint === joint).sort((a, b) => a.step - b.step);
+  const planned = prior.some((k) => k.footstep);
   const yaw = (step) => authored.yaw?.(joint, step) ?? 0;
   const key = (step, offset, angle = yaw(step)) => ({
     joint,
@@ -130,6 +131,7 @@ export function contactChannel(source, keys, joint, authored) {
     degrees: [0, 0, 0],
     offset,
     contact: true,
+    ...(planned && { footstep: true }),
     ...(angle && { yaw: Math.atan2(Math.sin(angle), Math.cos(angle)) }),
   });
 
@@ -213,6 +215,7 @@ function contactDrag({ source, keys = source.editorKeys ?? [], evaluator }, inte
   }
   const stride = source.track.positions.length / source.count;
   const { prior, key, retain, yaw } = contactChannel(source, keys, joint, authored);
+  const planned = prior.some((k) => k.footstep);
   const sparse = staticEdge && stillLeg(source, joint, prior);
 
   function proposal(shift) {
@@ -273,7 +276,7 @@ function contactDrag({ source, keys = source.editorKeys ?? [], evaluator }, inte
         current.heel.y - raw[k + 1] + height - current.clear,
         point.z - s * dx + c * dz - raw[k + 2],
       ];
-      if (offset.some((n) => !Number.isFinite(n) || Math.abs(n) > 2)) return;
+      if (!validClipOffset(offset, planned)) return;
       result.push(key(i, offset, angle));
       if (result.length > maxClipKeys) return;
       if (sparse && elapsed >= 0.16 && j < end - 1) j = end - 1;

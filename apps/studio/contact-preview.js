@@ -1,5 +1,6 @@
 import { beginFootContact } from './foot-contact-edit.js';
 import { beginFootPlacement } from './foot-placement-edit.js';
+import { beginFootstep } from './footstep-plan.js';
 import { compileClipKeys } from './clip-keys.js';
 import { clipModel, withAutoPhysics } from './clip-tools.js';
 import { correctionPreview } from './clip-results.js';
@@ -8,12 +9,15 @@ import { createStudioWorker } from './recording-job.js';
 // Work from the same authored channels for every pointer event. Display
 // the leg immediately, then replace it with the matching whole-body solve.
 // At most one request can be in flight. Intermediate targets are coalesced.
-export function contactPreview({ bytes, clip, apply }, interval, edge, redraw, at) {
+export function contactPreview({ bytes, clip, apply }, interval, edge, redraw, at, joint) {
   const { source } = clip;
+  const plan = edge === 'add' || edge === 'remove' ? beginFootstep(clip, joint, at, edge, interval) : null;
   const placing = edge === 'move' || edge === 'turn';
-  const adjust = placing ? beginFootPlacement(clip, interval, at) : beginFootContact(clip, interval, edge);
+  const adjust =
+    plan?.adjust ??
+    (placing ? beginFootPlacement(clip, interval, at) : beginFootContact(clip, interval, edge));
   const { settings } = withAutoPhysics(clip.model ?? clipModel(source), true);
-  const origin = edge === 'plant' ? interval.first : interval.last;
+  const origin = plan?.step ?? (edge === 'plant' ? interval.first : interval.last);
   let worker, running, latest, failed;
   function close() {
     worker?.terminate();
@@ -55,11 +59,15 @@ export function contactPreview({ bytes, clip, apply }, interval, edge, redraw, a
     redraw();
   }
   return {
+    plan,
     move(target) {
       latest = undefined;
-      if (placing ? !(target.dx || target.dz || target.yaw) : target === origin) return;
+      if (!plan && (placing ? !(target.dx || target.dz || target.yaw) : target === origin)) return;
       const edit = adjust(target);
-      if (edit.keys === clip.keys || (placing ? !(edit.dx || edit.dz || edit.yaw) : edit.step === origin))
+      if (
+        edit.keys === clip.keys ||
+        (!plan && (placing ? !(edit.dx || edit.dz || edit.yaw) : edit.step === origin))
+      )
         return edit;
       const authored = compileClipKeys(source, edit.keys);
       latest = { ...edit, authored };

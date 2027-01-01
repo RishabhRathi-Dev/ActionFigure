@@ -96,11 +96,34 @@ function support(s, i) {
   s.pressure[2 * i + 1] = desired.z;
 }
 
+// When an edited step leaves a supported pose, redistribute the old
+// load toward the pads still on the floor. Even when a tripod contains
+// the COM, the animal should unload the paw before lifting it. Ease in
+// with clearance so a rolling toe or a small tracking error cannot kick
+// the body sideways. The trajectory solve will anticipate this change.
+function unload(s, sites, lifted) {
+  let x = 0,
+    z = 0;
+  for (const site of sites) {
+    x += site.x + site.dx;
+    z += site.z + site.dz;
+  }
+  x /= sites.length;
+  z /= sites.length;
+  for (const site of lifted) {
+    const dx = x - site.x,
+      dz = z - site.z;
+    const load = MathUtils.smoothstep(site.clearance, 0.0005, 0.025 * s.scale);
+    const gain = load * Math.min(0.25, (0.06 * s.scale) / Math.hypot(dx, dz));
+    sites.push({ x: site.x, z: site.z, dx: gain * dx, dz: gain * dz });
+  }
+}
+
 // Carry the loaded body with the planted part of the foot. Compare
 // world samples so sparse holds and cropped previews use the same load
 // estimate. A swinging foot or a new touchdown has no previous anchor.
-function footprintShifts(s, moved, original) {
-  if (!moved?.size || !original || !s.gravity || !s.friction) return;
+function footprintShifts(s, editedPads, moved, original) {
+  if (!editedPads.size || !original || !s.gravity || !s.friction) return;
   const { count, positions, stride, masses, pads } = s;
   const total = masses.reduce((a, b) => a + b, 0);
   const shifts = new Float64Array(2 * count);
@@ -108,18 +131,35 @@ function footprintShifts(s, moved, original) {
   for (let i = 1; i < count - 1; i++) {
     if (!s.height[i] || s.pin[i]) continue;
     const row = i * stride;
-    const sites = [];
+    // A planned walk can already carry the entire pose forward. Move
+    // the old supports with the root first, then solve only the local
+    // load imbalance. Otherwise each new stride adds its travel twice.
+    const route = s.progress?.(i);
+    const rootX = route?.x ?? 0,
+      rootZ = route?.z ?? 0;
+    const sites = [],
+      lifted = [];
     let massX = 0,
       massZ = 0;
     for (const [slot, pad] of pads.entries()) {
-      if (!(s.stance[i] & (1 << slot))) continue;
-      const edited = moved.has(pad);
+      const edited = rootX || rootZ || moved?.has(pad);
+      if (!(s.stance[i] & (1 << slot))) {
+        if (!editedPads.has(pad)) continue;
+        const heel = row + 3 * pad;
+        const clearance = (k) => positions[k + 1] - s.floor({ x: positions[k] });
+        const gap = Math.min(clearance(heel), clearance(heel + 3));
+        if (gap > 0.0005)
+          for (const k of [heel, heel + 3])
+            if (grounded(original, k))
+              lifted.push({ x: original[k] + rootX, z: original[k + 2] + rootZ, clearance: gap });
+        continue;
+      }
       let loaded = false;
       for (const j of [pad, pad + 1]) {
         const k = row + 3 * j;
         if (!grounded(positions, k) || !grounded(original, k)) continue;
-        const x = original[k],
-          z = original[k + 2];
+        const x = original[k] + rootX,
+          z = original[k + 2] + rootZ;
         sites.push({ x, z, dx: edited ? positions[k] - x : 0, dz: edited ? positions[k + 2] - z : 0 });
         loaded = true;
       }
@@ -129,11 +169,12 @@ function footprintShifts(s, moved, original) {
       // ankle and toes. A raised toe contributes mass but no support.
       for (const j of [s.legs[slot].ankle, pad, pad + 1]) {
         const k = row + 3 * j;
-        massX += ((positions[k] - original[k]) * masses[j]) / total;
-        massZ += ((positions[k + 2] - original[k + 2]) * masses[j]) / total;
+        massX += ((positions[k] - original[k] - rootX) * masses[j]) / total;
+        massZ += ((positions[k + 2] - original[k + 2] - rootZ) * masses[j]) / total;
       }
     }
     if (!sites.length) continue;
+    if (lifted.length) unload(s, sites, lifted);
     const x = s.centers[3 * i] - massX,
       z = s.centers[3 * i + 2] - massZ;
     const [a, b] = sites;
@@ -282,25 +323,25 @@ function capacity(s, i, shift) {
 // An edited step out of a still pose needs time to load the opposite
 // leg before lift and settle after touchdown. Relax only the idle guard,
 // never a protected pose, and only around changes on the edited pad.
-function transferWindow(s, contacts, original) {
-  if (!contacts?.length) return;
+function transferWindow(s, editedPads, original) {
+  if (!editedPads.size || !original) return;
   const { count, times, positions, stride, floor, continuous } = s;
-  const moving = new Uint8Array(count);
+  const moving = new Float64Array(count);
   const grounded = (p, k) =>
     Math.abs(p[k + 1] - floor({ x: p[k] })) <= 0.0005 ||
     Math.abs(p[k + 4] - floor({ x: p[k + 3] })) <= 0.0005;
   // Compare the actual paths so a long, sparsely keyed one-foot hold
   // sustains its weight shift even when both keys are outside a preview.
-  for (const pad of new Set(contacts.map((k) => k.joint))) {
+  for (const pad of editedPads) {
     for (let i = 0, k = 3 * pad; i < count; i++, k += stride)
-      if (grounded(original, k) !== grounded(positions, k)) moving[i] = 2;
+      if (grounded(original, k) !== grounded(positions, k)) moving[i] = 1;
   }
   for (const direction of [-1, 1]) {
     let near = Infinity;
     for (let i = direction < 0 ? count - 1 : 0; i >= 0 && i < count; i += direction) {
-      if (moving[i] === 2) near = times[i];
+      if (moving[i] === 1) near = times[i];
       else if (!continuous(Math.abs(times[i] - times[i - direction]))) near = Infinity;
-      else if (Math.abs(times[i] - near) <= 0.2) moving[i] = 1;
+      else moving[i] = Math.max(moving[i], 1 - MathUtils.smoothstep(Math.abs(times[i] - near), 0, 0.2));
     }
   }
   return moving;
@@ -320,6 +361,7 @@ export function balanceMotion(
     poseOrigin = 0,
     contacts,
     footprints,
+    progress,
   },
 ) {
   const { rig, count } = source;
@@ -336,6 +378,7 @@ export function balanceMotion(
   const s = {
     rig,
     count,
+    progress,
     stride,
     positions,
     masses,
@@ -378,20 +421,26 @@ export function balanceMotion(
     ),
   );
   // An intentional still pose must not drift toward a new equilibrium.
-  const transfer = transferWindow(s, contacts, source.track?.positions);
-  s.follow = footprintShifts(s, footprints, source.track?.positions);
+  const editedPads = new Set(contacts?.map((k) => k.joint));
+  const transfer = transferWindow(s, editedPads, source.track?.positions);
+  s.follow = footprintShifts(s, editedPads, footprints, source.track?.positions);
   for (let i = 1; i < count - 1; i++) {
     const k = 3 * i;
     if (
-      !transfer?.[i] &&
+      transfer?.[i] !== 1 &&
       stance[i] === stance[i - 1] &&
       stance[i] === stance[i + 1] &&
       [k, k + 1, k + 2].every((j) => centers[j] === centers[j - 3] && centers[j] === centers[j + 3])
     ) {
       // Keep the original equilibrium error of a still pose. Otherwise
       // even a tiny footprint adjustment can abruptly recenter the rig.
-      if (s.follow && (s.follow[2 * i] || s.follow[2 * i + 1])) {
-        for (const j of [2 * i, 2 * i + 1]) s.shift[j] = s.pressure[j] = s.follow[j];
+      const weight = transfer?.[i] ?? 0;
+      if (weight || s.follow?.[2 * i] || s.follow?.[2 * i + 1]) {
+        for (const j of [2 * i, 2 * i + 1]) {
+          const carry = s.follow?.[j] ?? 0;
+          s.shift[j] = MathUtils.lerp(carry, s.shift[j], weight);
+          s.pressure[j] = MathUtils.lerp(carry, s.pressure[j], weight);
+        }
       } else pin[i] = 1;
     }
   }

@@ -93,6 +93,8 @@ export function solveEditedClip(core, { source, keys, settings, mute, previewAt 
         strength,
         clearFloor: true,
         footprints,
+        fullKeys: keys,
+        first: window?.first,
       });
       result.positions = plants.positions;
       result.stats.plants = plants.stats.plants;
@@ -114,9 +116,10 @@ export function solveEditedClip(core, { source, keys, settings, mute, previewAt 
       }
       result.stats.flights =
         strength && gravity ? fitAutoFlights(source, result.positions, { ...options, pin: flightPin }) : 0;
+      const progress = authored.progress && ((i) => authored.progress(i + (window?.first ?? 0)));
       Object.assign(
         result.stats,
-        balanceMotion(source, result.positions, { ...options, contacts, footprints }),
+        balanceMotion(source, result.positions, { ...options, contacts, footprints, progress }),
       );
       Object.assign(result.stats, resolveSelfCollisions(source, result.positions, options));
     }
