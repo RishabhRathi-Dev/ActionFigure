@@ -248,7 +248,7 @@ export function createPathBrush(layer, canvas, toolbar, idFor) {
   function draw(paths, guide) {
     if (!active) return;
     const { target } = active;
-    const display = paths.find((p) => p.joint === target.joint) ?? target.path;
+    const display = paths.find((p) => (target.mass ? p.mass : p.joint === target.joint)) ?? target.path;
     const window = guide?.falloff ?? active.window;
     if (active.display !== display || active.window !== window) {
       active.display = display;

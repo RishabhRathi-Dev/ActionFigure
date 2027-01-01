@@ -188,6 +188,43 @@ body:not([data-clip]) #clipReport,
   stroke: white;
   stroke-width: 1.5;
 }
+.massGrip,
+.massCross,
+.massTether,
+.massCursor .pathHalo {
+  stroke: var(--weight);
+  stroke-width: 2;
+}
+.massTether {
+  stroke-width: 1.5;
+  stroke-dasharray: 2 3;
+}
+.massGrip.offset {
+  fill: #3b3020;
+}
+.massPath .arcLine {
+  stroke-width: 2.25;
+  opacity: 0.9;
+}
+.massDrag
+  :is(
+    g[data-joint],
+    .previousPose,
+    .nextPose,
+    .onionLabel,
+    .weightBefore,
+    .weightVelocity,
+    .autoHandle,
+    .reachHandle
+  ) {
+  opacity: 0.14;
+}
+.massDrag .pathOriginal {
+  stroke: var(--weight);
+}
+.massCursor .pathFrame {
+  fill: var(--weight);
+}
 .pathInfluence {
   stroke: currentColor;
   opacity: 0.32;
@@ -238,10 +275,12 @@ body:not([data-clip]) #clipReport,
   stroke: #ffffff30;
   stroke-width: 1px;
 }
-[data-timing-physics] .timingBackdrop {
+[data-timing-physics] .timingBackdrop,
+.massCursor .timingBackdrop {
   display: block;
 }
-[data-timing-physics] .pathLabel text {
+[data-timing-physics] .pathLabel text,
+.massCursor .pathLabel text {
   stroke: none;
 }
 #pathSpan {

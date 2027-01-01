@@ -52,6 +52,7 @@ function trace(parent, data) {
   group.style.color = data.color;
   if (data.joint !== undefined) group.dataset.joint = data.joint;
   if (data.peer) group.classList.add('peerPath');
+  if (data.mass) group.classList.add('massPath');
   const line = stroke(group, 'arcLine');
   const spacing = data.timing && spacingTrace(group);
   const dots = stroke(group, 'arcDots');
@@ -291,7 +292,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   const showWeight = toggle(
     'weight',
     'Weight',
-    'The gold arrow follows body velocity. The diamond estimates ground pressure. Coral marks pressure outside support or overlapping bones.',
+    'Drag the gold centre or trail to shift weight. Scroll while dragging to adjust falloff. The arrow shows velocity and the diamond estimates pressure.',
     'M12 2v4m0 12v4M2 12h4m12 0h4M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0M13 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0',
     false,
   );
@@ -410,7 +411,25 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       });
     }
     if (mass && showWeight()) {
-      weight = trace(traces, { label: 'Centre of mass', color: 'var(--weight)', points: mass.points, ticks });
+      weight = trace(traces, {
+        mass: true,
+        label: 'Centre of mass',
+        color: 'var(--weight)',
+        points: mass.points,
+        ticks,
+        first: clock.first,
+        count: clock.count,
+        frameOffset: clipView ? 1 : 0,
+        window: brushWindow(
+          clock,
+          bank,
+          clipView?.keys ?? constraints.keys,
+          [],
+          jumps,
+          clipView?.source,
+          take.review?.lock,
+        ),
+      });
       paths.push(weight);
     }
   }
@@ -583,6 +602,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     el('autoPhysics').setAttribute('aria-pressed', !!auto);
   }
 
+  let massEditable = false;
   function show(frame, position, i, editing, physics, preview = false) {
     if (selectionChanged) rebuild();
     pose = frame;
@@ -593,7 +613,12 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     const waiting = physics && !frame.stats;
     timer.hidden = !enabled || waiting || secondary.active() || !showPaths() || focus < 0;
     pencil.hidden = timer.hidden || !autoPose() || !targets.some((t) => t.i === focus);
-    editor.show(!timer.hidden && paths.find((p) => p.editable && p.joint === focus), step);
+    massEditable =
+      !!weight && enabled && !waiting && !blending && !secondary.active() && (timer.hidden || !timing());
+    editor.show(
+      drag?.mass ? weight : !timer.hidden && paths.find((p) => p.editable && p.joint === focus),
+      step,
+    );
     currentMass = mass?.sample(frame, position);
     el('massHeight').textContent = currentMass ? currentMass.y.toFixed(3) + ' m' : 'Unavailable';
     motion = currentMass && !waiting && !preview ? massMotion(mass.points, step, clock) : null;
@@ -618,44 +643,50 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       const hint = el('viewfoot').firstElementChild.lastChild;
       const message = blending
         ? 'Amber shows the earlier pose  ·  Mint shows the later pose  ·  Enter to key  ·  Esc to cancel'
-        : (!pencil.hidden || (!timer.hidden && timing())) && !drag
-          ? !editingPaths()
-            ? 'Drag to scrub  ·  Pencil to pose  ·  Clock to retime'
-            : timing()
-              ? 'Slide a dot along the trail  ·  Mint speeds up  ·  Gold slows down  ·  Scroll to resize'
-              : focus === 0
-                ? 'Drag violet to move the hips  ·  Lift the gold ring to jump'
-                : 'Drag the trail to pose  ·  Scroll while dragging to adjust falloff  ·  Click to seek'
-          : weight && !drag && !secondary.active() && !clipView?.hits.length
-            ? 'Gold arrow shows velocity  ·  Diamond estimates pressure  ·  Coral marks gaps'
-            : physics
-              ? !waiting && (reach() || autoPose())
-                ? 'Drag a ring to edit a copy  ·  Click a bone to trace its path'
-                : 'Click a bone to trace its path  ·  Drag a path to scrub'
-              : drag
-                ? (drag.limited ? 'Reach limit  ·  ' : '') +
-                  (drag.flight
-                    ? 'In flight  ·  Drag to adjust jump height'
-                    : drag.supported
-                      ? 'Gold shows weight shift  ·  Mint shows support'
-                      : 'No other planted support')
-                : secondary.active()
-                  ? 'Choose a bone  ·  Mint bends with momentum  ·  Grey stays rigid'
-                  : clipView?.hits.length
-                    ? 'Coral rings show overlapping bones  ·  Gold shows the centre of mass'
-                    : auto(0) && focus === 0
-                      ? 'Lift the pelvis to jump  ·  Pull down to crouch'
-                      : autoGroup().length > 1
-                        ? 'Drag a selected ring to move the group  ·  Esc keeps one'
-                        : selectedBones.length > 1
-                          ? 'Ctrl + scroll adjusts the chain  ·  Shift-click toggles a bone  ·  Esc keeps one'
-                          : weight && clipView?.before
-                            ? 'Gold shows weight after Auto physics  ·  The dashed line shows the original path'
-                            : autoPose()
-                              ? 'Drag mint rings to pose  ·  Lift gold to jump  ·  Shift-click to select more'
-                              : reach()
-                                ? 'Drag a ring to reach  ·  Shift-drag a diamond to move the paired keys'
-                                : 'Drag a bone to pose  ·  Drag empty space to orbit  ·  Scroll to zoom';
+        : drag?.mass
+          ? (drag.limited ? 'Reach limit  ·  ' : '') +
+            (drag.flight ? 'Shaping flight' : drag.supported ? 'Keeping feet planted' : 'Shifting weight') +
+            '  ·  Scroll for falloff  ·  Esc cancels'
+          : massEditable && !drag
+            ? 'Drag the gold trail to shift weight  ·  Scroll while dragging for falloff'
+            : (!pencil.hidden || (!timer.hidden && timing())) && !drag
+              ? !editingPaths()
+                ? 'Drag to scrub  ·  Pencil to pose  ·  Clock to retime'
+                : timing()
+                  ? 'Slide a dot along the trail  ·  Mint speeds up  ·  Gold slows down  ·  Scroll to resize'
+                  : focus === 0
+                    ? 'Drag violet to move the hips  ·  Lift the gold ring to jump'
+                    : 'Drag the trail to pose  ·  Scroll while dragging to adjust falloff  ·  Click to seek'
+              : weight && !drag && !secondary.active() && !clipView?.hits.length
+                ? 'Gold arrow shows velocity  ·  Diamond estimates pressure  ·  Coral marks gaps'
+                : physics
+                  ? !waiting && (reach() || autoPose())
+                    ? 'Drag a ring to edit a copy  ·  Click a bone to trace its path'
+                    : 'Click a bone to trace its path  ·  Drag a path to scrub'
+                  : drag
+                    ? (drag.limited ? 'Reach limit  ·  ' : '') +
+                      (drag.flight
+                        ? 'In flight  ·  Drag to adjust jump height'
+                        : drag.supported
+                          ? 'Gold shows weight shift  ·  Mint shows support'
+                          : 'No other planted support')
+                    : secondary.active()
+                      ? 'Choose a bone  ·  Mint bends with momentum  ·  Grey stays rigid'
+                      : clipView?.hits.length
+                        ? 'Coral rings show overlapping bones  ·  Gold shows the centre of mass'
+                        : auto(0) && focus === 0
+                          ? 'Lift the pelvis to jump  ·  Pull down to crouch'
+                          : autoGroup().length > 1
+                            ? 'Drag a selected ring to move the group  ·  Esc keeps one'
+                            : selectedBones.length > 1
+                              ? 'Ctrl + scroll adjusts the chain  ·  Shift-click toggles a bone  ·  Esc keeps one'
+                              : weight && clipView?.before
+                                ? 'Gold shows weight after Auto physics  ·  The dashed line shows the original path'
+                                : autoPose()
+                                  ? 'Drag mint rings to pose  ·  Lift gold to jump  ·  Shift-click to select more'
+                                  : reach()
+                                    ? 'Drag a ring to reach  ·  Shift-drag a diamond to move the paired keys'
+                                    : 'Drag a bone to pose  ·  Drag empty space to orbit  ·  Scroll to zoom';
       if (hint.textContent !== message) hint.textContent = message;
     }
     tools.hidden = !enabled;
@@ -843,7 +874,11 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
     bearing(drag ? link(project(v.copy(drag.start).setY(level), origin), floor) : '');
     limit(
       drag?.limited
-        ? drag.goals.map(({ i, goal }) => link(project(pose.joints[i].p, dx), project(goal, origin))).join('')
+        ? drag.mass
+          ? link(c, project(drag.goal, origin))
+          : drag.goals
+              .map(({ i, goal }) => link(project(pose.joints[i].p, dx), project(goal, origin)))
+              .join('')
         : '',
     );
     if (!handles.hasAttribute('hidden')) {
@@ -866,10 +901,23 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
       width,
       height,
     );
-    editor.draw(pose, dx, project, paths, drag);
+    editor.massGrip(
+      massEditable ? weight : null,
+      c,
+      step,
+      handles.hasAttribute('hidden') ? [] : targets,
+      width,
+      height,
+    );
+    editor.draw(pose, dx, project, paths, drag, currentMass);
   }
 
   function editTarget(e, ring) {
+    if (massEditable && weight) {
+      const controller = ring === undefined ? null : targets.find((t) => t.i === ring)?.pos;
+      const target = editor.massHit(e, weight, step, controller, clock.cyclic, take.travel);
+      if (target) return target;
+    }
     if (
       (ring !== undefined && !timing()) ||
       !enabled ||
@@ -934,6 +982,7 @@ export function createMotionGuides(el, seek, redraw, idFor = (id) => id) {
   }
   return {
     spacing: editor.spacing,
+    canMoveMass: () => massEditable,
     bindArc(handler) {
       beginEdit = handler;
     },

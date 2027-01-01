@@ -1263,18 +1263,37 @@ function start() {
         Math.hypot(e.clientX - gesture.x, e.clientY - gesture.y) < 4
       )
         return;
-      if (gesture.trial) {
+      if (gesture.trial || gesture.mass) {
         const start = gesture;
         gesture = null;
-        if (trial !== start.trial) return;
-        if (start.groupDrag) {
+        if (trial !== start.trial || start.pathEdit?.cancelled) return guides.endPath();
+        if (start.mass) {
+          start.selection = (posing ? selection : traces).indices;
+          if (review.protectedAt(start.step % steps)) {
+            guides.endPath();
+            return notify('Protected step. Unlock it in Review before editing.');
+          }
+        } else if (start.groupDrag) {
           traced = traces.promote(start.joint);
           start.selection = traces.indices;
         }
         try {
-          const source = trialMotion(motionCore(), trial, start.step, review.protectedAt);
+          const source = trialMotion(
+            motionCore(),
+            trial ?? { take: state.take, frames },
+            start.step,
+            review.protectedAt,
+          );
+          // The selected draft pose is already baked into the copy. Keep
+          // every other key and all review locks as falloff boundaries.
+          if (start.mass && !trial && source.pinSteps) {
+            source.pinSteps = source.pinSteps.filter((i) => i !== start.step);
+            if (!source.pinSteps.length) delete source.pinSteps;
+          }
           const name =
-            (source.take.design?.name ?? rigs[source.take.species][0]) + ' ' + movements[trial.movement];
+            (source.take.design?.name ?? rigs[source.take.species][0]) +
+            ' ' +
+            (trial ? movements[trial.movement] : 'Walk');
           if (clip.open(source, name, start.step, false, start)) clip.pointerMove(e);
           else guides.endPath();
         } catch (error) {

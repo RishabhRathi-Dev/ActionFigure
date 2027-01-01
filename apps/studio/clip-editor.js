@@ -1,5 +1,6 @@
 import { plantedJoint, rigs } from './core.js';
 import { beginClipAutoPose } from './custom-motion.js';
+import { beginMassEdit } from './mass-edit.js';
 import {
   clipModel,
   createClipTools,
@@ -112,7 +113,7 @@ export function createClipEditor({
   const pinned = (joint = clip.joint) => plantedJoint({ keys: clip.keys }, clip.source.rig.joints, joint);
   function show(seconds) {
     const base = clip.preview && tools.busy() ? { ...clip, ...clip.preview } : clip;
-    const shown = guides.spacing.display(base);
+    const shown = drag?.draft ?? guides.spacing.display(base);
     const { source, evaluator, step, joint, keys, follow } = shown;
     const preview = poseStrip.previewAt(evaluator, step);
     const frame = preview?.frame ?? playbackPose(source, evaluator.pose, step, seconds);
@@ -704,7 +705,8 @@ export function createClipEditor({
           index: target.joint,
           evaluator: clip.evaluator,
         };
-        select(target.joint, target.step, undefined, true);
+        if (target.mass) seek(target.step);
+        else select(target.joint, target.step, undefined, true);
         return;
       }
       const index = handle ?? view.pick(e.clientX, e.clientY);
@@ -775,8 +777,18 @@ export function createClipEditor({
         if (hit && hit.step !== clip.step) seek(hit.step);
         return;
       }
-      if (drag.index !== clip.joint || drag.step !== clip.step || drag.evaluator !== clip.evaluator) return;
-      if (!drag.grouped && e.type !== 'keydown' && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4)
+      if (
+        (!drag.mass && drag.index !== clip.joint) ||
+        drag.step !== clip.step ||
+        drag.evaluator !== clip.evaluator
+      )
+        return;
+      if (
+        !drag.draft &&
+        !drag.grouped &&
+        e.type !== 'keydown' &&
+        Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4
+      )
         return;
       const move = drag.move(e.clientX, e.clientY);
       if (drag.auto) {
@@ -787,6 +799,24 @@ export function createClipEditor({
               drag.solve = null;
               this.pointerMove(e);
             };
+          }
+          if (drag.mass) {
+            // Rebuild a detached pose from the initial clock and contacts.
+            // A mass drag only enters history when the pointer is released.
+            drag.solve ??= beginMassEdit(motionCore(), drag.original, drag.pathEdit);
+            const { take, guide } = drag.solve(move);
+            drag.draft =
+              take.keys === clip.keys
+                ? null
+                : {
+                    ...drag.original,
+                    keys: take.keys,
+                    resolved: undefined,
+                    evaluator: compileClipKeys(clip.source, take.keys),
+                  };
+            guides.dragging(guide);
+            show();
+            return;
           }
           drag.solve ??= beginClipAutoPose(
             motionCore(),
@@ -800,6 +830,11 @@ export function createClipEditor({
           guides.dragging(guide);
           if (commit(take.keys, drag.grouped)) drag.grouped = true;
         } catch (error) {
+          if (drag.mass && drag.draft) {
+            drag.draft = null;
+            guides.dragging(null);
+            show();
+          }
           notify(error.message);
         }
       } else if (key(drag.reach ? move : { degrees: move }, drag.grouped)) drag.grouped = true;
@@ -807,10 +842,18 @@ export function createClipEditor({
     },
     pointerEnd(e) {
       if (drag?.id !== e.pointerId) return;
+      const keys =
+        drag.mass &&
+        !drag.pathEdit.cancelled &&
+        e.type === 'pointerup' &&
+        drag.evaluator === clip.evaluator &&
+        drag.step === clip.step &&
+        drag.draft?.keys;
       if (drag.pathEdit) guides.endPath();
       else if (drag.groupDrag && !drag.grouped && e.type === 'pointerup') select(drag.index);
       drag = null;
       guides.dragging(null);
+      if (keys) commit(keys);
       tools.endDrag();
       show();
     },

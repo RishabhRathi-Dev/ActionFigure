@@ -51,6 +51,15 @@ export function pathControls(layer, canvas, toolbar, idFor, seek) {
       }
       return;
     }
+    const best = freeSpot(p, rings, width, height, path);
+    handle = { ...best, path };
+    tether.setAttribute('d', 'M' + p.x + ',' + p.y + 'L' + best.x + ',' + best.y);
+    grip.toggleAttribute('hidden', false);
+    grip.dataset.step = path.first + step;
+    grip.setAttribute('cx', best.x);
+    grip.setAttribute('cy', best.y);
+  }
+  function freeSpot(p, rings, width, height, path) {
     // Prefer the same side as the camera orbits. Stay clear of other
     // controllers and avoid covering an adjacent part of the trail.
     let best;
@@ -64,19 +73,77 @@ export function pathControls(layer, canvas, toolbar, idFor, seek) {
         y = p.y + dy;
       let room = Math.min(20, x, width - x, y, height - y);
       for (const { pos } of rings) if (pos) room = Math.min(room, Math.hypot(x - pos.x, y - pos.y) - 8);
-      for (const i of path.handles) {
+      for (const i of path.handles ?? path.ticks) {
         const q = path.screen[i];
-        room = Math.min(room, Math.hypot(x - q.x, y - q.y));
+        if (q) room = Math.min(room, Math.hypot(x - q.x, y - q.y));
       }
       if (!best || room > best.room) best = { x, y, room };
       if (room >= 16) break;
     }
-    handle = { ...best, path };
-    tether.setAttribute('d', 'M' + p.x + ',' + p.y + 'L' + best.x + ',' + best.y);
-    grip.toggleAttribute('hidden', false);
-    grip.dataset.step = path.first + step;
-    grip.setAttribute('cx', best.x);
-    grip.setAttribute('cy', best.y);
+    return best;
+  }
+  // The mass path has a single grip. Offset it only when it would hide
+  // another controller, leaving the actual mass marked on the body.
+  const lead = shape(layer, 'path', 'massTether');
+  const gold = shape(layer, 'circle', 'massGrip');
+  const cross = shape(layer, 'path', 'massCross');
+  gold.setAttribute('r', 8);
+  gold.toggleAttribute('hidden', true);
+  let massHandle;
+  function massGrip(path, p, step, rings, width, height) {
+    if (!path || !p || (active && !active.mass) || spacing.active()) {
+      if (massHandle) {
+        lead.removeAttribute('d');
+        cross.removeAttribute('d');
+        gold.toggleAttribute('hidden', true);
+        massHandle = null;
+      }
+      return;
+    }
+    const near = (q) => q && Math.hypot(q.x - p.x, q.y - p.y) < 17;
+    let q = p;
+    if (active?.grip?.offset) {
+      const { x, y } = active.grip.offset;
+      q = { x: p.x + x, y: p.y + y };
+    } else if (!active && (near(handle) || rings.some(({ pos }) => near(pos))))
+      q = freeSpot(p, handle ? [...rings, { pos: handle }] : rings, width, height, path);
+    const offset = q !== p && { x: q.x - p.x, y: q.y - p.y };
+    massHandle = { x: q.x, y: q.y, path, center: p, offset };
+    lead.setAttribute('d', offset ? 'M' + p.x + ',' + p.y + 'L' + q.x + ',' + q.y : '');
+    cross.setAttribute('d', offset ? 'M' + q.x + ',' + q.y + 'm-4 0h8m-4 -4v8' : '');
+    gold.classList.toggle('offset', !!offset);
+    gold.toggleAttribute('hidden', false);
+    gold.dataset.step = path.first + step;
+    gold.setAttribute('cx', q.x);
+    gold.setAttribute('cy', q.y);
+  }
+  function massHit(e, path, step, ring, cyclic, travel) {
+    if (e.altKey || modifiesSelection(toolbar.modifiers(e))) return;
+    const touch = e.pointerType === 'touch';
+    const distance = (p) => Math.hypot(e.offsetX - p.x, e.offsetY - p.y);
+    const direct = massHandle?.path === path && distance(massHandle) <= (touch ? 15 : 10);
+    // A displaced grip leaves the gold centre itself draggable too.
+    // Keep the bone control when its centre is the closer of the two.
+    const onCenter =
+      massHandle?.path === path &&
+      distance(massHandle.center) <= 7 &&
+      (!ring || distance(massHandle.center) < distance(ring));
+    if (!direct && !onCenter && ring) return;
+    let i = step;
+    if (!direct && !onCenter) {
+      const hit = editPathHit(
+        [{ ...path, editable: true }],
+        e.offsetX,
+        e.offsetY,
+        step,
+        touch ? 10 : 5,
+        true,
+      );
+      if (!hit) return;
+      i = hit.step;
+    }
+    if (cyclic && i === path.points.length - 1) i = travel ? i - 1 : 0;
+    return { path, joint: 0, mass: true, i, step: path.first + i, grip: direct ? massHandle : null };
   }
   let alignLeft;
   const spacing = createPathSpacing(layer, canvas, brush, seek, mark, hide, (state, label) => {
@@ -100,6 +167,8 @@ export function pathControls(layer, canvas, toolbar, idFor, seek) {
   let active;
   function hide() {
     brush.preview(null);
+    if (!active) alignLeft = undefined;
+    cursor.classList.remove('massCursor');
     cursor.toggleAttribute('hidden', true);
   }
   hide();
@@ -107,24 +176,31 @@ export function pathControls(layer, canvas, toolbar, idFor, seek) {
     if (!active && !spacing.active()) hide();
   });
   // On a compact canvas the path toolbar sits above the rig and the
-  // motion tools cover its left edge. Keep all three lines together in
-  // the remaining space, even when a dot runs underneath either toolbar.
-  function timingLabel(p) {
+  // motion tools cover its left edge. On phones keep the weight distance
+  // below the tools so it never covers the grip or support line.
+  function fitLabel(p, mass, label) {
     const rect = canvas.getBoundingClientRect();
     const tools = document.getElementById(idFor('motionTools')).getBoundingClientRect();
     const bar = toolbar.timePaths.parentElement.getBoundingClientRect();
     const min = Math.max(6, tools.right - rect.left + 6);
-    const width = Math.max(1, Math.min(192, rect.width - min - 6));
+    const width = Math.max(1, Math.min(mass ? (label.length > 18 ? 162 : 121) : 192, rect.width - min - 6));
+    const height = mass ? 24 : 56;
     // In landscape the range slider can hang below the toolbar. Use the
     // gap between the two toolbars and keep the same side for the drag.
     const gap = bar.left - rect.left - width - 6;
     const right = rect.height < 220 && gap >= min ? gap : rect.width - width - 6;
+    if (!active && mass) alignLeft = undefined;
     alignLeft ??= p.x + 16 > right;
-    const x = Math.max(min, Math.min(right, alignLeft ? p.x - width - 16 : p.x + 16));
+    const corner = mass && rect.width < 600 && rect.bottom - tools.bottom >= height + 12;
+    const x = corner ? 9 : Math.max(min, Math.min(right, alignLeft ? p.x - width - 16 : p.x + 16));
     const top = x <= gap || x > bar.right - rect.left ? 6 : bar.bottom - rect.top + 6;
-    const y = Math.min(rect.height - 62, p.y - 74 >= top ? p.y - 74 : Math.max(top, p.y + 18));
+    const above = p.y - height - 18;
+    const y = corner
+      ? rect.height - height - 9
+      : Math.min(rect.height - height - 6, above >= top ? above : Math.max(top, p.y + 18));
     labelGroup.setAttribute('transform', 'translate(' + (x - p.x) + ',' + (y - p.y) + ')');
     backdrop.setAttribute('width', width);
+    backdrop.setAttribute('height', height);
     for (const [i, text] of [badge, extent, physics].entries()) {
       text.setAttribute('text-anchor', 'start');
       text.setAttribute('x', 9);
@@ -135,7 +211,8 @@ export function pathControls(layer, canvas, toolbar, idFor, seek) {
     if (!p) return hide();
     cursor.toggleAttribute('hidden', false);
     cursor.setAttribute('transform', 'translate(' + p.x + ',' + p.y + ')');
-    if (physics.textContent) timingLabel(p);
+    if (physics.textContent) fitLabel(p, false);
+    else if (cursor.classList.contains('massCursor')) fitLabel(p, true, label);
     else {
       labelGroup.removeAttribute('transform');
       const left = p.x > canvas.clientWidth / 2;
@@ -185,7 +262,9 @@ export function pathControls(layer, canvas, toolbar, idFor, seek) {
     const point = path.points[i].clone();
     point.x -= dx;
     const move = view.pathDrag(point, e, !joint || pose.joints[joint].foot);
-    active = { ...target, point };
+    const pathEdit = brush.begin(target, dx);
+    active = { ...target, point, id: e.pointerId, pathEdit };
+    layer.classList.toggle('massDrag', !!target.mass);
     original.setAttribute('d', path.d);
     canvas.style.cursor = 'grabbing';
     return {
@@ -195,15 +274,23 @@ export function pathControls(layer, canvas, toolbar, idFor, seek) {
       joint,
       step,
       move,
+      mass: target.mass,
       auto: true,
       grouped: false,
-      pathEdit: brush.begin(target, dx),
+      pathEdit,
     };
   }
   function hover(target) {
     if (active || spacing.active()) return;
     if (!target) return hide();
     const { path, i, step } = target;
+    cursor.classList.toggle('massCursor', !!target.mass);
+    if (target.mass) {
+      brush.preview(target);
+      mark(target.grip ?? path.screen[i], 'Shift weight · ' + (step + path.frameOffset));
+      canvas.style.cursor = 'grab';
+      return true;
+    }
     if (path.timing) {
       spacing.hover(target);
       return true;
@@ -221,9 +308,20 @@ export function pathControls(layer, canvas, toolbar, idFor, seek) {
     canvas.style.cursor = 'move';
     return true;
   }
-  function draw(pose, dx, project, paths, guide) {
+  function draw(pose, dx, project, paths, guide, center) {
     if (!active) return;
     const { joint, point, step, path } = active;
+    if (active.mass) {
+      if (!center) return;
+      cursor.classList.add('massCursor');
+      const cm = center.distanceTo(point) * 100;
+      brush.draw(paths, guide);
+      mark(
+        massHandle ?? project(center),
+        'Weight · ' + cm.toFixed(1) + ' cm' + (guide?.limited ? ' · Limit' : ''),
+      );
+      return;
+    }
     const now = pose.joints[joint].p.clone();
     now.x += dx;
     const cm = now.distanceTo(point) * 100;
@@ -239,8 +337,21 @@ export function pathControls(layer, canvas, toolbar, idFor, seek) {
     brush.end();
     if (active) canvas.style.cursor = 'grab';
     active = null;
+    alignLeft = undefined;
+    layer.classList.remove('massDrag');
     hide();
     original.removeAttribute('d');
   }
-  return { begin, hit, hover, draw, end, hips, show: brush.show, spacing };
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (!active?.mass || e.key !== 'Escape') return;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      active.pathEdit.cancelled = true;
+      if (canvas.hasPointerCapture(active.id)) canvas.releasePointerCapture(active.id);
+    },
+    true,
+  );
+  return { begin, hit, hover, draw, end, hips, massGrip, massHit, show: brush.show, spacing };
 }

@@ -3,6 +3,7 @@ import { compileClipKeys } from './clip-keys.js';
 import { clipModel, withAutoPhysics } from './clip-tools.js';
 import { editableRecording } from './clip-source.js';
 import { beginClipAutoPose } from './custom-motion.js';
+import { beginMassEdit } from './mass-edit.js';
 import { createMotionGuides } from './motion-guides.js';
 import { playbackPose } from './playback-pose.js';
 import { createBoneSelection, modifiesSelection } from './bone-selection.js';
@@ -144,6 +145,7 @@ export function createRecordingTools({
     view.pose(pose, step / (clip.source.count - 1), false, clip.joint, dx, null);
     if (
       !drag &&
+      !guides.canMoveMass() &&
       guides.toolbar.editPaths.hidden &&
       (guides.toolbar.timePaths.hidden || guides.toolbar.timePaths.getAttribute('aria-pressed') !== 'true')
     )
@@ -167,9 +169,10 @@ export function createRecordingTools({
       if (target) {
         drag = guides.beginPath(view, e, target);
         pause();
-        preview.joint = selection.has(target.joint)
-          ? selection.promote(target.joint)
-          : selection.reset(target.joint);
+        if (!target.mass)
+          preview.joint = selection.has(target.joint)
+            ? selection.promote(target.joint)
+            : selection.reset(target.joint);
         // The recording player refreshes on its next animation frame.
         // Even a short flick must solve at the picked sample.
         preview.step = target.step;
@@ -256,7 +259,9 @@ export function createRecordingTools({
             drag.solve = null;
             movePointer(e);
           };
-        drag.solve ??= beginClipAutoPose(core, clip, joint, selection.indices, drag.pathEdit);
+        drag.solve ??= drag.mass
+          ? beginMassEdit(core, clip, drag.pathEdit)
+          : beginClipAutoPose(core, clip, joint, selection.indices, drag.pathEdit);
         const solution = drag.solve(move);
         keys = solution.take.keys;
         guides.dragging(solution.guide);
@@ -278,9 +283,15 @@ export function createRecordingTools({
         );
         if (!keys) return;
       }
-      drag.draft = { ...clip, keys, evaluator: compileClipKeys(clip.source, keys) };
+      drag.draft =
+        keys === clip.keys ? null : { ...clip, keys, evaluator: compileClipKeys(clip.source, keys) };
       invalidate();
     } catch (error) {
+      if (drag.mass && drag.draft) {
+        drag.draft = null;
+        guides.dragging(null);
+        invalidate();
+      }
       warn(error.message);
     }
   });
@@ -292,7 +303,7 @@ export function createRecordingTools({
   });
   canvas.addEventListener('lostpointercapture', (e) => {
     if (drag?.id !== e.pointerId) return;
-    const draft = drag.draft;
+    const draft = !drag.pathEdit?.cancelled && drag.draft;
     if (drag.pathEdit) guides.endPath();
     if (drag.groupDrag && !draft) selection.reset(drag.joint);
     drag = null;
@@ -300,7 +311,8 @@ export function createRecordingTools({
     invalidate();
     if (!draft || draft.step !== preview.step || draft.keys === preview.keys) return;
     try {
-      apply({ ...draft, selection: selection.indices });
+      // A centre-of-mass edit does not need a prior bone selection.
+      apply({ ...draft, joint: draft.joint < 0 ? 0 : draft.joint, selection: selection.indices });
     } catch (error) {
       warn(error.message);
     }
